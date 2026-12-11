@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ludrift review round 2</title>
+<meta name="claude:search" content="Second round of a questionnaire for Ludrift, a Linux game launcher. It opens with a clickable wireframe of the launcher's game details screen showing proposed changes, followed by cards with plain-language questions, explained options, a recommended pick and a free-text box each. Answers save automatically and can be copied as Markdown. Similar to a design critique form or product spec review.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
+<style>
+/* VOICE work: a calm review sheet, plain words, one decision per card
+   IDEA the launcher's own details screen, redrawn, as the thing being reviewed
+   PICTURE a dark wireframe of the Details view; teal outlines mark my changes and link to cards
+   COLOUR salmon ground, white islands, ink; teal = suggestion/changed, claret = pushback
+   TYPE Libre Franklin 800 titles + Libre Franklin text
+   LAYOUT title, then the wireframe full width, then section tiles and one column of cards */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#ffffff,#2a211d);--ink:light-dark(#1a1817,#f5ebe6);--mute:light-dark(#5c524d,#c3b4ad);--line:light-dark(#ecd2c9,#46362f);--teal:light-dark(#0d7680,#56bcc5);--claret:light-dark(#990f3d,#ff86ab);--tealbg:light-dark(#e2f2f3,#183a3e);--field:light-dark(#fff8f5,#221a17)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:860px;margin:0 auto;padding:0 max(4vw,16px)}
+.wide{max-width:1120px;margin:0 auto;padding:0 max(3vw,16px)}
+header{padding-top:clamp(28px,5vw,56px)}
+h1{font-weight:800;font-size:clamp(32px,6vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.lede{font-size:17px;max-width:64ch;margin:0 0 18px}
+.warn{background:var(--claret);color:var(--card);border-radius:16px;padding:14px 18px;margin:0 0 18px;font-weight:600}
+.warn[hidden]{display:none}
+.cap{font-size:15px;color:var(--mute);margin:10px 0 24px}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin:0 0 22px;padding:0;list-style:none}
+.legend li{background:var(--card);border-radius:14px;padding:12px 14px;font-size:15px;color:var(--mute)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:10px;margin-bottom:18px}
+.tile{display:block;background:var(--card);border-radius:16px;padding:14px;color:inherit;text-decoration:none;border:1.5px solid transparent;min-height:44px}
+.tile:hover,.tile:focus-visible{border-color:var(--ink);outline:none}
+.tile b{display:block;font-size:16px;line-height:1.25}
+.tile span{display:block;font-size:14px;color:var(--mute);margin:4px 0 8px;white-space:nowrap}
+.meter{height:6px;border-radius:9px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--teal);transition:width .4s ease}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px}
+select,.btn{font:600 16px "Libre Franklin",system-ui,sans-serif;min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer}
+.btn.solid{background:var(--ink);color:var(--card)}
+.btn:focus-visible,select:focus-visible,.opt:focus-visible,.note:focus-visible,[data-go]:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.status{font-size:14px;color:var(--mute);margin:4px 0 0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);margin-top:18px}
+.bar .wrap{display:flex;align-items:center;gap:14px;padding-block:10px}
+.bar .meter{flex:1;height:8px}
+.bar .count{font-weight:600;white-space:nowrap;font-size:15px}
+section{padding-top:26px}
+h2{font-weight:800;font-size:28px;line-height:1.1;letter-spacing:-.02em;margin:10px 0 4px}
+.sub{color:var(--mute);margin:0 0 6px}
+.card{background:var(--card);border-radius:20px;padding:22px clamp(16px,3.4vw,30px);margin:14px 0;border:1.5px solid transparent;transition:border-color .3s}
+.card.done{border-color:color-mix(in srgb,var(--teal) 45%,transparent)}
+.card.flash{border-color:var(--ink)}
+.card[hidden],section[hidden]{display:none}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;line-height:1.4}
+.k-q{background:var(--ink);color:var(--card)}
+.k-push{background:var(--claret);color:var(--card)}
+.k-idea{background:var(--teal);color:var(--card)}
+.k-feat{box-shadow:inset 0 0 0 1.5px var(--teal);color:var(--teal)}
+.k-big{box-shadow:inset 0 0 0 1.5px var(--ink);color:var(--ink)}
+.k-done{color:var(--teal);font-weight:600;font-size:13px;padding:3px 2px}
+h3{font-weight:800;font-size:21px;line-height:1.2;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+.card p{margin:0 0 10px;max-width:68ch}
+.hint{font-size:14px;color:var(--mute);margin:14px 0 0!important}
+.opt{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:12px;align-items:start;width:100%;text-align:left;padding:12px 14px;margin-top:8px;border:1.5px solid var(--line);border-radius:14px;background:transparent;color:inherit;font:inherit;cursor:pointer;min-height:44px}
+.opt:hover{border-color:var(--mute)}
+.opt .dot{width:20px;height:20px;margin-top:2px;border-radius:50%;border:2px solid var(--mute)}
+.opt.multi .dot{border-radius:6px}
+.opt[aria-pressed=true]{border-color:var(--ink);background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.opt[aria-pressed=true] .dot{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3px var(--card)}
+.opt b{font-weight:600}
+.opt small{display:block;grid-column:2;font-size:15px;color:var(--mute);margin-top:2px}
+.rec{display:inline-block;font-size:12px;font-weight:600;color:var(--teal);background:var(--tealbg);padding:1px 8px;border-radius:99px;margin-left:8px;white-space:nowrap;vertical-align:1px}
+.pick{background:var(--tealbg);border-radius:14px;padding:12px 16px;margin-top:14px;max-width:none!important}
+.nl{display:flex;justify-content:space-between;gap:10px;font-weight:600;font-size:15px;margin:16px 0 6px}
+.sv{font-weight:400;color:var(--mute);font-size:14px}
+.note{display:block;width:100%;min-height:76px;resize:vertical;font:16px/1.5 "Libre Franklin",system-ui,sans-serif;padding:10px 12px;border-radius:14px;border:1.5px solid var(--line);background:var(--field);color:var(--ink)}
+footer{padding:40px 0 64px;color:var(--mute);font-size:14px}
+.sheet{position:fixed;inset:0;background:color-mix(in srgb,#000 45%,transparent);display:grid;place-items:center;padding:16px;z-index:20}
+.sheet[hidden]{display:none}
+.sheet>div{background:var(--card);border-radius:20px;padding:20px;width:min(720px,100%)}
+.sheet textarea{width:100%;height:50vh;font:14px/1.45 ui-monospace,monospace;border-radius:12px;border:1.5px solid var(--line);background:var(--field);color:var(--ink);padding:10px}
+/* the wireframe: a fixed dark picture of Ludrift itself */
+.scroll{overflow-x:auto;border-radius:22px}
+.mock{--isl:#1b1b1e;--edge:#2f2f34;--mi:#ececec;--md:#a3a3aa;--acc:#56bcc5;min-width:740px;background:#0d0d0f;border-radius:22px;padding:10px;display:grid;grid-template-columns:82px minmax(0,.95fr) minmax(0,2.15fr);gap:10px;color:var(--mi);font-size:13px;line-height:1.35}
+.mock [data-go]{cursor:pointer}
+.mock .chg{box-shadow:inset 0 0 0 2px var(--acc)}
+.ctag{position:absolute;top:8px;right:8px;font-style:normal;font-weight:600;font-size:13px;color:#0d0d0f;background:var(--acc);border-radius:99px;padding:1px 8px}
+.m-rail{background:var(--isl);border-radius:16px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px}
+.m-rail hr{width:34px;border:0;border-top:1.5px solid var(--edge);margin:2px 0}
+.ri{display:grid;justify-items:center;gap:3px;width:100%;padding:4px 0;border-radius:10px}
+.ri i{width:30px;height:30px;border-radius:9px;border:1.5px solid #55555e}
+.ri.on i{background:var(--mi);border-color:var(--mi)}
+.ri.chg i{border-color:var(--acc)}
+.ri.dim{opacity:.45}
+.ri span{font-size:13px;color:var(--md);white-space:nowrap}
+.m-rail .grow{flex:1}
+.m-lib{background:var(--isl);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:10px}
+.m-search{display:flex;gap:6px}
+.m-search span{flex:1;border:1.5px solid var(--edge);border-radius:9px;padding:5px 8px;color:var(--md)}
+.m-search b{font-weight:600;border:1.5px solid var(--edge);border-radius:9px;padding:5px 7px;color:var(--md)}
+.m-covers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;border-radius:12px;padding:6px;position:relative}
+.m-covers i{aspect-ratio:2/3;border-radius:8px;display:block}
+.m-covers i.sel{outline:2px solid var(--mi);outline-offset:2px}
+.m-det{border-radius:16px;overflow:hidden;background:linear-gradient(180deg,#26303d 0,#1d2027 300px,var(--isl) 520px);display:flex;flex-direction:column}
+.m-hero{position:relative;height:190px;background:linear-gradient(180deg,transparent 35%,#1f242c 100%),radial-gradient(circle at 74% 34%,#e0a85a 0,transparent 16%),radial-gradient(ellipse at 66% 64%,#4a6b8c 0,transparent 46%),radial-gradient(ellipse at 22% 72%,#7a3d33 0,transparent 42%),linear-gradient(160deg,#2b3d52,#3a2a3d);display:flex;align-items:flex-end;padding:16px 18px}
+.m-logo{font-weight:800;font-size:34px;letter-spacing:.01em;line-height:1;text-shadow:0 2px 12px #0008}
+.m-bar{position:relative;margin:10px;background:#ffffff0d;border-radius:14px;padding:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.m-play{background:var(--acc);color:#0d0d0f;font-weight:800;border-radius:10px;padding:7px 14px}
+.m-sq{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;border:1.5px solid var(--edge);color:var(--md)}
+.m-sq svg{width:16px;height:16px}
+.m-time{color:var(--md);white-space:nowrap}
+.m-hltb{display:flex;align-items:center;gap:6px;flex:1;min-width:120px;color:var(--md)}
+.m-track{position:relative;flex:1;height:8px;border-radius:9px;background:linear-gradient(90deg,#56bcc5 0 45%,#3d7f86 45% 75%,#2c4f54 75%)}
+.m-track i{position:absolute;top:-9px;margin-left:-5px;border:5px solid transparent;border-top:7px solid var(--mi)}
+.m-verdict{background:#2f6b45;color:#e9fff0;border-radius:99px;padding:4px 10px;font-weight:600;white-space:nowrap}
+.m-bento{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px;padding:0 10px 10px}
+.m-bento>div{position:relative;background:#ffffff0a;border:1.5px solid var(--edge);border-radius:14px;padding:10px}
+.m-bento h4{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--mi)}
+.m-media{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:6px}
+.m-media .big{grid-row:span 2;min-height:96px;border-radius:9px;background:linear-gradient(135deg,#3b2b2f,#1f2c3a);display:grid;place-items:center}
+.m-media .big::after{content:"";border:9px solid transparent;border-left:14px solid var(--mi);margin-left:8px}
+.m-media .th{border-radius:8px;background:linear-gradient(135deg,#29323e,#3d2e2a)}
+.m-info{grid-row:span 3}
+.m-info p{margin:0 0 5px;color:var(--md);display:flex;justify-content:space-between;gap:6px}
+.m-info p b{color:var(--mi);font-weight:600;white-space:nowrap}
+.m-lines i{display:block;height:7px;border-radius:9px;background:#ffffff1c;margin:6px 0}
+.m-run p{margin:0;color:var(--md)}
+.m-news{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.m-news h4{grid-column:1/-1}
+.m-news i{height:46px;border-radius:9px;background:#ffffff14}
+.m-friends{grid-column:1/-1;color:var(--md)}
+@media(max-width:600px){h2{font-size:24px}h3{font-size:19px}.bar .wrap{gap:10px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<div class="warn" id="warn" hidden>This copy can't save your answers. Close it and open the link Claude gave you in the chat.</div>
+<h1>Ludrift review, round 2</h1>
+<p class="lede">Shorter this time. My redrawn version of your sketch is below. <b>Teal outline = something I changed.</b> Click any part to jump to its question. After that come follow-ups from your round 1 answers and from GSet and adl.</p>
+</header>
+<div class="wide">
+<div class="scroll">
+<div class="mock" id="mock" aria-label="Wireframe of the Ludrift Details view with proposed changes">
+<nav class="m-rail">
+<div class="ri" data-go="ui-blank" tabindex="0"><i></i><span>?</span></div>
+<hr>
+<div class="ri on" data-go="ui-rail" tabindex="0"><i></i><span>Library</span></div>
+<div class="ri" data-go="ui-rail" tabindex="0"><i></i><span>Store</span></div>
+<div class="ri" data-go="ui-rail" tabindex="0"><i></i><span>Stats</span></div>
+<div class="ri" data-go="ui-clips" tabindex="0"><i></i><span>Clips</span></div>
+<div class="ri chg" data-go="ui-blank" tabindex="0"><i></i><span>Tools?</span></div>
+<div class="grow"></div>
+<div class="ri" data-go="ui-rail" tabindex="0"><i></i><span>Downloads</span></div>
+<div class="ri" data-go="ui-rail" tabindex="0"><i></i><span>Settings</span></div>
+<div class="ri dim" data-go="ui-rail" tabindex="0"><i></i><span>Big Picture</span></div>
+</nav>
+<div class="m-lib">
+<div class="m-search" data-go="ui-search" tabindex="0"><span>Search</span><b>Filter</b><b>View</b></div>
+<div class="m-covers chg" id="covers" data-go="ui-names" tabindex="0"></div>
+</div>
+<div class="m-det">
+<div class="m-hero chg" data-go="ui-identity" tabindex="0"><b class="m-logo">GAME LOGO</b><em class="ctag">Changed</em></div>
+<div class="m-bar chg" data-go="ui-play" tabindex="0">
+<span class="m-play">Play ▾</span>
+<span class="m-sq" title="Game settings"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="2.6 2.1"/><circle cx="10" cy="10" r="2.3" fill="currentColor"/></svg></span>
+<span class="m-sq" title="More">⋯</span>
+<span class="m-time">38 h played</span>
+<span class="m-hltb" data-go="ui-hltb" tabindex="0">HLTB<span class="m-track"><i style="left:58%"></i></span></span>
+<span class="m-verdict" data-go="ui-run" tabindex="0">Runs great here</span>
+</div>
+<div class="m-bento">
+<div class="m-media" data-go="ui-video" tabindex="0"><div class="big"></div><div class="th"></div><div class="th"></div></div>
+<div class="m-info" data-go="ui-info" tabindex="0"><h4>Info</h4><p>Size <b>98 GB</b></p><p>Store <b>Steam</b></p><p>Runner <b>GE-Proton 10</b></p><p>Last played <b>Tuesday</b></p><p>Released <b>2023</b></p><p>Developer <b>Larian</b></p><p>ProtonDB <b>Platinum</b></p><p>Tags <b>RPG, Co-op</b></p></div>
+<div class="m-desc" data-go="ui-desc" tabindex="0"><h4>Description</h4><div class="m-lines"><i></i><i style="width:92%"></i><i style="width:80%"></i><i style="width:88%"></i></div></div>
+<div class="m-run chg" data-go="ui-run" tabindex="0"><h4>Will it run here?</h4><p>Your PC vs requirements, ProtonDB, anti-cheat. Replaces the two requirement boxes.</p><em class="ctag">Changed</em></div>
+<div class="m-news" data-go="ui-news" tabindex="0"><h4>News</h4><i></i><i></i><i></i></div>
+<div class="m-friends chg" data-go="ui-social" tabindex="0">2 friends play this · 1 playing now <em class="ctag">Changed</em></div>
+</div>
+</div>
+</div>
+</div>
+<p class="cap">Sample game data, to show the layout only. The rail item marked "Tools?" and the two buttons next to Search are my guesses.</p>
+</div>
+<div class="wrap">
+<ul class="legend">
+<li><span class="tag k-q">Question</span><br>I need information or a decision from you.</li>
+<li><span class="tag k-push">Pushback</span><br>Something I think will cause problems.</li>
+<li><span class="tag k-idea">Suggestion</span><br>A new idea from me.</li>
+<li><span class="rec" style="margin:0 0 6px">My pick</span><br>What I'd choose. The teal box says why.</li>
+</ul>
+<div class="tiles" id="tiles"></div>
+<div class="tools">
+<label for="filter" class="sr">Show</label>
+<select id="filter">
+<option value="all">Show everything</option>
+<option value="big">Big decisions only</option>
+<option value="open">Not answered yet</option>
+</select>
+<button type="button" class="btn" id="copy">Copy all answers</button>
+</div>
+<p class="status" id="status">Loading your saved answers…</p>
+</div>
+<div class="bar"><div class="wrap"><span class="count" id="count">0 answered</span><div class="meter"><i id="all-meter"></i></div><button type="button" class="btn solid" id="next">Next unanswered</button></div></div>
+<main class="wrap" id="main"></main>
+<footer class="wrap">Round 2, 11 Dec 2026. Round 1 answers and the updated spec are in the project: docs/spec-review/answers-round-1.md and SPEC.md.</footer>
+<div class="sheet" id="sheet" hidden><div><p style="margin:0 0 10px"><b>Copy this text</b> (select all, then copy):</p><textarea id="sheet-text" readonly></textarea><p style="margin:12px 0 0"><button type="button" class="btn solid" id="sheet-close">Close</button></p></div></div>
+<script>
+{
+const SECS=[
+["own","Your own tools","GSet and adl already solve parts of Ludrift."],
+["draw","Your UI drawing","Feedback on your sketch, part by part."],
+["follow","Follow-ups from round 1","Gaps and clashes in your answers, and how to build what you decided."],
+["end","Anything else","Your turn."]];
+const F=r=>[["Yes, first version","Build it early.",r===0],["Yes, later","Good idea, not urgent.",r===1],["No","Leave it out.",r===2]];
+const I=[
+{id:"f-gset",s:"own",k:"q",big:1,t:"Use GSet's core as Ludrift's settings engine",w:"GSet already has most of what Ludrift's game settings need: **one wrapper for every game** (gset %command%, the exact idea I suggested in round 1), settings in layers, community profiles that are data-only and signed, presets picked by the screen that's on, umu and Twintail runners, and an importer. gset-core is about 9,000 lines of Rust.",y:"Rewriting that would cost weeks for nothing. GSet's window is Tauri, so only the window needs redoing in GPUI.",o:[["Share gset-core as a library: Ludrift uses it, GSet keeps working on its own","One engine, two front ends. GSet users aren't left behind. Engine improvements help both.",1],["Move gset-core into Ludrift and retire GSet","One project to look after. GSet users would have to switch to Ludrift."],["Rewrite it inside Ludrift","Full freedom, but you redo work you've already finished and tested."]],p:"Least work and nothing thrown away. You can still retire GSet later, once Ludrift covers everything it does."},
+{id:"f-terms",s:"own",k:"q",t:"Use GSet's words: 'profile' and 'preset'",w:"In GSet, a **profile** is the community's knowledge about a game (names, notes, suggestions). A **preset** is a named set of values, like 'Work' for when the 1080p screen is on. In round 1 I used 'preset' for the community files, which clashes.",o:[["Yes, use GSet's words","",1],["Use other words","Tell me which in the box."]],p:"One set of words across code, docs and UI. Fewer mix-ups, especially for contributors."},
+{id:"f-screens",s:"own",k:"idea",t:"Keep presets picked by the screen that's on",w:"GSet picks a preset by which screen is on: your 21:9 monitor at home, or 1080p when streaming to a laptop.",o:F(0),p:"You already built it, and no other launcher has it. It's a real selling point."},
+{id:"f-adl",s:"own",k:"q",t:"adl's tuning as Ludrift's download defaults",w:"adl is your Python script that runs aria2 in the background and talks to it over RPC. It uses 16 connections per server, 16 pieces, a 1 MB minimum piece, a 64 MB disk cache and endless retries, and it resumes when you run the same link again. Ludrift would do the same, with a proper progress panel.",y:"16 connections is great on a fast line, but some servers block or slow down clients that open that many.",o:[["adl's settings as defaults, lowered automatically when a server complains","After errors, Ludrift uses fewer connections for that server.",1],["Exactly adl's settings, no automatic changes",""],["Other defaults","Tell me in the box."]],p:"Fast by default, without getting users blocked by picky servers."},
+{id:"ui-rail",s:"draw",k:"q",big:1,t:"Which rail items open a page, and which open a panel?",w:"Your rail: Library, Store, Stats, Clips, Downloads, Settings, Big Picture. You want floating panels instead of page changes, but some things are too big for a panel.",o:[["Library and Store are pages. Stats, Clips, Downloads and Settings are panels","Only two big 'places'. Everything else floats over them.",1],["Only Library is a page. Everything else is a panel","The store would be a large panel."],["Each item is its own page","Like Irori. You said you don't like this."]],p:"Comparing prices needs the full width. The rest is quick 'check and close' stuff, perfect for panels."},
+{id:"ui-blank",s:"draw",k:"q",t:"What are the two squares with no label?",w:"In your drawing, the top square (above the line) and the fifth square (under Clips) have no label.",y:"My guess for the top one: a Ludrift menu, or your accounts. And some things still need a home: the **Proton/Wine manager, emulators and recomps**. The fifth square could be that, called something like 'Tools'.",ph:"Top square: …   Fifth square: …"},
+{id:"ui-views",s:"draw",k:"q",big:1,t:"How does this drawing fit your three views?",w:"My reading: this drawing is the **Details view** (covers on the left, details on the right). The **List view** is the same with text rows instead of covers. The **Grid view** is covers only, full width.",y:"What should happen when you click a game in the Grid view?",o:[["It switches to the Details view with that game selected","",1],["The details open in a floating panel over the grid",""],["It only selects; double-click plays",""]],p:"One home for details keeps things predictable. Grid is for browsing, Details is for one game.",ph:"Did I read the drawing right?"},
+{id:"ui-search",s:"draw",k:"q",t:"The two small buttons next to Search",w:"My guess: one opens **filters**, the other switches **view and sorting** (Grid/List/Details, sort order, density). Ctrl+K stays separate as the 'do anything' search.",o:[["Yes: filters, plus view and sorting","",1],["Something else","Tell me in the box."]]},
+{id:"ui-identity",s:"draw",k:"push",big:1,t:"Cover + logo + icon + name is the same thing four times",w:"Your details header shows the game's cover, its logo, its icon and its name as text. All four say the same thing: which game this is.",y:"The cover is already right next to it, highlighted in the library column. Four of them make the header busy and push the useful things (Play, info) further down.",o:[["Big logo over the background; text name only when there's no logo","No cover or icon in the header. Cleanest, closest to Steam and consoles.",1],["Cover + logo, no icon, no text name","Keeps the cover as an anchor on the left."],["Keep it as drawn",""]],p:"The logo over the art is the most premium look, and it saves a lot of space. The icon is better used in lists, the rail and desktop shortcuts."},
+{id:"ui-names",s:"draw",k:"q",t:"Game names under the covers",w:"With 4 covers per row in a narrow column, covers get small and names get cut off ('The Witcher 3: Wi…'). Most covers already show the title.",o:[["No names by default; shown on hover, on the selected game, and when a game has no art","The density setting can turn names back on.",1],["A name under every cover","As drawn."],["The name over the bottom of the cover, on hover",""]],p:"A cleaner grid with bigger covers, and you lose nothing: the selected game's name is in the details anyway."},
+{id:"ui-split",s:"draw",k:"idea",t:"A resizable library column",w:"Drag the border between the library column and the details to resize it. The number of covers per row follows the width. A button folds the column away to focus on one game.",o:F(0),p:"A 21:9 monitor and a laptop want very different splits."},
+{id:"ui-play",s:"draw",k:"idea",big:1,t:"The Play bar: a settings button, and a main button that changes",w:"Next to **Play ▾** (the arrow lists the Play actions), add a **gear** that opens the game's settings panel and a **⋯** menu (open folder, prefix tools, uninstall…). The main button follows the game's state: **Install (45 GB)** → **Downloading 62%** → **Update** → **Play** → **Running 1:12 · Stop**.",y:"Game settings are your killer feature, so they need a visible button. Your drawing has no way to reach them.",o:F(0),p:"One button that always shows the next thing you can do. Steam and Playnite work the same way."},
+{id:"ui-hltb",s:"draw",k:"q",t:"The HowLongToBeat bar is in your drawing, but it's 'later'",w:"Your Play bar has a HowLongToBeat bar with a 'you are here' triangle (lovely idea). In round 1 you marked HowLongToBeat as 'later'.",o:[["Move HowLongToBeat to v1","",1],["Keep it for later; show only playtime until then",""]],p:"It's the visual heart of your Play bar, and it isn't much work. HowLongToBeat has no official API, so it can break now and then: hide the bar when it does."},
+{id:"ui-run",s:"draw",k:"idea",big:1,t:"Merge 'will it run' with the two requirement boxes",w:"Your Play bar has a 'will it run well on this PC' indicator, and lower down two big boxes hold minimum and recommended requirements. Proposal: one verdict in the Play bar (**Runs great here**, **Should run**, **Might struggle**, **Won't work: anti-cheat**). Click it for the details: your hardware next to the requirements, plus ProtonDB, anti-cheat and Steam Deck status.",y:"On Linux, 'will it run?' depends as much on Proton and anti-cheat as on hardware. And the two boxes take a lot of space for text you read once.",o:[["Merge them: verdict in the Play bar, details on click","Frees the space of the two boxes.",1],["Keep the verdict and both boxes","As drawn."]],p:"The real question gets answered at a glance, with details one click deeper. Store requirements are free text ('GTX 1060 or RX 580'), so the hardware part is always an estimate. Label it that way."},
+{id:"ui-desc",s:"draw",k:"q",t:"Rich descriptions in GPUI",w:"You want descriptions with HTML, Markdown, images, GIFs and videos. **GPUI can't show HTML.** Ludrift would turn store HTML into its own simple format: text styles, headings, lists, links, images and GIFs.",o:[["Text, images and GIFs inline; videos as a thumbnail that plays in the media viewer","",1],["Everything inline, videos too","Much more work: every video needs a player inside the text."],["Plain text only in v1",""]],p:"Handles almost every store description well, without building a web browser."},
+{id:"ui-video",s:"draw",k:"q",big:1,t:"How trailers play (streamed, never saved)",w:"**GPUI has no video player.** To play trailers inside Ludrift, one has to be plugged in.",o:[["GStreamer: it decodes the video, Ludrift draws the frames","Standard on Linux, hardware decoding, good Rust bindings (gstreamer-rs).",1],["libmpv","An excellent player, but harder to draw inside a GPUI window."],["Open trailers in an external player (mpv)","Easiest, but it leaves Ludrift, against 'only Ludrift'."]],p:"GStreamer is the usual way to put video inside a custom Rust interface, and nearly every Linux desktop already has it."},
+{id:"ui-news",s:"draw",k:"q",t:"The news carousel",w:"Steam has a free news feed per game (patch notes, announcements). Epic and GOG have little or none, so the box would be empty for many games.",o:[["Show it only when there's news; hide it otherwise","",1],["Always show it, with 'No news' when empty",""]],p:"Empty boxes look broken. Hidden ones look clean."},
+{id:"ui-social",s:"draw",k:"push",t:"Friends activity: a big box with little data",w:"Friends activity needs each store's friends data. Steam can tell you who your friends are and what they're playing (if their profiles are public). Epic and GOG give almost nothing, Twintail nothing.",y:"The biggest box on the page would be empty for most games.",o:[["Later, as a slim strip: '2 friends play this · 1 playing now'","",1],["v1, as a big section as drawn",""],["Drop it",""]],p:"Social data is thin outside Steam. A slim strip shows what exists without wasting space."},
+{id:"ui-tint",s:"draw",k:"q",t:"Does the game's colour tint the buttons too?",w:"Your background takes a tint from the bottom of the game's art (great idea). Should that colour also replace Ludrift's accent (Play button, selection) while that game is open?",o:[["Background only; buttons keep your accent colour","",1],["Everything follows the game's colour",""],["A setting, defaulting to background only",""]],p:"Your accent stays recognisable, and the Play button never lands on a hard-to-read colour. Either way, Ludrift caps the tint's brightness so text stays readable."},
+{id:"ui-hero",s:"draw",k:"q",t:"Which image fills the top",w:"You prefer 16:9 art. Steam's hero images are very wide (about 3:1). Proposal: a 16:9 background from SteamGridDB first, then the store's hero (cropped), then a screenshot.",o:[["Yes, that order","",1],["Store hero first",""],["Something else","Tell me in the box."]],p:"16:9 fills a normal window without cropping off the important part."},
+{id:"ui-sticky",s:"draw",k:"idea",t:"The Play bar sticks to the top when you scroll",w:"Scroll down to the news or the description, and a slim bar stays at the top: small logo, Play and the gear.",o:F(0),p:"Play is always one click away, however far you scroll."},
+{id:"ui-info",s:"draw",k:"q",m:1,t:"What goes in the info column?",w:"Tick what should be there. My picks are pre-marked with 'My pick'.",o:[["Install size and folder","",1],["Which store it's from, and the choice when owned twice","",1],["Proton or runner in use","",1],["Playtime and last played","",1],["Release date","",1],["Developer and publisher","",1],["Genres and tags","",1],["ProtonDB, Steam Deck and anti-cheat badges","",1],["Links: store page, PCGamingWiki, ProtonDB","",1],["Completion status and your rating","",1]],p:"All useful. Untick whatever feels like clutter."},
+{id:"ui-clips",s:"draw",k:"q",big:1,t:"What is 'Clips'?",w:"Clips is new; it wasn't in your spec. It could mean **a viewer** for your screenshots and recordings per game (from OBS, Steam or other tools). Or it could include **recording**: an 'instant replay' hotkey that saves the last 30 seconds, like Steam or ShadowPlay. On Linux, gpu-screen-recorder does this very efficiently.",o:[["Viewer in v1, instant replay later","",1],["Viewer and instant replay in v1",""],["Viewer only, never recording",""]],p:"The viewer is simple and useful right away. Recording needs global hotkeys (each desktop handles them differently) and a lot of testing."},
+{id:"f-emu",s:"follow",k:"q",big:1,t:"Emulators: in v1 or not?",w:"In 'What must be in v1' you didn't tick Emulators or Recomps. But you marked 'ROM library basics' as v1. These clash.",o:[["Emulators and ROMs later, together","",1],["Emulators and ROMs in v1",""],["Recomps in v1, emulators later",""]],p:"Your v1 is already big, and emulators are a world of their own (BIOS, controllers, dozens of formats). Ship the PC side first."},
+{id:"f-order",s:"follow",k:"q",big:1,t:"Build order for v1",w:"Your v1 is big. Proposed order, each step usable on its own: **1.** Library, Steam, and launching with GSet's engine. **2.** Ludrift-managed Steam, Epic, GOG, umu, the Proton manager, prefixes, the setup wizard. **3.** Community profiles. **4.** Downloads and torrents. **5.** Store comparison and prices. **6.** Twintail games and polish.",o:[["Sounds good","",1],["Change the order","Tell me in the box."]],p:"You have something to use and show people after step 1, instead of waiting for everything."},
+{id:"f-epicgog",s:"follow",k:"q",big:1,t:"Epic and GOG: external tools first, or Rust right away?",w:"To talk to Epic and GOG without their launchers, there are proven open-source tools: legendary (Epic) and gogdl (GOG), both written in Python. Or Ludrift implements the protocols in Rust itself, like Irori did.",o:[["External tools first, swapped for Rust later","Works sooner. Thanks to the modular design, the swap only touches the store module.",1],["Rust from day one","Best speed and control, but weeks of protocol work before anything runs."]],p:"Fits your 'swapping a feature should be easy' rule and gets v1 out sooner. Downside: a Python dependency until the swap."},
+{id:"f-twintail",s:"follow",k:"q",t:"Twintail games: how hidden?",w:"GSet already starts Twintail games through TwintailLauncher, and Twintail's window opens when there's a game update. For 'only Ludrift is visible', Ludrift would have to do Twintail's job itself: downloads and patches for HoYoverse and Kuro games. Twintail is GPLv3 with a Rust backend, so its code could be reused.",o:[["v1: call Twintail like GSet does. Later: do its job inside Ludrift","",1],["Do it all inside Ludrift from v1",""]],p:"Works now, and the later step can reuse Twintail's own code."},
+{id:"f-steam",s:"follow",k:"push",big:1,t:"Uninstalling the distro's Steam can break games",w:"A Ludrift-managed Steam means downloading Steam's official bootstrap and running it with its own home folder inside Ludrift's data. But when users uninstall their distro's Steam package, two things can go with it: **32-bit graphics drivers** (most Windows games through Proton need them) and **controller rules** (udev rules that let Steam talk to controllers).",y:"Then games fail to start or controllers stop working, and it looks like Ludrift's fault.",o:[["Ludrift's packages depend on them, and the wizard checks them","",1],["I want to discuss this",""]],p:"Cheap to do, and it saves a confusing first day. (Already noted in the spec.)"},
+{id:"f-migrate",s:"follow",k:"idea",big:1,t:"A 'Move my games into Ludrift' tool",w:"Your note: users with terabytes of games can move the files into Ludrift's games folder. Ludrift can do it for them: find existing Steam libraries (and Heroic/legendary installs), move or simply register them, and check the files instead of downloading everything again.",o:F(0),p:"Turns 'uninstall your launchers' from scary into two clicks, and makes your 'switch properly' advice realistic."},
+{id:"f-akshop",s:"follow",k:"q",t:"AllKeyShop results: one list or two groups?",w:"AllKeyShop lists official stores (Steam, GOG…) and key resellers together. Should Ludrift show one list sorted by price, or split them?",o:[["One list by price, each row labelled 'Official store' or 'Key reseller'","",1],["Two groups: official stores first, then resellers",""],["One list, no labels",""]],p:"Cheapest first, as you want, and users still know where they're buying."},
+{id:"f-seed",s:"follow",k:"q",t:"Torrents: keep sharing after the download?",w:"Seeding means sharing the file with others after your download finishes. It uses your upload speed.",o:[["Stop when done by default, with a setting to seed","No surprise uploading.",1],["Seed until shared once (ratio 1.0), then stop","Fairer to others."],["Seed while Ludrift is open",""]],p:"Nobody expects a launcher to upload. In some countries (Germany, for example) people get fined for uploading copyrighted files, so no seeding by default protects users who download the wrong thing."},
+{id:"f-cover",s:"follow",k:"q",t:"Covers: in or out? (not ticked in round 1)",w:"In 'Which images per game?' you ticked everything except **Cover**. But your drawing and grid use covers, and you ticked animated covers.",o:[["Oops, covers are in","",1],["No covers","Tell me what the grid shows instead."]]},
+{id:"f-igdb",s:"follow",k:"q",t:"IGDB keys (the one card you skipped)",w:"IGDB is the best free source for descriptions, genres and release dates, but it needs Twitch developer keys. Your own keys can't be built into an open-source app: it breaks their terms, and everyone would share your rate limit.",o:[["Users can add their own keys (optional); store data works without them","",1],["Run a small Ludrift server in between","Costs money and upkeep."],["Skip IGDB","Store data, PCGamingWiki and Wikidata only."]],p:"Works for everyone without it, and better for those who add a key."},
+{id:"x-other",s:"end",k:"q",t:"Anything else?",w:"Corrections, new ideas, things you want me to look at next.",ph:"Write as much or as little as you like"}];
+const KIND={q:["Question","k-q"],push:["Pushback","k-push"],idea:["Suggestion","k-idea"],feat:["Seen in Playnite/Irori","k-feat"]};
+const BY={};for(const it of I)BY[it.id]=it;
+const LS="ludrift-review-r2";
+let canLocal=true;try{localStorage.setItem("_t","1");localStorage.removeItem("_t")}catch(e){canLocal=false}
+const preview=/^(file|data):$/.test(location.protocol);
+let st={};
+try{st=JSON.parse(localStorage.getItem(LS)||"{}")||{}}catch(e){st={}}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+const $=id=>document.getElementById(id);
+const done=id=>{const a=st[id];if(!a)return false;const c=a.c;return !!((Array.isArray(c)?c.length:c)||(a.n&&a.n.trim()))};
+const card=it=>{const[kl,kc]=KIND[it.k];const o=it.o||[];
+return `<article class="card" id="c-${it.id}" data-id="${it.id}"><div class="tags"><span class="tag ${kc}">${kl}</span>${it.big?'<span class="tag k-big">Big decision</span>':''}<span class="k-done" hidden>Answered</span></div>
+<h3>${fmt(it.t)}</h3><p><b>In short:</b> ${fmt(it.w)}</p>${it.y?`<p><b>Why it matters:</b> ${fmt(it.y)}</p>`:''}
+${o.length?`<p class="hint">${it.m?'Pick any that apply':'Pick one'}</p><div role="group" aria-label="${it.m?'Pick any':'Pick one'}">${o.map((x,i)=>`<button type="button" class="opt${it.m?' multi':''}" data-i="${i}" aria-pressed="false"><span class="dot"></span><span><b>${fmt(x[0])}</b>${x[2]?'<span class="rec">My pick</span>':''}${x[1]?`<small>${fmt(x[1])}</small>`:''}</span></button>`).join('')}</div>`:''}
+${it.p?`<p class="pick"><b>Why I'd pick this:</b> ${fmt(it.p)}</p>`:''}
+<label class="nl" for="n-${it.id}"><span>${o.length?'Your notes (optional)':'Your answer'}</span><span class="sv" aria-live="polite"></span></label>
+<textarea class="note" id="n-${it.id}" rows="3" placeholder="${esc(it.ph||'Anything to add, change or ask?')}"></textarea></article>`};
+const paint=id=>{const el=$("c-"+id);if(!el)return;const a=st[id]||{};const it=BY[id];const sel=Array.isArray(a.c)?a.c:(a.c?[a.c]:[]);
+el.querySelectorAll(".opt").forEach(b=>b.setAttribute("aria-pressed",sel.includes(it.o[+b.dataset.i][0])?"true":"false"));
+const ta=$("n-"+id);if(document.activeElement!==ta&&ta.value!==(a.n||""))ta.value=a.n||"";
+const d=done(id);el.classList.toggle("done",d);el.querySelector(".k-done").hidden=!d};
+const mark=(id,t)=>{const el=$("c-"+id);if(el)el.querySelector(".sv").textContent=t};
+const saveLocal=()=>{try{localStorage.setItem(LS,JSON.stringify(st))}catch(e){}};
+const progress=()=>{const n=I.filter(it=>done(it.id)).length;$("count").textContent=`${n} of ${I.length} answered`;$("all-meter").style.width=(100*n/I.length)+"%";
+for(const[k]of SECS){const its=I.filter(it=>it.s===k);const d=its.filter(it=>done(it.id)).length;const t=$("t-"+k);if(t){t.querySelector("span").textContent=`${d} of ${its.length} answered`;t.querySelector("i").style.width=(100*d/its.length)+"%"}}};
+let db=null,online=false;const busy={},again={},timers={};
+const push=async id=>{if(!db)return;if(busy[id]){again[id]=1;return}busy[id]=1;mark(id,"Saving…");
+try{const a=st[id]||{};await db.doc("answers/"+id).set({title:BY[id].t,choice:a.c??null,notes:a.n||"",at:a.at||Date.now()});mark(id,"Saved")}
+catch(e){mark(id,canLocal?"Saved in this browser only":"Not saved")}
+busy[id]=0;if(again[id]){again[id]=0;push(id)}};
+const changed=(id,fast)=>{st[id].at=Date.now();saveLocal();paint(id);progress();
+if(!db){mark(id,canLocal?"Saved in this browser":"Not saved");return}
+clearTimeout(timers[id]);timers[id]=setTimeout(()=>push(id),fast?0:900)};
+const setStatus=k=>{$("status").textContent={online:"Your answers are saved to this page. Claude can read them when you say you're done.",local:canLocal?"Answers are saved in this browser only. When you're done, press 'Copy all answers' and paste the text to Claude.":"Answers are NOT saved in this copy. Open the link from the chat instead.",slow:"Can't reach the saved answers yet. Keep going: answers are kept in this browser meanwhile.",error:"Online saving stopped working. Answers are kept in this browser; use 'Copy all answers' when done.",loading:"Loading your saved answers…"}[k];
+$("warn").hidden=!(k!=="online"&&k!=="loading"&&(preview||!canLocal))};
+const applyFilter=()=>{const f=$("filter").value;for(const it of I){const el=$("c-"+it.id);el.hidden=(f==="big"&&!it.big)||(f==="open"&&done(it.id))}
+for(const[k]of SECS){const sec=$("s-"+k);sec.hidden=!sec.querySelector(".card:not([hidden])")}};
+const go=id=>{const t=$("c-"+id);if(!t)return;if(t.hidden){$("filter").value="all";applyFilter()}
+t.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});
+t.classList.add("flash");setTimeout(()=>t.classList.remove("flash"),1600)};
+const start=()=>{
+const hues=[200,12,140,280,35,330,180,90,250,20,300,160];
+$("covers").innerHTML=hues.map((h,i)=>`<i class="${i===4?'sel':''}" style="background:linear-gradient(160deg,hsl(${h} 38% 34%),hsl(${(h+40)%360} 42% 18%))"></i>`).join("");
+$("tiles").innerHTML=SECS.map(([k,n])=>`<a class="tile" id="t-${k}" href="#s-${k}"><b>${esc(n)}</b><span></span><div class="meter"><i></i></div></a>`).join("");
+$("main").innerHTML=SECS.map(([k,n,sub])=>`<section id="s-${k}"><h2>${esc(n)}</h2><p class="sub">${esc(sub)}</p>${I.filter(it=>it.s===k).map(card).join("")}</section>`).join("");
+for(const it of I)paint(it.id);progress();
+$("mock").addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g)go(g.dataset.go)});
+$("mock").addEventListener("keydown",e=>{if(e.key!=="Enter"&&e.key!==" ")return;const g=e.target.closest("[data-go]");if(g){e.preventDefault();go(g.dataset.go)}});
+$("main").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;const id=b.closest(".card").dataset.id;const it=BY[id];const lab=it.o[+b.dataset.i][0];
+const a=st[id]=Object.assign({c:null,n:""},st[id]);
+if(it.m){const cur=Array.isArray(a.c)?a.c.slice():[];const i=cur.indexOf(lab);if(i<0)cur.push(lab);else cur.splice(i,1);a.c=cur}
+else a.c=a.c===lab?null:lab;
+changed(id,true)});
+$("main").addEventListener("input",e=>{const ta=e.target.closest(".note");if(!ta)return;const id=ta.closest(".card").dataset.id;
+st[id]=Object.assign({c:null,n:""},st[id]);st[id].n=ta.value;changed(id,false)});
+$("filter").addEventListener("change",applyFilter);
+$("next").addEventListener("click",()=>{const cards=[...document.querySelectorAll(".card:not([hidden])")].filter(c=>!c.closest("section").hidden);
+const t=cards.find(c=>!done(c.dataset.id)&&c.getBoundingClientRect().top>94)||cards.find(c=>!done(c.dataset.id));
+if(!t){$("next").textContent="All answered";return}go(t.dataset.id)});
+$("copy").addEventListener("click",async()=>{const out=["# Ludrift review round 2 answers",""];
+for(const[k,n]of SECS){const its=I.filter(it=>it.s===k&&done(it.id));if(!its.length)continue;out.push("## "+n,"");
+for(const it of its){const a=st[it.id];out.push(`### ${it.t} [${it.id}]`);const c=Array.isArray(a.c)?a.c.join("; "):a.c;if(c)out.push("Choice: "+c);if(a.n&&a.n.trim())out.push("Notes: "+a.n.trim());out.push("")}}
+const txt=out.join("\n");
+try{await navigator.clipboard.writeText(txt);$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy all answers",1800)}
+catch(e){$("sheet-text").value=txt;$("sheet").hidden=false;$("sheet-text").select()}});
+$("sheet-close").addEventListener("click",()=>{$("sheet").hidden=true});
+setStatus("local");connect()};
+const connect=async()=>{let d=null;try{d=window.claude&&window.claude.use?await window.claude.use("db"):null}catch(e){d=null}
+if(!d){setStatus("local");return}
+db=d;setStatus("loading");const tm=setTimeout(()=>{if(!online)setStatus("slow")},10000);let first=true;
+db.collection("answers").onSnapshot(snap=>{const remote={};
+for(const doc of snap.docs){const r=doc.data();if(!r||!BY[doc.id])continue;remote[doc.id]=r.at||0;const l=st[doc.id];
+if(!l||(r.at||0)>(l.at||0)){st[doc.id]={c:r.choice??null,n:r.notes||"",at:r.at||0};paint(doc.id);mark(doc.id,"Saved")}}
+if(!snap.metadata.fromCache){clearTimeout(tm);online=true;setStatus("online");
+if(first){first=false;for(const id in st){if(BY[id]&&done(id)&&(st[id].at||0)>(remote[id]??-1))push(id)}}}
+saveLocal();progress()},()=>{clearTimeout(tm);setStatus("error")})};
+const h=window.claude&&window.claude.hot;
+if(h&&h.snapshot)h.snapshot(()=>st);
+if(h&&h.ready)h.ready(d=>{if(d&&typeof d==="object"&&!Object.keys(st).length)st=d;start()});
+else{const d=h&&h.data;if(d&&typeof d==="object"&&!Object.keys(st).length)st=d;start()}
+}
+</script>
+</body>
+</html>

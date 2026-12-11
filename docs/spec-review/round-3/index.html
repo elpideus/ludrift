@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ludrift review round 3</title>
+<meta name="claude:search" content="Third round of a questionnaire for Ludrift, a Linux game launcher. It opens with a clickable folder tree showing a proposed 'everything in one place' layout for launchers, games, Wine prefixes and runtimes, followed by cards with plain-language questions, explained options, a recommended pick and a free-text box each. Answers save automatically and can be copied as Markdown.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
+<style>
+/* VOICE work: a calm review sheet, plain words, one decision per card
+   IDEA a file manager view of the proposed Ludrift folder, the thing being decided
+   PICTURE a dark folder tree; each row links to the card that decides it
+   COLOUR salmon ground, white islands, ink; teal = suggestion, claret = pushback
+   TYPE Libre Franklin 800 titles + Libre Franklin text
+   LAYOUT title, the tree full width, section tiles, then one column of cards */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#ffffff,#2a211d);--ink:light-dark(#1a1817,#f5ebe6);--mute:light-dark(#5c524d,#c3b4ad);--line:light-dark(#ecd2c9,#46362f);--teal:light-dark(#0d7680,#56bcc5);--claret:light-dark(#990f3d,#ff86ab);--tealbg:light-dark(#e2f2f3,#183a3e);--field:light-dark(#fff8f5,#221a17)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:860px;margin:0 auto;padding:0 max(4vw,16px)}
+header{padding-top:clamp(28px,5vw,56px)}
+h1{font-weight:800;font-size:clamp(32px,6vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.lede{font-size:17px;max-width:64ch;margin:0 0 18px}
+.warn{background:var(--claret);color:var(--card);border-radius:16px;padding:14px 18px;margin:0 0 18px;font-weight:600}
+.warn[hidden]{display:none}
+.cap{font-size:15px;color:var(--mute);margin:10px 0 24px}
+.tree{background:#141416;color:#ececec;border-radius:22px;padding:18px clamp(14px,3vw,26px);font-size:15px;line-height:1.4}
+.tree ul{list-style:none;margin:0;padding:0}
+.tree ul ul{padding-left:20px;margin-left:9px;border-left:1.5px solid #3a3a42}
+.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:6px 8px;border-radius:10px;cursor:pointer}
+.row:hover{background:#ffffff10}
+.row:focus-visible{outline:3px solid #56bcc5;outline-offset:1px}
+.f{position:relative;padding-left:26px;font-weight:600;white-space:nowrap}
+.f::before{content:"";position:absolute;left:0;top:.28em;width:18px;height:13px;border-radius:3px;background:#56bcc5}
+.f::after{content:"";position:absolute;left:0;top:.08em;width:8px;height:5px;border-radius:2px 2px 0 0;background:#56bcc5}
+.tree em{font-style:normal;color:#a9a9b1;font-size:14px}
+.tree .dim .f::before,.tree .dim .f::after{background:#7d7d86}
+.tree .steam .f::before,.tree .steam .f::after{background:#e8a33d}
+.tree hr{border:0;border-top:1.5px dashed #3a3a42;margin:10px 0}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin:0 0 22px;padding:0;list-style:none}
+.legend li{background:var(--card);border-radius:14px;padding:12px 14px;font-size:15px;color:var(--mute)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:10px;margin-bottom:18px}
+.tile{display:block;background:var(--card);border-radius:16px;padding:14px;color:inherit;text-decoration:none;border:1.5px solid transparent;min-height:44px}
+.tile:hover,.tile:focus-visible{border-color:var(--ink);outline:none}
+.tile b{display:block;font-size:16px;line-height:1.25}
+.tile span{display:block;font-size:14px;color:var(--mute);margin:4px 0 8px;white-space:nowrap}
+.meter{height:6px;border-radius:9px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--teal);transition:width .4s ease}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px}
+select,.btn{font:600 16px "Libre Franklin",system-ui,sans-serif;min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer}
+.btn.solid{background:var(--ink);color:var(--card)}
+.btn:focus-visible,select:focus-visible,.opt:focus-visible,.note:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.status{font-size:14px;color:var(--mute);margin:4px 0 0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);margin-top:18px}
+.bar .wrap{display:flex;align-items:center;gap:14px;padding-block:10px}
+.bar .meter{flex:1;height:8px}
+.bar .count{font-weight:600;white-space:nowrap;font-size:15px}
+section{padding-top:26px}
+h2{font-weight:800;font-size:28px;line-height:1.1;letter-spacing:-.02em;margin:10px 0 4px}
+.sub{color:var(--mute);margin:0 0 6px}
+.card{background:var(--card);border-radius:20px;padding:22px clamp(16px,3.4vw,30px);margin:14px 0;border:1.5px solid transparent;transition:border-color .3s}
+.card.done{border-color:color-mix(in srgb,var(--teal) 45%,transparent)}
+.card.flash{border-color:var(--ink)}
+.card[hidden],section[hidden]{display:none}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;line-height:1.4}
+.k-q{background:var(--ink);color:var(--card)}
+.k-push{background:var(--claret);color:var(--card)}
+.k-idea{background:var(--teal);color:var(--card)}
+.k-big{box-shadow:inset 0 0 0 1.5px var(--ink);color:var(--ink)}
+.k-done{color:var(--teal);font-weight:600;font-size:13px;padding:3px 2px}
+h3{font-weight:800;font-size:21px;line-height:1.2;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+.card p{margin:0 0 10px;max-width:68ch}
+.hint{font-size:14px;color:var(--mute);margin:14px 0 0!important}
+.opt{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:12px;align-items:start;width:100%;text-align:left;padding:12px 14px;margin-top:8px;border:1.5px solid var(--line);border-radius:14px;background:transparent;color:inherit;font:inherit;cursor:pointer;min-height:44px}
+.opt:hover{border-color:var(--mute)}
+.opt .dot{width:20px;height:20px;margin-top:2px;border-radius:50%;border:2px solid var(--mute)}
+.opt.multi .dot{border-radius:6px}
+.opt[aria-pressed=true]{border-color:var(--ink);background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.opt[aria-pressed=true] .dot{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3px var(--card)}
+.opt b{font-weight:600}
+.opt small{display:block;grid-column:2;font-size:15px;color:var(--mute);margin-top:2px}
+.rec{display:inline-block;font-size:12px;font-weight:600;color:var(--teal);background:var(--tealbg);padding:1px 8px;border-radius:99px;margin-left:8px;white-space:nowrap;vertical-align:1px}
+.pick{background:var(--tealbg);border-radius:14px;padding:12px 16px;margin-top:14px;max-width:none!important}
+.nl{display:flex;justify-content:space-between;gap:10px;font-weight:600;font-size:15px;margin:16px 0 6px}
+.sv{font-weight:400;color:var(--mute);font-size:14px}
+.note{display:block;width:100%;min-height:76px;resize:vertical;font:16px/1.5 "Libre Franklin",system-ui,sans-serif;padding:10px 12px;border-radius:14px;border:1.5px solid var(--line);background:var(--field);color:var(--ink)}
+footer{padding:40px 0 64px;color:var(--mute);font-size:14px}
+.sheet{position:fixed;inset:0;background:color-mix(in srgb,#000 45%,transparent);display:grid;place-items:center;padding:16px;z-index:20}
+.sheet[hidden]{display:none}
+.sheet>div{background:var(--card);border-radius:20px;padding:20px;width:min(720px,100%)}
+.sheet textarea{width:100%;height:50vh;font:14px/1.45 ui-monospace,monospace;border-radius:12px;border:1.5px solid var(--line);background:var(--field);color:var(--ink);padding:10px}
+@media(max-width:600px){h2{font-size:24px}h3{font-size:19px}.bar .wrap{gap:10px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tree ul ul{padding-left:12px;margin-left:6px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<div class="warn" id="warn" hidden>This copy can't save your answers. Close it and open the link Claude gave you in the chat.</div>
+<h1>Ludrift review, round 3</h1>
+<p class="lede">The last few decisions from round 2. Most are about your <b>'everything in one place'</b> folder idea. Below is my proposal for it: <b>click any folder to jump to the question that decides it.</b> Nothing here is about emulators.</p>
+<nav class="tree" id="tree" aria-label="Proposed Ludrift folder layout">
+<ul>
+<li><div class="row" data-go="r3-root" tabindex="0"><span class="f">Ludrift</span><em>~/Games/Ludrift, or wherever you choose</em></div>
+<ul>
+<li><div class="row" data-go="r3-launchers" tabindex="0"><span class="f">Launchers</span><em>Steam, Twintail…</em></div></li>
+<li><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">PC_Games</span><em>every game, from every store</em></div>
+<ul>
+<li class="steam"><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">Steam</span><em>steamapps/common/Hades II · Steam forces this shape</em></div></li>
+<li><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">Epic</span><em>Alan Wake 2</em></div></li>
+<li><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">GOG</span><em>The Witcher 3</em></div></li>
+<li><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">Twintail</span><em>Zenless Zone Zero</em></div></li>
+<li><div class="row" data-go="r3-pcgames" tabindex="0"><span class="f">Custom</span><em>games no store knows</em></div></li>
+</ul></li>
+<li><div class="row" data-go="r3-prefixes" tabindex="0"><span class="f">Prefixes</span><em>one per non-Steam Windows game · saves often live here</em></div></li>
+<li><div class="row" data-go="r3-runtimes" tabindex="0"><span class="f">Runtimes</span><em>Proton, Wine, DXVK builds</em></div></li>
+<li><div class="row" data-go="r3-replay" tabindex="0"><span class="f">Clips</span><em>screenshots and recordings, per game</em></div></li>
+</ul></li>
+</ul>
+<hr>
+<ul>
+<li class="dim"><div class="row" data-go="r3-drives" tabindex="0"><span class="f">/mnt/HDD/Ludrift</span><em>a second drive, same layout</em></div>
+<ul><li class="dim"><div class="row" data-go="r3-drives" tabindex="0"><span class="f">PC_Games</span><em>Steam, Epic, GOG…</em></div></li></ul></li>
+</ul>
+</nav>
+<p class="cap">The game names are examples. Orange marks Steam's folder, whose inside shape Ludrift can't change.</p>
+<ul class="legend">
+<li><span class="tag k-q">Question</span><br>I need a decision from you.</li>
+<li><span class="tag k-idea">Suggestion</span><br>A new idea from me.</li>
+<li><span class="rec" style="margin:0 0 6px">My pick</span><br>What I'd choose. The teal box says why.</li>
+</ul>
+<div class="tiles" id="tiles"></div>
+<div class="tools">
+<label for="filter" class="sr">Show</label>
+<select id="filter">
+<option value="all">Show everything</option>
+<option value="big">Big decisions only</option>
+<option value="open">Not answered yet</option>
+</select>
+<button type="button" class="btn" id="copy">Copy all answers</button>
+</div>
+<p class="status" id="status">Loading your saved answers…</p>
+</header>
+<div class="bar"><div class="wrap"><span class="count" id="count">0 answered</span><div class="meter"><i id="all-meter"></i></div><button type="button" class="btn solid" id="next">Next unanswered</button></div></div>
+<main class="wrap" id="main"></main>
+<footer class="wrap">Round 3, 11 Dec 2026. Your round 1 and 2 answers and the updated spec (v0.3) are in the project: docs/spec-review/ and SPEC.md.</footer>
+<div class="sheet" id="sheet" hidden><div><p style="margin:0 0 10px"><b>Copy this text</b> (select all, then copy):</p><textarea id="sheet-text" readonly></textarea><p style="margin:12px 0 0"><button type="button" class="btn solid" id="sheet-close">Close</button></p></div></div>
+<script>
+{
+const SECS=[
+["folders","Folders: everything in one place","How your one-folder idea works in practice."],
+["settings","Settings and presets","Loose ends from retiring GSet."],
+["page","Game page","The rating and the reviews list."],
+["clips","Clips (later)","Direction for recording, so the v1 viewer is built to fit."],
+["end","Anything else","Your turn."]];
+const F=r=>[["Yes, first version","Build it early.",r===0],["Yes, later","Good idea, not urgent.",r===1],["No","Leave it out.",r===2]];
+const I=[
+{id:"r3-pcgames",s:"folders",k:"q",big:1,t:"How games sit inside PC_Games",w:"**Steam forces its own shape:** its games must sit in steamapps/common/&lt;Game&gt;, and Steam fills that place with its own folders too (downloads, shader cache, the Proton prefixes of Steam games). Epic, GOG and Twintail let Ludrift pick any folder.",o:[["One subfolder per store: PC_Games/Steam/…, PC_Games/Epic/<Game>, PC_Games/GOG/<Game>","Steam's extra folders stay inside PC_Games/Steam.",1],["Games directly in PC_Games, with Steam's in PC_Games/steamapps/common","Closest to your description, but Steam's extra folders sit next to your games."],["Games directly in PC_Games, with Steam's linked in (symlinks)","Looks perfectly flat, but Steam updates and file checks can break the links."]],p:"Three reasons. Steam's clutter stays in one subfolder. The same game owned on two stores can't clash (two folders with the same name). And removing a store means removing one folder. Every game is still inside PC_Games."},
+{id:"r3-launchers",s:"folders",k:"q",t:"Launchers in their own folder?",w:"You described the launchers (Steam, itch.io) sitting next to PC_Games in the Ludrift folder. Over time the Ludrift folder also gets Prefixes, Runtimes, Clips and, later, emulator folders.",o:[["A Launchers folder: Ludrift/Launchers/Steam, …","The top level stays short and readable.",1],["Loose in the Ludrift folder, as you described",""]],p:"The top level stays a handful of clear folders, even after emulators arrive."},
+{id:"r3-prefixes",s:"folders",k:"q",t:"Where Wine prefixes live",w:"A prefix is the fake Windows folder a game runs in, and **your saves are often inside it**. Steam keeps the prefixes of its games inside its own folder (steamapps/compatdata), and Ludrift can't change that. For Epic, GOG and custom games, Ludrift decides.",o:[["Ludrift/Prefixes/<Game>, separate from the game","Uninstalling a game keeps its prefix, and with it your saves. 'Uninstall and delete the prefix' is a separate, clear choice.",1],["Inside each game's folder","Tidy, but uninstalling the game deletes its saves too."]],p:"Losing saves on uninstall is the worst surprise a launcher can give."},
+{id:"r3-drives",s:"folders",k:"q",big:1,t:"Games on more than one drive",w:"Many people have a fast SSD and a big HDD, or several drives. 'Everything in one place' can't mean one folder when the games don't fit on one drive.",o:[["One Ludrift folder per drive, all with the same layout","For example /mnt/HDD/Ludrift/PC_Games/… next to the main one. Launchers, runtimes and prefixes stay on the main drive. You pick the drive when installing.",1],["One drive only","Simple, but big libraries won't fit."]],p:"The same layout everywhere, so it still feels like one place, and Ludrift shows them all as one library. It also makes moving games in instant (see 'Moving your games in')."},
+{id:"r3-root",s:"folders",k:"q",t:"Where the Ludrift folder goes",w:"The setup wizard asks, with a suggestion already filled in.",o:[["Suggest ~/Games/Ludrift","A normal, visible folder in your home.",1],["Suggest ~/Ludrift",""],["Hidden in ~/.local/share/ludrift","Standard for apps, but invisible, which goes against 'one place you can see'."]],p:"Visible and familiar. Easy to find in any file manager."},
+{id:"r3-config",s:"folders",k:"q",t:"Ludrift's own settings and database: inside the folder too?",w:"Ludrift has its own files: its settings, the library database, the image cache. Linux apps normally keep these in hidden folders (~/.config/ludrift, ~/.local/share/ludrift).",o:[["The standard hidden folders","Ludrift starts even if the games drive isn't mounted. Backup and dotfile tools find them where they expect.",1],["Inside the Ludrift folder","Move the folder and everything follows. But if that drive is missing, Ludrift can't start."]],p:"Games in one visible place, the app's own files where Linux expects them. And your sync folder already covers moving your data between computers."},
+{id:"r3-move",s:"folders",k:"q",big:1,t:"Moving your games in: how",w:"The 'Move my games into Ludrift' tool. Moving within the **same drive** is instant (just a rename). Moving to **another drive** is a full copy: 1 TB can take hours.",o:[["Move within the same drive, into that drive's Ludrift folder","Always instant, never copies. Relies on 'one Ludrift folder per drive'.",1],["Move everything to the main drive","Truly one folder, but copies can take hours and need free space."],["Leave games where they are, just register them","Fast, but games stay scattered."]],p:"Instant and safe, and still everything in one place on each drive."},
+{id:"r3-presets",s:"settings",k:"q",big:1,t:"Presets, now that the screen choice is gone",w:"In GSet, a preset was picked by the screen that's on. You dropped that. Presets could still exist as named sets of values you **pick yourself**: per game ('Performance' or 'Quality'), or as a quick global switch ('Streaming', 'Battery'). Community profiles could ship some too, like 'Steam Deck'.",o:[["Keep presets, picked by hand (per game, or a global quick switch)","Community profiles can include named presets.",1],["Drop presets: only the layers (defaults → your defaults → game values)","Simpler: one set of values per game."]],p:"Switching a game between 'looks great' and 'runs on the laptop' in one click is genuinely useful, and the engine already supports it."},
+{id:"r3-runtimes",s:"settings",k:"q",t:"Where the Proton/Wine manager lives",w:"The rail has no extra item now, so the Proton/Wine manager needs a home in the interface.",o:[["The Settings panel, in a 'Compatibility' section","Next to the other app-wide options.",1],["Its own rail item","One more icon on the rail."],["Inside the Downloads panel",""]],p:"You set it up rarely, so it doesn't need a permanent rail icon. Choosing the version per game stays in each game's settings panel."},
+{id:"r3-gset",s:"settings",k:"idea",t:"Import your GSet files",w:"GSet is being retired. On first start, Ludrift could read your existing GSet files (~/.config/gset: your defaults, every game's settings, your presets), so nothing gets lost.",o:F(0),p:"You're GSet's main user, so this saves you setting up every game again. It's a small job, because it's the same engine."},
+{id:"r3-rating",s:"page",k:"q",big:1,t:"What the community star rating is made of",w:"You want a 0.5 to 5 star rating built from aggregated ratings. Free sources: **Steam** (percent of positive reviews, plus how many), **GOG** (star ratings), **IGDB** (players and critics, only when the user adds keys). Metacritic and OpenCritic have no free official API.",o:[["Players only: Steam, GOG, and IGDB when keys exist, weighted by review count","Turned into half-star steps: for example 87% becomes 4.5 stars.",1],["Players and critics blended into one number","Needs critic data, which is only free through IGDB."],["Player stars, plus the critic score as a small separate number when available",""]],p:"Free, works without keys, and shows how players feel. Weighting by review count stops a store with 12 reviews from outweighing one with 40,000."},
+{id:"r3-reviews",s:"page",k:"q",m:1,t:"Reviews list: which filters",w:"Steam gives reviews for free, loading more as you scroll. GOG has reviews too. Epic has no written reviews. Tick the filters you want.",o:[["Positive / negative","",1],["Language","",1],["Most helpful / newest","",1],["Leave out review bombs","Steam flags floods of off-topic reviews and can leave them out.",1],["Store (Steam / GOG)",""],["Reviewer's playtime","For example, hide reviews from people who played 10 minutes."]],p:"My picks are what people actually use on Steam's own page."},
+{id:"r3-reviews-v1",s:"page",k:"q",t:"Reviews list in the first version?",w:"It fills the big bottom section of the game page that friends activity used to have.",o:F(0),p:"Steam's reviews are free and simple to fetch, and without them that section would be empty in v1."},
+{id:"r3-replay",s:"clips",k:"q",t:"Instant replay: always on while playing?",w:"When recording arrives (later), an instant replay buffer keeps the last 30 to 60 seconds, so you can save a clip after something cool happens. It uses a little GPU encoder time and some RAM (roughly 200 to 400 MB for 60 seconds at high quality).",o:[["On automatically while a game runs, with a global off switch","Ludrift starts it with the game and stops it on exit.",1],["Off until you switch it on",""],["Chosen per game",""]],p:"The moment worth clipping is the one you didn't plan for. And since it only runs during games, it costs nothing the rest of the time."},
+{id:"r3-recpresets",s:"clips",k:"q",t:"Recording presets for non-technical users",w:"Proposal: three presets, with the best one for your GPU picked automatically. **Light:** 720p, small files, almost no cost. **Balanced:** 1080p 60 fps. **Best:** your screen's full resolution, high bitrate. Advanced settings (encoder, bitrate, codec, audio tracks) one click deeper, as always.",o:[["Sounds good","",1],["Different presets","Tell me in the box."]],p:"Three clear choices cover almost everyone. Experts still get every knob."},
+{id:"x-other",s:"end",k:"q",t:"Anything else?",w:"Corrections, new ideas, or what you want me to do next (for example: start the project skeleton, or design the game settings panel).",ph:"Write as much or as little as you like"}];
+const KIND={q:["Question","k-q"],push:["Pushback","k-push"],idea:["Suggestion","k-idea"]};
+const BY={};for(const it of I)BY[it.id]=it;
+const LS="ludrift-review-r3";
+let canLocal=true;try{localStorage.setItem("_t","1");localStorage.removeItem("_t")}catch(e){canLocal=false}
+const preview=/^(file|data):$/.test(location.protocol);
+let st={};
+try{st=JSON.parse(localStorage.getItem(LS)||"{}")||{}}catch(e){st={}}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=s=>esc(s).replace(/&amp;lt;/g,"&lt;").replace(/&amp;gt;/g,"&gt;").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+const $=id=>document.getElementById(id);
+const done=id=>{const a=st[id];if(!a)return false;const c=a.c;return !!((Array.isArray(c)?c.length:c)||(a.n&&a.n.trim()))};
+const card=it=>{const[kl,kc]=KIND[it.k];const o=it.o||[];
+return `<article class="card" id="c-${it.id}" data-id="${it.id}"><div class="tags"><span class="tag ${kc}">${kl}</span>${it.big?'<span class="tag k-big">Big decision</span>':''}<span class="k-done" hidden>Answered</span></div>
+<h3>${fmt(it.t)}</h3><p><b>In short:</b> ${fmt(it.w)}</p>${it.y?`<p><b>Why it matters:</b> ${fmt(it.y)}</p>`:''}
+${o.length?`<p class="hint">${it.m?'Pick any that apply':'Pick one'}</p><div role="group" aria-label="${it.m?'Pick any':'Pick one'}">${o.map((x,i)=>`<button type="button" class="opt${it.m?' multi':''}" data-i="${i}" aria-pressed="false"><span class="dot"></span><span><b>${fmt(x[0])}</b>${x[2]?'<span class="rec">My pick</span>':''}${x[1]?`<small>${fmt(x[1])}</small>`:''}</span></button>`).join('')}</div>`:''}
+${it.p?`<p class="pick"><b>Why I'd pick this:</b> ${fmt(it.p)}</p>`:''}
+<label class="nl" for="n-${it.id}"><span>${o.length?'Your notes (optional)':'Your answer'}</span><span class="sv" aria-live="polite"></span></label>
+<textarea class="note" id="n-${it.id}" rows="3" placeholder="${esc(it.ph||'Anything to add, change or ask?')}"></textarea></article>`};
+const paint=id=>{const el=$("c-"+id);if(!el)return;const a=st[id]||{};const it=BY[id];const sel=Array.isArray(a.c)?a.c:(a.c?[a.c]:[]);
+el.querySelectorAll(".opt").forEach(b=>b.setAttribute("aria-pressed",sel.includes(it.o[+b.dataset.i][0])?"true":"false"));
+const ta=$("n-"+id);if(document.activeElement!==ta&&ta.value!==(a.n||""))ta.value=a.n||"";
+const d=done(id);el.classList.toggle("done",d);el.querySelector(".k-done").hidden=!d};
+const mark=(id,t)=>{const el=$("c-"+id);if(el)el.querySelector(".sv").textContent=t};
+const saveLocal=()=>{try{localStorage.setItem(LS,JSON.stringify(st))}catch(e){}};
+const progress=()=>{const n=I.filter(it=>done(it.id)).length;$("count").textContent=`${n} of ${I.length} answered`;$("all-meter").style.width=(100*n/I.length)+"%";
+for(const[k]of SECS){const its=I.filter(it=>it.s===k);const d=its.filter(it=>done(it.id)).length;const t=$("t-"+k);if(t){t.querySelector("span").textContent=`${d} of ${its.length} answered`;t.querySelector("i").style.width=(100*d/its.length)+"%"}}};
+let db=null,online=false;const busy={},again={},timers={};
+const push=async id=>{if(!db)return;if(busy[id]){again[id]=1;return}busy[id]=1;mark(id,"Saving…");
+try{const a=st[id]||{};await db.doc("answers/"+id).set({title:BY[id].t,choice:a.c??null,notes:a.n||"",at:a.at||Date.now()});mark(id,"Saved")}
+catch(e){mark(id,canLocal?"Saved in this browser only":"Not saved")}
+busy[id]=0;if(again[id]){again[id]=0;push(id)}};
+const changed=(id,fast)=>{st[id].at=Date.now();saveLocal();paint(id);progress();
+if(!db){mark(id,canLocal?"Saved in this browser":"Not saved");return}
+clearTimeout(timers[id]);timers[id]=setTimeout(()=>push(id),fast?0:900)};
+const setStatus=k=>{$("status").textContent={online:"Your answers are saved to this page. Claude can read them when you say you're done.",local:canLocal?"Answers are saved in this browser only. When you're done, press 'Copy all answers' and paste the text to Claude.":"Answers are NOT saved in this copy. Open the link from the chat instead.",slow:"Can't reach the saved answers yet. Keep going: answers are kept in this browser meanwhile.",error:"Online saving stopped working. Answers are kept in this browser; use 'Copy all answers' when done.",loading:"Loading your saved answers…"}[k];
+$("warn").hidden=!(k!=="online"&&k!=="loading"&&(preview||!canLocal))};
+const applyFilter=()=>{const f=$("filter").value;for(const it of I){const el=$("c-"+it.id);el.hidden=(f==="big"&&!it.big)||(f==="open"&&done(it.id))}
+for(const[k]of SECS){const sec=$("s-"+k);sec.hidden=!sec.querySelector(".card:not([hidden])")}};
+const go=id=>{const t=$("c-"+id);if(!t)return;if(t.hidden||t.closest("section").hidden){$("filter").value="all";applyFilter()}
+t.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});
+t.classList.add("flash");setTimeout(()=>t.classList.remove("flash"),1600)};
+const start=()=>{
+$("tiles").innerHTML=SECS.map(([k,n])=>`<a class="tile" id="t-${k}" href="#s-${k}"><b>${esc(n)}</b><span></span><div class="meter"><i></i></div></a>`).join("");
+$("main").innerHTML=SECS.map(([k,n,sub])=>`<section id="s-${k}"><h2>${esc(n)}</h2><p class="sub">${esc(sub)}</p>${I.filter(it=>it.s===k).map(card).join("")}</section>`).join("");
+for(const it of I)paint(it.id);progress();
+$("tree").addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g)go(g.dataset.go)});
+$("tree").addEventListener("keydown",e=>{if(e.key!=="Enter"&&e.key!==" ")return;const g=e.target.closest("[data-go]");if(g){e.preventDefault();go(g.dataset.go)}});
+$("main").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;const id=b.closest(".card").dataset.id;const it=BY[id];const lab=it.o[+b.dataset.i][0];
+const a=st[id]=Object.assign({c:null,n:""},st[id]);
+if(it.m){const cur=Array.isArray(a.c)?a.c.slice():[];const i=cur.indexOf(lab);if(i<0)cur.push(lab);else cur.splice(i,1);a.c=cur}
+else a.c=a.c===lab?null:lab;
+changed(id,true)});
+$("main").addEventListener("input",e=>{const ta=e.target.closest(".note");if(!ta)return;const id=ta.closest(".card").dataset.id;
+st[id]=Object.assign({c:null,n:""},st[id]);st[id].n=ta.value;changed(id,false)});
+$("filter").addEventListener("change",applyFilter);
+$("next").addEventListener("click",()=>{const cards=[...document.querySelectorAll(".card:not([hidden])")].filter(c=>!c.closest("section").hidden);
+const t=cards.find(c=>!done(c.dataset.id)&&c.getBoundingClientRect().top>94)||cards.find(c=>!done(c.dataset.id));
+if(!t){$("next").textContent="All answered";return}go(t.dataset.id)});
+$("copy").addEventListener("click",async()=>{const out=["# Ludrift review round 3 answers",""];
+for(const[k,n]of SECS){const its=I.filter(it=>it.s===k&&done(it.id));if(!its.length)continue;out.push("## "+n,"");
+for(const it of its){const a=st[it.id];out.push(`### ${it.t} [${it.id}]`);const c=Array.isArray(a.c)?a.c.join("; "):a.c;if(c)out.push("Choice: "+c);if(a.n&&a.n.trim())out.push("Notes: "+a.n.trim());out.push("")}}
+const txt=out.join("\n");
+try{await navigator.clipboard.writeText(txt);$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy all answers",1800)}
+catch(e){$("sheet-text").value=txt;$("sheet").hidden=false;$("sheet-text").select()}});
+$("sheet-close").addEventListener("click",()=>{$("sheet").hidden=true});
+setStatus("local");connect()};
+const connect=async()=>{let d=null;try{d=window.claude&&window.claude.use?await window.claude.use("db"):null}catch(e){d=null}
+if(!d){setStatus("local");return}
+db=d;setStatus("loading");const tm=setTimeout(()=>{if(!online)setStatus("slow")},10000);let first=true;
+db.collection("answers").onSnapshot(snap=>{const remote={};
+for(const doc of snap.docs){const r=doc.data();if(!r||!BY[doc.id])continue;remote[doc.id]=r.at||0;const l=st[doc.id];
+if(!l||(r.at||0)>(l.at||0)){st[doc.id]={c:r.choice??null,n:r.notes||"",at:r.at||0};paint(doc.id);mark(doc.id,"Saved")}}
+if(!snap.metadata.fromCache){clearTimeout(tm);online=true;setStatus("online");
+if(first){first=false;for(const id in st){if(BY[id]&&done(id)&&(st[id].at||0)>(remote[id]??-1))push(id)}}}
+saveLocal();progress()},()=>{clearTimeout(tm);setStatus("error")})};
+const h=window.claude&&window.claude.hot;
+if(h&&h.snapshot)h.snapshot(()=>st);
+if(h&&h.ready)h.ready(d=>{if(d&&typeof d==="object"&&!Object.keys(st).length)st=d;start()});
+else{const d=h&&h.data;if(d&&typeof d==="object"&&!Object.keys(st).length)st=d;start()}
+}
+</script>
+</body>
+</html>

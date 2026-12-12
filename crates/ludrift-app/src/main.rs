@@ -53,7 +53,9 @@ fn main() {
         .with_assets(ludrift_app::assets::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            theme::force_from_env();
             theme::apply(cx);
+            theme::follow_accent(cx);
             shell::init(cx);
             cx.on_window_closed(|cx, _window| {
                 if cx.windows().is_empty() {

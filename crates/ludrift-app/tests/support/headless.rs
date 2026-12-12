@@ -21,10 +21,15 @@ pub struct View {
     pub palette: bool,
     /// An AI assistant asks to change something (the approval dialog shows).
     pub ai_request: bool,
+    /// The light colours (else dark, whatever the desktop says).
+    pub light: bool,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
 pub fn render(view: View) -> Result<RgbaImage, String> {
+    // the colours are process-wide (dark or light): renders take turns
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -34,6 +39,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     );
     cx.update(|cx| {
         gpui_kit::init(cx);
+        theme::force(Some(view.light));
         theme::apply(cx);
         shell::init(cx);
     });

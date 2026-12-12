@@ -53,6 +53,22 @@ fn library_page_uses_the_theme() {
 }
 
 #[test]
+fn the_light_colours_apply() {
+    let Ok(image) = support::headless::render(View {
+        empty: true,
+        light: true,
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    // the brand kit's light ground and island
+    assert_eq!(hex(&image, 3 * scale, 300 * scale), 0xeeeeee);
+    assert_eq!(hex(&image, 40 * scale, 400 * scale), 0xf6f6f6);
+}
+
+#[test]
 fn the_palette_opens() {
     if let Err(e) = support::headless::render(View {
         empty: true,

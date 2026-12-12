@@ -4390,7 +4390,9 @@ dependencies = [
 name = "ludrift-app"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "env_logger",
+ "futures",
  "gpui-kit",
  "image",
  "log",

@@ -149,6 +149,10 @@ impl Shell {
     pub fn new(library: Entity<Library>, window: &mut Window, cx: &mut Context<Self>) -> Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // dark or light, as the desktop says (and again whenever it changes)
+        if theme::follow_window(window.appearance()) {
+            theme::apply(cx);
+        }
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -180,6 +184,11 @@ impl Shell {
             .collect();
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
+            cx.observe_window_appearance(window, |_, window, cx| {
+                if theme::follow_window(window.appearance()) {
+                    theme::apply(cx);
+                }
+            }),
             cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     let text = state.read(cx).value().to_string();
@@ -592,13 +601,14 @@ impl Shell {
             .p_2()
             .rounded_2xl()
             .bg(theme::island())
+            // Ludrift's symbol, in the accent colour (the brand kit: the logo follows the accent)
             .child(
-                div()
-                    .py_2()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme::accent())
-                    .child("Ludrift"),
+                div().py_2().child(
+                    gpui_kit::svg()
+                        .path(crate::assets::SYMBOL)
+                        .size(px(28.))
+                        .text_color(theme::accent()),
+                ),
             )
             .children(top)
             .child(div().flex_1())

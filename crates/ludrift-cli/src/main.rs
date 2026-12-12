@@ -4,6 +4,7 @@
 //! its name (`ludrift settings show` runs `settings.show`). A new action is a new command, with
 //! nothing to change here.
 
+mod complete;
 mod input;
 mod render;
 
@@ -20,6 +21,7 @@ ludrift: Ludrift from the terminal
   ludrift GROUP VERB [ARGS…]     run a command, for example: ludrift settings show \"Elden Ring\"
   ludrift GROUP VERB --help      what a command does, and what it takes
   ludrift mcp                    the MCP server for AI assistants (your AI app starts it)
+  ludrift completions SHELL      shell completion (fish, zsh, bash); see its first line for where it goes
 
 Arguments go in order (ludrift settings show \"Elden Ring\") or by name (game=\"Elden Ring\").
   --json                         print the result as JSON, for scripts
@@ -79,6 +81,22 @@ fn run(engine: Engine, flags: Flags, words: Vec<String>) -> ExitCode {
         None if flags.help => help(&engine),
         None => open_window_or_help(&engine),
         Some("help") => help(&engine),
+        Some("completions") => match words.get(1).and_then(|s| complete::script(s)) {
+            Some(script) => {
+                print!("{script}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("ludrift completions: pick a shell: fish, zsh or bash");
+                ExitCode::from(USAGE)
+            }
+        },
+        Some("__complete") => {
+            for c in complete::candidates(&engine, &words[1..]) {
+                println!("{c}");
+            }
+            ExitCode::SUCCESS
+        }
         Some("actions") => {
             let all: Vec<&ActionInfo> = engine.actions().collect();
             if flags.json {

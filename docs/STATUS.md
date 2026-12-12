@@ -1,6 +1,6 @@
 # Where development stands
 
-12 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs and store comparison are in; parts of 3 and 6 are in.** See
+12 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -39,6 +39,10 @@
 - Not tried end to end here (they need downloads, your accounts and windows on your screen): installing
   and signing in to Ludrift's Steam, the Epic and GOG sign-ins, launching and installing games through
   them, moving your games in.
+- **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
+  from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A
+  screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
+  thumbnails are made with ffmpeg when it's installed. Recording itself comes later.
 - **Proton and Wine** (`runtimes`): the builds Ludrift can use (its own, its Steam's, the system's
   packages); download and install GE-Proton, Proton-CachyOS, Proton-EM or Wine Staging into
   `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam), remove them; a default build for Windows
@@ -63,7 +67,7 @@
 
 ## Checks
 
-143 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+149 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -73,7 +77,6 @@
 
 ## Next
 
-- the Clips page (viewer of screenshots and recordings per game)
 - aria2 for Ludrift's own downloads, torrents
 - IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
 - fetching Twintail itself into `Launchers`; a Stores section in Settings to sign in again

@@ -593,10 +593,13 @@ pub fn money(price: f64, currency: &str) -> String {
 pub fn size(bytes: u64) -> String {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     let b = bytes as f64;
+    const MB: f64 = 1024.0 * 1024.0;
     if b >= GB {
         format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.0} MB", b / MB)
     } else {
-        format!("{:.0} MB", b / (1024.0 * 1024.0))
+        format!("{:.0} KB", (b / 1024.0).max(1.0))
     }
 }
 
@@ -630,6 +633,7 @@ mod tests {
         assert_eq!(playtime(95), "1.6 h played");
         assert_eq!(playtime(20_700), "345 h played");
         assert_eq!(size(110_559_769), "105 MB");
+        assert_eq!(size(8_816), "9 KB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
         assert_eq!(date(0), "1 Jan 1970");
         assert_eq!(count(686_177), "686,177");

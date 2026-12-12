@@ -46,7 +46,7 @@ fn changed(cx: &Context, game: Option<i64>) {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PrefixRun {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// The Windows program to run inside the game's prefix (a full path).
     program: String,
@@ -58,7 +58,7 @@ struct PrefixRun {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Winetricks {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// What winetricks installs or sets: vcrun2022, d3dcompiler_47, corefonts…
     verbs: Vec<String>,
@@ -74,14 +74,14 @@ struct ArtInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GameRef {
-    /// The game: `#12` (its id), its name, or words matching only its name.
+    /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LaunchInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// The store copy to start, for a game owned on several stores (`steam`, `custom`…).
     store: Option<String>,
@@ -90,7 +90,7 @@ struct LaunchInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct StatusInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     status: Status,
 }
@@ -98,7 +98,7 @@ struct StatusInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RateInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// 0 to 10, in half stars (7 = three and a half stars). Leave it out to clear the rating.
     rating: Option<u8>,
@@ -107,7 +107,7 @@ struct RateInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct NoteInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// The game's notes (replaces what was there).
     notes: String,
@@ -116,7 +116,7 @@ struct NoteInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FlagInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// true to set, false to clear (default true).
     #[serde(default = "yes")]
@@ -130,7 +130,7 @@ fn yes() -> bool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PreferInput {
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
     /// The store a game owned on several stores starts from. Leave it out to let Ludrift choose.
     store: Option<String>,
@@ -172,7 +172,7 @@ struct CollectionRef {
 struct MemberInput {
     /// The collection's name.
     collection: String,
-    /// The game: `#12`, its name, or words matching only its name.
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
 }
 

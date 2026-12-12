@@ -155,6 +155,7 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 | `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher and legendary (`tools.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-prices` | core | Store comparison: AllKeyShop (schema.org data in its pages), CheapShark as the fallback |
+| `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |

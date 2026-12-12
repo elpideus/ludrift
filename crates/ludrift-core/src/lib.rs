@@ -28,7 +28,7 @@ pub mod text;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
-pub use event::Event;
+pub use event::{Event, Events, Notification};
 pub use module::{Module, ModuleInfo, Registrar};
 pub use runner::LaunchCommand;
 pub use store::{

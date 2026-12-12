@@ -207,6 +207,41 @@ impl Shell {
                     let _ = asked.lock().map(|tx| tx.send(q));
                 }
             });
+        // Ludrift's notifications (Steam's, told as Ludrift's) on the desktop; a click opens Ludrift
+        let (noted, notes) = std::sync::mpsc::channel::<ludrift_core::Notification>();
+        let noted = std::sync::Mutex::new(noted);
+        library
+            .read(cx)
+            .engine()
+            .subscribe(ludrift_core::Notification::TOPIC, move |e| {
+                if let Ok(n) = serde_json::from_value(e.data.clone()) {
+                    let _ = noted.lock().map(|tx| tx.send(n));
+                }
+            });
+        let clicks = crate::notify::start(notes);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let opened: Vec<crate::notify::Opened> = clicks.try_iter().collect();
+                if opened.is_empty() {
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                let done = this.update_in(cx, |shell, window, cx| {
+                    for o in opened {
+                        shell.open_from_notification(o, window, cx);
+                    }
+                });
+                if done.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -367,6 +402,48 @@ impl Shell {
         let store = self.store_page(window, cx);
         store.update(cx, |s, cx| s.show(name, window, cx));
         cx.notify();
+    }
+
+    /// A click on one of Ludrift's notifications: the window comes forward, at the game's page
+    /// when the notification was about one in the library.
+    pub fn open_from_notification(
+        &mut self,
+        opened: crate::notify::Opened,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::debug!(
+            "notification clicked (game {:?}, token: {})",
+            opened.game,
+            opened.token.is_some()
+        );
+        crate::notify::bring_forward(window, opened.token.as_deref());
+        let Some(game) = opened.game else {
+            return;
+        };
+        let engine = self.library.read(cx).engine().clone();
+        crate::data::call(
+            &engine,
+            "game.info",
+            serde_json::json!({ "game": game }),
+            cx,
+            |this: &mut Shell, r: Result<serde_json::Value, String>, cx| {
+                let Some(id) = r.ok().and_then(|v| v["id"].as_i64()) else {
+                    return;
+                };
+                log::debug!("notification opens game #{id}");
+                this.page = Page::Library;
+                // a panel open over it (another game's settings, Ludrift's) closes
+                this.panel = None;
+                this.game_settings = None;
+                this.prefs = None;
+                this.library.update(cx, |l, cx| {
+                    l.select(id, cx);
+                    cx.notify();
+                });
+                cx.notify();
+            },
+        );
     }
 
     /// Opens the selected game's settings (or closes them, when they're open).

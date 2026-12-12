@@ -96,6 +96,11 @@ r.on("game.", |event| { /* every game.* event */ });
 A module can also call another module's action by name with `cx.call("settings.show", input)`. If that
 module is removed, the call fails cleanly instead of breaking the build.
 
+Outside an action (a store's install, a background thread), a module sends events through the handle
+`r.events()` gives it in `register()`. Something to tell the user now is a
+`ludrift_core::Notification`, sent as `notification.new`: the window shows it as a desktop
+notification from Ludrift, and a click opens the game's page.
+
 Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again when
 they fire. A separate process with its own engine (`ludrift --local`, like the play-session tracker)
 passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the window's

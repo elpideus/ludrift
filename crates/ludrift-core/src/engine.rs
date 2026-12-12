@@ -2,8 +2,8 @@
 //! goes through ([`Engine::call`]). It also applies the rules for AI assistants.
 
 use crate::action::{self, Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety};
-use crate::event::{self, Event};
-use crate::module::{Listener, Module, ModuleInfo, Registrar};
+use crate::event::{Event, Events};
+use crate::module::{Module, ModuleInfo, Registrar};
 use crate::store::Store;
 use serde::Serialize;
 use serde_json::Value;
@@ -69,7 +69,7 @@ struct Registered {
 pub struct Engine {
     modules: Vec<ModuleInfo>,
     actions: BTreeMap<String, Registered>,
-    listeners: RwLock<Vec<(String, Listener)>>,
+    events: Events,
     stores: Vec<Arc<dyn Store>>,
     ai_access: RwLock<AiAccess>,
     approver: RwLock<Option<Arc<dyn Approver>>>,
@@ -99,7 +99,7 @@ impl EngineBuilder {
         let mut engine = Engine {
             modules: Vec::new(),
             actions: BTreeMap::new(),
-            listeners: RwLock::new(Vec::new()),
+            events: Events::default(),
             stores: Vec::new(),
             ai_access: RwLock::new(AiAccess::default()),
             approver: RwLock::new(None),
@@ -110,7 +110,7 @@ impl EngineBuilder {
             if engine.modules.iter().any(|m| m.id == info.id) {
                 return Err(BuildError::DuplicateModule(info.id.to_string()));
             }
-            let mut r = Registrar::new(info.id);
+            let mut r = Registrar::new(info.id, engine.events.clone());
             module.register(&mut r);
             for action in r.actions {
                 let mut ai = action.info();
@@ -132,11 +132,9 @@ impl EngineBuilder {
                     .actions
                     .insert(ai.name.clone(), Registered { info: ai, action });
             }
-            engine
-                .listeners
-                .get_mut()
-                .unwrap_or_else(|e| e.into_inner())
-                .extend(r.listeners);
+            for (topic, listener) in r.listeners {
+                engine.events.add(&topic, listener);
+            }
             for store in r.stores {
                 if engine.stores.iter().any(|s| s.id() == store.id()) {
                     return Err(BuildError::DuplicateStore(store.id().to_string()));
@@ -271,27 +269,13 @@ impl Engine {
 
     /// Sends an event to every module (and front end) listening to its topic.
     pub fn emit(&self, event: &Event) {
-        // copy the matching listeners out first, so a listener may subscribe or emit itself
-        let matching: Vec<Listener> = self
-            .listeners
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|(pattern, _)| event::matches(pattern, &event.topic))
-            .map(|(_, l)| l.clone())
-            .collect();
-        for listener in matching {
-            listener(event);
-        }
+        self.events.emit(event);
     }
 
     /// Listens to a topic while the engine runs (front ends: the window, the socket). A topic
     /// ending with a dot hears its whole group (`library.`); `""` hears everything.
     pub fn subscribe(&self, topic: &str, listener: impl Fn(&Event) + Send + Sync + 'static) {
-        self.listeners
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((topic.to_string(), std::sync::Arc::new(listener)));
+        self.events.add(topic, std::sync::Arc::new(listener));
     }
 }
 
@@ -372,6 +356,19 @@ impl Module for EngineModule {
                         module: a.module.clone(),
                     })
                     .collect::<Vec<_>>())
+            },
+        ));
+        r.action(action::action(
+            "notification.show",
+            "Shows a notification from Ludrift on the desktop, as Steam's notifications are shown; clicking it opens Ludrift, at the game's page when `game` (steam:268910) is given.",
+            // Ludrift's own voice to the user: an assistant could make it say anything
+            Safety::NeverForAi,
+            |cx, n: crate::event::Notification| {
+                if n.title.trim().is_empty() {
+                    return Err(ActionError::failed("A notification needs a title."));
+                }
+                cx.emit(n.event());
+                Ok(serde_json::json!({ "shown": true }))
             },
         ));
         r.action(action::action(
@@ -471,6 +468,7 @@ impl Module for EngineModule {
 mod tests {
     use super::*;
     use crate::action;
+    use crate::event::Notification;
     use schemars::JsonSchema;
     use serde::Deserialize;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -639,5 +637,51 @@ mod tests {
         e.emit(&Event::new("game.started", Value::Null));
         e.emit(&Event::new("download.done", Value::Null));
         assert_eq!(n.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_module_sends_events_outside_its_actions() {
+        struct Sends(std::sync::Mutex<Option<Events>>);
+        impl Module for Sends {
+            fn info(&self) -> ModuleInfo {
+                ModuleInfo {
+                    id: "sends",
+                    name: "",
+                    summary: "",
+                }
+            }
+            fn register(&self, r: &mut Registrar) {
+                *self.0.lock().unwrap() = Some(r.events());
+            }
+        }
+        let sends = Arc::new(Sends(std::sync::Mutex::new(None)));
+        struct Shared(Arc<Sends>);
+        impl Module for Shared {
+            fn info(&self) -> ModuleInfo {
+                self.0.info()
+            }
+            fn register(&self, r: &mut Registrar) {
+                self.0.register(r)
+            }
+        }
+        let e = Engine::builder()
+            .module(Shared(sends.clone()))
+            .build()
+            .unwrap();
+        let heard = Arc::new(AtomicUsize::new(0));
+        let h = heard.clone();
+        e.subscribe(Notification::TOPIC, move |ev| {
+            assert_eq!(ev.data["title"], "Achievement: Won a race");
+            h.fetch_add(1, Ordering::SeqCst);
+        });
+        let events = sends.0.lock().unwrap().clone().unwrap();
+        events.emit(
+            &Notification {
+                title: "Achievement: Won a race".into(),
+                ..Default::default()
+            }
+            .event(),
+        );
+        assert_eq!(heard.load(Ordering::SeqCst), 1);
     }
 }

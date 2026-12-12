@@ -6,7 +6,6 @@ pub mod clock;
 pub mod config;
 pub mod facts;
 pub mod fixes;
-pub mod import;
 pub mod module;
 pub mod page;
 pub mod paths;
@@ -120,6 +119,8 @@ pub fn find_or_create(
         mouse_section: None,
         script: None,
         runner: None,
+        store: None,
+        store_id: None,
     };
     let mut game = GameConfig::new(paths, &key, info);
     for (k, v) in resolve::start_values(profile, app.new_games) {

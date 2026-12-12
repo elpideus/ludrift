@@ -1,0 +1,15 @@
+[package]
+name = "ludrift-verdict"
+description = "\"Will it run here?\": one verdict per game from this PC, its requirements, ProtonDB, anti-cheat and the Steam Deck rating"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+ludrift-detect.workspace = true
+libc.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

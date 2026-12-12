@@ -283,6 +283,7 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
             .as_str()
             .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
             .map(str::to_string),
+        native_linux: d["platforms"]["linux"].as_bool().unwrap_or(false),
         ..Default::default()
     })
 }

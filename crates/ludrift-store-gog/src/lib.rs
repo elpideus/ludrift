@@ -319,7 +319,14 @@ pub fn details_of(v: &Value) -> GameDetails {
             })
             .unwrap_or_default()
     };
+    // GOG lists the systems it sells the game for
+    let native_linux = e["supportedOperatingSystems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|s| s["operatingSystem"]["name"].as_str() == Some("linux"));
     GameDetails {
+        native_linux,
         kind: Some("game".into()),
         description: v["description"]
             .as_str()

@@ -565,6 +565,8 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let notice = library.notice.clone();
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
     let prices = library.prices.get(&game.id).cloned();
+    let verdict = library.verdicts.get(&game.id).cloned();
+    let verdict_open = library.verdict_open;
     let shot = library.screenshot;
     let shots: Vec<String> = store
         .as_ref()
@@ -626,6 +628,11 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .flex()
                                 .flex_col()
                                 .gap_4()
+                                .children(verdict_card(
+                                    verdict.as_ref(),
+                                    verdict_open,
+                                    shell.library.downgrade(),
+                                ))
                                 .child(info_card(
                                     shell,
                                     &game,
@@ -1142,6 +1149,224 @@ fn info_card(
                 )
                 .child(div().flex_1().min_w_0().text_xs().child(value))
         }))
+}
+
+/// "Will it run here?": the verdict, why, and (opened) this PC next to the requirements.
+fn verdict_card(
+    verdict: Option<&Option<data::Verdict>>,
+    open: bool,
+    library: WeakEntity<Library>,
+) -> Option<gpui_kit::Div> {
+    let dim = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
+    let v = match verdict? {
+        None => return Some(card("Will it run here?").child(dim("Checking…".into()))),
+        Some(v) if v.level.is_none() => return None,
+        Some(v) => v,
+    };
+    let colour = match v.level.as_deref() {
+        Some("great") => theme::accent(),
+        Some("struggle") => theme::warning(),
+        Some("wont") => theme::danger(),
+        _ => theme::text(),
+    };
+    let headline = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().size(px(8.)).rounded_full().bg(colour))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colour)
+                .child(v.label.clone()),
+        );
+    let toggle = div()
+        .id("verdict-details")
+        .text_xs()
+        .text_color(theme::text_dim())
+        .cursor_pointer()
+        .hover(|s| s.text_color(theme::text()))
+        .child(if open { "Hide details" } else { "Details" })
+        .on_click(move |_, _, cx| {
+            library
+                .update(cx, |l, cx| {
+                    l.verdict_open = !l.verdict_open;
+                    cx.notify();
+                })
+                .ok();
+        });
+    let mut c = card("Will it run here?")
+        .gap_2()
+        .child(headline)
+        .children(v.reasons.iter().map(|r| dim(r.clone())))
+        .child(toggle);
+    if open {
+        let gpu = |n: &Option<String>| n.as_deref().map(short_card).unwrap_or_else(|| "–".into());
+        let gb = |g: Option<f64>| {
+            g.map(|g| format!("{} GB", trim_gb(g)))
+                .unwrap_or_else(|| "–".into())
+        };
+        let min = v.minimum.clone().unwrap_or_default();
+        let rec = v.recommended.clone().unwrap_or_default();
+        let row = |label: &'static str, cells: [String; 3], head: bool| {
+            let cell = |t: String| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(head, |d| d.text_color(theme::text_dim()))
+                    .child(t)
+            };
+            let [a, b, c3] = cells;
+            div()
+                .flex()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .w(px(72.))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(theme::text_dim())
+                        .child(label),
+                )
+                .child(cell(a))
+                .child(cell(b))
+                .child(cell(c3))
+        };
+        let anticheat = match &v.anticheat {
+            None => "None known".to_string(),
+            Some(a) => {
+                let names = if a.names.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}: ", a.names.join(", "))
+                };
+                let how = match a.status.as_str() {
+                    "Supported" | "Running" => "works",
+                    "Broken" | "Denied" => "blocks Linux",
+                    _ => "not settled",
+                };
+                format!("{names}{how}")
+            }
+        };
+        let fact = |label: &'static str, value: String| {
+            div()
+                .flex()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .w(px(72.))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(theme::text_dim())
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().child(value))
+        };
+        let capital = |s: &str| {
+            let mut c = s.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        };
+        c = c
+            .child(
+                div()
+                    .pt_1()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(row(
+                        "",
+                        ["This PC".into(), "Min.".into(), "Rec.".into()],
+                        true,
+                    ))
+                    .child(row(
+                        "Graphics",
+                        [gpu(&v.hardware.gpu), gpu(&min.gpu), gpu(&rec.gpu)],
+                        false,
+                    ))
+                    .child(row(
+                        "Memory",
+                        [
+                            gb(v.hardware.memory_gib),
+                            gb(min.memory_gib),
+                            gb(rec.memory_gib),
+                        ],
+                        false,
+                    ))
+                    .child(row(
+                        "VRAM",
+                        [gb(v.hardware.vram_gib), gb(min.vram_gib), gb(rec.vram_gib)],
+                        false,
+                    )),
+            )
+            .child(
+                div()
+                    .pt_1()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(fact(
+                        "Linux",
+                        if v.native {
+                            "Native version".into()
+                        } else {
+                            "Through Proton".into()
+                        },
+                    ))
+                    .child(fact(
+                        "ProtonDB",
+                        v.protondb
+                            .as_deref()
+                            .map(capital)
+                            .unwrap_or_else(|| "–".into()),
+                    ))
+                    .child(fact("Anti-cheat", anticheat))
+                    .child(fact(
+                        "Steam Deck",
+                        v.deck.clone().unwrap_or_else(|| "–".into()),
+                    )),
+            )
+            .child(dim(
+                "Hardware: an estimate. Stores write requirements as free text.".into(),
+            ));
+    }
+    Some(c)
+}
+
+/// A card's name, short: "GeForce RTX 3060" → "RTX 3060", "gtx 970" → "GTX 970".
+fn short_card(name: &str) -> String {
+    let name = name
+        .trim_start_matches("NVIDIA ")
+        .trim_start_matches("GeForce ")
+        .trim_start_matches("AMD ")
+        .trim_start_matches("Radeon ");
+    if name.chars().all(|c| !c.is_ascii_uppercase()) {
+        name.split(' ')
+            .map(|w| {
+                if w.len() <= 4 || w.chars().any(|c| c.is_ascii_digit()) {
+                    w.to_uppercase()
+                } else {
+                    w.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        name.to_string()
+    }
+}
+
+fn trim_gb(g: f64) -> String {
+    if g >= 10.0 || g.fract() < 0.05 {
+        format!("{:.0}", g.round())
+    } else {
+        format!("{g:.1}")
+    }
 }
 
 /// How many offers the Prices card lists; the source's page has the rest.

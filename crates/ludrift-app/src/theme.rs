@@ -182,6 +182,16 @@ pub fn text_dim() -> Rgba {
     pick(0xa0a0a0, 0x5c5c5c)
 }
 
+/// Something to watch: "Might struggle".
+pub fn warning() -> Rgba {
+    pick(0xe0a84a, 0x9a6200)
+}
+
+/// Something that won't work: "Won't work".
+pub fn danger() -> Rgba {
+    pick(0xec7a72, 0xb3261e)
+}
+
 /// Relative luminance (WCAG) of a 0xRRGGBB colour.
 fn luminance(c: u32) -> f32 {
     let lin = |v: u32| {

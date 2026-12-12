@@ -3,25 +3,12 @@
 Things only you can decide. Each one has my default, which is what Ludrift does until you answer.
 Nothing here blocks the work: I carry on with the default.
 
-## 1. Switching your games from GSet to Ludrift
+## 1. Switching your games from GSet to Ludrift: answered (12 Dec 2026)
 
-**What I found:** your Steam games start through GSet (`/home/elpideus/.local/bin/gset %command%` in
-their launch options). Ludrift's per-game settings reach a Steam game only when it starts through
-`ludrift-run` instead.
-
-**Why it matters:** you decided Ludrift won't import GSet's files. So when a game switches from GSet
-to `ludrift-run`, the settings you made in GSet stop applying to it, until you set them again in
-Ludrift.
-
-**Options:**
-- **A. Leave GSet games alone** until you switch each one yourself (Ludrift's game page shows a
-  "Settings don't reach this game: it starts through GSet. Switch to Ludrift" button). *(my default)*
-- **B. Switch all of them at once** when you're ready, with one command (`ludrift steam wrapper …
-  replace_gset=true` for each game, or a "switch all" button).
-- **C. Import GSet's settings after all** while switching, so nothing is lost. (You said no import in
-  round 3; this is only worth reconsidering because your games use GSet today.)
-
-**Your answer:**
+GSet and the old launch wrappers are retired; Ludrift handles everything. A Steam game's GSet wrapper
+is replaced by `ludrift-run` (the rest of its launch options stays): automatically when Ludrift starts
+Steam for that game, or for every game at once with `ludrift steam wrap-all` (Steam closed). Ludrift's
+own settings then reach it; GSet's settings files aren't imported.
 
 ## 2. The logo and the brand: answered (12 Dec 2026)
 

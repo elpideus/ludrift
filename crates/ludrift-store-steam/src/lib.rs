@@ -8,6 +8,7 @@
 
 pub mod cdp;
 mod details;
+pub mod hidden;
 pub mod instance;
 pub mod private_net;
 
@@ -50,18 +51,76 @@ impl Module for SteamModule {
         ));
         r.action(action(
             "steam.sign-in",
-            "Opens Ludrift's own Steam so you can sign in (its first start also updates Steam). Close it when done.",
+            "Shows Ludrift's own Steam's sign-in window (its only window; its first start also updates Steam) and waits until you're signed in. Ludrift closes it afterwards.",
             Safety::NeverForAi,
             |_, _: NoInput| {
+                use std::time::{Duration, Instant};
                 let steam = Instance::ludrift();
                 if !steam.installed() {
                     return Err(ActionError::failed("Ludrift's Steam isn't installed. Run: ludrift steam install"));
                 }
+                if steam.account().is_some() {
+                    return Ok(serde_json::json!({ "next": "Signed in." }));
+                }
+                if steam.running() {
+                    steam.shutdown_and_wait();
+                }
+                // its sign-in shows; no main window, no tray icon
+                let session = hidden::Session::new().map_err(ActionError::failed)?;
                 steam
-                    .command()
+                    .hidden_command(&session)
                     .spawn()
                     .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
-                Ok(serde_json::json!({ "next": "Sign in in Steam's window, then close it." }))
+                let started = Instant::now();
+                let signed_in = loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if steam.account().is_some() {
+                        break true;
+                    }
+                    // the window closed without signing in, or nobody came
+                    let gone = started.elapsed() > Duration::from_secs(20) && !steam.running();
+                    if gone || started.elapsed() > Duration::from_secs(30 * 60) {
+                        break false;
+                    }
+                };
+                // Steam saves the sign-in, then Ludrift closes it
+                std::thread::sleep(Duration::from_secs(5));
+                steam.shutdown_and_wait();
+                drop(session);
+                if signed_in {
+                    Ok(serde_json::json!({ "next": "Signed in." }))
+                } else {
+                    Err(ActionError::failed("Not signed in to Steam."))
+                }
+            },
+        ));
+        r.action(action(
+            "steam.licenses",
+            "Shows the licenses (EULAs) a Steam game asks to accept before installing, from Ludrift's Steam's app cache.",
+            Safety::Reads,
+            |_, i: PlayInput| {
+                let steam = Instance::ludrift();
+                let info = ludrift_steam::app_info(&steam.root(), i.app_id)
+                    .ok_or_else(|| ActionError::failed(format!("Ludrift's Steam doesn't know app {}.", i.app_id)))?;
+                Ok(info
+                    .eulas
+                    .iter()
+                    .map(|e| serde_json::json!({ "id": e.id, "name": e.name, "url": e.url, "version": e.version }))
+                    .collect::<Vec<_>>())
+            },
+        ));
+        r.action(action(
+            "steam.uninstall",
+            "Uninstalls a game from Ludrift's Steam: its folder and Steam's record of it (saves in the cloud and its Proton prefix stay). Steam must be closed.",
+            Safety::NeverForAi,
+            |cx, i: PlayInput| {
+                let steam = Instance::ludrift();
+                if steam.running() {
+                    return Err(ActionError::failed("A game is running: uninstall it afterwards."));
+                }
+                let name = remove_game(&steam.root(), i.app_id).map_err(ActionError::failed)?;
+                let _ = cx.call("library.refresh", serde_json::Value::Null);
+                Ok(serde_json::json!({ "uninstalled": name }))
             },
         ));
         let options_root = steam.root();
@@ -167,30 +226,137 @@ fn bridge_path() -> Option<PathBuf> {
         .or_else(|| find_in_path("ludrift-steam-bridge"))
 }
 
-/// Installs a game with no dialog: Ludrift's Steam starts hidden in its private network with its
-/// interface's debugging port open (only there, only for this start), and Ludrift's bridge
-/// drives its install wizard into `games`. Err: Steam's own dialog has to do it.
-fn install_silently(steam: &Instance, app: u64, games: &std::path::Path) -> Result<(), String> {
-    let bridge = bridge_path().ok_or("ludrift-steam-bridge is missing")?;
-    if !private_net::available() {
-        return Err("no private network for Steam (unshare, nsenter or pasta missing)".into());
+/// Runs Ludrift's bridge inside Steam's private network: its output, or the problem.
+fn bridge(private: &private_net::Private, args: &[&str]) -> Result<String, String> {
+    let program = bridge_path().ok_or("ludrift-steam-bridge is missing")?;
+    let out = private_net::run_inside(private, &program, args)
+        .map_err(|e| format!("the bridge didn't run: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// A license's text, plain, from its address (Steam's store pages).
+fn license_text(url: &str) -> String {
+    let url = url.replacen("http://", "https://", 1);
+    if !url.starts_with("https://") {
+        return String::new();
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
+        .user_agent("Ludrift/0.1 (Linux game launcher)")
+        .build()
+        .into();
+    agent
+        .get(&url)
+        .call()
+        .and_then(|mut r| r.body_mut().read_to_string())
+        .map(|html| ludrift_core::text::plain_from_html(&html))
+        .unwrap_or_default()
+}
+
+/// Starts Ludrift's closed Steam out of sight for an install. A game's licenses (from Steam's
+/// app cache) are put to the user first; once accepted they're recorded in Steam through its
+/// interface's debugging port, which exists only in Steam's private network. Then Steam installs
+/// it with no window: its only library is Ludrift's games folder, so it doesn't ask where.
+fn start_install(
+    steam: &Instance,
+    session: &hidden::Session,
+    app: u64,
+    name: &str,
+    ask: &dyn Fn(&ludrift_core::Question) -> bool,
+) -> Result<(), String> {
+    let install_url = format!("steam://install/{app}");
+    let licenses = ludrift_steam::app_info(&steam.root(), app)
+        .map(|a| a.eulas)
+        .unwrap_or_default();
+    if licenses.is_empty() {
+        steam
+            .hidden_command(session)
+            .arg(&install_url)
+            .spawn()
+            .map_err(|e| format!("can't start Steam: {e}"))?;
+        return Ok(());
+    }
+    for l in &licenses {
+        let what = if l.name.is_empty() {
+            "License agreement"
+        } else {
+            &l.name
+        };
+        let question = ludrift_core::Question {
+            game: name.to_string(),
+            title: what.to_string(),
+            text: license_text(&l.url),
+            url: l.url.replacen("http://", "https://", 1),
+        };
+        if !ask(&question) {
+            return Err(format!("{name} not installed: license declined."));
+        }
+    }
+    if !private_net::available() || bridge_path().is_none() {
+        return Err(format!(
+            "{name}: recording the accepted license needs pasta (the passt package)."
+        ));
     }
     cdp::enable(&steam.root())?;
-    let started = private_net::start(steam, &["-silent", "-nofriendsui", "-nochatui"]);
-    let result = started.and_then(|private| {
-        let games = games.to_string_lossy();
-        let out =
-            private_net::run_inside(&private, &bridge, &["install", &app.to_string(), &games])
-                .map_err(|e| format!("the bridge didn't run: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-        }
-    });
-    // later starts (playing) never open the port
+    let private = private_net::start(steam, session, &instance::HIDDEN);
+    let ready = private
+        .as_ref()
+        .map_err(|e| e.clone())
+        .and_then(|p| bridge(p, &["probe"]));
+    // read at start only: later starts (playing) never open the port
     cdp::disable(&steam.root());
-    result
+    let private = private?;
+    ready?;
+    for l in &licenses {
+        bridge(
+            &private,
+            &["accept-eula", &app.to_string(), &l.id, &l.version],
+        )?;
+    }
+    // to the running Steam, through its own pipe
+    steam
+        .command()
+        .arg(&install_url)
+        .spawn()
+        .map_err(|e| format!("can't reach Steam: {e}"))?;
+    Ok(())
+}
+
+/// Removes an installed game while Steam is closed: its folder and Steam's record of it. Saves in
+/// its Proton prefix (`compatdata`) and the cloud stay.
+fn remove_game(root: &std::path::Path, app: u64) -> Result<String, String> {
+    let apps = root.join("steamapps");
+    let manifest = apps.join(format!("appmanifest_{app}.acf"));
+    let text = std::fs::read_to_string(&manifest)
+        .map_err(|_| format!("Steam game {app} isn't installed."))?;
+    let v = ludrift_steam::Vdf::parse(&text);
+    let field = |k: &str| {
+        v.path(&["AppState", k])
+            .and_then(ludrift_steam::Vdf::str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (name, dir) = (field("name"), field("installdir"));
+    // only a plain folder name inside steamapps/common
+    if dir.is_empty() || dir == "." || dir == ".." || dir.contains('/') {
+        return Err(format!("{name}: its manifest names no folder to remove."));
+    }
+    let folder = apps.join("common").join(&dir);
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    for leftover in [
+        apps.join("downloading").join(app.to_string()),
+        apps.join("shadercache").join(app.to_string()),
+    ] {
+        let _ = std::fs::remove_dir_all(leftover);
+    }
+    std::fs::remove_file(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    Ok(name)
 }
 
 #[derive(Serialize)]
@@ -364,9 +530,15 @@ impl Store for SteamStore {
             .arg(format!("app_id={id}")))
     }
 
-    /// Ludrift's Steam installs it (Steam shows its install dialog to confirm), its progress read
-    /// from the game's manifest. A Steam Ludrift started for it closes afterwards.
-    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+    /// Ludrift's Steam installs it out of sight: its licenses are shown in Ludrift first, then
+    /// Steam downloads it into Ludrift's games folder, its progress read from the game's manifest.
+    /// A Steam Ludrift started for it closes afterwards.
+    fn install(
+        &self,
+        id: &str,
+        progress: &dyn Fn(u64, u64),
+        ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<(), String> {
         use std::time::{Duration, Instant};
         let app: u64 = id
             .parse()
@@ -375,29 +547,34 @@ impl Store for SteamStore {
         if !steam.installed() || steam.account().is_none() {
             return Err("Ludrift's Steam isn't set up: install it and sign in (setup)".into());
         }
-        let was_running = steam.running();
-        let games = ludrift_core::prefs::Prefs::load()
-            .folder()
-            .join("PC_Games/Steam");
-        // no dialog when Steam is closed and can get its private network; Steam's own dialog
-        // otherwise (and when the silent way fails)
-        let mut silent = false;
-        if !was_running {
-            let _ = steam.ensure_library(&games);
-            match install_silently(&steam, app, &games) {
-                Ok(()) => silent = true,
-                Err(e) => eprintln!("ludrift: installing {app} without Steam's dialog: {e}"),
+        let name = ludrift_steam::app_info(&steam.root(), app)
+            .map(|a| a.name)
+            .unwrap_or_else(|| format!("Steam game {app}"));
+        let mut session = None;
+        if steam.running() {
+            // Steam is busy (a game runs): it can install, but no license could be shown now
+            if ludrift_steam::app_info(&steam.root(), app).is_some_and(|a| a.has_eula) {
+                return Err(format!(
+                    "{name} has a license to accept: install it when no game runs."
+                ));
             }
-        }
-        if !silent {
-            let mut c = steam.command();
-            if !was_running && !steam.running() {
-                c.args(["-nofriendsui", "-nochatui"]);
+            steam
+                .command()
+                .arg(format!("steam://install/{app}"))
+                .spawn()
+                .map_err(|e| format!("can't reach Steam: {e}"))?;
+        } else {
+            let games = ludrift_core::prefs::Prefs::load()
+                .folder()
+                .join("PC_Games/Steam");
+            steam.ensure_games_folder(&games)?;
+            let s = hidden::Session::new()?;
+            if let Err(e) = start_install(&steam, &s, app, &name, ask) {
+                steam.shutdown_and_wait();
+                return Err(e);
             }
-            c.arg(format!("steam://install/{app}"));
-            c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
+            session = Some(s);
         }
-        // then the download: follow its manifest
         let started = Instant::now();
         let result = loop {
             std::thread::sleep(Duration::from_secs(2));
@@ -405,27 +582,32 @@ impl Store for SteamStore {
                 Some(d) if d.done => break Ok(()),
                 Some(d) => progress(d.downloaded, d.to_download),
                 None if started.elapsed() > Duration::from_secs(15 * 60) => {
-                    break Err("Steam didn't start installing it (was the dialog closed?)".into());
+                    break Err(format!("Steam didn't start installing {name}."));
                 }
                 None => {}
             }
         };
-        if !was_running {
-            std::thread::sleep(Duration::from_secs(5));
-            let _ = steam.command().arg("-shutdown").status();
+        if session.is_some() {
+            steam.shutdown_and_wait();
         }
+        drop(session);
         result
     }
 
-    /// Ludrift's Steam asks to confirm, then removes the game.
+    /// Ludrift asks to confirm; then `ludrift steam uninstall` removes it while Steam is closed.
     fn uninstall(&self, id: &str) -> Result<Option<LaunchCommand>, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("“{id}” isn't a Steam app id"));
         }
-        let steam = Instance::ludrift();
-        let mut cmd = LaunchCommand::new(steam.steam_sh()).arg(format!("steam://uninstall/{id}"));
-        cmd.env = steam.env();
-        Ok(Some(cmd))
+        let cli = ludrift_core::runner::ludrift_cli()
+            .ok_or("the ludrift program isn't next to Ludrift (it uninstalls Steam games)")?;
+        Ok(Some(
+            LaunchCommand::new(cli)
+                .arg("--local")
+                .arg("steam")
+                .arg("uninstall")
+                .arg(format!("app_id={id}")),
+        ))
     }
 }
 
@@ -490,11 +672,11 @@ fn play(app_id: u64) -> Result<Played, String> {
         return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
     }
     let was_running = steam.running();
+    let mut session = None;
     if !was_running {
-        // a debugging port is never opened outside an install's private network
-        cdp::disable(&steam.root());
         // closed: the moment its files can be written. The game starts through ludrift-run (so its
-        // Ludrift settings reach it), and Ludrift's PC_Games/Steam is one of its libraries.
+        // Ludrift settings reach it, and it gets the desktop's own bus back), and Ludrift's
+        // PC_Games/Steam is Steam's library.
         if let Some(wrapper) = ludrift_run_path() {
             let wrapper = wrapper.display().to_string();
             let _ = ludrift_steam::set_launch_options(&steam.root(), app_id, |old| {
@@ -504,19 +686,20 @@ fn play(app_id: u64) -> Result<Played, String> {
         let games = ludrift_core::prefs::Prefs::load()
             .folder()
             .join("PC_Games/Steam");
-        let _ = steam.ensure_library(&games);
+        let _ = steam.ensure_games_folder(&games);
+        session = Some(hidden::Session::new()?);
     }
-    let mut c = steam.command();
-    if !was_running {
-        // no window, no friends list or chat: only what the game needs
-        c.args(["-silent", "-nofriendsui", "-nochatui"]);
-    }
+    // out of sight: no window, no tray icon, no friends list or chat; only the game shows
+    let mut c = match &session {
+        Some(s) => steam.hidden_command(s),
+        None => steam.command(),
+    };
     c.arg(format!("steam://rungameid/{app_id}"));
     c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
     let shutdown = || {
         if !was_running {
             std::thread::sleep(Duration::from_secs(5));
-            let _ = steam.command().arg("-shutdown").status();
+            steam.shutdown_and_wait();
         }
     };
     // Steam may update itself or build shaders first: up to ten minutes for the game to start
@@ -534,6 +717,7 @@ fn play(app_id: u64) -> Result<Played, String> {
         std::thread::sleep(Duration::from_secs(3));
     }
     shutdown();
+    drop(session);
     Ok(Played {
         app_id,
         started_steam: !was_running,

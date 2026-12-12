@@ -418,7 +418,12 @@ impl Store for GogStore {
     }
 
     /// gogdl downloads it into `PC_Games/GOG`, telling its progress.
-    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+    fn install(
+        &self,
+        id: &str,
+        progress: &dyn Fn(u64, u64),
+        _ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<(), String> {
         use std::io::BufRead as _;
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("“{id}” isn't a GOG id"));

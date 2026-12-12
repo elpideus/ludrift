@@ -20,6 +20,9 @@ pub const REAL_HOME: &str = "LUDRIFT_REAL_HOME";
 const XDG: [&str; 3] = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"];
 
 /// A Steam client living in its own home folder.
+/// How Ludrift always starts its Steam: no main window, no friends list, no chat.
+pub const HIDDEN: [&str; 3] = ["-silent", "-nofriendsui", "-nochatui"];
+
 #[derive(Clone, Debug)]
 pub struct Instance {
     pub home: PathBuf,
@@ -113,6 +116,24 @@ impl Instance {
         c
     }
 
+    /// Steam out of sight: no main window (`-silent`), no friends list or chat, and the private bus
+    /// of `session` (no tray icon, no notifications). Its sign-in is the only window it may show.
+    pub fn hidden_command(&self, session: &crate::hidden::Session) -> std::process::Command {
+        let mut c = self.command();
+        session.apply(&mut c);
+        c.args(HIDDEN);
+        c
+    }
+
+    /// Asks it to close, and waits until it has (up to a minute).
+    pub fn shutdown_and_wait(&self) {
+        let _ = self.command().arg("-shutdown").status();
+        let started = std::time::Instant::now();
+        while self.running() && started.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
     /// Installs it from Valve's bootstrap (its first start then updates Steam and asks to sign in).
     pub fn install(&self, cache: &Path) -> Result<PathBuf, String> {
         if self.installed() {
@@ -158,7 +179,56 @@ impl Instance {
         Ok(root)
     }
 
-    /// Makes `folder` one of its library folders (Ludrift's `PC_Games/Steam`), while it's closed.
+    /// Makes Ludrift's games folder (`PC_Games/Steam`) the place of Steam's own library, while it's
+    /// closed: Steam's `steamapps` becomes a link to `<games>/steamapps`. With one library Steam
+    /// installs straight away, without asking where (its interface asks only when there's a
+    /// choice). What Steam had in its own `steamapps` moves over; a second library entry for the
+    /// games folder (older Ludrift) is dropped.
+    pub fn ensure_games_folder(&self, games: &Path) -> Result<(), String> {
+        let target = games.join("steamapps");
+        std::fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let own = self.root().join("steamapps");
+        let linked = std::fs::read_link(&own).is_ok_and(|to| to == target);
+        if !linked {
+            if own.is_symlink() {
+                std::fs::remove_file(&own).map_err(|e| format!("{}: {e}", own.display()))?;
+            } else if own.is_dir() {
+                for entry in std::fs::read_dir(&own)
+                    .map_err(|e| format!("{}: {e}", own.display()))?
+                    .flatten()
+                {
+                    let to = target.join(entry.file_name());
+                    if to.exists() {
+                        // the games folder's copy wins (a marker, an older file)
+                        continue;
+                    }
+                    std::fs::rename(entry.path(), &to)
+                        .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+                }
+                // empty now, except what the games folder already had: those stay out of the way
+                let leftovers = own.with_file_name("steamapps.before-ludrift");
+                if std::fs::remove_dir(&own).is_err() {
+                    std::fs::rename(&own, &leftovers)
+                        .map_err(|e| format!("{}: {e}", own.display()))?;
+                }
+            }
+            std::os::unix::fs::symlink(&target, &own)
+                .map_err(|e| format!("{}: {e}", own.display()))?;
+        }
+        // the root library is the games folder now: no second entry for it, and no library marker
+        let _ = std::fs::remove_file(target.join("libraryfolder.vdf"));
+        let file = target.join("libraryfolders.vdf");
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            let kept = without_library(&text, games);
+            if kept != text {
+                std::fs::write(&file, kept).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes `folder` one of its library folders (a games folder on another drive), while it's
+    /// closed.
     pub fn ensure_library(&self, folder: &Path) -> Result<(), String> {
         let apps = folder.join("steamapps");
         std::fs::create_dir_all(&apps).map_err(|e| format!("{}: {e}", apps.display()))?;
@@ -183,6 +253,60 @@ impl Instance {
         }
         std::fs::write(&file, new).map_err(|e| format!("{}: {e}", file.display()))
     }
+}
+
+/// `libraryfolders.vdf` without the library at `folder`.
+pub fn without_library(text: &str, folder: &Path) -> String {
+    let v = ludrift_steam::Vdf::parse(text);
+    let Some(libs) = v.path(&["libraryfolders"]) else {
+        return text.to_string();
+    };
+    let want = folder.to_string_lossy();
+    let drop: Vec<String> = libs
+        .entries()
+        .iter()
+        .filter(|(_, lib)| {
+            lib.get("path")
+                .and_then(ludrift_steam::Vdf::str)
+                .is_some_and(|p| p.trim_end_matches('/') == want.trim_end_matches('/'))
+        })
+        .map(|(k, _)| k.to_string())
+        .collect();
+    if drop.is_empty() {
+        return text.to_string();
+    }
+    // cut each dropped entry's block out of the text, keeping everything else as Steam wrote it
+    let mut out = text.to_string();
+    for key in drop {
+        let head = format!("\t\"{key}\"\n\t{{");
+        let Some(start) = out.find(&head) else {
+            continue;
+        };
+        let mut depth = 0i32;
+        let mut end = None;
+        for (i, c) in out[start..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(start + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end {
+            let end = if out[end..].starts_with('\n') {
+                end + 1
+            } else {
+                end
+            };
+            out.replace_range(start..end, "");
+        }
+    }
+    out
 }
 
 /// `libraryfolders.vdf` with one more library folder (and Steam's own folder as entry 0 when the
@@ -245,6 +369,35 @@ fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_games_folder_becomes_steams_only_library() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let steam = Instance { home: home.clone() };
+        let root = steam.root();
+        let games = d.path().join("PC_Games/Steam");
+        std::fs::create_dir_all(root.join("steamapps/sourcemods")).unwrap();
+        std::fs::create_dir_all(games.join("steamapps")).unwrap();
+        std::fs::write(games.join("steamapps/libraryfolder.vdf"), "marker").unwrap();
+        let vdf = format!(
+            "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t}}\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t}}\n\t}}\n}}\n",
+            root.display(),
+            games.display()
+        );
+        std::fs::write(root.join("steamapps/libraryfolders.vdf"), &vdf).unwrap();
+
+        steam.ensure_games_folder(&games).unwrap();
+        let own = root.join("steamapps");
+        assert_eq!(std::fs::read_link(&own).unwrap(), games.join("steamapps"));
+        assert!(games.join("steamapps/sourcemods").is_dir());
+        assert!(!games.join("steamapps/libraryfolder.vdf").exists());
+        let libs = ludrift_steam::libraries(&root);
+        assert_eq!(libs, std::slice::from_ref(&root));
+        // again: nothing changes
+        steam.ensure_games_folder(&games).unwrap();
+        assert_eq!(std::fs::read_link(&own).unwrap(), games.join("steamapps"));
+    }
     use super::*;
 
     #[test]

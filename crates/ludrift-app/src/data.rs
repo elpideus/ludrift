@@ -125,6 +125,8 @@ pub struct Library {
     pub review_error: HashMap<i64, String>,
     /// What each game costs in every store; `None` inside: still asking.
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
+    /// A game waiting for "Uninstall?" to be answered.
+    pub confirm_uninstall: Option<i64>,
     /// News posts per game (empty: none, or the store didn't answer).
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
@@ -172,6 +174,7 @@ impl Library {
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
+            confirm_uninstall: None,
             verdict_open: false,
             screenshot: 0,
             search: String::new(),
@@ -239,6 +242,7 @@ impl Library {
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
+            confirm_uninstall: None,
             verdict_open: false,
             screenshot: 0,
             search: String::new(),

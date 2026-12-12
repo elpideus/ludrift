@@ -108,6 +108,20 @@ pub struct Review {
     pub language: Option<String>,
 }
 
+/// Something a store needs the user to answer while installing: a game's license to accept.
+/// Ludrift shows it in its own window; the store waits for the answer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Question {
+    /// The game it's about.
+    pub game: String,
+    /// "Cuphead: End User License Agreement".
+    pub title: String,
+    /// The text to read (plain).
+    pub text: String,
+    /// Where the text is from.
+    pub url: String,
+}
+
 /// Which players' reviews to show (`game.reviews`). The default: every review, most helpful
 /// first, review bombs left out.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -209,9 +223,15 @@ pub trait Store: Send + Sync {
         Ok(Vec::new())
     }
     /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as
-    /// it goes: `progress(done, total)` in bytes (total 0 while it isn't known). Blocks until it's
-    /// done. The default: this store can't install from Ludrift yet.
-    fn install(&self, _id: &str, _progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+    /// it goes: `progress(done, total)` in bytes (total 0 while it isn't known). `ask` puts a
+    /// question to the user (a license to accept) and gives the answer: true for accept. Blocks
+    /// until it's done. The default: this store can't install from Ludrift yet.
+    fn install(
+        &self,
+        _id: &str,
+        _progress: &dyn Fn(u64, u64),
+        _ask: &dyn Fn(&Question) -> bool,
+    ) -> Result<(), String> {
         Err(format!(
             "{} games can't be installed from Ludrift yet.",
             self.name()

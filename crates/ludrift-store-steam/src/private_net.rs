@@ -47,7 +47,11 @@ pub struct Private {
 
 /// Starts `steam` (its `steam.sh` with `args`, in its own environment) in a private network with
 /// internet. Returns once the network is attached.
-pub fn start(steam: &crate::Instance, args: &[&str]) -> Result<Private, String> {
+pub fn start(
+    steam: &crate::Instance,
+    session: &crate::hidden::Session,
+    args: &[&str],
+) -> Result<Private, String> {
     let mut c = Command::new("unshare");
     c.args(["--user", "--map-current-user", "--net", "--", "sh", "-c"])
         .arg(WAIT_FOR_NETWORK)
@@ -62,8 +66,9 @@ pub fn start(steam: &crate::Instance, args: &[&str]) -> Result<Private, String> 
     ] {
         c.env_remove(var);
     }
-    c.envs(steam.env())
-        .stdin(Stdio::null())
+    c.envs(steam.env());
+    session.apply(&mut c);
+    c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     {

@@ -861,7 +861,13 @@ fn more_menu(
                     PopupMenuItem::new("Uninstall…")
                         .icon(IconName::Delete)
                         .on_click(move |_, _, cx| {
-                            library.update(cx, |l, cx| l.uninstall(id, cx)).ok();
+                            // Ludrift asks first: the game's files go
+                            library
+                                .update(cx, |l, cx| {
+                                    l.confirm_uninstall = Some(id);
+                                    cx.notify();
+                                })
+                                .ok();
                         }),
                 );
             }

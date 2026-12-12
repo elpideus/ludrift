@@ -9,7 +9,56 @@
 use crate::db;
 use crate::model::Copy;
 use crate::queries;
-use ludrift_core::{Context, Event, LaunchCommand};
+use ludrift_core::{Context, Event, LaunchCommand, Question};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// Questions waiting for the user's answer (a license to accept): their id and where the answer
+/// goes.
+static WAITING: Mutex<Vec<(u64, mpsc::Sender<bool>)>> = Mutex::new(Vec::new());
+static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1);
+
+/// Puts a store's question to the user (event `install.question`) and waits for the answer
+/// (`install answer`), up to half an hour. No answer is a no.
+fn ask(cx: &Context, q: &Question) -> bool {
+    let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((id, tx));
+    cx.emit(Event::new(
+        "install.question",
+        serde_json::json!({
+            "id": id,
+            "game": q.game,
+            "title": q.title,
+            "text": q.text,
+            "url": q.url,
+        }),
+    ));
+    let answer = rx
+        .recv_timeout(Duration::from_secs(30 * 60))
+        .unwrap_or(false);
+    WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(i, _)| *i != id);
+    answer
+}
+
+/// The user's answer to a question an install waits on.
+pub fn answer(id: u64, accept: bool) -> Result<(), String> {
+    let waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, tx) = waiting
+        .iter()
+        .find(|(i, _)| *i == id)
+        .ok_or_else(|| format!("No install is waiting for answer {id}."))?;
+    tx.send(accept)
+        .map_err(|_| "That install stopped waiting.".to_string())
+}
 use serde::Serialize;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -172,7 +221,7 @@ pub fn install(cx: &Context, game: i64, store: Option<&str>) -> Result<Installed
         ));
     };
     progress(0, 0);
-    let result = s.install(&copy.store_id, &progress);
+    let result = s.install(&copy.store_id, &progress, &|q| ask(cx, q));
     // finished either way: the download leaves the list
     progress(1, 1);
     result?;
@@ -203,9 +252,9 @@ pub fn uninstall(cx: &Context, game: i64, store: Option<&str>) -> Result<Uninsta
         .ok_or_else(|| format!("{} games can't be uninstalled from Ludrift yet.", s.name()))?;
     spawn_detached(build(&cmd)).map_err(|e| format!("can't ask {}: {e}", s.name()))?;
     Ok(Uninstalling {
+        next: format!("Uninstalling {name}."),
         game: name,
         store: copy.store.clone(),
-        next: format!("{} asks to confirm.", s.name()),
     })
 }
 

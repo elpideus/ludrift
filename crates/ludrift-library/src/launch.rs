@@ -350,7 +350,10 @@ pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, Str
         serde_json::json!({ "game": game, "store": copy.store }),
     ));
     let started = std::time::Instant::now();
+    // while it plays, Ludrift's window program stays for its notifications, window closed or not
+    let playing = ludrift_core::playing::start();
     let status = build(&cmd).status();
+    drop(playing);
     let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
     queries::end_session(&conn, session)?;
     cx.emit(Event::new(

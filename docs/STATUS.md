@@ -82,10 +82,19 @@
   another, waiting while the pointer is on it; and the Alerts panel in the rail (a dot while
   something is unread), which keeps the last 100 in `~/.local/state/ludrift/notifications.json`.
   Clicking either brings Ludrift forward at the game's page. A friend's messages in a row are one
-  notification ("Ana (3 messages)", the newest text). Event `notification.new`; `ludrift
+  notification ("Ana (3 messages)", the newest text). The notifications belong to the program, not
+  its window: with the window closed while a game plays through Ludrift (each play session marks
+  itself in `$XDG_RUNTIME_DIR/ludrift/playing`), Ludrift stays windowless, no tray icon, and quits
+  once no game plays; a play session (or the terminal) whose notification finds no Ludrift starts
+  `ludrift-gui --background` to show it. A click on a windowless toast opens the window at the
+  game; starting Ludrift while it runs windowless brings its window back (also when it's open:
+  before, a second start only said "already open"). Event `notification.new`; `ludrift
   notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
   and a friend's real messages were taken; the toast showed above a fullscreen window and left
-  after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page.
+  after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page;
+  with the window closed during a game, a toast still showed and Ludrift quit when the game ended;
+  with no Ludrift running, a notification started it windowless, showed, and Ludrift left 30 s
+  later.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
@@ -132,7 +141,7 @@
 
 ## Checks
 
-186 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+188 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

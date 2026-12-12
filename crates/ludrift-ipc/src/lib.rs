@@ -287,17 +287,63 @@ impl Client {
 /// tracker) on to the window's engine, when a window is open at that moment. So the window hears
 /// that a session ended even though another process recorded it.
 pub fn forward_events(engine: &Engine) {
-    forward_events_to(engine, socket_path());
+    forward(engine, socket_path(), true);
 }
 
 /// [`forward_events`] to a given socket path (tests).
 pub fn forward_events_to(engine: &Engine, path: PathBuf) {
+    forward(engine, path, false);
+}
+
+/// Passes every event on to the window's engine. With `start_window`, a notification that finds no
+/// window starts Ludrift's window program windowless (`ludrift-gui --background`) to show it: a
+/// game's notifications show even with Ludrift's window closed.
+fn forward(engine: &Engine, path: PathBuf, start_window: bool) {
     engine.subscribe("", move |event| {
-        if let Some(mut client) = Client::connect_at(&path) {
-            let input = serde_json::json!({ "topic": event.topic, "data": event.data });
+        let input = serde_json::json!({ "topic": event.topic, "data": event.data });
+        let mut client = Client::connect_at(&path);
+        if client.is_none() && start_window && event.topic == ludrift_core::Notification::TOPIC {
+            client = start_windowless(&path);
+        }
+        if let Some(mut client) = client {
             client.call(Caller::Terminal, "events.emit", input).ok();
         }
     });
+}
+
+/// Starts `ludrift-gui --background` (not again within a few seconds) and waits for its socket.
+fn start_windowless(path: &Path) -> Option<Client> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+    let has_screen = ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    let gui = ludrift_core::runner::ludrift_gui().filter(|_| has_screen)?;
+    {
+        let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if started.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+            let spawned = std::process::Command::new(gui)
+                .arg("--background")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            if let Ok(mut child) = spawned {
+                // reaped when it quits, so it isn't left a zombie of this process
+                std::thread::spawn(move || child.wait());
+                *started = Some(Instant::now());
+            }
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        if let Some(client) = Client::connect_at(path) {
+            return Some(client);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
 }
 
 /// Calls an action on the window's engine when a window is open, else on `local`.

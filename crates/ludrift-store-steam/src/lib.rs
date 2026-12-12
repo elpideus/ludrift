@@ -816,6 +816,9 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
     if !private_net::available() || bridge_path().is_none() {
         return Err("Playing Steam games needs pasta (the passt package).".into());
     }
+    // a game plays (also when started from the terminal, with no tracker): Ludrift's window program
+    // stays, or starts windowless, for its notifications
+    let _playing = ludrift_core::playing::start();
     // closed: the moment its files can be written. The game starts through ludrift-run (so its
     // Ludrift settings reach it, and it gets the desktop's own bus back), and Ludrift's
     // PC_Games/Steam is Steam's library.

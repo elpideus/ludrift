@@ -28,3 +28,15 @@ Ludrift.
 Your answers are in `docs/brand-review/answers.md`. Pip L's refined master is the logo, the solid die
 the app icon, the small cut for 16 to 32 px, and the logo follows the accent colour. The brand kit is
 being built in `branding/kit/`.
+
+## 3. Brand kit: three things to check
+
+The kit is in `branding/kit/`. Its guidelines page: https://claude.ai/artifact/XcaUmA2RykmfK7MU3Rejg2
+
+- **App icon pips are filled near-black, not cut out.** On dark panels it looks the same as the
+  logo. Cut-out pips would show the panel through them (white on a light panel). *(default: filled)*
+- **The light palette and the deep-mint accent (#267046) for light mode** were my proposal. They pass
+  WCAG AA contrast. *(default: use them; the window already does)*
+- **Minimum sizes:** symbol 33 px, small cut 16 px, horizontal lockup 24 px high. *(default: these)*
+
+**Your answer:**

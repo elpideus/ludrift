@@ -261,7 +261,7 @@ impl Engine {
             };
             if !approver.approve(&request) {
                 return Err(ActionError::Denied(format!(
-                    "“{}” denied by the user.",
+                    "“{}” rejected by the user.",
                     info.name
                 )));
             }

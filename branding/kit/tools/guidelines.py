@@ -495,6 +495,7 @@ def page():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ludrift brand guidelines</title>
+<meta name="claude:search" content="Brand guidelines for Ludrift, a Linux game launcher. It shows the logo, a die whose five pips form an L, with its versions, clear space and minimum sizes, the dark and light colour palettes with contrast figures, the type, and the short, quiet voice with before and after message examples. A dark brand book page with a light mode button.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&amp;display=swap" rel="stylesheet">

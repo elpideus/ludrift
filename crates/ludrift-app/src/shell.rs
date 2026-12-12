@@ -512,18 +512,20 @@ impl Shell {
                                             d.child(format!("{waiting} more waiting."))
                                         }),
                                 )
-                                .child(Button::new("ai-deny").ghost().label("Deny").on_click(
+                                .child(Button::new("ai-deny").ghost().label("Reject").on_click(
                                     cx.listener(|this, _, _, cx| {
                                         this.answer(false);
                                         cx.notify();
                                     }),
                                 ))
-                                .child(Button::new("ai-allow").primary().label("Allow").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.answer(true);
-                                        cx.notify();
-                                    }),
-                                )),
+                                .child(
+                                    Button::new("ai-allow").primary().label("Approve").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.answer(true);
+                                            cx.notify();
+                                        }),
+                                    ),
+                                ),
                         ),
                 )
                 .into_any_element(),

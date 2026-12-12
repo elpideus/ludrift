@@ -85,6 +85,6 @@ mod tests {
         assert_eq!(pending.request.action.name, "game.favorite");
         pending.answer(false);
         let err = call.join().unwrap().unwrap_err().to_string();
-        assert!(err.contains("denied"), "{err}");
+        assert!(err.contains("rejected"), "{err}");
     }
 }

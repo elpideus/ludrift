@@ -24,6 +24,8 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_store_steam::SteamModule));
     #[cfg(feature = "heroic")]
     list.push(Box::new(ludrift_store_heroic::HeroicModule));
+    #[cfg(feature = "runtimes")]
+    list.push(Box::new(ludrift_runtimes::RuntimesModule));
     #[cfg(feature = "library")]
     list.push(Box::new(ludrift_library::LibraryModule));
     list

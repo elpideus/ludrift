@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 pub struct Prefs {
     /// What AI assistants may do. `allow` is never saved: it lasts until Ludrift closes.
     pub ai_access: AiAccess,
+    /// The main Ludrift folder (launchers, games, prefixes, runtimes, clips: SPEC.md section 6).
+    /// Unset: `~/Games/Ludrift`.
+    pub folder: Option<String>,
 }
 
 /// Where the preferences file is.
@@ -20,6 +23,24 @@ pub fn path() -> PathBuf {
 }
 
 impl Prefs {
+    /// The main Ludrift folder: `$LUDRIFT_FOLDER`, else the saved one, else `~/Games/Ludrift`.
+    pub fn folder(&self) -> PathBuf {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        if let Some(f) = std::env::var_os("LUDRIFT_FOLDER").filter(|f| !f.is_empty()) {
+            return PathBuf::from(f);
+        }
+        match self.folder.as_deref() {
+            Some("~") => home,
+            Some(f) => f
+                .strip_prefix("~/")
+                .map(|rest| home.join(rest))
+                .unwrap_or_else(|| PathBuf::from(f)),
+            None => home.join("Games/Ludrift"),
+        }
+    }
+
     /// Reads the preferences. A missing or broken file gives the defaults (and a broken one is
     /// reported on stderr, not fatal).
     pub fn load() -> Prefs {
@@ -67,11 +88,13 @@ mod tests {
         assert_eq!(Prefs::load_from(&file), Prefs::default());
         let p = Prefs {
             ai_access: AiAccess::ReadOnly,
+            folder: Some("~/Play".into()),
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);
         Prefs {
             ai_access: AiAccess::Allow,
+            folder: None,
         }
         .save_to(&file)
         .unwrap();

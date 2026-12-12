@@ -7,6 +7,7 @@
 use crate::approvals::{self, Pending};
 use crate::data::Library;
 use crate::game_settings::GameSettings;
+use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::{pages, panels, theme};
@@ -142,6 +143,8 @@ pub struct Shell {
     /// The command palette, while it's open.
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
+    /// Long jobs and their progress.
+    jobs: Entity<Jobs>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -153,6 +156,7 @@ impl Shell {
         if theme::follow_window(window.appearance()) {
             theme::apply(cx);
         }
+        let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -245,6 +249,7 @@ impl Shell {
             approvals: VecDeque::new(),
             palette: None,
             focus,
+            jobs,
             _subscriptions: subscriptions,
         }
     }
@@ -290,7 +295,8 @@ impl Shell {
             return panel.clone();
         }
         let engine = self.library.read(cx).engine().clone();
-        let panel = cx.new(|cx| PrefsPanel::new(engine, cx));
+        let jobs = self.jobs.clone();
+        let panel = cx.new(|cx| PrefsPanel::new(engine, jobs, cx));
         let sub = cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
             this.panel = None;
             this.prefs = None;

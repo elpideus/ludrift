@@ -1,19 +1,51 @@
 //! Ludrift's own settings, in a floating panel (the rail's Settings): what AI assistants may do,
-//! and what this Ludrift is. Reads and changes them through actions, like every front end.
+//! the Proton and Wine builds (Compatibility), and what this Ludrift is. Reads and changes them
+//! through actions, like every front end.
 
 use crate::data;
 use crate::drag;
+use crate::jobs::Jobs;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
-    Context, DismissEvent, ElementId, EventEmitter, FontWeight, IntoElement, ParentElement, Render,
-    SharedString, Window, div, prelude::*, px,
+    Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+#[derive(Clone, Debug, Deserialize)]
+struct Runtime {
+    name: String,
+    kind: String,
+    source: String,
+    version: Option<String>,
+    removable: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Release {
+    name: String,
+    installed: bool,
+    size_bytes: u64,
+}
+
+/// Where a build comes from, as people say it.
+fn source_name(source: &str) -> &str {
+    match source {
+        "ludrift" => "Ludrift",
+        "steam" => "Steam (yours)",
+        "steam-system" => "Steam (system)",
+        "valve" => "Valve",
+        "heroic" => "Heroic",
+        "system" => "System",
+        other => other,
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 struct Access {
@@ -39,6 +71,13 @@ pub struct PrefsPanel {
     version: String,
     error: Option<String>,
     position: drag::Position,
+    runtimes: Vec<Runtime>,
+    /// The newest GE-Proton, to offer.
+    latest: Option<Release>,
+    /// A build being installed (its progress is in `jobs`).
+    installing: Option<String>,
+    jobs: Entity<Jobs>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl drag::Movable for PrefsPanel {
@@ -50,15 +89,22 @@ impl drag::Movable for PrefsPanel {
 impl EventEmitter<DismissEvent> for PrefsPanel {}
 
 impl PrefsPanel {
-    pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> PrefsPanel {
+    pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> PrefsPanel {
+        let subscriptions = vec![cx.observe(&jobs, |_, _, cx| cx.notify())];
         let panel = PrefsPanel {
             engine,
             access: None,
             version: String::new(),
             error: None,
             position: drag::Position::default(),
+            runtimes: Vec::new(),
+            latest: None,
+            installing: None,
+            jobs,
+            _subscriptions: subscriptions,
         };
         panel.load(cx);
+        panel.load_runtimes(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -82,6 +128,158 @@ impl PrefsPanel {
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    fn load_runtimes(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "runtimes.list",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Vec<Runtime>, String>, _| {
+                if let Ok(list) = r {
+                    this.runtimes = list;
+                }
+            },
+        );
+        data::call(
+            &self.engine,
+            "runtimes.available",
+            json!({ "source": "ge-proton" }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Vec<Release>, String>, _| {
+                this.latest = r.ok().and_then(|l| l.into_iter().next());
+            },
+        );
+    }
+
+    fn install(&mut self, name: String, cx: &mut Context<Self>) {
+        self.installing = Some(name.clone());
+        self.error = None;
+        data::call(
+            &self.engine,
+            "runtimes.install",
+            json!({ "source": "ge-proton", "name": name }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
+                this.installing = None;
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load_runtimes(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    fn remove(&mut self, name: String, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "runtimes.remove",
+            json!({ "name": name }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load_runtimes(cx);
+            },
+        );
+    }
+
+    /// The Compatibility section: the builds on this PC, and the newest GE-Proton to get.
+    fn compatibility(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let mut out = Vec::new();
+        for r in &self.runtimes {
+            let name = r.name.clone();
+            let detail = match &r.version {
+                Some(v) if v != &r.name => format!("{} · {} · {v}", source_name(&r.source), r.kind),
+                _ => format!("{} · {}", source_name(&r.source), r.kind),
+            };
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().truncate().child(r.name.clone()))
+                            .child(div().text_xs().text_color(theme::text_dim()).child(detail)),
+                    )
+                    .when(r.removable, |d| {
+                        d.child(
+                            Button::new(ElementId::from(SharedString::from(format!(
+                                "rm-{}",
+                                r.name
+                            ))))
+                            .ghost()
+                            .small()
+                            .icon(IconName::Delete)
+                            .tooltip("Remove")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.remove(name.clone(), cx)),
+                            ),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        // the newest GE-Proton: get it, or see it downloading
+        if let Some(l) = &self.latest {
+            let job = self.jobs.read(cx).get(&l.name).cloned();
+            if self.installing.as_deref() == Some(l.name.as_str()) {
+                let fraction = job.as_ref().map_or(0.0, |j| j.fraction());
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().child(format!(
+                            "Installing {}: {}%",
+                            l.name,
+                            (fraction * 100.0).round()
+                        )))
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .w_full()
+                                .rounded_full()
+                                .bg(theme::control())
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(theme::accent())
+                                        .w(gpui_kit::relative(fraction)),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            } else if l.installed {
+                out.push(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(format!("{}: installed. Newest GE-Proton.", l.name))
+                        .into_any_element(),
+                );
+            } else {
+                let name = l.name.clone();
+                out.push(
+                    Button::new("get-ge-proton")
+                        .small()
+                        .icon(IconName::Plus)
+                        .label(format!("Get {} ({})", l.name, data::size(l.size_bytes)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.install(name.clone(), cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+        out
     }
 
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
@@ -204,11 +402,14 @@ impl Render for PrefsPanel {
             gpui_kit::point(px(16.), px(16.)),
             cx,
         );
+        let compatibility = self.compatibility(cx);
+        let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
             .absolute()
             .left(at.x)
             .top(at.y)
             .w(px(theme::PANEL_WIDTH))
+            .max_h(max_h)
             .flex()
             .flex_col()
             .gap_2()
@@ -228,17 +429,36 @@ impl Render for PrefsPanel {
                     .text_xs()
                     .child(e)
             }))
-            .child(section("AI assistants"))
-            .children(levels)
-            .child(div().text_xs().text_color(theme::text_dim()).child(offered))
-            .child(section("Theme"))
-            .child(line("Mode", "Dark. Light mode: not built yet."))
-            .child(section("About"))
-            .child(line("Version", self.version.clone()))
-            .child(line(
-                "Preferences",
-                ludrift_core::prefs::path().display().to_string(),
-            ));
+            .child(
+                div()
+                    .id("prefs-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .pr_2()
+                            .child(section("AI assistants"))
+                            .children(levels)
+                            .child(div().text_xs().text_color(theme::text_dim()).child(offered))
+                            .child(section("Compatibility"))
+                            .children(compatibility)
+                            .child(section("Theme"))
+                            .child(line(
+                                "Mode",
+                                "Follows the desktop: dark or light, and its accent colour.",
+                            ))
+                            .child(section("About"))
+                            .child(line("Version", self.version.clone()))
+                            .child(line(
+                                "Preferences",
+                                ludrift_core::prefs::path().display().to_string(),
+                            )),
+                    ),
+            );
         drag::follow(root, false, cx)
     }
 }

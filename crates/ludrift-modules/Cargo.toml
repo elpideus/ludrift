@@ -8,11 +8,12 @@ license.workspace = true
 [features]
 # Each optional module is a feature, on by default. `cargo build --no-default-features --features …`
 # builds a Ludrift with only some of them.
-default = ["settings", "system", "steam", "heroic", "library"]
+default = ["settings", "system", "steam", "heroic", "runtimes", "library"]
 settings = ["dep:ludrift-settings"]
 system = ["dep:ludrift-detect"]
 steam = ["dep:ludrift-store-steam"]
 heroic = ["dep:ludrift-store-heroic"]
+runtimes = ["dep:ludrift-runtimes"]
 library = ["dep:ludrift-library"]
 
 [dependencies]
@@ -21,4 +22,5 @@ ludrift-settings = { workspace = true, optional = true }
 ludrift-detect = { workspace = true, optional = true }
 ludrift-store-steam = { workspace = true, optional = true }
 ludrift-store-heroic = { workspace = true, optional = true }
+ludrift-runtimes = { workspace = true, optional = true }
 ludrift-library = { workspace = true, optional = true }

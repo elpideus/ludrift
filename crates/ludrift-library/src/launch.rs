@@ -55,40 +55,53 @@ fn command_for(
     conn: &rusqlite::Connection,
     copy: &Copy,
 ) -> Result<LaunchCommand, String> {
-    if copy.store == "custom" {
-        let cmd = queries::custom_command(conn, &copy.store_id)?;
-        // a Windows program goes through umu, with its own prefix
-        if crate::umu::is_windows_program(&cmd.program) {
-            let name: String = conn
-                .query_row(
-                    "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
-                     WHERE e.store = 'custom' AND e.store_id = ?1",
-                    [&copy.store_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            return crate::umu::wrap(cx, &name, cmd);
-        }
+    let cmd = if copy.store == "custom" {
+        queries::custom_command(conn, &copy.store_id)?
+    } else {
+        cx.engine()
+            .store(&copy.store)
+            .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?
+            .launch(&copy.store_id)?
+    };
+    // Steam's games get their settings from ludrift-run in Ludrift's Steam's launch options; the
+    // games Ludrift starts itself get them here
+    if copy.store == "steam" {
         return Ok(cmd);
     }
-    let cmd = cx
-        .engine()
-        .store(&copy.store)
-        .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?
-        .launch(&copy.store_id)?;
-    // a store's Windows program (an Epic or GOG game started directly) goes through umu too
-    if crate::umu::is_windows_program(&cmd.program) {
-        let name: String = conn
-            .query_row(
-                "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
-                 WHERE e.store = ?1 AND e.store_id = ?2",
-                [&copy.store, &copy.store_id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        return crate::umu::wrap(cx, &name, cmd);
+    let name: String = conn
+        .query_row(
+            "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
+             WHERE e.store = ?1 AND e.store_id = ?2",
+            [&copy.store, &copy.store_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    // a Windows program goes through umu
+    let cmd = if crate::umu::is_windows_program(&cmd.program) {
+        crate::umu::wrap(cx, &name, cmd)?
+    } else {
+        cmd
+    };
+    Ok(with_settings(cx, copy, &name, cmd))
+}
+
+/// The command through ludrift-run with the game's settings file (made the first time). Without
+/// ludrift-run or the settings module, the game still starts, as it is.
+fn with_settings(cx: &Context, copy: &Copy, name: &str, cmd: LaunchCommand) -> LaunchCommand {
+    let which = serde_json::json!({
+        "store": copy.store,
+        "store_id": copy.store_id,
+        "name": name,
+        "dir": copy.install_dir,
+    });
+    let key = cx
+        .call("settings.key", which)
+        .ok()
+        .and_then(|v| v["key"].as_str().map(str::to_string));
+    match (ludrift_core::runner::ludrift_run(), key) {
+        (Some(run), Some(key)) => cmd.with_settings(run, &key),
+        _ => cmd,
     }
-    Ok(cmd)
 }
 
 pub(crate) fn build(cmd: &LaunchCommand) -> Command {

@@ -30,9 +30,10 @@ ludrift-mcp = { path = "crates/ludrift-mcp" }
 
 # Libraries (latest stable versions, checked on crates.io in December 2026)
 env_logger = "0.11"
-gpui = "0.3"
-# wayland + x11 must be named: without them gpui starts headless and no window ever appears
-gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+# GPUI Kit: Zed's GPUI (a newer snapshot) + its platform layer + 60+ components + Lucide icons.
+# It turns on Wayland itself, and X11 through its default features. Without both, gpui would start
+# headless and no window would ever appear.
+gpui-kit = "0.13"
 libc = "0.2"
 rmcp = { version = "3.13", features = ["transport-io"] }
 schemars = "1.2"

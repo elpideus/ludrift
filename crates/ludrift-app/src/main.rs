@@ -1,8 +1,7 @@
 //! `ludrift-gui`: Ludrift's window. Usually started by `ludrift` with no arguments. The views are in
 //! the `ludrift_app` library.
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
-use gpui_platform::application;
+use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use ludrift_app::{WINDOW_SIZE, shell};
 use std::sync::Arc;
 
@@ -30,7 +29,7 @@ fn main() {
         }
     };
 
-    application().run(move |cx: &mut App| {
+    gpui_kit::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _window| {
             if cx.windows().is_empty() {
                 cx.quit();

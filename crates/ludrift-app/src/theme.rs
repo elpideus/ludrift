@@ -1,7 +1,7 @@
 //! Colours and sizes, in one place. Dark only for now; light mode and the system accent colour
 //! (through the XDG settings portal) come with the theming work in milestone 1.
 
-use gpui::{Rgba, SharedString, rgb};
+use gpui_kit::{Rgba, SharedString, rgb};
 use std::sync::OnceLock;
 
 /// The desktop's interface font: whatever fontconfig gives for `sans-serif` (Noto Sans on KDE,

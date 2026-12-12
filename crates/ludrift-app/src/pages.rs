@@ -1,7 +1,7 @@
 //! What each page shows. Pages read everything through the engine's actions, like every front end.
 
 use crate::theme;
-use gpui::{
+use gpui_kit::{
     FontWeight, IntoElement, ParentElement, div, linear_color_stop, linear_gradient, prelude::*,
     px, rgb,
 };
@@ -180,7 +180,7 @@ fn details(engine: &Engine) -> impl IntoElement + use<> {
         )
 }
 
-fn card(title: &'static str) -> gpui::Div {
+fn card(title: &'static str) -> gpui_kit::Div {
     div()
         .flex_1()
         .min_w_0()
@@ -200,7 +200,7 @@ fn card(title: &'static str) -> gpui::Div {
         )
 }
 
-fn module_rows(modules: &Value) -> Vec<gpui::Div> {
+fn module_rows(modules: &Value) -> Vec<gpui_kit::Div> {
     modules
         .as_array()
         .map(|list| {

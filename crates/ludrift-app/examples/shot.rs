@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings]
 
-use gpui::{AppContext, HeadlessAppContext, px, size};
+use gpui_kit::{AppContext, HeadlessAppContext, px, size};
 use ludrift_app::WINDOW_SIZE;
 use ludrift_app::shell::{Page, Panel, Shell};
 use std::sync::Arc;
@@ -27,11 +27,11 @@ fn main() {
     };
 
     let engine = Arc::new(ludrift_modules::engine().expect("the engine builds"));
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
         Arc::new(()),
-        gpui_platform::current_headless_renderer,
+        gpui_kit::platform::current_headless_renderer,
     );
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |_, cx| {

@@ -5,7 +5,7 @@
 //! at a time. See SPEC.md section 7.
 
 use crate::{pages, panels, theme};
-use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_kit::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 use ludrift_core::Engine;
 use std::sync::Arc;
 

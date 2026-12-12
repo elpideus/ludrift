@@ -14,7 +14,7 @@
 //! Twintail's database and manifests are read with sqlite3, and the network with curl, as the
 //! twintail-steam script this replaces did: the launcher stays free of libraries of its own.
 
-use ludrift_settings::runner::{TWINTAIL, TwintailRun, newer};
+use ludrift_settings::runner::{TwintailRun, newer, twintail};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -27,7 +27,6 @@ const RT_BRANCH: &str = "latest-public-beta";
 const HIDE: &str = "MANGOHUD_CONFIG=read_cfg,no_display";
 
 pub struct Ctx<'a> {
-    pub home: &'a Path,
     /// ludrift-run's state folder: the runtime download and its lock go here
     pub state: &'a Path,
     pub game: &'a str,
@@ -35,8 +34,9 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Ludrift's own Twintail data, never the user's.
     fn data(&self) -> PathBuf {
-        self.home.join(".local/share/twintaillauncher")
+        data_home().join("twintaillauncher")
     }
     fn db(&self) -> PathBuf {
         self.data().join("storage.db")
@@ -134,18 +134,26 @@ fn alive(c: &mut Child) -> bool {
     matches!(c.try_wait(), Ok(None))
 }
 
-/// Twintail's program (LUDRIFT_TWINTAIL: another one, to test with).
+/// Ludrift's own Twintail program (LUDRIFT_TWINTAIL: another one, to test with).
 fn ttl_path() -> String {
-    std::env::var("LUDRIFT_TWINTAIL").unwrap_or_else(|_| TWINTAIL.to_string())
+    twintail()
+}
+
+/// The XDG data folder Ludrift's Twintail runs with.
+fn data_home() -> PathBuf {
+    ludrift_settings::runner::twintail_data()
+}
+
+/// Twintail, with Ludrift's own data folder.
+fn ttl() -> Command {
+    let mut c = Command::new(ttl_path());
+    c.env("XDG_DATA_HOME", data_home());
+    c
 }
 
 /// Twintail is single-instance: starting it again only shows the open window.
 fn show_ttl() {
-    if let Ok(mut c) = Command::new(ttl_path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    if let Ok(mut c) = ttl().stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         std::thread::spawn(move || {
             let _ = c.wait();
         });
@@ -474,7 +482,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         log(&format!(
             "update: {name} has {installed}, {latest} is out: opening Twintail's window"
         ));
-        let child = Command::new(ttl_path()).spawn();
+        let child = ttl().spawn();
         notify(
             &format!("{} {latest} is available", c.game),
             "Update it in TwintailLauncher, then press Play there.",
@@ -494,9 +502,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
                 &latest
             }
         ));
-        Command::new(ttl_path())
-            .args(argv.get(1..).unwrap_or_default())
-            .spawn()
+        ttl().args(argv.get(1..).unwrap_or_default()).spawn()
     };
     let mut ttl = match spawned {
         Ok(child) => child,

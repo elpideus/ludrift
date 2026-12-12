@@ -402,7 +402,6 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         };
         return twintail::run(
             &twintail::Ctx {
-                home: &paths.home,
                 state: &paths.state,
                 game: &game.info.name,
                 log: &log,

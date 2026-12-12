@@ -6,20 +6,138 @@
 //! made for it (the game's login and data are there), through umu, with Ludrift's own per-game
 //! settings. It goes through Twintail when Twintail does something Ludrift doesn't yet: a game that
 //! needs Twintail's patch (jadeite), mods (XXMI), the FPS unlocker, or an update that's waiting.
+//!
+//! Twintail itself is Ludrift's own copy too: fetched from its GitHub releases (its Debian package,
+//! unpacked into `Launchers/Twintail/app`; nothing is installed system-wide). A Twintail the user
+//! installed is never used.
 
-use ludrift_core::{Art, LaunchCommand, Module, ModuleInfo, Registrar, Store, StoreGame};
+use ludrift_core::{
+    ActionError, Art, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
+    StoreGame, action,
+};
 use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// Twintail's program.
-pub const PROGRAM: &str = "/usr/bin/twintaillauncher";
+/// Where Twintail is published.
+const REPO: &str = "TwintailTeam/TwintailLauncher";
+/// The release file Ludrift takes: the Debian package for x86-64.
+const PACKAGE: &str = "_amd64.deb";
+
+/// Ludrift's own Twintail: `<main folder>/Launchers/Twintail`.
+pub fn launcher_dir() -> PathBuf {
+    ludrift_core::prefs::Prefs::load().twintail_dir()
+}
+
+/// Its program, inside the unpacked package (Twintail finds its resources in `../lib/twintaillauncher`).
+pub fn program(launcher: &Path) -> PathBuf {
+    launcher.join("app/usr/bin/twintaillauncher")
+}
+
+/// The Twintail version Ludrift fetched.
+pub fn version(launcher: &Path) -> Option<String> {
+    std::fs::read_to_string(launcher.join("version"))
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Fetches Twintail's newest release and puts it in place of the old one. Gives the version.
+pub fn fetch(launcher: &Path) -> Result<String, String> {
+    let (tag, deb) = ludrift_runtimes::tools::fetch_release(REPO, PACKAGE)?;
+    put_in_place(launcher, &deb, &tag)?;
+    Ok(tag)
+}
+
+/// Unpacks a Twintail package next to the current one, then swaps them.
+fn put_in_place(launcher: &Path, deb: &[u8], version: &str) -> Result<(), String> {
+    let new = launcher.join("app.new");
+    let _ = std::fs::remove_dir_all(&new);
+    ludrift_runtimes::tools::deb_unpack(deb, &new)?;
+    if !new.join("usr/bin/twintaillauncher").is_file() {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err("The package has no usr/bin/twintaillauncher.".into());
+    }
+    let app = launcher.join("app");
+    let old = launcher.join("app.old");
+    let _ = std::fs::remove_dir_all(&old);
+    if app.exists() {
+        std::fs::rename(&app, &old).map_err(|e| format!("{}: {e}", app.display()))?;
+    }
+    std::fs::rename(&new, &app).map_err(|e| format!("{}: {e}", app.display()))?;
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::write(launcher.join("version"), version).ok();
+    Ok(())
+}
+
+/// System libraries Twintail's window needs that this PC doesn't have (they come from the
+/// distribution's packages).
+pub fn missing_libraries() -> Vec<&'static str> {
+    const DIRS: [&str; 4] = [
+        "/usr/lib",
+        "/usr/lib64",
+        "/usr/lib/x86_64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+    ];
+    [
+        ("libwebkit2gtk-4.1.so.0", "webkit2gtk-4.1"),
+        ("libgtk-3.so.0", "gtk3"),
+    ]
+    .into_iter()
+    .filter(|(file, _)| !DIRS.iter().any(|d| Path::new(d).join(file).exists()))
+    .map(|(_, package)| package)
+    .collect()
+}
+
+/// Twintail's state, for the setup and `ludrift twintail status`.
+#[derive(Debug, Serialize)]
+pub struct Status {
+    /// Ludrift has its own Twintail.
+    pub installed: bool,
+    pub version: Option<String>,
+    pub program: PathBuf,
+    /// Its own data folder.
+    pub data: PathBuf,
+    /// System packages its window needs that are missing.
+    pub missing: Vec<&'static str>,
+    pub games: usize,
+}
+
+fn status() -> Status {
+    let launcher = launcher_dir();
+    let program = program(&launcher);
+    Status {
+        installed: program.is_file(),
+        version: version(&launcher),
+        program,
+        data: data_home(),
+        missing: missing_libraries(),
+        games: games(&database()).map(|g| g.len()).unwrap_or(0),
+    }
+}
+
+/// Ludrift's Twintail with its own data folder, never the user's.
+fn twintail_command(args: &[String]) -> Result<LaunchCommand, String> {
+    let program = program(&launcher_dir());
+    if !program.is_file() {
+        return Err(
+            "Twintail isn't installed. Install it in Ludrift's setup or: ludrift twintail install"
+                .into(),
+        );
+    }
+    let mut cmd = LaunchCommand::new(&program);
+    for a in args {
+        cmd = cmd.arg(a.clone());
+    }
+    cmd.env
+        .insert("XDG_DATA_HOME".into(), data_home().display().to_string());
+    Ok(cmd)
+}
 
 /// Ludrift's own Twintail data: `<main folder>/Launchers/Twintail/data` (its XDG data folder), apart
 /// from a Twintail the user may have (SPEC.md section 2).
 pub fn data_home() -> PathBuf {
-    ludrift_core::prefs::Prefs::load()
-        .folder()
-        .join("Launchers/Twintail/data")
+    ludrift_core::prefs::Prefs::load().twintail_data()
 }
 
 /// Its database: `$LUDRIFT_TWINTAIL_DB`, else `<data_home>/twintaillauncher/storage.db`.
@@ -116,14 +234,7 @@ impl Store for TwintailStore {
             Ok(cmd) => Ok(cmd),
             Err(why) => {
                 eprintln!("ludrift: {id}: starting through Twintail ({why})");
-                if !Path::new(PROGRAM).is_file() {
-                    return Err("TwintailLauncher not installed.".into());
-                }
-                // Ludrift's own Twintail: its data folder, never the user's
-                let mut cmd = LaunchCommand::new(PROGRAM).arg(format!("--install={id}"));
-                cmd.env
-                    .insert("XDG_DATA_HOME".into(), data_home().display().to_string());
-                Ok(cmd)
+                twintail_command(&[format!("--install={id}")])
             }
         }
     }
@@ -230,18 +341,128 @@ impl Module for TwintailModule {
         ModuleInfo {
             id: "twintail",
             name: "Twintail games",
-            summary: "Reads the games installed with TwintailLauncher, and starts them through it.",
+            summary: "Ludrift's own TwintailLauncher: its games (Genshin Impact, Honkai, Zenless Zone Zero…), started directly when nothing is lost.",
         }
     }
 
     fn register(&self, r: &mut Registrar) {
         r.store(TwintailStore);
+        r.action(action(
+            "twintail.status",
+            "Shows Ludrift's own Twintail: installed or not, its version, its data folder, its games.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(status()),
+        ));
+        r.action(action(
+            "twintail.install",
+            "Fetches Twintail (or its newest version) into Ludrift's Launchers folder. Nothing is installed system-wide.",
+            Safety::Changes,
+            |_, _: NoInput| {
+                let launcher = launcher_dir();
+                fetch(&launcher).map_err(ActionError::failed)?;
+                Ok(status())
+            },
+        ));
+        r.action(action(
+            "twintail.open",
+            "Opens Ludrift's Twintail, to install or update its games.",
+            Safety::NeverForAi,
+            |_, _: NoInput| {
+                let cmd = twintail_command(&[]).map_err(ActionError::failed)?;
+                let mut p = std::process::Command::new(&cmd.program);
+                p.args(&cmd.args).envs(&cmd.env);
+                p.stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                p.spawn()
+                    .map_err(|e| ActionError::failed(format!("Twintail didn't start: {e}")))?;
+                Ok("Twintail opened.")
+            },
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Debian package holding `files`, built here (nothing downloaded).
+    fn package(files: &[(&str, &str)]) -> Vec<u8> {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        for (path, text) in files {
+            let f = root.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let tar = d.path().join("data.tar.gz");
+        assert!(
+            std::process::Command::new("tar")
+                .arg("-czf")
+                .arg(&tar)
+                .arg("-C")
+                .arg(&root)
+                .arg(".")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let data = std::fs::read(&tar).unwrap();
+        let mut deb = b"!<arch>\n".to_vec();
+        for (name, bytes) in [("debian-binary", b"2.0\n".to_vec()), ("data.tar.gz", data)] {
+            deb.extend(
+                format!(
+                    "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                    0,
+                    0,
+                    0,
+                    100644,
+                    bytes.len()
+                )
+                .as_bytes(),
+            );
+            let odd = bytes.len() % 2 == 1;
+            deb.extend(bytes);
+            if odd {
+                deb.push(b'\n');
+            }
+        }
+        deb
+    }
+
+    #[test]
+    fn twintail_is_unpacked_into_its_own_folder_and_replaced_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let launcher = d.path().join("Launchers/Twintail");
+        let v1 = package(&[
+            ("usr/bin/twintaillauncher", "v1"),
+            ("usr/lib/twintaillauncher/resources/old.json", "{}"),
+        ]);
+        put_in_place(&launcher, &v1, "ttl-v1").unwrap();
+        assert_eq!(std::fs::read_to_string(program(&launcher)).unwrap(), "v1");
+        assert!(
+            launcher
+                .join("app/usr/lib/twintaillauncher/resources/old.json")
+                .is_file()
+        );
+        assert_eq!(version(&launcher).as_deref(), Some("ttl-v1"));
+
+        let v2 = package(&[("usr/bin/twintaillauncher", "v2")]);
+        put_in_place(&launcher, &v2, "ttl-v2").unwrap();
+        assert_eq!(std::fs::read_to_string(program(&launcher)).unwrap(), "v2");
+        assert!(
+            !launcher
+                .join("app/usr/lib/twintaillauncher/resources/old.json")
+                .exists()
+        );
+        assert!(!launcher.join("app.old").exists() && !launcher.join("app.new").exists());
+
+        // a package without Twintail's program leaves the current one alone
+        let wrong = package(&[("usr/bin/other", "x")]);
+        assert!(put_in_place(&launcher, &wrong, "ttl-v3").is_err());
+        assert_eq!(std::fs::read_to_string(program(&launcher)).unwrap(), "v2");
+        assert_eq!(version(&launcher).as_deref(), Some("ttl-v2"));
+    }
 
     #[test]
     fn names_read_like_names() {

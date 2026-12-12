@@ -65,6 +65,9 @@ pub struct GameDetails {
     /// ProtonDB's tier for it ("platinum", "gold"…), when the store's id is a Steam app id.
     #[serde(default)]
     pub protondb_tier: Option<String>,
+    /// The store sells a Linux version.
+    #[serde(default)]
+    pub native_linux: bool,
 }
 
 /// A rating on Ludrift's one scale: 0 to 5 stars in half-star steps.

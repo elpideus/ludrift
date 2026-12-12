@@ -1,0 +1,629 @@
+//! "Will it run here?" (SPEC §7): one verdict per game, Runs great here / Should run / Might
+//! struggle / Won't work, with what it rests on.
+//!
+//! - **This PC:** memory, the best graphics card and its video memory (`system info`).
+//! - **The game's requirements:** the store's free text, read for memory, graphics card, video
+//!   memory and storage ([`needs`]); cards compare through a rough performance table ([`gpus`]).
+//!   This part is an estimate, and says so.
+//! - **ProtonDB's tier,** a native Linux version, **anti-cheat** (AreWeAntiCheatYet's list) and the
+//!   **Steam Deck** rating.
+//!
+//! The lists from the web are kept a week; an older copy is used offline.
+
+pub mod gpus;
+pub mod needs;
+
+use ludrift_core::{ActionError, GameDetails, Module, ModuleInfo, Registrar, Safety, action};
+use needs::Needs;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+const USER_AGENT: &str = "Ludrift/0.1 (Linux game launcher)";
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const AWACY: &str =
+    "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json";
+
+/// The verdict's levels, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Great,
+    Should,
+    Struggle,
+    Wont,
+}
+
+impl Level {
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Great => "Runs great here",
+            Level::Should => "Should run",
+            Level::Struggle => "Might struggle",
+            Level::Wont => "Won't work",
+        }
+    }
+}
+
+/// This PC, as far as games care.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Hardware {
+    pub memory_gib: Option<f64>,
+    /// The best graphics card, as its driver or the PCI list names it.
+    pub gpu: Option<String>,
+    #[serde(skip)]
+    pub gpu_score: Option<u32>,
+    /// Its own video memory.
+    pub vram_gib: Option<f64>,
+    /// Free space on the main folder's drive.
+    pub free_gib: Option<f64>,
+}
+
+/// A game's anti-cheat, from AreWeAntiCheatYet.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AntiCheat {
+    /// Supported, Running, Planned, Broken, Denied.
+    pub status: String,
+    pub names: Vec<String>,
+}
+
+impl AntiCheat {
+    fn blocks(&self) -> bool {
+        matches!(self.status.as_str(), "Broken" | "Denied")
+    }
+    fn works(&self) -> bool {
+        matches!(self.status.as_str(), "Supported" | "Running")
+    }
+}
+
+/// Everything the verdict rests on, and the verdict.
+#[derive(Clone, Debug, Serialize)]
+pub struct Verdict {
+    /// None: not enough to go on.
+    pub level: Option<Level>,
+    pub label: String,
+    /// Why, most important first.
+    pub reasons: Vec<String>,
+    pub hardware: Hardware,
+    pub minimum: Option<Needs>,
+    pub recommended: Option<Needs>,
+    pub protondb: Option<String>,
+    pub native: bool,
+    pub anticheat: Option<AntiCheat>,
+    /// Verified, Playable, Unsupported.
+    pub deck: Option<String>,
+}
+
+/// How a PC compares with one level of requirements: Some(true) meets it, Some(false) falls
+/// short, None can't tell. With the shortfalls, in words.
+fn meets(hw: &Hardware, n: &Needs) -> (Option<bool>, Vec<String>) {
+    let mut known = false;
+    let mut short = Vec::new();
+    if let (Some(have), Some(need)) = (hw.memory_gib, n.memory_gib) {
+        known = true;
+        // 16 GB machines report a little under 16
+        if have + 0.6 < need {
+            short.push(format!("Memory: {} GB, needs {} GB.", gib(have), gib(need)));
+        }
+    }
+    if let (Some(have), Some(need)) = (hw.gpu_score, n.gpu_score) {
+        known = true;
+        if (have as f64) < need as f64 * 0.9 {
+            short.push(format!(
+                "Graphics: {}, needs {}.",
+                hw.gpu.as_deref().unwrap_or("this card"),
+                card_name(n.gpu.as_deref().unwrap_or("?"))
+            ));
+        }
+    }
+    if let (Some(have), Some(need)) = (hw.vram_gib, n.vram_gib) {
+        known = true;
+        if have + 0.2 < need {
+            short.push(format!(
+                "Video memory: {} GB, needs {} GB.",
+                gib(have),
+                gib(need)
+            ));
+        }
+    }
+    let result = known.then_some(short.is_empty());
+    (result, short)
+}
+
+/// "gtx 970" → "GTX 970".
+fn card_name(name: &str) -> String {
+    name.split(' ')
+        .map(|w| {
+            if w.len() <= 4 || w.chars().any(|c| c.is_ascii_digit()) {
+                w.to_uppercase()
+            } else {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn gib(v: f64) -> String {
+    if v >= 10.0 || v.fract() < 0.05 {
+        format!("{:.0}", v.round())
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+/// The verdict from what's known.
+#[allow(clippy::too_many_arguments)]
+pub fn judge(
+    hardware: Hardware,
+    minimum: Option<Needs>,
+    recommended: Option<Needs>,
+    protondb: Option<String>,
+    native: bool,
+    anticheat: Option<AntiCheat>,
+    deck: Option<String>,
+) -> Verdict {
+    let tier = protondb.as_deref().map(str::to_lowercase);
+    let mut reasons = Vec::new();
+    let (min_ok, min_short) = minimum
+        .as_ref()
+        .map_or((None, Vec::new()), |n| meets(&hardware, n));
+    let (rec_ok, _) = recommended
+        .as_ref()
+        .map_or((None, Vec::new()), |n| meets(&hardware, n));
+    let runs_well = native
+        || matches!(tier.as_deref(), Some("platinum" | "gold" | "native"))
+        || deck.as_deref() == Some("Verified");
+
+    let level = if let Some(ac) = anticheat.as_ref().filter(|a| a.blocks()) {
+        reasons.push(format!(
+            "Anti-cheat: {} blocks Linux.",
+            if ac.names.is_empty() {
+                "it".to_string()
+            } else {
+                ac.names.join(", ")
+            }
+        ));
+        Some(Level::Wont)
+    } else if !native && tier.as_deref() == Some("borked") {
+        reasons.push("ProtonDB: borked. Players report it doesn't start.".into());
+        Some(Level::Wont)
+    } else if min_ok == Some(false) || (!native && tier.as_deref() == Some("bronze")) {
+        reasons.extend(min_short);
+        if !native && tier.as_deref() == Some("bronze") {
+            reasons.push("ProtonDB: bronze. It runs, with problems.".into());
+        }
+        Some(Level::Struggle)
+    } else if runs_well && (rec_ok == Some(true) || (rec_ok.is_none() && min_ok == Some(true))) {
+        Some(Level::Great)
+    } else if min_ok.is_some() || tier.is_some() || native || anticheat.is_some() || deck.is_some()
+    {
+        Some(Level::Should)
+    } else {
+        None
+    };
+
+    // what it rests on, for the good verdicts
+    if matches!(level, Some(Level::Great | Level::Should)) {
+        match (rec_ok, min_ok) {
+            (Some(true), _) => reasons.push("This PC meets the recommended requirements.".into()),
+            (_, Some(true)) => reasons.push("This PC meets the minimum requirements.".into()),
+            _ => {}
+        }
+        if native {
+            reasons.push("Native Linux version.".into());
+        } else if let Some(t) = &tier {
+            reasons.push(format!("ProtonDB: {t}."));
+        }
+        if let Some(ac) = anticheat.as_ref().filter(|a| a.works()) {
+            reasons.push(format!(
+                "Anti-cheat works on Linux{}.",
+                if ac.names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", ac.names.join(", "))
+                }
+            ));
+        }
+        if let Some(d) = &deck {
+            reasons.push(format!("Steam Deck: {}.", d.to_lowercase()));
+        }
+    }
+    if let (Some(free), Some(need)) = (
+        hardware.free_gib,
+        minimum.as_ref().and_then(|n| n.storage_gib),
+    ) && free < need
+    {
+        reasons.push(format!(
+            "Storage: needs {} GB, the main folder's drive has {} GB free.",
+            gib(need),
+            gib(free)
+        ));
+    }
+    Verdict {
+        label: level.map_or("Not enough information".into(), |l| l.label().into()),
+        level,
+        reasons,
+        hardware,
+        minimum,
+        recommended,
+        protondb: tier,
+        native,
+        anticheat,
+        deck,
+    }
+}
+
+/// This PC: memory, the best graphics card, its video memory, free space in the main folder.
+pub fn hardware(main_folder: &Path) -> Hardware {
+    let info = ludrift_detect::system_info();
+    let best = info
+        .gpus
+        .iter()
+        .filter_map(|g| {
+            let found = g.name.as_deref().and_then(gpus::card);
+            Some((g, found?))
+        })
+        .max_by_key(|(_, f)| f.score);
+    let (gpu, gpu_score, vram) = match best {
+        Some((g, f)) => (g.name.clone(), Some(f.score), g.vram_mib),
+        None => (
+            info.gpus.iter().find_map(|g| g.name.clone()),
+            None,
+            info.gpus.iter().filter_map(|g| g.vram_mib).max(),
+        ),
+    };
+    Hardware {
+        memory_gib: info.memory_gib,
+        gpu,
+        gpu_score,
+        vram_gib: vram.map(|m| m as f64 / 1024.0),
+        free_gib: free_gib(main_folder),
+    }
+}
+
+/// Free space on the drive holding `dir` (or its nearest existing parent).
+fn free_gib(dir: &Path) -> Option<f64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let existing = dir.ancestors().find(|p| p.exists())?;
+    let c = std::ffi::CString::new(existing.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: c is a valid C string, s a zeroed statvfs the call fills
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    Some(s.f_bavail as f64 * s.f_frsize as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+/// A name for matching: lower case letters and digits.
+fn key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The game in AreWeAntiCheatYet's list: by Steam app id, else by name.
+pub fn anticheat_in(list: &Value, steam_id: Option<&str>, name: &str) -> Option<AntiCheat> {
+    let games = list.as_array()?;
+    let by_id = steam_id.and_then(|id| {
+        games
+            .iter()
+            .find(|g| g["storeIds"]["steam"].as_str() == Some(id))
+    });
+    let wanted = key(name);
+    let g = by_id.or_else(|| {
+        games
+            .iter()
+            .find(|g| !wanted.is_empty() && key(g["name"].as_str().unwrap_or("")) == wanted)
+    })?;
+    Some(AntiCheat {
+        status: g["status"].as_str().unwrap_or("").to_string(),
+        names: g["anticheats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.as_str().map(str::to_string))
+            .collect(),
+    })
+}
+
+/// Steam's Deck rating from its compatibility report.
+pub fn deck_in(report: &Value) -> Option<String> {
+    match report["results"]["resolved_category"].as_u64()? {
+        3 => Some("Verified".into()),
+        2 => Some("Playable".into()),
+        1 => Some("Unsupported".into()),
+        _ => None,
+    }
+}
+
+/// A JSON answer kept in `file` for a week; an older copy when the network fails.
+fn cached_json(url: &str, file: &Path) -> Option<Value> {
+    let old = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let fresh = std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < WEEK);
+    if fresh && old.is_some() {
+        return old;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent(USER_AGENT)
+        .build()
+        .into();
+    let fetched = agent
+        .get(url)
+        .call()
+        .ok()
+        .and_then(|mut r| {
+            r.body_mut()
+                .with_config()
+                .limit(16 * 1024 * 1024)
+                .read_to_string()
+                .ok()
+        })
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    match fetched {
+        Some(v) => {
+            if let Some(dir) = file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(file, v.to_string());
+            Some(v)
+        }
+        None => old,
+    }
+}
+
+fn cache_dir() -> PathBuf {
+    ludrift_core::dirs::cache().join("verdict")
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct VerdictInput {
+    /// The game: `#12`, its name, or a store id (`steam:46500`).
+    game: String,
+}
+
+pub struct VerdictModule;
+
+impl Module for VerdictModule {
+    fn info(&self) -> ModuleInfo {
+        ModuleInfo {
+            id: "verdict",
+            name: "Will it run here?",
+            summary: "One verdict per game from this PC, its requirements, ProtonDB, anti-cheat and the Steam Deck rating.",
+        }
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        r.action(action(
+            "game.verdict",
+            "Says whether a game will run on this PC (Runs great here, Should run, Might struggle, Won't work) and why (may use the network).",
+            Safety::Reads,
+            |cx, i: VerdictInput| {
+                let info = cx.call("game.info", json!({ "game": i.game }))?;
+                let name = info["name"].as_str().unwrap_or(&i.game).to_string();
+                let steam_id = info["copies"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|c| c["store"] == "steam")
+                    .and_then(|c| c["store_id"].as_str())
+                    .map(str::to_string);
+                let details: GameDetails = cx
+                    .call("game.details", json!({ "game": i.game }))
+                    .ok()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let cache = cache_dir();
+                let anticheat = cached_json(AWACY, &cache.join("anticheat.json"))
+                    .and_then(|list| anticheat_in(&list, steam_id.as_deref(), &name));
+                let deck = steam_id.as_deref().and_then(|id| {
+                    cached_json(
+                        &format!("https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport?nAppID={id}"),
+                        &cache.join(format!("deck-{id}.json")),
+                    )
+                    .and_then(|r| deck_in(&r))
+                });
+                let main = ludrift_core::prefs::Prefs::load().folder();
+                let parse = |t: &Option<String>| {
+                    t.as_deref().map(needs::parse).filter(|n| !n.is_empty())
+                };
+                Ok::<_, ActionError>(judge(
+                    hardware(&main),
+                    parse(&details.requirements_minimum),
+                    parse(&details.requirements_recommended),
+                    details.protondb_tier.clone(),
+                    details.native_linux,
+                    anticheat,
+                    deck,
+                ))
+            },
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pc(gpu: &str, memory: f64, vram: f64) -> Hardware {
+        let found = gpus::card(gpu);
+        Hardware {
+            memory_gib: Some(memory),
+            gpu: Some(gpu.into()),
+            gpu_score: found.map(|f| f.score),
+            vram_gib: Some(vram),
+            free_gib: Some(500.0),
+        }
+    }
+
+    fn needs(text: &str) -> Option<Needs> {
+        Some(needs::parse(text))
+    }
+
+    #[test]
+    fn a_strong_pc_and_a_gold_game_run_great() {
+        let v = judge(
+            pc("GeForce RTX 3060", 31.1, 12.0),
+            needs("Memory: 8 GB RAM\nGraphics: GTX 970, 4 GB"),
+            needs("Memory: 16 GB RAM\nGraphics: GTX 1660 Super, 6 GB"),
+            Some("gold".into()),
+            false,
+            None,
+            None,
+        );
+        assert_eq!(v.level, Some(Level::Great));
+        assert_eq!(v.label, "Runs great here");
+        assert!(v.reasons.iter().any(|r| r.contains("recommended")));
+    }
+
+    #[test]
+    fn a_weak_card_struggles_and_says_why() {
+        let v = judge(
+            pc("GeForce GTX 1050", 8.0, 2.0),
+            needs("Memory: 8 GB RAM\nGraphics: GTX 970, 4 GB"),
+            None,
+            Some("platinum".into()),
+            false,
+            None,
+            None,
+        );
+        assert_eq!(v.level, Some(Level::Struggle));
+        assert!(
+            v.reasons
+                .iter()
+                .any(|r| r.starts_with("Graphics:") && r.contains("GTX 970"))
+        );
+        assert!(
+            v.reasons
+                .iter()
+                .any(|r| r.starts_with("Video memory: 2 GB, needs 4 GB"))
+        );
+    }
+
+    #[test]
+    fn blocking_anti_cheat_wins_over_everything() {
+        let v = judge(
+            pc("GeForce RTX 4090", 64.0, 24.0),
+            None,
+            None,
+            Some("platinum".into()),
+            false,
+            Some(AntiCheat {
+                status: "Denied".into(),
+                names: vec!["BattlEye".into()],
+            }),
+            None,
+        );
+        assert_eq!(v.level, Some(Level::Wont));
+        assert_eq!(v.reasons[0], "Anti-cheat: BattlEye blocks Linux.");
+    }
+
+    #[test]
+    fn borked_wont_work_unless_native_and_little_known_is_should_run() {
+        let borked = judge(
+            Hardware::default(),
+            None,
+            None,
+            Some("borked".into()),
+            false,
+            None,
+            None,
+        );
+        assert_eq!(borked.level, Some(Level::Wont));
+        let native = judge(
+            Hardware::default(),
+            None,
+            None,
+            Some("borked".into()),
+            true,
+            None,
+            None,
+        );
+        assert_eq!(native.level, Some(Level::Should));
+        let silver = judge(
+            Hardware::default(),
+            None,
+            None,
+            Some("silver".into()),
+            false,
+            None,
+            None,
+        );
+        assert_eq!(silver.level, Some(Level::Should));
+        let nothing = judge(Hardware::default(), None, None, None, false, None, None);
+        assert_eq!(nothing.level, None);
+        assert_eq!(nothing.label, "Not enough information");
+    }
+
+    #[test]
+    fn memory_rounding_doesnt_fail_a_16_gb_pc() {
+        let v = judge(
+            pc("GeForce RTX 3060", 15.5, 12.0),
+            needs("Memory: 16 GB RAM"),
+            None,
+            Some("gold".into()),
+            false,
+            None,
+            None,
+        );
+        assert_eq!(v.level, Some(Level::Great));
+    }
+
+    #[test]
+    fn little_storage_is_said() {
+        let mut hw = pc("GeForce RTX 3060", 32.0, 12.0);
+        hw.free_gib = Some(20.0);
+        let v = judge(
+            hw,
+            needs("Storage: 70 GB available space"),
+            None,
+            None,
+            false,
+            None,
+            None,
+        );
+        assert!(
+            v.reasons
+                .iter()
+                .any(|r| r.starts_with("Storage: needs 70 GB"))
+        );
+    }
+
+    #[test]
+    fn anti_cheat_is_found_by_steam_id_or_name() {
+        let list = json!([
+            {"name": "Some Shooter", "status": "Denied", "anticheats": ["BattlEye"], "storeIds": {"steam": "111"}},
+            {"name": "Halo: The Master Chief Collection", "status": "Supported", "anticheats": ["Easy Anti-Cheat"], "storeIds": {}}
+        ]);
+        assert_eq!(
+            anticheat_in(&list, Some("111"), "x").unwrap().status,
+            "Denied"
+        );
+        let halo = anticheat_in(&list, None, "Halo The Master Chief Collection").unwrap();
+        assert!(halo.works());
+        assert_eq!(anticheat_in(&list, Some("222"), "Other"), None);
+    }
+
+    #[test]
+    fn deck_ratings() {
+        assert_eq!(
+            deck_in(&json!({"results": {"resolved_category": 3}})).as_deref(),
+            Some("Verified")
+        );
+        assert_eq!(deck_in(&json!({"results": {"resolved_category": 0}})), None);
+    }
+}

@@ -36,6 +36,7 @@ ludrift-store-twintail = { path = "crates/ludrift-store-twintail" }
 ludrift-migrate = { path = "crates/ludrift-migrate" }
 ludrift-prices = { path = "crates/ludrift-prices" }
 ludrift-clips = { path = "crates/ludrift-clips" }
+ludrift-verdict = { path = "crates/ludrift-verdict" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)

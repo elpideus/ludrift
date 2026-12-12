@@ -4512,6 +4512,7 @@ dependencies = [
  "ludrift-store-gog",
  "ludrift-store-steam",
  "ludrift-store-twintail",
+ "ludrift-verdict",
 ]
 
 [[package]]
@@ -4620,6 +4621,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ludrift-verdict"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ludrift-core",
+ "ludrift-detect",
+ "schemars",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

@@ -117,6 +117,10 @@ pub struct Library {
     pub reviews: HashMap<i64, Vec<Review>>,
     /// What each game costs in every store; `None` inside: still asking.
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
+    /// "Will it run here?" per game; `None` inside: still asking.
+    pub verdicts: HashMap<i64, Option<Verdict>>,
+    /// The verdict's details are open.
+    pub verdict_open: bool,
     /// The screenshot shown big in the selected game's Media card.
     pub screenshot: usize,
     /// The search box's text.
@@ -152,6 +156,8 @@ impl Library {
             details: HashMap::new(),
             reviews: HashMap::new(),
             prices: HashMap::new(),
+            verdicts: HashMap::new(),
+            verdict_open: false,
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -212,6 +218,8 @@ impl Library {
             details: HashMap::new(),
             reviews: HashMap::new(),
             prices: HashMap::new(),
+            verdicts: HashMap::new(),
+            verdict_open: false,
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -339,6 +347,21 @@ impl Library {
                 cx,
                 move |this, result: Result<Vec<Review>, String>, _| {
                     this.reviews.insert(id, result.unwrap_or_default());
+                },
+            );
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.verdicts.entry(id) {
+            e.insert(None);
+            self.call(
+                "game.verdict",
+                game.clone(),
+                cx,
+                move |this, result: Result<Verdict, String>, _| {
+                    // an error (no network, no details) shows no verdict
+                    match result {
+                        Ok(v) => this.verdicts.insert(id, Some(v)),
+                        Err(_) => this.verdicts.remove(&id),
+                    };
                 },
             );
         }
@@ -574,6 +597,47 @@ pub fn count(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+/// "Will it run here?" (`game verdict`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Verdict {
+    /// great, should, struggle, wont; None: not enough to go on.
+    pub level: Option<String>,
+    pub label: String,
+    pub reasons: Vec<String>,
+    pub hardware: VerdictHardware,
+    pub minimum: Option<Needs>,
+    pub recommended: Option<Needs>,
+    pub protondb: Option<String>,
+    pub native: bool,
+    pub anticheat: Option<VerdictAntiCheat>,
+    pub deck: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VerdictHardware {
+    pub memory_gib: Option<f64>,
+    pub gpu: Option<String>,
+    pub vram_gib: Option<f64>,
+}
+
+/// One level of a game's requirements, as read from the store's text.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Needs {
+    pub memory_gib: Option<f64>,
+    pub gpu: Option<String>,
+    pub vram_gib: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VerdictAntiCheat {
+    pub status: String,
+    pub names: Vec<String>,
 }
 
 /// A price with its currency: "€1.55", "$2.59", "1.55 CHF". Free: "Free".

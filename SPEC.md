@@ -104,6 +104,7 @@ A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 | `ludrift-prices` | Price sources: AllKeyShop, CheapShark as the fallback, IsThereAnyDeal later |
 | `ludrift-detect` | Hardware detection and game file scanning (smart filtering) |
 | `ludrift-clips` | Clips viewer now, recording later |
+| `ludrift-verdict` | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck |
 
 - **GSet is retired.** Its code moves into `ludrift-settings` and `ludrift-run`. Its profiles repo becomes
   Ludrift's. GSet's per-screen preset choice is dropped. Ludrift does **not** import old GSet files.

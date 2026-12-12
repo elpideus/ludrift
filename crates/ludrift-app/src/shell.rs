@@ -151,6 +151,8 @@ pub struct Shell {
     setup: Option<(Entity<Setup>, Subscription)>,
     /// Never show the setup (tests, pictures).
     setup_skipped: bool,
+    /// The Clips page, once opened.
+    clips: Option<Entity<crate::clips::ClipsPage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -273,6 +275,7 @@ impl Shell {
             setup_wanted: false,
             setup: None,
             setup_skipped: false,
+            clips: None,
             _subscriptions: subscriptions,
         }
     }
@@ -663,6 +666,12 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.click(item);
+                // the Clips page reads its folders again each time it opens
+                if item.kind() == Kind::Page(Page::Clips)
+                    && let Some(clips) = &this.clips
+                {
+                    clips.update(cx, |c, cx| c.reload(cx));
+                }
                 cx.notify();
             }))
     }
@@ -701,11 +710,13 @@ impl Render for Shell {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => pages::later("Store", "Price comparison. Not built yet (milestone 5).")
                 .into_any_element(),
-            Page::Clips => pages::later(
-                "Clips",
-                "Screenshots and recordings per game. Not built yet.",
-            )
-            .into_any_element(),
+            Page::Clips => {
+                let engine = self.library.read(cx).engine().clone();
+                self.clips
+                    .get_or_insert_with(|| cx.new(|cx| crate::clips::ClipsPage::new(engine, cx)))
+                    .clone()
+                    .into_any_element()
+            }
         };
         let panel = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),

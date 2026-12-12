@@ -4416,6 +4416,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-clips"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ludrift-core"
 version = "0.1.0"
 dependencies = [
@@ -4489,6 +4500,7 @@ dependencies = [
 name = "ludrift-modules"
 version = "0.1.0"
 dependencies = [
+ "ludrift-clips",
  "ludrift-core",
  "ludrift-detect",
  "ludrift-library",

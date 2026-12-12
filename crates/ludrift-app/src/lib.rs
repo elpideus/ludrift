@@ -6,7 +6,8 @@
 //! - [`data`]: what the library's actions return, loaded in the background.
 //! - [`theme`]: colours and sizes, in one place.
 //! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
-//! - [`pages`]: what each page shows (Library, Store, Clips).
+//! - [`pages`]: what each page shows (Library, Store).
+//! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
@@ -21,6 +22,7 @@
 
 pub mod approvals;
 pub mod assets;
+pub mod clips;
 pub mod data;
 pub mod drag;
 pub mod game_settings;

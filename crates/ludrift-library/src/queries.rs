@@ -363,6 +363,18 @@ pub fn list(conn: &Connection, filter: &Filter) -> Result<Vec<GameSummary>> {
 /// match only one game's name.
 pub fn find(conn: &Connection, reference: &str) -> Result<i64> {
     let reference = reference.trim();
+    // a store's own id: steam:46500, gog:1207658924
+    if let Some((store, store_id)) = reference.split_once(':')
+        && !store.is_empty()
+        && store.chars().all(|c| c.is_ascii_lowercase())
+        && let Ok(id) = conn.query_row(
+            "SELECT game FROM entries WHERE store = ?1 AND store_id = ?2",
+            [store, store_id.trim()],
+            |r| r.get::<_, i64>(0),
+        )
+    {
+        return Ok(id);
+    }
     let all = rows(conn).map_err(sql)?;
     let by_id = reference.strip_prefix('#').unwrap_or(reference);
     if let Ok(id) = by_id.parse::<i64>()
@@ -787,6 +799,12 @@ mod tests {
         );
         assert!(find(&conn, "syb").unwrap_err().contains("several"));
         assert!(find(&conn, "zelda").unwrap_err().contains("no game"));
+        // a store's own id
+        assert_eq!(
+            find(&conn, "fake:3").unwrap(),
+            find(&conn, "Syberia II").unwrap()
+        );
+        assert!(find(&conn, "fake:99").is_err());
     }
 
     #[test]

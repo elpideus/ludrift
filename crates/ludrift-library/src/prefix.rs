@@ -105,7 +105,14 @@ pub fn command(
     let mut cmd = LaunchCommand::new(umu);
     cmd.args.push(program.to_string());
     cmd.args.extend(args.iter().cloned());
-    cmd.env.extend(umu::env_for(cx, &info.summary.name));
+    // the game's own Proton build, as its launches use
+    let runtime = info
+        .copies
+        .iter()
+        .find(|c| c.store != "steam")
+        .and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
+    cmd.env
+        .extend(umu::env_for(cx, &info.summary.name, runtime.as_deref()));
     cmd.working_dir = Path::new(program).parent().map(Path::to_path_buf);
     Ok(cmd)
 }

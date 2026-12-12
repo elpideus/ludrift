@@ -55,7 +55,9 @@ pub fn umu_program(cx: &Context) -> Result<PathBuf, String> {
 
 /// The variables umu needs for a game: its prefix, and the default Proton build when there is
 /// one (else umu fetches its own).
-pub fn env_for(cx: &Context, name: &str) -> Vec<(String, String)> {
+/// umu's environment for a game: its prefix, and its Proton build (`runtime`: the game's choice,
+/// else Ludrift's default).
+pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> Vec<(String, String)> {
     let mut env = vec![
         (
             "WINEPREFIX".to_string(),
@@ -64,16 +66,31 @@ pub fn env_for(cx: &Context, name: &str) -> Vec<(String, String)> {
         ("GAMEID".to_string(), "umu-default".to_string()),
         ("STORE".to_string(), "none".to_string()),
     ];
-    if let Ok(v) = cx.call("runtimes.default", serde_json::Value::Null)
-        && let Some(path) = v["runtime"]["path"].as_str()
-    {
-        env.push(("PROTONPATH".to_string(), path.to_string()));
+    let chosen = runtime.filter(|r| !r.is_empty()).and_then(|wanted| {
+        let list = cx.call("runtimes.list", serde_json::Value::Null).ok()?;
+        list.as_array()?
+            .iter()
+            .find(|r| r["name"].as_str() == Some(wanted))
+            .and_then(|r| r["path"].as_str().map(str::to_string))
+    });
+    let path = chosen.or_else(|| {
+        cx.call("runtimes.default", serde_json::Value::Null)
+            .ok()
+            .and_then(|v| v["runtime"]["path"].as_str().map(str::to_string))
+    });
+    if let Some(path) = path {
+        env.push(("PROTONPATH".to_string(), path));
     }
     env
 }
 
 /// A Windows game's command, started through umu instead.
-pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchCommand, String> {
+pub fn wrap(
+    cx: &Context,
+    name: &str,
+    runtime: Option<&str>,
+    cmd: LaunchCommand,
+) -> Result<LaunchCommand, String> {
     let umu = umu_program(cx)?;
     let prefix = prefix_dir(name);
     if let Some(parent) = prefix.parent() {
@@ -81,7 +98,7 @@ pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchComman
     }
     // what the store set stays (a game's own prefix and Proton, from Heroic for example)
     let mut env = cmd.env;
-    for (k, v) in env_for(cx, name) {
+    for (k, v) in env_for(cx, name, runtime) {
         env.entry(k).or_insert(v);
     }
     let working_dir = cmd

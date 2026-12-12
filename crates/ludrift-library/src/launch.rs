@@ -125,13 +125,31 @@ fn command_for(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    // a Windows program goes through umu
+    // a Windows program goes through umu, with the game's Proton build (its settings' choice)
     let cmd = if crate::umu::is_windows_program(&cmd.program) {
-        crate::umu::wrap(cx, &name, cmd)?
+        let runtime = chosen_runtime(cx, copy, &name);
+        crate::umu::wrap(cx, &name, runtime.as_deref(), cmd)?
     } else {
         cmd
     };
     Ok(with_settings(cx, copy, &name, cmd))
+}
+
+/// The Proton or Wine build a game's settings pick ("Proton / Wine"); None: the default.
+pub(crate) fn chosen_runtime(cx: &Context, copy: &Copy, name: &str) -> Option<String> {
+    let page = cx
+        .call(
+            "settings.view",
+            serde_json::json!({ "store": copy.store, "store_id": copy.store_id, "name": name }),
+        )
+        .ok()?;
+    page["settings"]
+        .as_array()?
+        .iter()
+        .find(|s| s["key"] == "runtime")
+        .and_then(|s| s["value"].as_str())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 /// The command through ludrift-run with the game's settings file (made the first time). Without

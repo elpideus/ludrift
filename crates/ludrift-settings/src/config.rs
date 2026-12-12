@@ -27,36 +27,7 @@ pub enum NewGames {
 pub struct Preset {
     pub id: String,
     pub name: String,
-    /// used by itself while a screen with this mode (WIDTHxHEIGHT) is on
-    pub screen: Option<String>,
     pub values: BTreeMap<String, Value>,
-}
-
-impl Preset {
-    /// "21:9", "16:9": from the screen rule, when there is one
-    pub fn ratio(&self) -> Option<String> {
-        let (w, h) = crate::plan::parse_size(self.screen.as_deref()?)?;
-        Some(ratio_name(w, h))
-    }
-}
-
-/// The usual name of an aspect ratio: 3440×1440 is "21:9", not "43:18".
-pub fn ratio_name(w: u32, h: u32) -> String {
-    let r = f64::from(w) / f64::from(h);
-    // "21:9" is a marketing name: 2560×1080 (2.37), 3440×1440 (2.39) and 3840×1600 (2.4) all go by it
-    for (name, x, tol) in [
-        ("32:9", 32.0 / 9.0, 0.05),
-        ("21:9", 2.37, 0.06),
-        ("16:9", 16.0 / 9.0, 0.03),
-        ("16:10", 1.6, 0.03),
-        ("4:3", 4.0 / 3.0, 0.03),
-        ("5:4", 1.25, 0.03),
-    ] {
-        if (r - x).abs() < tol {
-            return name.into();
-        }
-    }
-    format!("{:.2}:1", r)
 }
 
 #[derive(Debug)]
@@ -69,6 +40,9 @@ pub struct AppConfig {
     /// your values for every game; a game's own value wins
     pub defaults: BTreeMap<String, Value>,
     pub presets: Vec<Preset>,
+    /// the preset every game uses unless it has its own picked ([app] preset): the global quick
+    /// switch ("Streaming", "Battery")
+    pub preset: Option<String>,
     /// the mouse buttons Ludrift remaps through Input Remapper ([remap]): the mouse, and per button
     /// the key it presses and whether that's on
     pub remap: BTreeMap<String, Value>,
@@ -113,11 +87,6 @@ impl AppConfig {
                         .and_then(Item::as_str)
                         .unwrap_or(id)
                         .to_string(),
-                    screen: p
-                        .get("screen")
-                        .and_then(Item::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from),
                     values: values_of(p.get("settings")),
                 });
             }
@@ -128,6 +97,11 @@ impl AppConfig {
             new_games,
             defaults: values_of(doc.get("defaults")),
             presets,
+            preset: app
+                .and_then(|t| t.get("preset"))
+                .and_then(Item::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
             remap: values_of(doc.get("remap")),
             path,
             doc,
@@ -170,14 +144,23 @@ impl AppConfig {
         };
     }
 
-    /// Adds or replaces a preset (its name, screen rule and values).
+    /// Sets the global quick switch: the preset every game uses unless it has its own (`None`: no
+    /// preset).
+    pub fn set_global_preset(&mut self, id: Option<&str>) {
+        let app = table(&mut self.doc, &["app"]);
+        match id {
+            Some(id) => app.insert("preset", toml_edit::value(id)),
+            None => app.remove("preset"),
+        };
+        self.preset = id.map(String::from);
+    }
+
+    /// Adds or replaces a preset (its name and values).
     pub fn put_preset(&mut self, p: Preset) {
         let t = table(&mut self.doc, &["presets", &p.id]);
         t.insert("name", toml_edit::value(p.name.as_str()));
-        match &p.screen {
-            Some(s) => t.insert("screen", toml_edit::value(s.as_str())),
-            None => t.remove("screen"),
-        };
+        // GSet's presets could be picked by the screen that's on; Ludrift's are picked by hand
+        t.remove("screen");
         let mut st = Table::new();
         for (k, v) in &p.values {
             st.insert(k, toml_edit::value(v.to_toml()));
@@ -628,17 +611,14 @@ mod tests {
         app.put_preset(Preset {
             id: "work".into(),
             name: "Work".into(),
-            screen: Some("1920x1080".into()),
             values: [("refresh_rate".to_string(), Value::Int(60))].into(),
         });
         app.set_default("mangohud", Some(Value::Bool(true)));
+        app.set_global_preset(Some("work"));
         app.save().unwrap();
         let again = AppConfig::load(&p).unwrap();
-        assert_eq!(
-            again.preset("work").unwrap().ratio().as_deref(),
-            Some("16:9")
-        );
+        assert_eq!(again.preset("work").unwrap().name, "Work");
+        assert_eq!(again.preset.as_deref(), Some("work"));
         assert_eq!(again.defaults["mangohud"], Value::Bool(true));
-        assert_eq!(ratio_name(3440, 1440), "21:9");
     }
 }

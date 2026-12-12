@@ -83,18 +83,22 @@
   something is unread), which keeps the last 100 in `~/.local/state/ludrift/notifications.json`.
   Clicking either brings Ludrift forward at the game's page. A friend's messages in a row are one
   notification ("Ana (3 messages)", the newest text). The notifications belong to the program, not
-  its window: with the window closed while a game plays through Ludrift (each play session marks
-  itself in `$XDG_RUNTIME_DIR/ludrift/playing`), Ludrift stays windowless, no tray icon, and quits
-  once no game plays; a play session (or the terminal) whose notification finds no Ludrift starts
-  `ludrift-gui --background` to show it. A click on a windowless toast opens the window at the
-  game; starting Ludrift while it runs windowless brings its window back (also when it's open:
-  before, a second start only said "already open"). Event `notification.new`; `ludrift
+  its window, so they show with the window closed.
+- **Ludrift lives in the tray** (StatusNotifierItem, via ksni): its icon is there whenever Ludrift
+  runs, window open or not. A click brings the window (opening it when it's closed, brought
+  forward with the desktop's activation token); its menu has Open Ludrift and Quit Ludrift.
+  Closing the window leaves Ludrift in the tray; Quit ends it. A play session (or the terminal)
+  whose notification finds no Ludrift starts `ludrift-gui --background` to show it, with its tray
+  icon; that one leaves by itself once no game plays (each play session marks itself in
+  `$XDG_RUNTIME_DIR/ludrift/playing`), unless its window is opened. Starting Ludrift while it runs
+  brings its window back. With no tray on the desktop, closing the window quits Ludrift unless a
+  game plays. Checked live: the icon registered with Plasma's tray; with the window closed
+  Ludrift stayed; a click on the icon opened the window; Quit ended it and took the icon away; a
+  copy started for a notification showed its icon and left after 31 s. Event `notification.new`; `ludrift
   notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
   and a friend's real messages were taken; the toast showed above a fullscreen window and left
   after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page;
-  with the window closed during a game, a toast still showed and Ludrift quit when the game ended;
-  with no Ludrift running, a notification started it windowless, showed, and Ludrift left 30 s
-  later.
+  with no Ludrift running, a notification started it windowless and showed.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
@@ -141,7 +145,7 @@
 
 ## Checks
 
-188 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+189 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

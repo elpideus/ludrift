@@ -387,9 +387,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// A click on one of Ludrift's notifications (its toast, or its line in the panel): the window
-    /// comes forward, at the game's page when the notification was about one in the library. The
-    /// click on Ludrift's own toast is what lets the desktop give the window the focus.
+    /// A click on one of Ludrift's notifications (its toast, or its line in the panel): the game's
+    /// page, when the notification was about one in the library. The program brings the window
+    /// forward (`app::show_window`).
     pub fn open_from_notice(
         &mut self,
         game: Option<String>,
@@ -397,7 +397,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         log::debug!("notification opened (game {game:?})");
-        window.activate_window();
+        let _ = window;
         let Some(game) = game else {
             return;
         };

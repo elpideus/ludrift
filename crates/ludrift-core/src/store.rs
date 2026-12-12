@@ -83,4 +83,9 @@ pub trait Store: Send + Sync {
     }
     /// The command that starts one of its games, before the game's settings are applied.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;
+    /// The command that uninstalls one of its games (the store may ask the user to confirm).
+    /// `Ok(None)`: this store can't uninstall from Ludrift.
+    fn uninstall(&self, _id: &str) -> Result<Option<LaunchCommand>, String> {
+        Ok(None)
+    }
 }

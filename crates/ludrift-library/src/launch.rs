@@ -75,6 +75,36 @@ fn build(cmd: &LaunchCommand) -> Command {
 
 /// Starts a command in its own process group, with no terminal attached, so it outlives whoever
 /// started it and Ctrl+C in a terminal doesn't stop it.
+#[derive(Serialize)]
+pub struct Uninstalling {
+    pub game: String,
+    pub store: String,
+    /// What happens next, in a few words.
+    pub next: String,
+}
+
+/// Asks the game's store to uninstall it. The store may ask the user to confirm; the library
+/// notices the change at its next refresh.
+pub fn uninstall(cx: &Context, game: i64, store: Option<&str>) -> Result<Uninstalling, String> {
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let info = queries::info(&conn, game)?;
+    let name = info.summary.name.clone();
+    let copy = pick_copy(&info, store)?;
+    let s = cx
+        .engine()
+        .store(&copy.store)
+        .ok_or_else(|| format!("{name}: the {} store isn't in this Ludrift", copy.store))?;
+    let cmd = s
+        .uninstall(&copy.store_id)?
+        .ok_or_else(|| format!("{} games can't be uninstalled from Ludrift yet.", s.name()))?;
+    spawn_detached(build(&cmd)).map_err(|e| format!("can't ask {}: {e}", s.name()))?;
+    Ok(Uninstalling {
+        game: name,
+        store: copy.store.clone(),
+        next: format!("{} asks to confirm.", s.name()),
+    })
+}
+
 fn spawn_detached(mut c: Command) -> std::io::Result<()> {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())

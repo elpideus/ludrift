@@ -339,12 +339,19 @@ pub fn apply(cx: &mut gpui_kit::App) {
 
 /// The rail's width.
 pub const RAIL_WIDTH: f32 = 84.;
-/// The library column's starting width (resizable later).
+/// The library column's starting width, and how narrow and wide it can be dragged.
 pub const LIBRARY_WIDTH: f32 = 340.;
+pub const LIBRARY_MIN: f32 = 240.;
+pub const LIBRARY_MAX: f32 = 720.;
 /// A floating panel's width.
 pub const PANEL_WIDTH: f32 = 420.;
 /// A cover in the library column (2:3, Steam's capsule shape).
 pub const COVER_W: f32 = 92.;
 pub const COVER_H: f32 = 138.;
-/// Covers per row in the library column.
-pub const COVERS_PER_ROW: usize = 3;
+/// The space between covers.
+pub const COVER_GAP: f32 = 12.;
+
+/// How many covers fit in a row of this width (at least one).
+pub fn covers_per_row(width: f32) -> usize {
+    (((width + COVER_GAP) / (COVER_W + COVER_GAP)).floor() as usize).max(1)
+}

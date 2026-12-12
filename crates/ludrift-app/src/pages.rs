@@ -2,6 +2,7 @@
 //! talks to the engine's actions like every front end.
 
 use crate::data::{self, Game, Layout, Library, Sort};
+use crate::drag;
 use crate::shell::Shell;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -22,21 +23,63 @@ use std::path::PathBuf;
 
 /// The Library page: the library column on the left, the selected game's details on the right
 /// (the layout of the drawing in SPEC.md section 7).
-pub fn library(shell: &Shell, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
-    div()
+pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let (layout, folded, width) = {
+        let l = shell.library.read(cx);
+        (l.layout, l.folded, l.column_width)
+    };
+    let grid = layout == Layout::Grid;
+    // the room the covers have: the whole page in Grid, else the column (both less their padding)
+    let room = if grid {
+        f32::from(window.viewport_size().width) - theme::RAIL_WIDTH - 24. - 24.
+    } else {
+        width - 24.
+    };
+    let page = div()
         .flex_1()
         .min_w_0()
         .h_full()
         .flex()
-        .gap_2()
-        .child(library_column(shell, cx))
-        .child(details(shell, cx))
+        // the column's edge follows the pointer while it's dragged
+        .on_drag_move::<drag::ResizeColumn>(cx.listener(
+            |this, ev: &gpui_kit::DragMoveEvent<drag::ResizeColumn>, _, cx| {
+                let left = theme::RAIL_WIDTH + 16.;
+                let w = (f32::from(ev.event.position.x) - left)
+                    .clamp(theme::LIBRARY_MIN, theme::LIBRARY_MAX);
+                this.library.update(cx, |l, cx| {
+                    l.column_width = w;
+                    cx.notify();
+                });
+            },
+        ));
+    if grid {
+        return page.child(library_column(shell, None, theme::covers_per_row(room), cx));
+    }
+    let page = if folded {
+        page
+    } else {
+        page.child(library_column(
+            shell,
+            Some(width),
+            theme::covers_per_row(room),
+            cx,
+        ))
+        .child(drag::column_handle("library-edge", cx))
+    };
+    page.child(details(shell, cx))
 }
 
 // ---- the library column ----
 
-fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+/// The library column: `width` in logical pixels, or `None` to fill the page (Grid).
+fn library_column(
+    shell: &Shell,
+    width: Option<f32>,
+    per_row: usize,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let library = shell.library.read(cx);
+    let grid = library.layout == Layout::Grid;
     let count = library.visible().len();
     let total = library.games.len();
     let filtered = library.installed_only || library.favorites_only;
@@ -50,7 +93,7 @@ fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         message("No matches", "")
     } else {
         match library.layout {
-            Layout::Covers => cover_grid(count, cx).into_any_element(),
+            Layout::Covers | Layout::Grid => cover_grid(count, per_row, cx).into_any_element(),
             Layout::List => game_list(count, cx).into_any_element(),
         }
     };
@@ -61,8 +104,10 @@ fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     };
 
     div()
-        .w(px(theme::LIBRARY_WIDTH))
-        .flex_none()
+        .map(|d| match width {
+            Some(w) => d.w(px(w)).flex_none(),
+            None => d.flex_1().min_w_0(),
+        })
         .h_full()
         .flex()
         .flex_col()
@@ -83,7 +128,21 @@ fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                     ),
                 )
                 .child(filters_menu(shell.library.downgrade(), filtered))
-                .child(view_menu(shell.library.downgrade())),
+                .child(view_menu(shell.library.downgrade()))
+                .when(!grid, |d| {
+                    d.child(
+                        Button::new("fold")
+                            .ghost()
+                            .icon(IconName::PanelLeftClose)
+                            .tooltip("Hide library")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.library.update(cx, |l, cx| {
+                                    l.folded = true;
+                                    cx.notify();
+                                })
+                            })),
+                    )
+                }),
         )
         .child(div().text_xs().text_color(theme::text_dim()).child(summary))
         .child(div().flex_1().min_h_0().flex().flex_col().child(body))
@@ -135,6 +194,12 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
                 .item(toggle(&library, "List", layout == Layout::List, |l| {
                     l.layout = Layout::List
                 }))
+                .item(toggle(
+                    &library,
+                    "Grid (whole page)",
+                    layout == Layout::Grid,
+                    |l| l.layout = Layout::Grid,
+                ))
                 .item(PopupMenuItem::separator())
                 .item(PopupMenuItem::label("Sort by"));
             for s in Sort::ALL {
@@ -170,17 +235,16 @@ fn toggle(
 }
 
 /// The covers, a row at a time. Only the rows on screen are built, so big libraries stay fast.
-fn cover_grid(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
-    let rows = count.div_ceil(theme::COVERS_PER_ROW);
+fn cover_grid(count: usize, per_row: usize, cx: &mut Context<Shell>) -> impl IntoElement {
+    let rows = count.div_ceil(per_row);
     uniform_list(
         "covers",
         rows,
-        cx.processor(|this: &mut Shell, range: Range<usize>, _, cx| {
+        cx.processor(move |this: &mut Shell, range: Range<usize>, _, cx| {
             let library = this.library.read(cx);
             let selected = library.selected;
             let names = library.show_names;
             let visible = library.visible();
-            let per_row = theme::COVERS_PER_ROW;
             let rows: Vec<Vec<Game>> = range
                 .map(|row| {
                     let start = row * per_row;
@@ -198,7 +262,14 @@ fn cover_grid(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
                     let on = selected == Some(g.id);
                     covers.push(cover(g, on, names || on, cx));
                 }
-                out.push(div().w_full().flex().gap_3().pb_3().children(covers));
+                out.push(
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(theme::COVER_GAP))
+                        .pb_3()
+                        .children(covers),
+                );
             }
             out
         }),
@@ -332,8 +403,10 @@ fn cover(
         }
         None => cover_placeholder(&name),
     };
+    let group = SharedString::from(format!("cover-{id}"));
     div()
         .id(ElementId::from(("cover", id as u64)))
+        .group(group.clone())
         .w(px(theme::COVER_W))
         .flex()
         .flex_col()
@@ -360,7 +433,8 @@ fn cover(
                 .hover(|s| s.border_color(theme::edge()))
                 .child(art),
         )
-        // the name line keeps its height when hidden, so every row is the same height
+        // the name line keeps its height when hidden, so every row is the same height; hidden
+        // names show on hover
         .child(
             div()
                 .h(px(16.))
@@ -368,13 +442,25 @@ fn cover(
                 .truncate()
                 .text_color(if selected {
                     theme::text()
-                } else {
+                } else if show_name {
                     theme::text_dim()
+                } else {
+                    Rgba {
+                        a: 0.,
+                        ..theme::text_dim()
+                    }
                 })
-                .when(show_name, |d| d.child(name)),
+                .group_hover(group, |s| s.text_color(theme::text_dim()))
+                .child(name),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.library.update(cx, |l, cx| l.select(id, cx));
+            this.library.update(cx, |l, cx| {
+                // in Grid, a click shows the game's details
+                if l.layout == Layout::Grid {
+                    l.layout = Layout::Covers;
+                }
+                l.select(id, cx);
+            });
         }))
 }
 
@@ -424,7 +510,9 @@ fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Any
 // ---- the details area ----
 
 fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    let folded = shell.library.read(cx).folded;
     let area = div()
+        .relative()
         .flex_1()
         .min_w_0()
         .h_full()
@@ -432,7 +520,23 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         .flex_col()
         .rounded_2xl()
         .overflow_hidden()
-        .bg(theme::island());
+        .bg(theme::island())
+        // the library column, folded away: this brings it back
+        .when(folded, |d| {
+            d.child(
+                div().absolute().top(px(12.)).left(px(12.)).child(
+                    Button::new("unfold")
+                        .icon(IconName::PanelLeftOpen)
+                        .tooltip("Show library")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.library.update(cx, |l, cx| {
+                                l.folded = false;
+                                cx.notify();
+                            })
+                        })),
+                ),
+            )
+        });
     let library = shell.library.read(cx);
     let Some(game) = library.selected_game().cloned() else {
         let text = if library.loading { "Loading…" } else { "" };
@@ -443,7 +547,13 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let notice = library.notice.clone();
 
     area.child(hero(&game))
-        .child(play_bar(&game, notice, cx))
+        .child(play_bar(
+            &game,
+            info.as_ref(),
+            notice,
+            shell.library.downgrade(),
+            cx,
+        ))
         .child(
             div()
                 .id("details-body")
@@ -530,7 +640,13 @@ fn hero(game: &Game) -> impl IntoElement {
 }
 
 /// Play, favourite, and how much it's been played.
-fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> impl IntoElement {
+fn play_bar(
+    game: &Game,
+    info: Option<&data::GameInfo>,
+    notice: Option<String>,
+    library: WeakEntity<Library>,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let id = game.id;
     let favorite = game.favorite;
     let played = match game.last_played {
@@ -592,6 +708,7 @@ fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> imp
                     cx.notify();
                 })),
         )
+        .child(more_menu(game, info, library))
         .child(
             div()
                 .flex_1()
@@ -609,6 +726,67 @@ fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> imp
                 .text_color(theme::text_dim())
                 .child(n)
         }))
+}
+
+/// The ⋯ menu: the game's folder, its store page, uninstalling.
+fn more_menu(
+    game: &Game,
+    info: Option<&data::GameInfo>,
+    library: WeakEntity<Library>,
+) -> impl IntoElement {
+    let id = game.id;
+    let installed = game.installed;
+    let folder = info.and_then(|i| i.copies.iter().find_map(|c| c.install_dir.clone()));
+    let steam = info.and_then(|i| {
+        i.copies
+            .iter()
+            .find(|c| c.store == "steam")
+            .map(|c| c.store_id.clone())
+    });
+    Button::new("more")
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .tooltip("More")
+        .dropdown_menu(move |mut menu, _, _| {
+            if let Some(dir) = folder.clone() {
+                menu = menu.item(
+                    PopupMenuItem::new("Open folder")
+                        .icon(IconName::FolderOpen)
+                        .on_click(move |_, _, _| open(&dir)),
+                );
+            }
+            if let Some(app) = steam.clone() {
+                menu = menu.item(
+                    PopupMenuItem::new("Steam store page")
+                        .icon(IconName::ExternalLink)
+                        .on_click(move |_, _, _| {
+                            open(&format!("https://store.steampowered.com/app/{app}/"))
+                        }),
+                );
+            }
+            if installed {
+                let library = library.clone();
+                menu = menu.item(PopupMenuItem::separator()).item(
+                    PopupMenuItem::new("Uninstall…")
+                        .icon(IconName::Delete)
+                        .on_click(move |_, _, cx| {
+                            library.update(cx, |l, cx| l.uninstall(id, cx)).ok();
+                        }),
+                );
+            }
+            menu
+        })
+}
+
+/// Opens a folder or a web page with the desktop's default program.
+fn open(target: &str) {
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok();
 }
 
 /// About: the store's description, a paragraph per block.

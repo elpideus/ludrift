@@ -65,28 +65,27 @@
   reach a game inside.
 - **Steam's notifications are Ludrift's.** From the moment Ludrift reaches the hidden Steam's
   interface, Steam shows none of its own (no desktop toast, nothing inside a game, no sound, not the
-  overlay's "Shift+Tab" welcome): its notification store hands each one to Ludrift instead: the
-  toasts Steam would show, and the new entries of its notification list (Steam lists a friend's
+  overlay's "Shift+Tab" welcome): its notification store hands each one to Ludrift instead, the
+  toasts Steam would show and the new entries of its notification list (Steam lists a friend's
   message but makes no toast of it while it thinks a chat or the game has your attention). Its
-  notification settings still apply. Each one's fate (kind and time only) goes to
-  `~/.local/state/ludrift/steam-notifications.log`. Ludrift's Steam runs only while one of its games
-  plays or installs, so messages sent at other times wait in Steam until then. A friend's messages
-  in a row update one notification ("Ana (3 messages)", the newest text): Plasma refuses many
-  similar ones at once. Each names Ludrift's desktop entry (`ludrift`), so Plasma's per-app
-  settings apply: with "Show in Do Not Disturb mode" on for Ludrift only
-  (`[Applications][ludrift] ShowPopupsInDndMode=true` in `plasmanotifyrc`), Ludrift's notifications
-  pop up over a fullscreen game while every other app's stay quiet (Plasma turns Do Not Disturb on
-  while a fullscreen app has focus, and while the screen is shared). Checked live: during Do Not
-  Disturb a Ludrift notification showed, another app's didn't. Ludrift asks Steam's shared page first: during a
-  game the overlay adds pages, one of which never answered, and every bridge call waited 30 s. Ludrift tells them in its
-  own words (a friend's message, an achievement, a finished download, a cloud-sync problem, what's
-  waiting on Steam's servers) and leaves out Steam's messages about itself (its updates, overlay,
-  controllers, Deck, recordings). The window shows each as a desktop notification from Ludrift;
-  clicking one brings Ludrift forward (with the desktop's activation token on Wayland) at the game's
-  page. Event `notification.new`; `ludrift notification show` (never for AI) shows one by hand.
-  Checked live: Steam's own test notifications and a friend's real one were taken, and reached the
-  desktop as Ludrift's. Steam's in-game overlay itself (Shift+Tab) stays on, by choice: some games
-  need it for purchases and Steam's on-screen keyboard.
+  notification settings still apply. Ludrift tells them in its own words (a friend's message, an
+  achievement, a finished download, a cloud-sync problem, what's waiting on Steam's servers) and
+  leaves out Steam's messages about itself (its updates, overlay, controllers, Deck, recordings).
+  Ludrift's Steam runs only while one of its games plays or installs, so messages sent at other
+  times wait in Steam until then. Each one's fate (kind and time only) goes to
+  `~/.local/state/ludrift/steam-notifications.log`. Ludrift asks Steam's shared page first: during
+  a game the overlay adds pages, one of which never answered, and every bridge call waited 30 s.
+- **Ludrift's own notifications**, drawn by Ludrift as Steam draws its own, never through the
+  desktop's notification service (so its Do Not Disturb doesn't hide them, and they look like
+  Ludrift): a toast in the screen's bottom-right corner (a Wayland layer-shell surface on the
+  overlay layer, above a fullscreen game; a pop-up window on X11), six seconds each, one after
+  another, waiting while the pointer is on it; and the Alerts panel in the rail (a dot while
+  something is unread), which keeps the last 100 in `~/.local/state/ludrift/notifications.json`.
+  Clicking either brings Ludrift forward at the game's page. A friend's messages in a row are one
+  notification ("Ana (3 messages)", the newest text). Event `notification.new`; `ludrift
+  notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
+  and a friend's real messages were taken; the toast showed above a fullscreen window and left
+  after its time.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
@@ -133,7 +132,7 @@
 
 ## Checks
 
-183 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+186 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

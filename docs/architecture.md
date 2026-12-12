@@ -98,8 +98,9 @@ module is removed, the call fails cleanly instead of breaking the build.
 
 Outside an action (a store's install, a background thread), a module sends events through the handle
 `r.events()` gives it in `register()`. Something to tell the user now is a
-`ludrift_core::Notification`, sent as `notification.new`: the window shows it as a desktop
-notification from Ludrift, and a click opens the game's page.
+`ludrift_core::Notification`, sent as `notification.new`: the window draws it as Ludrift's own toast
+(not the desktop's notification service) and keeps it in its Alerts panel; a click opens the
+game's page.
 
 Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again when
 they fire. A separate process with its own engine (`ludrift --local`, like the play-session tracker)

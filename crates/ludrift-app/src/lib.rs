@@ -28,7 +28,7 @@ pub mod data;
 pub mod drag;
 pub mod game_settings;
 pub mod jobs;
-pub mod notify;
+pub mod notices;
 pub mod pages;
 pub mod palette;
 pub mod panels;

@@ -25,15 +25,9 @@ ludrift-ipc.workspace = true
 ludrift-modules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Ludrift's desktop notifications (the same zbus GPUI Kit's portals use), and bringing the window
-# forward from a click on one: xdg-activation over the window's own Wayland connection
-zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
-raw-window-handle = "0.6"
-wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 # rendering without a screen, for the `shot` example and the render tests
 gpui-kit = { workspace = true, features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

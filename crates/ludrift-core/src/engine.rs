@@ -360,7 +360,7 @@ impl Module for EngineModule {
         ));
         r.action(action::action(
             "notification.show",
-            "Shows a notification from Ludrift on the desktop, as Steam's notifications are shown; clicking it opens Ludrift, at the game's page when `game` (steam:268910) is given.",
+            "Shows one of Ludrift's notifications (its toast in the screen's corner, and the Alerts panel), as Steam's notifications are shown; clicking it opens Ludrift, at the game's page when `game` (steam:268910) is given.",
             // Ludrift's own voice to the user: an assistant could make it say anything
             Safety::NeverForAi,
             |cx, n: crate::event::Notification| {

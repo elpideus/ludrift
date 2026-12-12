@@ -19,7 +19,8 @@ gpui_kit::assets::icon_assets!(
         List,
         X,
         Clock,
-        HardDrive
+        HardDrive,
+        Bell
     ]
 );
 

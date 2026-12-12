@@ -143,6 +143,7 @@ fn every_page_and_panel_renders() {
         for panel in [
             None,
             Some(Panel::Stats),
+            Some(Panel::Notifications),
             Some(Panel::Downloads),
             Some(Panel::Settings),
             Some(Panel::Game),

@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, FontWeight, IntoElement, Window, div
 fn title(panel: Panel) -> &'static str {
     match panel {
         Panel::Stats => "Stats",
+        Panel::Notifications => "Notifications",
         Panel::Downloads => "Downloads",
         Panel::Settings => "Settings",
         Panel::Game => "Game settings",
@@ -21,7 +22,7 @@ fn body(panel: Panel, jobs: &Jobs) -> AnyElement {
     match panel {
         Panel::Downloads => downloads(jobs),
         Panel::Stats => note("Playtime charts, achievements. Not built yet."),
-        Panel::Settings | Panel::Game => note(""),
+        Panel::Settings | Panel::Game | Panel::Notifications => note(""),
     }
 }
 

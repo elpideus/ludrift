@@ -58,8 +58,8 @@ impl Events {
 }
 
 /// Something Ludrift tells the user now (a friend's message, an achievement, a finished download):
-/// event `notification.new`. The window shows it as a desktop notification from Ludrift; clicking
-/// it opens Ludrift, at the game's page when there is one.
+/// event `notification.new`. The window draws it as Ludrift's own toast and keeps it in its Alerts
+/// panel; clicking it opens Ludrift, at the game's page when there is one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Notification {

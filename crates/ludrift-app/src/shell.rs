@@ -13,6 +13,7 @@ use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::{pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
@@ -32,6 +33,7 @@ pub enum RailItem {
     Store,
     Stats,
     Clips,
+    Notifications,
     Downloads,
     Settings,
     BigPicture,
@@ -44,6 +46,7 @@ impl RailItem {
             RailItem::Store => "Store",
             RailItem::Stats => "Stats",
             RailItem::Clips => "Clips",
+            RailItem::Notifications => "Alerts",
             RailItem::Downloads => "Downloads",
             RailItem::Settings => "Settings",
             RailItem::BigPicture => "Big Picture",
@@ -56,6 +59,7 @@ impl RailItem {
             RailItem::Store => Icon::new(Lucide::Store),
             RailItem::Stats => Icon::new(Lucide::ChartColumn),
             RailItem::Clips => Icon::new(Lucide::Clapperboard),
+            RailItem::Notifications => Icon::new(Lucide::Bell),
             RailItem::Downloads => Icon::new(Lucide::Download),
             RailItem::Settings => Icon::new(IconName::Settings),
             RailItem::BigPicture => Icon::new(Lucide::Gamepad2),
@@ -69,6 +73,7 @@ impl RailItem {
             RailItem::Store => Kind::Page(Page::Store),
             RailItem::Clips => Kind::Page(Page::Clips),
             RailItem::Stats => Kind::Panel(Panel::Stats),
+            RailItem::Notifications => Kind::Panel(Panel::Notifications),
             RailItem::Downloads => Kind::Panel(Panel::Downloads),
             RailItem::Settings => Kind::Panel(Panel::Settings),
             RailItem::BigPicture => Kind::Unavailable,
@@ -82,7 +87,8 @@ const RAIL_TOP: [RailItem; 4] = [
     RailItem::Stats,
     RailItem::Clips,
 ];
-const RAIL_BOTTOM: [RailItem; 3] = [
+const RAIL_BOTTOM: [RailItem; 4] = [
+    RailItem::Notifications,
     RailItem::Downloads,
     RailItem::Settings,
     RailItem::BigPicture,
@@ -109,6 +115,8 @@ pub enum Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Stats,
+    /// Ludrift's notifications, newest first.
+    Notifications,
     Downloads,
     Settings,
     /// The selected game's settings (opened from its Play bar, not from the rail).
@@ -171,6 +179,8 @@ pub struct Shell {
     clips: Option<Entity<crate::clips::ClipsPage>>,
     /// The Store page, once opened.
     store: Option<Entity<crate::store::StorePage>>,
+    /// Ludrift's own notifications: its toasts and the Notifications panel.
+    pub(crate) notices: Entity<crate::notices::Notices>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -207,7 +217,12 @@ impl Shell {
                     let _ = asked.lock().map(|tx| tx.send(q));
                 }
             });
-        // Ludrift's notifications (Steam's, told as Ludrift's) on the desktop; a click opens Ludrift
+        // Ludrift's own notifications (Steam's, told as Ludrift's): its toasts, and its panel
+        let notices = cx.new(|_| {
+            crate::notices::Notices::new(Some(
+                ludrift_core::dirs::state().join("notifications.json"),
+            ))
+        });
         let (noted, notes) = std::sync::mpsc::channel::<ludrift_core::Notification>();
         let noted = std::sync::Mutex::new(noted);
         library
@@ -218,26 +233,18 @@ impl Shell {
                     let _ = noted.lock().map(|tx| tx.send(n));
                 }
             });
-        let clicks = crate::notify::start(notes);
-        cx.spawn_in(window, async move |this, cx| {
+        let arriving = notices.clone();
+        cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;
-                let opened: Vec<crate::notify::Opened> = clicks.try_iter().collect();
-                if opened.is_empty() {
-                    if this.upgrade().is_none() {
-                        break;
-                    }
-                    continue;
-                }
-                let done = this.update_in(cx, |shell, window, cx| {
-                    for o in opened {
-                        shell.open_from_notification(o, window, cx);
-                    }
-                });
-                if done.is_err() {
+                let new: Vec<ludrift_core::Notification> = notes.try_iter().collect();
+                if this.upgrade().is_none() {
                     break;
+                }
+                for n in new {
+                    arriving.update(cx, |list, cx| list.push(n, cx));
                 }
             }
         })
@@ -276,6 +283,15 @@ impl Shell {
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
+            cx.observe(&notices, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &notices,
+                window,
+                |this, _, event: &crate::notices::NoticeEvent, window, cx| {
+                    let crate::notices::NoticeEvent::Open(game) = event;
+                    this.open_from_notice(game.clone(), window, cx);
+                },
+            ),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if theme::follow_window(window.appearance()) {
                     theme::apply(cx);
@@ -344,6 +360,7 @@ impl Shell {
             setup_skipped: false,
             clips: None,
             store: None,
+            notices,
             _subscriptions: subscriptions,
         }
     }
@@ -404,21 +421,18 @@ impl Shell {
         cx.notify();
     }
 
-    /// A click on one of Ludrift's notifications: the window comes forward, at the game's page
-    /// when the notification was about one in the library.
-    pub fn open_from_notification(
+    /// A click on one of Ludrift's notifications (its toast, or its line in the panel): the window
+    /// comes forward, at the game's page when the notification was about one in the library. The
+    /// click on Ludrift's own toast is what lets the desktop give the window the focus.
+    pub fn open_from_notice(
         &mut self,
-        opened: crate::notify::Opened,
+        game: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        log::debug!(
-            "notification clicked (game {:?}, token: {})",
-            opened.game,
-            opened.token.is_some()
-        );
-        crate::notify::bring_forward(window, opened.token.as_deref());
-        let Some(game) = opened.game else {
+        log::debug!("notification opened (game {game:?})");
+        window.activate_window();
+        let Some(game) = game else {
             return;
         };
         let engine = self.library.read(cx).engine().clone();
@@ -960,8 +974,12 @@ impl Shell {
 
     fn rail_item(&self, item: RailItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let active = self.is_active(item);
-        // something downloading: a dot on Downloads
-        let busy = item == RailItem::Downloads && !self.jobs.read(cx).running.is_empty();
+        // something downloading, or a notification not looked at yet: a dot
+        let busy = match item {
+            RailItem::Downloads => !self.jobs.read(cx).running.is_empty(),
+            RailItem::Notifications => self.notices.read(cx).unread() > 0,
+            _ => false,
+        };
         let available = item.kind() != Kind::Unavailable;
         div()
             .id(item.label())
@@ -1016,6 +1034,136 @@ impl Shell {
             }))
     }
 
+    /// Ludrift's notifications, newest first: each opens its game; Clear empties the list. Looking at
+    /// them marks them read.
+    fn notifications_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let notices = self.notices.clone();
+        if notices.read(cx).unread() > 0 {
+            // after this frame: the dot on the rail goes
+            let n = notices.clone();
+            cx.defer(move |cx| n.update(cx, |n, cx| n.mark_read(cx)));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let list = notices.read(cx).list.clone();
+        let rows: Vec<_> = list
+            .into_iter()
+            .map(|n| {
+                let id = n.id;
+                let opener = notices.clone();
+                div()
+                    .id(("notice", id as usize))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .p_2()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .on_click(move |_, _, cx| opener.update(cx, |list, cx| list.open(id, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(n.heading()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_dim())
+                                    .child(crate::notices::ago(n.at, now)),
+                            ),
+                    )
+                    .when(!n.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(theme::text_dim())
+                                .max_h(px(40.))
+                                .overflow_hidden()
+                                .child(n.body.clone()),
+                        )
+                    })
+            })
+            .collect();
+        let empty = rows.is_empty();
+        let clearer = notices.clone();
+        div()
+            .absolute()
+            .top(px(16.))
+            .right(px(16.))
+            .w(px(theme::PANEL_WIDTH))
+            .max_h(px(560.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_2xl()
+            .bg(theme::flyout())
+            .border_1()
+            .border_color(theme::edge())
+            .shadow_lg()
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Notifications"),
+                    )
+                    .when(!empty, |d| {
+                        d.child(
+                            Button::new("notices-clear")
+                                .ghost()
+                                .small()
+                                .label("Clear")
+                                .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx))),
+                        )
+                    })
+                    .child(
+                        Button::new("panel-close")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Close)
+                            .tooltip("Close")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.panel = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(if empty {
+                div()
+                    .text_sm()
+                    .text_color(theme::text_dim())
+                    .child("Nothing yet.")
+                    .into_any_element()
+            } else {
+                div()
+                    .id("notices")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            })
+    }
+
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let top: Vec<_> = RAIL_TOP.iter().map(|&i| self.rail_item(i, cx)).collect();
         let bottom: Vec<_> = RAIL_BOTTOM.iter().map(|&i| self.rail_item(i, cx)).collect();
@@ -1060,6 +1208,7 @@ impl Render for Shell {
         let panel = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
             Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),
+            Some(Panel::Notifications) => Some(self.notifications_panel(cx).into_any_element()),
             Some(p) => Some(
                 panels::floating(
                     p,

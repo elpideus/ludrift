@@ -71,14 +71,36 @@ fn command_for(
         }
         return Ok(cmd);
     }
-    cx.engine()
+    let cmd = cx
+        .engine()
         .store(&copy.store)
         .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?
-        .launch(&copy.store_id)
+        .launch(&copy.store_id)?;
+    // a store's Windows program (an Epic or GOG game started directly) goes through umu too
+    if crate::umu::is_windows_program(&cmd.program) {
+        let name: String = conn
+            .query_row(
+                "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
+                 WHERE e.store = ?1 AND e.store_id = ?2",
+                [&copy.store, &copy.store_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        return crate::umu::wrap(cx, &name, cmd);
+    }
+    Ok(cmd)
 }
 
 pub(crate) fn build(cmd: &LaunchCommand) -> Command {
-    let mut c = Command::new(&cmd.program);
+    let mut c = match cmd.wrapper.split_first() {
+        // a wrapper runs everything else: wrapper [its args] program [args]
+        Some((first, rest)) => {
+            let mut c = Command::new(first);
+            c.args(rest).arg(&cmd.program);
+            c
+        }
+        None => Command::new(&cmd.program),
+    };
     c.args(&cmd.args).envs(&cmd.env);
     if let Some(dir) = &cmd.working_dir {
         c.current_dir(dir);
@@ -132,23 +154,9 @@ pub(crate) fn spawn_detached(mut c: Command) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The `ludrift` program, which runs the tracker: `LUDRIFT_CLI`, else next to this program, else on
-/// the PATH.
+/// The `ludrift` program, which runs the tracker.
 fn ludrift_program() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("LUDRIFT_CLI").map(PathBuf::from) {
-        return p.is_file().then_some(p);
-    }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift")))
-        .filter(|p| p.is_file());
-    beside.or_else(|| {
-        std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|d| d.join("ludrift"))
-                .find(|p| p.is_file())
-        })
-    })
+    ludrift_core::runner::ludrift_cli()
 }
 
 /// Starts a game and returns at once.

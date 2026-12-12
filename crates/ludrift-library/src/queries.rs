@@ -539,6 +539,7 @@ pub fn custom_command(conn: &Connection, store_id: &str) -> Result<ludrift_core:
         env: BTreeMap::new(),
         working_dir: dir.map(PathBuf::from),
         is_game_process: true,
+        wrapper: Vec::new(),
     })
 }
 

@@ -31,7 +31,7 @@ impl Module for DetectModule {
         ));
         r.action(action(
             "system.check",
-            "Checks what games need from the system: 32-bit graphics drivers, controller rules, umu-launcher, Steam.",
+            "Checks what games need from the system that only root can install: 32-bit graphics drivers, controller rules, Python 3.",
             Safety::Reads,
             |_, _: NoInput| Ok(check(Path::new("/"))),
         ));
@@ -47,7 +47,8 @@ pub struct Check {
     pub fix: Option<&'static str>,
 }
 
-/// Checks the system under `root` (`/`, or a test folder).
+/// Checks the system under `root` (`/`, or a test folder): only what needs root to install. Ludrift
+/// fetches everything else itself (umu-launcher, Proton, legendary…), so it's never listed here.
 pub fn check(root: &Path) -> Vec<Check> {
     let any = |paths: &[&str]| {
         paths
@@ -91,14 +92,9 @@ pub fn check(root: &Path) -> Vec<Check> {
             fix: Some("Install Steam's udev rules (steam-devices, or the steam package)."),
         },
         Check {
-            check: "umu-launcher",
-            ok: on_path("umu-run"),
-            fix: Some("Install umu-launcher. It starts Windows games outside Steam."),
-        },
-        Check {
-            check: "Steam",
-            ok: on_path("steam"),
-            fix: Some("Install Steam, or let Ludrift manage one (setup)."),
+            check: "Python 3",
+            ok: on_path("python3"),
+            fix: Some("Install Python 3. Ludrift's umu-launcher runs on it."),
         },
     ]
     .into_iter()

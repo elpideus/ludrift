@@ -1,5 +1,5 @@
 //! Windows games outside Steam start through umu-launcher (SPEC.md section 10): Proton without
-//! Steam, with Steam's runtime around it. Each game gets its own prefix in `<main folder>/Prefixes`,
+//! Steam, with Steam's runtime around it. Ludrift fetches its own umu (users install only Ludrift). Each game gets its own prefix in `<main folder>/Prefixes`,
 //! kept apart from the game so uninstalling keeps its saves.
 
 use ludrift_core::prefs::Prefs;
@@ -36,15 +36,21 @@ pub fn prefix_dir(name: &str) -> PathBuf {
         .join(folder_name(name))
 }
 
-/// umu-launcher's program.
-pub fn umu_program() -> Result<PathBuf, String> {
+/// umu-launcher's program: Ludrift's own copy (fetched the first time it's needed, by the runtimes
+/// module), else the system's.
+pub fn umu_program(cx: &Context) -> Result<PathBuf, String> {
+    if let Ok(v) = cx.call("runtimes.umu", serde_json::Value::Null)
+        && let Some(p) = v["path"].as_str()
+    {
+        return Ok(PathBuf::from(p));
+    }
     std::env::var_os("PATH")
         .and_then(|paths| {
             std::env::split_paths(&paths)
                 .map(|d| d.join("umu-run"))
                 .find(|p| p.is_file())
         })
-        .ok_or_else(|| "umu-launcher not installed. It starts Windows games outside Steam.".into())
+        .ok_or_else(|| "umu-launcher couldn't be fetched. It starts Windows games.".into())
 }
 
 /// The variables umu needs for a game: its prefix, and the default Proton build when there is
@@ -68,13 +74,16 @@ pub fn env_for(cx: &Context, name: &str) -> Vec<(String, String)> {
 
 /// A Windows game's command, started through umu instead.
 pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchCommand, String> {
-    let umu = umu_program()?;
+    let umu = umu_program(cx)?;
     let prefix = prefix_dir(name);
     if let Some(parent) = prefix.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
+    // what the store set stays (a game's own prefix and Proton, from Heroic for example)
     let mut env = cmd.env;
-    env.extend(env_for(cx, name));
+    for (k, v) in env_for(cx, name) {
+        env.entry(k).or_insert(v);
+    }
     let working_dir = cmd
         .working_dir
         .or_else(|| cmd.program.parent().map(Path::to_path_buf));
@@ -86,6 +95,7 @@ pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchComman
         env,
         working_dir,
         is_game_process: true,
+        wrapper: cmd.wrapper,
     })
 }
 

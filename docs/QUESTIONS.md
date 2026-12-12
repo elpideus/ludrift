@@ -83,3 +83,20 @@ Store comparison (milestone 5) reads prices from AllKeyShop and IsThereAnyDeal. 
 free API key tied to an account. Default: AllKeyShop only until you add a key in Settings.
 
 **Your answer:**
+
+## 8. Steam: the one launcher Ludrift can't skip
+
+You said Ludrift should handle everything without firing the store launchers. That works for Epic, GOG
+and Twintail. Most Steam games, though, refuse to start unless the Steam client is running (their DRM and
+Steam's game features need it). Steam always runs as its own program, and shows a tray icon while it
+runs.
+
+- **A. Start Steam only while a Steam game runs.** Ludrift starts it in the background (no window),
+  starts the game, and closes Steam a few seconds after the game quits. *(my default)*
+- **B. Keep Steam running** once it was started (faster next launch, but it stays in the tray).
+- **C. Try each game without Steam first** and fall back to A when it refuses. (Only DRM-free Steam games
+  start this way; Ludrift remembers which ones.)
+
+I'll also try to keep Steam's tray icon from showing while Ludrift runs it.
+
+**Your answer:**

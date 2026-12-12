@@ -1,10 +1,14 @@
-//! Epic Games and GOG, read from an existing Heroic Games Launcher (milestone 1's "existing
-//! install", like Steam): the games Heroic lists for your accounts, which are installed and where,
-//! the playtime Heroic recorded, and the store's art. Games start through Heroic, which applies its
-//! own Wine/Proton settings and records playtime itself.
+//! Epic Games and GOG: the libraries are read from an existing Heroic Games Launcher (the games of
+//! your accounts, which are installed and where, Heroic's playtime, the store's art), and the games
+//! start **without Heroic** (SPEC.md section 2: store launchers stay closed):
 //!
-//! Ludrift-managed Epic and GOG (its own legendary and gogdl) come later in milestone 2; they will
-//! be other stores with the same ids, chosen in the setup wizard.
+//! - Epic: Ludrift's own legendary prepares the launch (the sign-in exchange, the game's
+//!   parameters) and exits; Ludrift starts the game itself, through umu.
+//! - GOG: games are DRM-free; Ludrift reads the game's own `goggame-<id>.info` and starts it.
+//!
+//! A game Heroic installed keeps what Heroic set for it: its prefix (where the saves are), its Proton
+//! build, its wrapper script, its variables and arguments. Heroic's sign-in is reused. When a direct
+//! start isn't possible, the game starts through Heroic instead, so it always starts.
 //!
 //! Heroic's files (native or Flatpak):
 //! - `store_cache/legendary_library.json`, `store_cache/gog_library.json`: every game of the account
@@ -342,8 +346,8 @@ impl Store for HeroicStore {
         Ok(self.dir().and_then(|d| details(&d, self.kind, id)))
     }
 
-    /// `heroic heroic://launch?appName=<id>&runner=<legendary|gog>`: Heroic starts the game with its
-    /// own settings and records the playtime.
+    /// The game started directly (legendary for Epic, the game's own file for GOG), else through
+    /// Heroic.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         if id.is_empty()
             || !id
@@ -352,11 +356,185 @@ impl Store for HeroicStore {
         {
             return Err(format!("“{id}” isn't a {} app id", self.name()));
         }
-        let url = format!("heroic://launch?appName={id}&runner={}", self.kind.runner());
-        Ok(match heroic_program() {
-            Some(heroic) => LaunchCommand::new(heroic).arg(url),
-            None => LaunchCommand::new("xdg-open").arg(url),
-        })
+        let dir = self.dir();
+        let direct = match self.kind {
+            Kind::Epic => epic_launch(id, dir.as_deref()),
+            Kind::Gog => dir
+                .as_deref()
+                .ok_or_else(|| "Heroic's GOG library isn't here".to_string())
+                .and_then(|d| gog_launch(d, id)),
+        };
+        match direct {
+            Ok(mut cmd) => {
+                if let Some(d) = &dir {
+                    apply_heroic_settings(d, id, &mut cmd);
+                }
+                Ok(cmd)
+            }
+            Err(why) => {
+                eprintln!("ludrift: {id}: starting through Heroic ({why})");
+                heroic_launch(id, self.kind)
+            }
+        }
+    }
+}
+
+/// Through Heroic itself (when Ludrift can't start the game directly).
+fn heroic_launch(id: &str, kind: Kind) -> Result<LaunchCommand, String> {
+    let url = format!("heroic://launch?appName={id}&runner={}", kind.runner());
+    Ok(match heroic_program() {
+        Some(heroic) => LaunchCommand::new(heroic).arg(url),
+        None => LaunchCommand::new("xdg-open").arg(url),
+    })
+}
+
+/// legendary's sign-in: Heroic's when it signed in, else Ludrift's own.
+fn legendary_config(heroic: Option<&Path>) -> Option<PathBuf> {
+    let heroic = heroic.map(|d| d.join("legendaryConfig/legendary"));
+    let own = ludrift_core::dirs::config().join("legendary");
+    heroic
+        .into_iter()
+        .chain(std::iter::once(own))
+        .find(|d| d.join("user.json").is_file())
+}
+
+/// An Epic game, prepared by legendary (`launch --json`: it signs in, then prints what to start).
+fn epic_launch(id: &str, heroic: Option<&Path>) -> Result<LaunchCommand, String> {
+    let config = legendary_config(heroic).ok_or("Epic Games sign-in needed")?;
+    let legendary = ludrift_runtimes::tools::ensure(
+        &ludrift_runtimes::runtimes_dir(),
+        &ludrift_runtimes::tools::LEGENDARY,
+    )?;
+    let run = |extra: &[&str]| -> Result<Value, String> {
+        let out = std::process::Command::new(&legendary)
+            .args(["launch", id, "--json", "--skip-version-check"])
+            .args(extra)
+            .env("LEGENDARY_CONFIG_PATH", &config)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("can't run legendary: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        // the JSON is the last thing it prints
+        let start = text.find('{').ok_or_else(|| {
+            let err = String::from_utf8_lossy(&out.stderr);
+            format!("legendary: {}", err.lines().last().unwrap_or("no answer"))
+        })?;
+        serde_json::from_str(&text[start..]).map_err(|e| format!("legendary's answer: {e}"))
+    };
+    // signed-in first; offline when Epic can't be reached (games that allow it still start)
+    let v = run(&[]).or_else(|_| run(&["--offline"]))?;
+    launch_from_legendary(&v)
+}
+
+/// The command in legendary's launch JSON: the game's file in its folder, with the game's, Epic's
+/// and your parameters.
+pub fn launch_from_legendary(v: &Value) -> Result<LaunchCommand, String> {
+    let dir = text(v, "game_directory").ok_or("legendary gave no game folder")?;
+    let exe = text(v, "game_executable").ok_or("legendary gave no game file")?;
+    let mut cmd = LaunchCommand::new(Path::new(&dir).join(exe.replace('\\', "/")));
+    for key in ["game_parameters", "egl_parameters", "user_parameters"] {
+        if let Some(list) = v.get(key).and_then(Value::as_array) {
+            cmd.args
+                .extend(list.iter().filter_map(|a| a.as_str().map(str::to_string)));
+        }
+    }
+    if let Some(Value::Object(env)) = v.get("environment") {
+        for (k, val) in env {
+            if let Some(val) = val.as_str() {
+                cmd.env.insert(k.clone(), val.to_string());
+            }
+        }
+    }
+    cmd.working_dir = Some(PathBuf::from(text(v, "working_directory").unwrap_or(dir)));
+    cmd.is_game_process = true;
+    Ok(cmd)
+}
+
+/// A GOG game, from its own `goggame-<id>.info` (GOG games are DRM-free: no launcher needed).
+fn gog_launch(heroic: &Path, id: &str) -> Result<LaunchCommand, String> {
+    let game = library(heroic, Kind::Gog)
+        .into_iter()
+        .find(|g| g.get("app_name").and_then(Value::as_str) == Some(id))
+        .ok_or("not in Heroic's GOG library")?;
+    let dir = game
+        .get("install")
+        .and_then(|i| text(i, "install_path"))
+        .map(PathBuf::from)
+        .ok_or("not installed")?;
+    // a Linux build starts with its start.sh
+    if dir.join("start.sh").is_file() {
+        let mut cmd = LaunchCommand::new(dir.join("start.sh"));
+        cmd.working_dir = Some(dir);
+        cmd.is_game_process = true;
+        return Ok(cmd);
+    }
+    let info = read_json(&dir.join(format!("goggame-{id}.info")))
+        .ok_or_else(|| format!("no goggame-{id}.info in the game's folder"))?;
+    gog_command(&dir, &info)
+}
+
+/// The primary play task of a `goggame-<id>.info`.
+pub fn gog_command(dir: &Path, info: &Value) -> Result<LaunchCommand, String> {
+    let tasks = info
+        .get("playTasks")
+        .and_then(Value::as_array)
+        .ok_or("the game's info lists nothing to play")?;
+    let task = tasks
+        .iter()
+        .find(|t| t.get("isPrimary").and_then(Value::as_bool) == Some(true))
+        .or_else(|| tasks.first())
+        .ok_or("the game's info lists nothing to play")?;
+    let file = text(task, "path").ok_or("the game's play task has no file")?;
+    let mut cmd = LaunchCommand::new(dir.join(file.replace('\\', "/")));
+    if let Some(args) = text(task, "arguments") {
+        cmd.args.extend(args.split_whitespace().map(str::to_string));
+    }
+    cmd.working_dir = Some(match text(task, "workingDir") {
+        Some(w) => dir.join(w.replace('\\', "/")),
+        None => dir.to_path_buf(),
+    });
+    cmd.is_game_process = true;
+    Ok(cmd)
+}
+
+/// What Heroic set for a game it installed: its prefix, its Proton build, its variables, its
+/// arguments and its wrapper scripts.
+fn apply_heroic_settings(heroic: &Path, id: &str, cmd: &mut LaunchCommand) {
+    let Some(file) = read_json(&heroic.join("GamesConfig").join(format!("{id}.json"))) else {
+        return;
+    };
+    let Some(g) = file.get(id) else { return };
+    if let Some(prefix) = text(g, "winePrefix") {
+        cmd.env.insert("WINEPREFIX".into(), prefix);
+    }
+    let wine = g.get("wineVersion");
+    if wine.and_then(|w| text(w, "type")).as_deref() == Some("proton")
+        && let Some(bin) = wine.and_then(|w| text(w, "bin"))
+        && let Some(proton_dir) = Path::new(&bin).parent()
+    {
+        cmd.env
+            .insert("PROTONPATH".into(), proton_dir.display().to_string());
+    }
+    if let Some(list) = g.get("enviromentOptions").and_then(Value::as_array) {
+        for e in list {
+            if let (Some(k), Some(v)) = (text(e, "key"), text(e, "value")) {
+                cmd.env.insert(k, v);
+            }
+        }
+    }
+    if let Some(args) = text(g, "launcherArgs") {
+        cmd.args.extend(args.split_whitespace().map(str::to_string));
+    }
+    if let Some(list) = g.get("wrapperOptions").and_then(Value::as_array) {
+        for w in list {
+            if let Some(exe) = text(w, "exe") {
+                cmd.wrapper.push(exe);
+                if let Some(args) = text(w, "args") {
+                    cmd.wrapper
+                        .extend(args.split_whitespace().map(str::to_string));
+                }
+            }
+        }
     }
 }
 
@@ -377,8 +555,8 @@ impl Module for HeroicModule {
     fn info(&self) -> ModuleInfo {
         ModuleInfo {
             id: "heroic",
-            name: "Epic Games and GOG (through Heroic)",
-            summary: "Reads your Epic Games and GOG libraries from Heroic, and starts games through it.",
+            name: "Epic Games and GOG",
+            summary: "Reads your Epic Games and GOG libraries from Heroic, and starts the games directly (legendary for Epic).",
         }
     }
 
@@ -495,16 +673,51 @@ mod tests {
     }
 
     #[test]
-    fn starts_games_through_heroic() {
+    fn starts_games_without_heroic() {
         let d = heroic();
-        let store = HeroicStore::at(Kind::Gog, d.path().into());
-        let cmd = store.launch("1207658924").unwrap();
+        // GOG: the game's own info file
+        let dir = d.path().join("unreal");
+        std::fs::create_dir_all(&dir).unwrap();
+        let info = json!({"playTasks": [
+            {"isPrimary": false, "path": "Manual.pdf"},
+            {"isPrimary": true, "type": "FileTask", "path": "System\\Unreal.exe", "arguments": "-nointro", "workingDir": "System"}
+        ]});
+        let cmd = gog_command(&dir, &info).unwrap();
+        assert_eq!(cmd.program, dir.join("System/Unreal.exe"));
+        assert_eq!(cmd.args, ["-nointro"]);
+        assert_eq!(cmd.working_dir, Some(dir.join("System")));
+        assert!(cmd.is_game_process);
+
+        // Epic: legendary's launch JSON
+        let v = json!({"game_directory": "/games/rl", "game_executable": "Binaries\\Win64\\Launcher.exe",
+            "game_parameters": ["-epicapp=Sugar"], "egl_parameters": ["-AUTH_PASSWORD=x"], "user_parameters": [],
+            "environment": {"SteamAppId": "252950"}, "working_directory": "/games/rl/Binaries/Win64"});
+        let cmd = launch_from_legendary(&v).unwrap();
         assert_eq!(
-            cmd.args.last().map(String::as_str),
-            Some("heroic://launch?appName=1207658924&runner=gog")
+            cmd.program,
+            Path::new("/games/rl/Binaries/Win64/Launcher.exe")
         );
-        assert!(store.launch("a b").is_err(), "no odd characters in the URL");
-        assert!(store.uninstall("1207658924").unwrap().is_none());
+        assert_eq!(cmd.args, ["-epicapp=Sugar", "-AUTH_PASSWORD=x"]);
+        assert_eq!(cmd.env["SteamAppId"], "252950");
+
+        // what Heroic set for the game stays
+        write(
+            d.path(),
+            "GamesConfig/Sugar.json",
+            json!({"Sugar": {"winePrefix": "/p/RL", "wineVersion": {"bin": "/t/GE/proton", "type": "proton"},
+                "wrapperOptions": [{"exe": "/bin/rl-launch", "args": "--fast"}], "enviromentOptions": [{"key": "DXVK_HUD", "value": "fps"}]}}),
+        );
+        let mut cmd = launch_from_legendary(&v).unwrap();
+        apply_heroic_settings(d.path(), "Sugar", &mut cmd);
+        assert_eq!(cmd.env["WINEPREFIX"], "/p/RL");
+        assert_eq!(cmd.env["PROTONPATH"], "/t/GE");
+        assert_eq!(cmd.env["DXVK_HUD"], "fps");
+        assert_eq!(cmd.wrapper, ["/bin/rl-launch", "--fast"]);
+        assert!(
+            HeroicStore::at(Kind::Gog, d.path().into())
+                .launch("a b")
+                .is_err()
+        );
     }
 
     #[test]

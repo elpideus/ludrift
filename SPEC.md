@@ -22,6 +22,15 @@ Tags: **v1** = first version. **later** = planned, not in v1. **no** = decided a
 
 1. **One app in charge.** Ludrift installs and runs the launchers, runners and games. No "add to Steam":
    there is no other Steam for users to look at.
+   - **Users install only Ludrift.** umu-launcher, Proton and Wine builds, legendary, gogdl and any other
+     tool are fetched and kept by Ludrift in its own folder. The setup never asks the user to install
+     them; it checks only what needs root (32-bit graphics drivers, controller rules).
+   - **Store launchers stay closed.** A game starts without its store's launcher whenever nothing is
+     lost: Epic and GOG through Ludrift's own legendary and gogdl (never Heroic or Galaxy), Twintail games
+     directly with their runner and prefix (Twintail opens only for an update). **Steam** is the
+     exception: most Steam games need its client running, so Ludrift starts Steam in the background only
+     while a Steam game runs and closes it afterwards (docs/QUESTIONS.md item 8).
+   - **No extra tray icons, as few processes as possible.**
 2. **Everything in one place.** Launchers, games, prefixes and runtimes live in one Ludrift folder that the
    user can see and understand (section 6).
 3. **Simple on the surface, everything one click deeper.** No Simple/Advanced switch. Advanced options

@@ -74,6 +74,12 @@ impl Module for SteamModule {
             },
         ));
         r.action(action(
+            "steam.play",
+            "Plays a Steam game: starts Steam in the background when it isn't running, waits for the game to end, then closes the Steam it started.",
+            Safety::NeverForAi,
+            |_, input: PlayInput| play(input.app_id).map_err(ActionError::Failed),
+        ));
+        r.action(action(
             "steam.status",
             "Shows where Steam is, which account is signed in, its library folders and how many games are installed.",
             Safety::Reads,
@@ -250,15 +256,24 @@ impl Store for SteamStore {
         details::reviews(id, &dirs::cache().join("steam/appdetails")).map(|(_, list)| list)
     }
 
-    /// `steam steam://rungameid/<id>`: Steam starts the game (and itself, if needed) and returns,
-    /// so Steam records the playtime.
+    /// Through `ludrift steam play`, which starts Steam in the background only for the game and
+    /// closes it afterwards (most Steam games need Steam running: SPEC.md section 2). Steam records
+    /// the playtime.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("“{id}” isn't a Steam app id"));
         }
         let steam = find_in_path("steam")
             .ok_or("Steam isn't installed (no `steam` program found)".to_string())?;
-        Ok(LaunchCommand::new(steam).arg(format!("steam://rungameid/{id}")))
+        Ok(match ludrift_core::runner::ludrift_cli() {
+            Some(cli) => LaunchCommand::new(cli)
+                .arg("--local")
+                .arg("steam")
+                .arg("play")
+                .arg(format!("app_id={id}")),
+            // without the helper: Steam starts the game, and stays
+            None => LaunchCommand::new(steam).arg(format!("steam://rungameid/{id}")),
+        })
     }
 
     /// `steam steam://uninstall/<id>`: Steam asks to confirm, then removes the game.
@@ -272,6 +287,76 @@ impl Store for SteamStore {
             LaunchCommand::new(steam).arg(format!("steam://uninstall/{id}")),
         ))
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlayInput {
+    /// The game's Steam app id.
+    app_id: u64,
+}
+
+#[derive(Serialize)]
+struct Played {
+    app_id: u64,
+    /// Ludrift started Steam for the game (and closed it afterwards).
+    started_steam: bool,
+}
+
+/// Starts a Steam game and stays until it ends; a Steam that Ludrift started for it is closed a few
+/// seconds later. A Steam you started stays.
+fn play(app_id: u64) -> Result<Played, String> {
+    use std::time::{Duration, Instant};
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or("no home folder")?;
+    let root = ludrift_steam::steam_root(&home);
+    let steam = find_in_path("steam").ok_or("Steam isn't installed")?;
+    let was_running = ludrift_steam::steam_running(&root);
+    let mut c = std::process::Command::new(&steam);
+    if !was_running {
+        // no window, no friends list or chat: only what the game needs
+        c.args(["-silent", "-nofriendsui", "-nochatui"]);
+    }
+    c.arg(format!("steam://rungameid/{app_id}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    {
+        use std::os::unix::process::CommandExt as _;
+        c.process_group(0);
+    }
+    c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
+    let shutdown = || {
+        if !was_running {
+            std::thread::sleep(Duration::from_secs(5));
+            let _ = std::process::Command::new(&steam)
+                .arg("-shutdown")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    };
+    // Steam may update itself or build shaders first: up to ten minutes for the game to start
+    let started = Instant::now();
+    while ludrift_steam::running_app(&home) != Some(app_id) {
+        if started.elapsed() > Duration::from_secs(600) {
+            shutdown();
+            return Err(format!(
+                "Steam didn't start game {app_id} within ten minutes"
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    while ludrift_steam::running_app(&home) == Some(app_id) {
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    shutdown();
+    Ok(Played {
+        app_id,
+        started_steam: !was_running,
+    })
 }
 
 fn find_in_path(program: &str) -> Option<PathBuf> {

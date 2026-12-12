@@ -24,6 +24,20 @@ pub fn steam_running(steam_root: &Path) -> bool {
     })
 }
 
+/// The game Steam says is running (`RunningAppID` in `~/.steam/registry.vdf`), if any.
+pub fn running_app(home: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(home.join(".steam/registry.vdf")).ok()?;
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        let rest = l.strip_prefix("\"RunningAppID\"")?;
+        rest.trim()
+            .trim_matches('"')
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id != 0)
+    })
+}
+
 /// The signed-in user's `localconfig.vdf`.
 pub fn localconfig_path(steam_root: &Path) -> Option<PathBuf> {
     let user = active_user(steam_root)?;
@@ -308,6 +322,23 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_running_game() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".steam")).unwrap();
+        let reg = |id: &str| {
+            std::fs::write(
+                d.path().join(".steam/registry.vdf"),
+                format!("\"Registry\"\n{{\n\t\"RunningAppID\"\t\t\"{id}\"\n}}\n"),
+            )
+            .unwrap()
+        };
+        reg("230410");
+        assert_eq!(running_app(d.path()), Some(230410));
+        reg("0");
+        assert_eq!(running_app(d.path()), None);
+    }
 
     const CONFIG: &str = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"46500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t}\n\t\t\t\t\t\"230410\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"PROTON_LOG=1 %command% -dx11\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
 

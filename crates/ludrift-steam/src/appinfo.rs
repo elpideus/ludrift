@@ -1,0 +1,302 @@
+//! Steam's app cache (`appcache/appinfo.vdf`): what the Steam client knows about each app (its name
+//! and type) in Valve's binary key-value format, and the games a signed-in account owns.
+//!
+//! The file: a header (magic, universe, and from v29 the offset of a string table), then one entry
+//! per app (id, size, a few fields, a hash), each holding a binary key-value tree:
+//! `appinfo { appid, common { name, type, … }, … }`. In v29 keys are numbers into the string table;
+//! in v28 they're written out.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+const V28: u32 = 0x0756_4428;
+const V29: u32 = 0x0756_4429;
+
+/// What appinfo says about one app.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppInfo {
+    pub name: String,
+    /// "game", "application", "tool", "demo", "dlc", "music"… (lower case)
+    pub kind: String,
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.at.checked_add(n)?;
+        let s = self.data.get(self.at..end)?;
+        self.at = end;
+        Some(s)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1).map(|b| b[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn i64(&mut self) -> Option<i64> {
+        self.take(8)
+            .map(|b| i64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+    }
+    fn cstr(&mut self) -> Option<&'a str> {
+        let rest = self.data.get(self.at..)?;
+        let len = rest.iter().position(|&b| b == 0)?;
+        let s = std::str::from_utf8(&rest[..len]).ok();
+        self.at += len + 1;
+        Some(s.unwrap_or(""))
+    }
+}
+
+/// Reads the whole cache: app id → name and type. Apps without a name are left out.
+pub fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
+    let mut r = Reader { data, at: 0 };
+    let magic = r.u32().ok_or("appinfo.vdf is empty")?;
+    if magic != V28 && magic != V29 {
+        return Err(format!("appinfo.vdf: unknown format {magic:#x}"));
+    }
+    let _universe = r.u32();
+    let strings: Vec<&str> = if magic == V29 {
+        let offset = r.i64().ok_or("appinfo.vdf: no string table")?;
+        let mut s = Reader {
+            data,
+            at: usize::try_from(offset).map_err(|_| "appinfo.vdf: bad string table")?,
+        };
+        let count = s.u32().ok_or("appinfo.vdf: bad string table")?;
+        (0..count).map_while(|_| s.cstr()).collect()
+    } else {
+        Vec::new()
+    };
+    let mut apps = BTreeMap::new();
+    while let Some(id) = r.u32() {
+        if id == 0 {
+            break;
+        }
+        let size = r.u32().ok_or("appinfo.vdf: cut short")? as usize;
+        let start = r.at;
+        // infostate, last updated, access token, sha1, change number, binary sha1
+        let header = 4 + 4 + 8 + 20 + 4 + 20;
+        if size < header {
+            return Err("appinfo.vdf: an entry is too small".into());
+        }
+        let body = data
+            .get(start + header..start + size)
+            .ok_or("appinfo.vdf: cut short")?;
+        let info = read_entry(body, magic == V29, &strings);
+        if !info.name.is_empty() {
+            apps.insert(id, info);
+        }
+        r.at = start + size;
+    }
+    Ok(apps)
+}
+
+/// The name and type in one app's key-value tree (`appinfo/common/name`, `…/type`).
+fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
+    let mut r = Reader { data: body, at: 0 };
+    let mut path: Vec<String> = Vec::new();
+    let mut info = AppInfo::default();
+    while let Some(kind) = r.u8() {
+        if kind == 0x08 {
+            // end of a map
+            if path.pop().is_none() {
+                break;
+            }
+            continue;
+        }
+        let key = if numbered_keys {
+            match r.u32() {
+                Some(i) => strings.get(i as usize).copied().unwrap_or("").to_string(),
+                None => break,
+            }
+        } else {
+            match r.cstr() {
+                Some(k) => k.to_string(),
+                None => break,
+            }
+        };
+        match kind {
+            0x00 => path.push(key),
+            0x01 => {
+                let Some(value) = r.cstr() else { break };
+                let in_common = path.len() == 2 && path[1] == "common";
+                if in_common && key.eq_ignore_ascii_case("name") {
+                    info.name = value.to_string();
+                } else if in_common && key.eq_ignore_ascii_case("type") {
+                    info.kind = value.to_lowercase();
+                }
+            }
+            0x02 | 0x03 | 0x04 | 0x06 => {
+                if r.take(4).is_none() {
+                    break;
+                }
+            }
+            0x07 | 0x0a => {
+                if r.take(8).is_none() {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    info
+}
+
+/// Reads `appcache/appinfo.vdf` of a Steam install.
+pub fn read(steam_root: &Path) -> Result<BTreeMap<u32, AppInfo>, String> {
+    let file = steam_root.join("appcache/appinfo.vdf");
+    let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    parse(&data)
+}
+
+/// The games the signed-in account has in its library, installed or not: the apps Steam keeps
+/// library pictures for, and the apps the account has played, that appinfo calls games.
+pub fn owned_games(steam_root: &Path) -> Vec<(u64, String)> {
+    let Ok(info) = read(steam_root) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<u64> = std::fs::read_dir(steam_root.join("appcache/librarycache"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u64>().ok())
+        .collect();
+    let played: HashMap<u64, crate::UserApp> = crate::user_apps(steam_root);
+    ids.extend(played.keys());
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| {
+            let app = info.get(&u32::try_from(id).ok()?)?;
+            (app.kind == "game").then(|| (id, app.name.clone()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One appinfo entry's key-value tree, with numbered keys into `strings`.
+    fn tree(strings: &mut Vec<String>, name: &str, kind: &str, id: u32) -> Vec<u8> {
+        let key = |k: &str, strings: &mut Vec<String>| -> [u8; 4] {
+            let i = match strings.iter().position(|s| s == k) {
+                Some(i) => i,
+                None => {
+                    strings.push(k.to_string());
+                    strings.len() - 1
+                }
+            };
+            (i as u32).to_le_bytes()
+        };
+        let mut b = Vec::new();
+        b.push(0x00);
+        b.extend(key("appinfo", strings));
+        b.push(0x02);
+        b.extend(key("appid", strings));
+        b.extend(id.to_le_bytes());
+        b.push(0x00);
+        b.extend(key("common", strings));
+        b.push(0x01);
+        b.extend(key("name", strings));
+        b.extend(name.as_bytes());
+        b.push(0);
+        b.push(0x01);
+        b.extend(key("type", strings));
+        b.extend(kind.as_bytes());
+        b.push(0);
+        b.push(0x08); // end common
+        b.push(0x00);
+        b.extend(key("extended", strings));
+        b.push(0x07);
+        b.extend(key("big", strings));
+        b.extend(7u64.to_le_bytes());
+        b.push(0x08); // end extended
+        b.push(0x08); // end appinfo
+        b.push(0x08); // end root
+        b
+    }
+
+    fn file(apps: &[(u32, &str, &str)]) -> Vec<u8> {
+        let mut strings = Vec::new();
+        let mut entries = Vec::new();
+        for (id, name, kind) in apps {
+            let body = tree(&mut strings, name, kind, *id);
+            entries.extend(id.to_le_bytes());
+            entries.extend(((60 + body.len()) as u32).to_le_bytes());
+            entries.extend([0u8; 60]);
+            entries.extend(body);
+        }
+        entries.extend(0u32.to_le_bytes());
+        let mut out = Vec::new();
+        out.extend(V29.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        let table_at = 4 + 4 + 8 + entries.len();
+        out.extend((table_at as i64).to_le_bytes());
+        out.extend(entries);
+        out.extend((strings.len() as u32).to_le_bytes());
+        for s in &strings {
+            out.extend(s.as_bytes());
+            out.push(0);
+        }
+        out
+    }
+
+    #[test]
+    fn names_and_types_are_read() {
+        let data = file(&[
+            (620, "Portal 2", "Game"),
+            (228980, "Steamworks Common Redistributables", "Tool"),
+        ]);
+        let apps = parse(&data).unwrap();
+        assert_eq!(
+            apps.get(&620),
+            Some(&AppInfo {
+                name: "Portal 2".into(),
+                kind: "game".into()
+            })
+        );
+        assert_eq!(apps[&228980].kind, "tool");
+        assert!(parse(b"nope").is_err());
+    }
+
+    #[test]
+    fn owned_games_are_library_games_only() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join("appcache/librarycache/620")).unwrap();
+        std::fs::create_dir_all(root.join("appcache/librarycache/228980")).unwrap();
+        std::fs::create_dir_all(root.join("appcache/librarycache/999")).unwrap();
+        std::fs::write(
+            root.join("appcache/appinfo.vdf"),
+            file(&[
+                (620, "Portal 2", "Game"),
+                (228980, "Redist", "Tool"),
+                (440, "Not owned", "Game"),
+            ]),
+        )
+        .unwrap();
+        // 999 has pictures but no appinfo; 440 has appinfo but isn't in the library
+        assert_eq!(owned_games(root), [(620, "Portal 2".to_string())]);
+    }
+}
+
+#[cfg(test)]
+mod real {
+    /// LUDRIFT_STEAM_ROOT=… cargo test -p ludrift-steam real_cache -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_cache() {
+        let root = std::path::PathBuf::from(std::env::var("LUDRIFT_STEAM_ROOT").unwrap());
+        let all = super::read(&root).unwrap();
+        let games = super::owned_games(&root);
+        println!("appinfo apps: {}, owned games: {}", all.len(), games.len());
+        for (id, name) in games.iter().take(8) {
+            println!("  {id} {name}");
+        }
+    }
+}

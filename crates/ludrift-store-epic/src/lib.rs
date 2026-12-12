@@ -62,6 +62,8 @@ fn run(args: &[&str]) -> Result<String, String> {
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("can't run legendary: {e}"))?;
+    // legendary may write its tokens again (a refresh): keep them private
+    keep_private(&config_dir());
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -81,6 +83,16 @@ fn json_in(text: &str) -> Result<Value, String> {
 /// Signs in with the code from Epic's sign-in page.
 pub fn sign_in(code: &str) -> Result<(), String> {
     run(&["auth", "--code", code]).map(|_| ())
+}
+
+/// legendary's folder holds the account's tokens: only the user may read it.
+fn keep_private(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let user = dir.join("user.json");
+    if user.exists() {
+        let _ = std::fs::set_permissions(&user, std::fs::Permissions::from_mode(0o600));
+    }
 }
 
 /// A size as legendary prints it ("41.23 GiB") in bytes.

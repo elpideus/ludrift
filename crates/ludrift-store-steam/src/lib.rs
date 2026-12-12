@@ -225,9 +225,20 @@ impl Store for SteamStore {
     /// The installed games (Steam's own tools and soundtracks left out), with the signed-in user's
     /// playtime.
     /// Owned games that aren't installed need the Steam Web API: not read yet.
+    /// Every game the account owns: installed ones from their manifests, the others from
+    /// Steam's app cache (library pictures and played apps, named in appinfo.vdf).
     fn games(&self) -> Result<Vec<StoreGame>, String> {
         let played = ludrift_steam::user_apps(&self.root);
-        Ok(ludrift_steam::installed_apps(&self.root)
+        let art_of = |id: u64| {
+            let art = ludrift_steam::art(&self.root, id);
+            ludrift_core::Art {
+                cover: path_text(art.cover),
+                hero: path_text(art.hero),
+                logo: path_text(art.logo),
+                icon: path_text(art.icon),
+            }
+        };
+        let mut games: Vec<StoreGame> = ludrift_steam::installed_apps(&self.root)
             .into_iter()
             .filter(|a| a.is_game())
             .map(|app| {
@@ -249,7 +260,25 @@ impl Store for SteamStore {
                     },
                 }
             })
-            .collect())
+            .collect();
+        let installed: std::collections::HashSet<String> =
+            games.iter().map(|g| g.id.clone()).collect();
+        for (id, name) in ludrift_steam::owned_games(&self.root) {
+            if installed.contains(&id.to_string()) {
+                continue;
+            }
+            let user = played.get(&id).copied().unwrap_or_default();
+            games.push(StoreGame {
+                id: id.to_string(),
+                name,
+                installed: false,
+                playtime_minutes: user.playtime_minutes,
+                last_played: user.last_played,
+                art: art_of(id),
+                ..Default::default()
+            });
+        }
+        Ok(games)
     }
 
     /// From Steam's public store API, cached for a week in `~/.cache/ludrift/steam/appdetails/`.

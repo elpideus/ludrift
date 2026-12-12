@@ -1,6 +1,6 @@
 [package]
-name = "ludrift-store-heroic"
-description = "Ludrift's Epic Games and GOG stores: libraries read from Heroic, games started directly (legendary for Epic)"
+name = "ludrift-store-epic"
+description = "Ludrift's Epic Games store: its own legendary and sign-in, the account's games, launching without Epic's launcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -22,8 +22,10 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_detect::DetectModule));
     #[cfg(feature = "steam")]
     list.push(Box::new(ludrift_store_steam::SteamModule));
-    #[cfg(feature = "heroic")]
-    list.push(Box::new(ludrift_store_heroic::HeroicModule));
+    #[cfg(feature = "epic")]
+    list.push(Box::new(ludrift_store_epic::EpicModule));
+    #[cfg(feature = "gog")]
+    list.push(Box::new(ludrift_store_gog::GogModule));
     #[cfg(feature = "twintail")]
     list.push(Box::new(ludrift_store_twintail::TwintailModule));
     #[cfg(feature = "runtimes")]

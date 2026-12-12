@@ -138,7 +138,7 @@ pub struct Shell {
     /// The game settings panel, while it's open.
     game_settings: Option<(Entity<GameSettings>, Subscription)>,
     /// Ludrift's settings panel, while it's open.
-    prefs: Option<(Entity<PrefsPanel>, Subscription)>,
+    prefs: Option<(Entity<PrefsPanel>, Vec<Subscription>)>,
     /// AI changes waiting for your answer, oldest first.
     approvals: VecDeque<Pending>,
     /// The command palette, while it's open.
@@ -375,12 +375,21 @@ impl Shell {
         let engine = self.library.read(cx).engine().clone();
         let jobs = self.jobs.clone();
         let panel = cx.new(|cx| PrefsPanel::new(engine, jobs, cx));
-        let sub = cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
-            this.panel = None;
-            this.prefs = None;
-            cx.notify();
-        });
-        self.prefs = Some((panel.clone(), sub));
+        let subs = vec![
+            cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
+                this.panel = None;
+                this.prefs = None;
+                cx.notify();
+            }),
+            // Settings → Launchers → "Set up launchers": the setup again
+            cx.subscribe(&panel, |this, _, _: &crate::prefs_panel::OpenSetup, cx| {
+                this.panel = None;
+                this.prefs = None;
+                this.setup_wanted = true;
+                cx.notify();
+            }),
+        ];
+        self.prefs = Some((panel.clone(), subs));
         panel
     }
 

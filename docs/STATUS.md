@@ -73,7 +73,8 @@
   clicking one brings Ludrift forward (with the desktop's activation token on Wayland) at the game's
   page. Event `notification.new`; `ludrift notification show` (never for AI) shows one by hand.
   Checked live: Steam's own test notifications and a friend's real one were taken, and reached the
-  desktop as Ludrift's.
+  desktop as Ludrift's. Steam's in-game overlay itself (Shift+Tab) stays on, by choice: some games
+  need it for purchases and Steam's on-screen keyboard.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).

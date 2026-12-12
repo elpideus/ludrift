@@ -4915,8 +4915,13 @@ dependencies = [
  "ludrift-core",
  "ludrift-ipc",
  "ludrift-modules",
+ "raw-window-handle",
  "serde",
  "serde_json",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 5.19.0",
 ]
 
 [[package]]

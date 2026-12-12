@@ -10,6 +10,7 @@ pub mod cdp;
 mod details;
 pub mod hidden;
 pub mod instance;
+pub mod notes;
 pub mod private_net;
 
 use instance::Instance;
@@ -36,7 +37,10 @@ impl Module for SteamModule {
 
     fn register(&self, r: &mut Registrar) {
         let steam = Instance::ludrift();
-        r.store(SteamStore { root: steam.root() });
+        r.store(SteamStore {
+            root: steam.root(),
+            events: r.events(),
+        });
         r.action(action(
             "steam.install",
             "Installs Ludrift's own Steam (Valve's bootstrap) in Ludrift's folder. Then sign in once: steam sign-in.",
@@ -257,6 +261,39 @@ fn license_text(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Starts Ludrift's closed Steam out of sight in its private network (`games`: with games' ports
+/// coming in) and waits for its interface; from then on Steam shows no notification of its own:
+/// they wait for [`forward_notifications`]. Its debugging port is asked for at this start only.
+fn start_private(
+    steam: &Instance,
+    session: &hidden::Session,
+    games: bool,
+) -> Result<private_net::Private, String> {
+    cdp::enable(&steam.root())?;
+    let private = private_net::start(steam, session, &instance::HIDDEN, games);
+    let ready = private
+        .as_ref()
+        .map_err(|e| e.clone())
+        .and_then(|p| bridge(p, &["probe"]));
+    // read at start only: no later start of this Steam opens the port
+    cdp::disable(&steam.root());
+    let private = private?;
+    ready?;
+    Ok(private)
+}
+
+/// Tells Steam's notifications since the last look as Ludrift's (event `notification.new`): the
+/// window shows them, and clicking one opens Ludrift.
+fn forward_notifications(private: &private_net::Private, emit: &dyn Fn(ludrift_core::Event)) {
+    let Ok(out) = bridge(private, &["notes"]) else {
+        return;
+    };
+    let list: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
+    for n in list.iter().filter_map(notes::to_notification) {
+        emit(n.event());
+    }
+}
+
 /// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
 /// through its interface's debugging port, which exists only in Steam's private network. A game's
 /// licenses (from Steam's app cache) are put to the user in Ludrift first, and the accepted ones
@@ -268,7 +305,7 @@ fn start_install(
     app: u64,
     name: &str,
     ask: &dyn Fn(&ludrift_core::Question) -> bool,
-) -> Result<(), String> {
+) -> Result<private_net::Private, String> {
     if !private_net::available() || bridge_path().is_none() {
         return Err("Installing Steam games needs pasta (the passt package).".into());
     }
@@ -291,23 +328,15 @@ fn start_install(
             return Err(format!("{name} not installed: license declined."));
         }
     }
-    cdp::enable(&steam.root())?;
-    let private = private_net::start(steam, session, &instance::HIDDEN, false);
-    let ready = private
-        .as_ref()
-        .map_err(|e| e.clone())
-        .and_then(|p| bridge(p, &["probe"]));
-    // read at start only: later starts (playing) never open the port
-    cdp::disable(&steam.root());
-    let private = private?;
-    ready?;
+    let private = start_private(steam, session, false)?;
     for l in &licenses {
         bridge(
             &private,
             &["accept-eula", &app.to_string(), &l.id, &l.version],
         )?;
     }
-    bridge(&private, &["install", &app.to_string()]).map(|_| ())
+    bridge(&private, &["install", &app.to_string()])?;
+    Ok(private)
 }
 
 /// Removes an installed game while Steam is closed: its folder and Steam's record of it. Saves in
@@ -387,12 +416,17 @@ fn status(steam: &Instance) -> Status {
 /// Steam as a Ludrift store.
 pub struct SteamStore {
     root: PathBuf,
+    /// Where Steam's notifications go during an install (as Ludrift's).
+    events: ludrift_core::Events,
 }
 
 impl SteamStore {
     /// A store over the Steam installation at `root` (for tests and unusual installs).
     pub fn at(root: impl Into<PathBuf>) -> SteamStore {
-        SteamStore { root: root.into() }
+        SteamStore {
+            root: root.into(),
+            events: ludrift_core::Events::default(),
+        }
     }
 }
 
@@ -538,6 +572,7 @@ impl Store for SteamStore {
             .map(|a| a.name)
             .unwrap_or_else(|| format!("Steam game {app}"));
         let mut session = None;
+        let mut private = None;
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
         let underway = download_state(&steam.root(), app).is_some();
         if steam.running() {
@@ -553,24 +588,33 @@ impl Store for SteamStore {
                 .join("PC_Games/Steam");
             steam.ensure_games_folder(&games)?;
             let s = hidden::Session::new()?;
-            let started = if underway {
+            let started = if !underway {
+                start_install(&steam, &s, app, &name, ask).map(Some)
+            } else if private_net::available() && bridge_path().is_some() {
+                start_private(&steam, &s, false).map(Some)
+            } else {
                 steam
                     .hidden_command(&s)
                     .spawn()
-                    .map(|_| ())
+                    .map(|_| None)
                     .map_err(|e| format!("can't start Steam: {e}"))
-            } else {
-                start_install(&steam, &s, app, &name, ask)
             };
-            if let Err(e) = started {
-                steam.shutdown_and_wait();
-                return Err(e);
+            match started {
+                Ok(p) => private = p,
+                Err(e) => {
+                    steam.shutdown_and_wait();
+                    return Err(e);
+                }
             }
             session = Some(s);
         }
+        let emit = |e: ludrift_core::Event| self.events.emit(&e);
         let started = Instant::now();
         let result = loop {
             std::thread::sleep(Duration::from_secs(2));
+            if let Some(p) = &private {
+                forward_notifications(p, &emit);
+            }
             match download_state(&steam.root(), app) {
                 Some(d) if d.done => break Ok(()),
                 Some(d) => progress(d.downloaded, d.to_download),
@@ -728,19 +772,12 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
         .join("PC_Games/Steam");
     let _ = steam.ensure_games_folder(&games);
     let session = hidden::Session::new()?;
-    // out of sight, in its private network (games' own ports come in; the debugging port never)
-    cdp::enable(&steam.root())?;
-    let private = private_net::start(&steam, &session, &instance::HIDDEN, true);
-    let ready = private
-        .as_ref()
-        .map_err(|e| e.clone())
-        .and_then(|p| bridge(p, &["probe"]));
-    cdp::disable(&steam.root());
     let shutdown = || {
         std::thread::sleep(Duration::from_secs(5));
         steam.shutdown_and_wait();
     };
-    let private = match private.and_then(|p| ready.map(|_| p)) {
+    // out of sight, in its private network (games' own ports come in; the debugging port never)
+    let private = match start_private(&steam, &session, true) {
         Ok(p) => p,
         Err(e) => {
             shutdown();
@@ -756,9 +793,12 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
         steam.running_app() == Some(app_id)
             || bridge(&private, &["running", &app_id.to_string()]).is_ok_and(|r| r == "yes")
     };
+    // Steam's notifications meanwhile (a friend's message, an achievement) are Ludrift's
+    let emit = |e: ludrift_core::Event| cx.emit(e);
     // Steam may update the game, fetch Proton or build shaders first: up to ten minutes
     let started = Instant::now();
     while !runs() {
+        forward_notifications(&private, &emit);
         let error = bridge(&private, &["launch-error"]).unwrap_or_default();
         if !error.is_empty() {
             shutdown();
@@ -773,9 +813,13 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
         std::thread::sleep(Duration::from_secs(2));
     }
     while runs() {
+        forward_notifications(&private, &emit);
         std::thread::sleep(Duration::from_secs(3));
     }
-    shutdown();
+    // Steam's last steps (its cloud sync), and the notifications they bring, before it closes
+    std::thread::sleep(Duration::from_secs(5));
+    forward_notifications(&private, &emit);
+    steam.shutdown_and_wait();
     drop(session);
     Ok(Played {
         app_id,
@@ -803,11 +847,7 @@ mod dev {
     fn dev_hidden_steam() {
         let steam = Instance::ludrift();
         let session = hidden::Session::new().unwrap();
-        cdp::enable(&steam.root()).unwrap();
-        let private = private_net::start(&steam, &session, &instance::HIDDEN, false).unwrap();
-        let ready = bridge(&private, &["probe"]);
-        cdp::disable(&steam.root());
-        ready.unwrap();
+        let private = start_private(&steam, &session, false).unwrap();
         std::fs::write(
             std::env::var("LUDRIFT_DEV_PID_FILE").unwrap(),
             private.pid.to_string(),
@@ -819,6 +859,38 @@ mod dev {
             .unwrap_or(5);
         std::thread::sleep(std::time::Duration::from_secs(minutes * 60));
         steam.shutdown_and_wait();
+    }
+
+    /// Closes Ludrift's Steam (a [`dev_hidden_steam`] one before its time is up).
+    #[test]
+    #[ignore]
+    fn dev_close_steam() {
+        Instance::ludrift().shutdown_and_wait();
+        assert!(!Instance::ludrift().running());
+    }
+
+    /// The notifications a [`dev_hidden_steam`] Steam has (LUDRIFT_DEV_PID: its pid), as the play
+    /// loop forwards them, shown by the open window (`ludrift notification show`).
+    #[test]
+    #[ignore]
+    fn dev_notifications_to_window() {
+        let pid = std::env::var("LUDRIFT_DEV_PID").unwrap().parse().unwrap();
+        let private = private_net::Private { pid };
+        let shown = std::sync::Mutex::new(Vec::new());
+        forward_notifications(&private, &|e| {
+            let n: ludrift_core::Notification = serde_json::from_value(e.data).unwrap();
+            let mut c = std::process::Command::new("ludrift");
+            c.args(["notification", "show"])
+                .arg(format!("title={}", n.title))
+                .arg(format!("body={}", n.body));
+            if let Some(g) = &n.game {
+                c.arg(format!("game={g}"));
+            }
+            assert!(c.status().unwrap().success());
+            shown.lock().unwrap().push(n.title);
+        });
+        eprintln!("shown: {:?}", shown.lock().unwrap());
+        assert!(!shown.lock().unwrap().is_empty());
     }
 }
 

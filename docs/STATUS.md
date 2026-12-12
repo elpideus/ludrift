@@ -63,6 +63,17 @@
   Steam's private home (Steamworks needs it) and get the desktop's bus back. Checked live: Cuphead
   played, only its own window showed; Steam closed after it. LAN discovery between PCs doesn't
   reach a game inside.
+- **Steam's notifications are Ludrift's.** From the moment Ludrift reaches the hidden Steam's
+  interface, Steam shows none of its own (no desktop toast, nothing inside a game, no sound, not the
+  overlay's "Shift+Tab" welcome): its notification store hands each one to Ludrift instead, only the
+  ones Steam would have shown (its notification preferences still apply). Ludrift tells them in its
+  own words (a friend's message, an achievement, a finished download, a cloud-sync problem, what's
+  waiting on Steam's servers) and leaves out Steam's messages about itself (its updates, overlay,
+  controllers, Deck, recordings). The window shows each as a desktop notification from Ludrift;
+  clicking one brings Ludrift forward (with the desktop's activation token on Wayland) at the game's
+  page. Event `notification.new`; `ludrift notification show` (never for AI) shows one by hand.
+  Checked live: Steam's own test notifications and a friend's real one were taken, and reached the
+  desktop as Ludrift's.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
@@ -109,7 +120,7 @@
 
 ## Checks
 
-166 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+180 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

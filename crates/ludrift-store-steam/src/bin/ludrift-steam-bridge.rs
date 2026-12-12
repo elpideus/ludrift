@@ -5,7 +5,9 @@
 //!     ludrift-steam-bridge install <app id>                     installs it, no dialog
 //!     ludrift-steam-bridge play <app id>                        starts it, no Steam window
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
-//!     ludrift-steam-bridge probe                                Steam's interface answers
+//!     ludrift-steam-bridge probe                                Steam's interface answers; its
+//!                                                               notifications come to Ludrift
+//!     ludrift-steam-bridge notes                                those since the last call (JSON)
 //!     ludrift-steam-bridge eval <javascript>                    diagnostics
 //!
 //! Each waits for Steam's interface first (up to five minutes: Steam may update itself). Prints
@@ -37,12 +39,18 @@ fn main() {
         ["launch-error"] => page()
             .and_then(|p| cdp::launch_error(&p))
             .map(|e| e.unwrap_or_default()),
-        ["probe"] => page().map(|_| "ok".to_string()),
+        // from the first moment Ludrift reaches it, Steam shows no notification of its own
+        ["probe"] => page()
+            .and_then(|p| cdp::take_notifications(&p))
+            .map(|_| "ok".to_string()),
+        ["notes"] => page()
+            .and_then(|p| cdp::notifications(&p))
+            .map(|n| serde_json::Value::Array(n).to_string()),
         ["eval", js] => page()
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | probe | eval <js>"
+            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | play <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

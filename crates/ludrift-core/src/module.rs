@@ -5,7 +5,7 @@
 //! [`Registrar`]. The list of modules Ludrift uses lives in one place: the `ludrift-modules` crate.
 
 use crate::action::Action;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::store::Store;
 use serde::Serialize;
 use std::sync::Arc;
@@ -36,15 +36,17 @@ pub struct Registrar {
     pub(crate) actions: Vec<Box<dyn Action>>,
     pub(crate) listeners: Vec<(String, Listener)>,
     pub(crate) stores: Vec<Arc<dyn Store>>,
+    pub(crate) events: Events,
 }
 
 impl Registrar {
-    pub(crate) fn new(module: &'static str) -> Registrar {
+    pub(crate) fn new(module: &'static str, events: Events) -> Registrar {
         Registrar {
             module,
             actions: Vec::new(),
             listeners: Vec::new(),
             stores: Vec::new(),
+            events,
         }
     }
 
@@ -69,6 +71,12 @@ impl Registrar {
     pub fn store(&mut self, store: impl Store + 'static) -> &mut Self {
         self.stores.push(Arc::new(store));
         self
+    }
+
+    /// Sends events from outside an action (a store's install, a background thread): kept by the
+    /// module, it works once the engine is built.
+    pub fn events(&self) -> Events {
+        self.events.clone()
     }
 
     /// The id of the module being registered.

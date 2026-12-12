@@ -2,7 +2,7 @@
 //! disk for a week. When the network fails, an older cached copy is used.
 
 use ludrift_core::text::plain_from_html;
-use ludrift_core::{GameDetails, Trailer};
+use ludrift_core::{GameDetails, Rating, Review, Trailer};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -36,6 +36,157 @@ pub fn details(id: &str, cache_dir: &Path) -> Result<Option<GameDetails>, String
             None => Err(e),
         },
     }
+}
+
+/// A JSON answer from the web, kept in `file` for `fresh_for`. When the network fails, an older
+/// copy is used.
+pub fn cached_json(url: &str, file: &Path, fresh_for: Duration) -> Result<Value, String> {
+    let cached = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let fresh = std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < fresh_for);
+    if let (true, Some(v)) = (fresh, &cached) {
+        return Ok(v.clone());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .into();
+    let host = url.split('/').nth(2).unwrap_or(url);
+    let fetched = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("{host} didn't answer: {e}"))
+        .and_then(|mut r| {
+            r.body_mut()
+                .read_to_string()
+                .map_err(|e| format!("{host}: unreadable answer: {e}"))
+        })
+        .and_then(|t| {
+            serde_json::from_str::<Value>(&t)
+                .map_err(|_| format!("{host} answered with a web page, not data"))
+        });
+    match fetched {
+        Ok(v) => {
+            if let Some(dir) = file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(file, v.to_string());
+            Ok(v)
+        }
+        Err(e) => cached.ok_or(e),
+    }
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Steam's reviews of an app: the summary as a rating, and the most helpful reviews.
+pub fn reviews(id: &str, cache_dir: &Path) -> Result<(Option<Rating>, Vec<Review>), String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("“{id}” isn't a Steam app id"));
+    }
+    let v = cached_json(
+        &format!(
+            "https://store.steampowered.com/appreviews/{id}?json=1&filter=all&language=all&purchase_type=all&num_per_page=20"
+        ),
+        &cache_dir.join(format!("reviews-{id}.json")),
+        DAY,
+    )?;
+    Ok(parse_reviews(&v))
+}
+
+fn parse_reviews(v: &Value) -> (Option<Rating>, Vec<Review>) {
+    let s = &v["query_summary"];
+    let total = s["total_reviews"].as_u64().unwrap_or(0);
+    let positive = s["total_positive"].as_u64().unwrap_or(0);
+    let rating = (total > 0).then(|| {
+        Rating::from_percent(
+            positive as f64 * 100.0 / total as f64,
+            total,
+            s["review_score_desc"].as_str().map(str::to_string),
+        )
+    });
+    let list = v["reviews"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| {
+                    let text = r["review"].as_str()?.trim().to_string();
+                    (!text.is_empty()).then(|| Review {
+                        positive: r["voted_up"].as_bool().unwrap_or(false),
+                        text: plain_from_bbcode(&text),
+                        playtime_minutes: r["author"]["playtime_at_review"]
+                            .as_u64()
+                            .or_else(|| r["author"]["playtime_forever"].as_u64())
+                            .unwrap_or(0),
+                        helpful: r["votes_up"].as_u64().unwrap_or(0),
+                        date: r["timestamp_created"].as_i64(),
+                        language: r["language"].as_str().map(str::to_string),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (rating, list)
+}
+
+/// Steam reviews use BBCode ([b], [url=…]): the tags go, the words stay.
+fn plain_from_bbcode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let tag: String = chars.clone().take_while(|&x| x != ']').collect();
+            let is_tag = tag.len() < 40
+                && !tag.is_empty()
+                && tag
+                    .trim_start_matches('/')
+                    .chars()
+                    .next()
+                    .is_some_and(|x| x.is_ascii_alphabetic() || x == '*');
+            if is_tag && chars.clone().nth(tag.len()) == Some(']') {
+                for _ in 0..=tag.len() {
+                    chars.next();
+                }
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The players' rating from SteamSpy's counts of positive and negative reviews, for when Steam's
+/// own reviews can't be read (Steam sometimes redirects that address).
+pub fn steamspy_rating(id: &str, cache_dir: &Path) -> Option<Rating> {
+    let v = cached_json(
+        &format!("https://steamspy.com/api.php?request=appdetails&appid={id}"),
+        &cache_dir.join(format!("steamspy-{id}.json")),
+        DAY,
+    )
+    .ok()?;
+    let pos = v["positive"].as_u64()?;
+    let neg = v["negative"].as_u64().unwrap_or(0);
+    let total = pos + neg;
+    (total > 0).then(|| Rating::from_percent(pos as f64 * 100.0 / total as f64, total, None))
+}
+
+/// ProtonDB's tier for an app ("platinum", "gold", "silver", "bronze", "borked").
+pub fn protondb(id: &str, cache_dir: &Path) -> Option<String> {
+    let v = cached_json(
+        &format!("https://www.protondb.com/api/v1/reports/summaries/{id}.json"),
+        &cache_dir.join(format!("protondb-{id}.json")),
+        DAY,
+    )
+    .ok()?;
+    v["tier"]
+        .as_str()
+        .filter(|t| !t.is_empty() && *t != "pending")
+        .map(str::to_string)
 }
 
 /// The app's entry of the API's answer: `{"success": true, "data": {…}}`.
@@ -132,6 +283,7 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
             .as_str()
             .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
             .map(str::to_string),
+        ..Default::default()
     })
 }
 
@@ -167,6 +319,25 @@ mod tests {
         assert_eq!(d.trailers[0].stream, "https://example.com/m.m3u8");
         assert_eq!(d.website, None, "only web links");
         assert!(parse(&json!({"success": false})).is_none());
+    }
+
+    #[test]
+    fn reviews_become_a_rating_and_plain_text() {
+        let v = json!({"query_summary": {"review_score_desc": "Very Positive", "total_positive": 87, "total_reviews": 100},
+            "reviews": [{"review": "[b]Great[/b] game. [url=https://x]link[/url] [i]8/10[/i]", "voted_up": true, "votes_up": 12,
+                         "author": {"playtime_at_review": 600}, "timestamp_created": 1, "language": "english"},
+                        {"review": "  ", "voted_up": false}]});
+        let (rating, list) = parse_reviews(&v);
+        let r = rating.unwrap();
+        assert_eq!(r.stars, 4.5, "87 % is 4.5 stars");
+        assert_eq!(r.summary.as_deref(), Some("Very Positive"));
+        assert_eq!(list.len(), 1, "empty reviews are left out");
+        assert_eq!(list[0].text, "Great game. link 8/10");
+        assert_eq!(list[0].playtime_minutes, 600);
+        assert_eq!(
+            plain_from_bbcode("a [not a tag here and long enough to be text] b"),
+            "a [not a tag here and long enough to be text] b"
+        );
     }
 
     #[test]

@@ -300,10 +300,12 @@ impl Module for LibraryModule {
                 let info = with_game(&g.game, queries::info)?;
                 let copy = match &g.store {
                     Some(s) => info.copies.iter().find(|c| &c.store == s),
+                    // your pick, else Steam (its store data is the richest), else any store
                     None => info
                         .preferred_store
                         .as_deref()
                         .and_then(|p| info.copies.iter().find(|c| c.store == p))
+                        .or_else(|| info.copies.iter().find(|c| c.store == "steam"))
                         .or_else(|| info.copies.iter().find(|c| c.store != "custom")),
                 };
                 let Some(copy) = copy else {
@@ -312,6 +314,33 @@ impl Module for LibraryModule {
                 match cx.engine().store(&copy.store) {
                     Some(store) => store.details(&copy.store_id).map_err(failed),
                     None => Ok(None),
+                }
+            },
+        ));
+        r.action(action(
+            "game.reviews",
+            "Shows players' reviews of a game from its stores, most helpful first (may use the network).",
+            Safety::Reads,
+            |cx, g: LaunchInput| {
+                let info = with_game(&g.game, queries::info)?;
+                // the first store copy that has reviews
+                let mut last_error = None;
+                for copy in info
+                    .copies
+                    .iter()
+                    .filter(|c| g.store.as_deref().is_none_or(|s| s == c.store))
+                {
+                    if let Some(store) = cx.engine().store(&copy.store) {
+                        match store.reviews(&copy.store_id) {
+                            Ok(list) if !list.is_empty() => return Ok(list),
+                            Ok(_) => {}
+                            Err(e) => last_error = Some(e),
+                        }
+                    }
+                }
+                match last_error {
+                    Some(e) => Err(failed(e)),
+                    None => Ok(Vec::new()),
                 }
             },
         ));

@@ -200,21 +200,37 @@ impl Setup {
     ) {
         self.busy = Some(which);
         self.notes.remove(which);
+        // the main folder first: launchers install into it
+        let folder = self.folder.read(cx).value().to_string();
         data::call(
             &self.engine,
-            action,
-            input,
+            "setup.folder",
+            json!({ "folder": folder }),
             cx,
-            move |this: &mut Setup, r: Result<Value, String>, cx| {
-                this.busy = None;
-                this.notes.insert(
-                    which,
-                    match r {
-                        Ok(v) => v["next"].as_str().unwrap_or(done).to_string(),
-                        Err(e) => e,
+            move |this: &mut Setup, saved: Result<Value, String>, cx| {
+                if let Err(e) = saved {
+                    this.busy = None;
+                    this.notes.insert(which, e);
+                    cx.notify();
+                    return;
+                }
+                data::call(
+                    &this.engine,
+                    action,
+                    input,
+                    cx,
+                    move |this: &mut Setup, r: Result<Value, String>, cx| {
+                        this.busy = None;
+                        this.notes.insert(
+                            which,
+                            match r {
+                                Ok(v) => v["next"].as_str().unwrap_or(done).to_string(),
+                                Err(e) => e,
+                            },
+                        );
+                        this.refresh(cx);
                     },
                 );
-                this.refresh(cx);
             },
         );
         cx.notify();
@@ -680,6 +696,14 @@ impl Render for Setup {
                                     .child("Set up Ludrift"),
                             ),
                     )
+                    .child(heading("Main folder"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child("Launchers, games, prefixes, runtimes and clips go here. Set it before installing."),
+                    )
+                    .child(Input::new(&self.folder))
                     .child(heading("Launchers"))
                     .child(
                         div()
@@ -692,14 +716,6 @@ impl Render for Setup {
                     .child(gog)
                     .child(twintail)
                     .children(move_in)
-                    .child(heading("Main folder"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child("Launchers, games, prefixes, runtimes and clips go here."),
-                    )
-                    .child(Input::new(&self.folder))
                     .child(heading("System check"))
                     .children(check_rows)
                     .children(self.error.clone().map(|e| div().text_sm().child(e)))

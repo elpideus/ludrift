@@ -118,19 +118,7 @@ pub fn install(page: &str, app: u64) -> Result<(), String> {
     check_app(app)?;
     let js = format!(
         r#"(async()=>{{
-const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
-let req; ch.push([[Math.random()],{{}},r=>{{req=r}}]);
-if(!req||!req.m) return 'no modules';
-// loaded modules come from Steam's own cache; the module cache itself isn't always exposed
-const exportsOf=id=>{{ try{{ return req.c&&req.c[id]?req.c[id].exports:req(id) }}catch(e){{ return null }} }};
-let mgr=null;
-for(const id of Object.keys(req.m)){{
-  const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
-  for(const k of Object.keys(ex)){{ let v; try{{v=ex[k]}}catch(e){{continue}}
-    if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){{mgr=v;break}} }}
-  if(mgr) break;
-}}
-if(!mgr) return 'no install manager';
+{FIND_MANAGER}
 if(typeof mgr.BShowDiskSettingsForInstall!=='function') return 'Steam changed: no silent install';
 const I=SteamClient.Installs;
 // Desktop Steam always asks where to install; in its controller mode (a Steam Deck) it doesn't
@@ -168,6 +156,74 @@ return done(seen?'ok':'no answer (state '+s.eInstallState+')');
         Some(why) => Err(format!("Steam's installer: {why}")),
         None => Err("Steam's installer gave no answer.".into()),
     }
+}
+
+/// The JavaScript that finds Steam's interface manager for installs and launches (by its method
+/// names, in the interface's webpack modules) into `mgr`; returns early when it isn't there.
+const FIND_MANAGER: &str = r#"const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
+let req; ch.push([[Math.random()],{},r=>{req=r}]);
+if(!req||!req.m) return 'no modules';
+const exportsOf=id=>{ try{ return req.c&&req.c[id]?req.c[id].exports:req(id) }catch(e){ return null } };
+let mgr=null;
+for(const id of Object.keys(req.m)){
+  const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
+  for(const k of Object.keys(ex)){ let v; try{v=ex[k]}catch(e){continue}
+    if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){mgr=v;break} }
+  if(mgr) break;
+}
+if(!mgr) return 'no launch manager';"#;
+
+/// Starts a game the way Steam does, with nothing of Steam on screen. The interface stops handling
+/// game launches (in desktop mode it shows a "Starting game" window and its shader step); Ludrift
+/// answers Steam's routine launch steps itself, as the interface's default does, and keeps launch
+/// errors in `window.__ludriftLaunchError`. Then `SteamClient.Apps.RunGame`.
+pub fn play(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    let js = format!(
+        r#"(async()=>{{
+{FIND_MANAGER}
+if(typeof mgr.BShouldHandleGameActions!=='function') return 'Steam changed: no silent launch';
+// this Steam's interface leaves launches to Ludrift (in its memory only, for this run of Steam)
+mgr.BShouldHandleGameActions=()=>false;
+if(!window.__ludriftLaunches){{
+  window.__ludriftLaunches=true;
+  SteamClient.Apps.RegisterForGameActionUserRequest((id,gameid,action,request,details)=>{{
+    if(request==='ShowEula'){{ window.__ludriftLaunchError='asks to accept a license'; SteamClient.Apps.CancelGameAction(id); return; }}
+    // a game with several ways to start: its first one
+    SteamClient.Apps.ContinueGameAction(id, request==='ShowLaunchOption'?'0':request);
+  }});
+  SteamClient.Apps.RegisterForGameActionShowError((id,gameid,action,error,details)=>{{
+    window.__ludriftLaunchError=String(error)+(details?': '+details:'');
+  }});
+}}
+window.__ludriftLaunchError='';
+SteamClient.Apps.RunGame(String({app}),'',-1,100);
+return 'ok';
+}})()"#
+    );
+    match eval(page, &js)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(format!("Steam's launcher: {why}")),
+        None => Err("Steam's launcher gave no answer.".into()),
+    }
+}
+
+/// Whether Steam says the game runs (its interface's list of running apps).
+pub fn running(page: &str, app: u64) -> Result<bool, String> {
+    check_app(app)?;
+    let v = eval(
+        page,
+        &format!(
+            "(()=>{{try{{const r=window.SteamUIStore&&SteamUIStore.RunningApps;return !!(r&&r.some(a=>a.appid=={app}))}}catch(e){{return false}}}})()"
+        ),
+    )?;
+    Ok(v.as_bool().unwrap_or(false))
+}
+
+/// A launch error Steam reported since [`play`], if any.
+pub fn launch_error(page: &str) -> Result<Option<String>, String> {
+    let v = eval(page, "window.__ludriftLaunchError||''")?;
+    Ok(v.as_str().filter(|s| !s.is_empty()).map(str::to_string))
 }
 
 fn check_app(app: u64) -> Result<(), String> {

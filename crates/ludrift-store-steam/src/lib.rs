@@ -292,7 +292,7 @@ fn start_install(
         }
     }
     cdp::enable(&steam.root())?;
-    let private = private_net::start(steam, session, &instance::HIDDEN);
+    let private = private_net::start(steam, session, &instance::HIDDEN, false);
     let ready = private
         .as_ref()
         .map_err(|e| e.clone())
@@ -664,40 +664,62 @@ fn play(app_id: u64) -> Result<Played, String> {
     if !steam.installed() {
         return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
     }
-    let was_running = steam.running();
-    let mut session = None;
-    if !was_running {
-        // closed: the moment its files can be written. The game starts through ludrift-run (so its
-        // Ludrift settings reach it, and it gets the desktop's own bus back), and Ludrift's
-        // PC_Games/Steam is Steam's library.
-        if let Some(wrapper) = ludrift_run_path() {
-            let wrapper = wrapper.display().to_string();
-            let _ = ludrift_steam::set_launch_options(&steam.root(), app_id, |old| {
-                wrapped(old, &wrapper)
-            });
-        }
-        let games = ludrift_core::prefs::Prefs::load()
-            .folder()
-            .join("PC_Games/Steam");
-        let _ = steam.ensure_games_folder(&games);
-        session = Some(hidden::Session::new()?);
+    if steam.running() {
+        // an install (or another game) has it; it isn't driven from here
+        return Err("Steam is busy (an install or a game): try again when it's done.".into());
     }
-    // out of sight: no window, no tray icon, no friends list or chat; only the game shows
-    let mut c = match &session {
-        Some(s) => steam.hidden_command(s),
-        None => steam.command(),
-    };
-    c.arg(format!("steam://rungameid/{app_id}"));
-    c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
+    if !private_net::available() || bridge_path().is_none() {
+        return Err("Playing Steam games needs pasta (the passt package).".into());
+    }
+    // closed: the moment its files can be written. The game starts through ludrift-run (so its
+    // Ludrift settings reach it, and it gets the desktop's own bus back), and Ludrift's
+    // PC_Games/Steam is Steam's library.
+    if let Some(wrapper) = ludrift_run_path() {
+        let wrapper = wrapper.display().to_string();
+        let _ =
+            ludrift_steam::set_launch_options(&steam.root(), app_id, |old| wrapped(old, &wrapper));
+    }
+    let games = ludrift_core::prefs::Prefs::load()
+        .folder()
+        .join("PC_Games/Steam");
+    let _ = steam.ensure_games_folder(&games);
+    let session = hidden::Session::new()?;
+    // out of sight, in its private network (games' own ports come in; the debugging port never)
+    cdp::enable(&steam.root())?;
+    let private = private_net::start(&steam, &session, &instance::HIDDEN, true);
+    let ready = private
+        .as_ref()
+        .map_err(|e| e.clone())
+        .and_then(|p| bridge(p, &["probe"]));
+    cdp::disable(&steam.root());
     let shutdown = || {
-        if !was_running {
-            std::thread::sleep(Duration::from_secs(5));
-            steam.shutdown_and_wait();
+        std::thread::sleep(Duration::from_secs(5));
+        steam.shutdown_and_wait();
+    };
+    let private = match private.and_then(|p| ready.map(|_| p)) {
+        Ok(p) => p,
+        Err(e) => {
+            shutdown();
+            return Err(e);
         }
     };
-    // Steam may update itself or build shaders first: up to ten minutes for the game to start
+    if let Err(e) = bridge(&private, &["play", &app_id.to_string()]) {
+        shutdown();
+        return Err(e);
+    }
+    // Steam's registry, else its interface's list of running apps
+    let runs = || {
+        steam.running_app() == Some(app_id)
+            || bridge(&private, &["running", &app_id.to_string()]).is_ok_and(|r| r == "yes")
+    };
+    // Steam may update the game, fetch Proton or build shaders first: up to ten minutes
     let started = Instant::now();
-    while steam.running_app() != Some(app_id) {
+    while !runs() {
+        let error = bridge(&private, &["launch-error"]).unwrap_or_default();
+        if !error.is_empty() {
+            shutdown();
+            return Err(format!("Steam couldn't start it: {error}"));
+        }
         if started.elapsed() > Duration::from_secs(600) {
             shutdown();
             return Err(format!(
@@ -706,14 +728,14 @@ fn play(app_id: u64) -> Result<Played, String> {
         }
         std::thread::sleep(Duration::from_secs(2));
     }
-    while steam.running_app() == Some(app_id) {
+    while runs() {
         std::thread::sleep(Duration::from_secs(3));
     }
     shutdown();
     drop(session);
     Ok(Played {
         app_id,
-        started_steam: !was_running,
+        started_steam: true,
     })
 }
 
@@ -738,7 +760,7 @@ mod dev {
         let steam = Instance::ludrift();
         let session = hidden::Session::new().unwrap();
         cdp::enable(&steam.root()).unwrap();
-        let private = private_net::start(&steam, &session, &instance::HIDDEN).unwrap();
+        let private = private_net::start(&steam, &session, &instance::HIDDEN, false).unwrap();
         let ready = bridge(&private, &["probe"]);
         cdp::disable(&steam.root());
         ready.unwrap();

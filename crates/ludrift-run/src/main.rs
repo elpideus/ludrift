@@ -48,35 +48,27 @@ struct Opts {
     version: bool,
 }
 
-/// Started by Ludrift's own Steam (which lives in a private home): the game gets the real home and
-/// XDG folders back, so native games keep their saves where they always are. Ludrift's own folders
-/// come through LUDRIFT_CONFIG_DIR and the others, which Paths reads.
-fn real_home_back() {
-    let Ok(home) = std::env::var("LUDRIFT_REAL_HOME") else {
+/// Started by Ludrift's own Steam: the game keeps Steam's private home (Steamworks finds its
+/// client library through `$HOME/.steam`; with the user's own home it would load another Steam's
+/// and the game quits). Only the desktop's message bus goes back (Ludrift's Steam runs on a private
+/// one, so it has no tray icon). Ludrift's own folders come through LUDRIFT_CONFIG_DIR and the
+/// others, which Paths reads.
+fn desktop_bus_back() {
+    let Ok(real) = std::env::var("LUDRIFT_REAL_DBUS_SESSION_BUS_ADDRESS") else {
         return;
     };
     // SAFETY: at the very start of main, before any thread exists
     unsafe {
-        std::env::set_var("HOME", &home);
-        // Ludrift's Steam runs on a private bus (no tray icon): the game gets the real one
-        if let Ok(real) = std::env::var("LUDRIFT_REAL_DBUS_SESSION_BUS_ADDRESS") {
-            if real.is_empty() {
-                std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
-            } else {
-                std::env::set_var("DBUS_SESSION_BUS_ADDRESS", real);
-            }
-        }
-        for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
-            match std::env::var(format!("LUDRIFT_REAL_{var}")) {
-                Ok(v) if !v.is_empty() => std::env::set_var(var, v),
-                _ => std::env::remove_var(var),
-            }
+        if real.is_empty() {
+            std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+        } else {
+            std::env::set_var("DBUS_SESSION_BUS_ADDRESS", real);
         }
     }
 }
 
 fn main() -> ExitCode {
-    real_home_back();
+    desktop_bus_back();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut o = Opts::default();
     // our options come first; the game's command starts at the first word that isn't one

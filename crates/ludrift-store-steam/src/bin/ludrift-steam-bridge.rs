@@ -3,6 +3,8 @@
 //!
 //!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
 //!     ludrift-steam-bridge install <app id>                     installs it, no dialog
+//!     ludrift-steam-bridge play <app id>                        starts it, no Steam window
+//!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers
 //!     ludrift-steam-bridge eval <javascript>                    diagnostics
 //!
@@ -28,6 +30,13 @@ fn main() {
         ["accept-eula", a, id, version] => app(a)
             .and_then(|a| cdp::accept_eula(&page()?, a, id, version).map(|_| "ok".to_string())),
         ["install", a] => app(a).and_then(|a| cdp::install(&page()?, a).map(|_| "ok".to_string())),
+        ["play", a] => app(a).and_then(|a| cdp::play(&page()?, a).map(|_| "ok".to_string())),
+        ["running", a] => app(a)
+            .and_then(|a| cdp::running(&page()?, a))
+            .map(|r| if r { "yes" } else { "no" }.to_string()),
+        ["launch-error"] => page()
+            .and_then(|p| cdp::launch_error(&p))
+            .map(|e| e.unwrap_or_default()),
         ["probe"] => page().map(|_| "ok".to_string()),
         ["eval", js] => page()
             .and_then(|p| cdp::eval(&p, js))

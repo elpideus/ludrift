@@ -289,9 +289,69 @@ fn forward_notifications(private: &private_net::Private, emit: &dyn Fn(ludrift_c
         return;
     };
     let list: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
-    for n in list.iter().filter_map(notes::to_notification) {
-        emit(n.event());
+    for steam in &list {
+        let told = notes::to_notification(steam);
+        log_notification(steam, told.is_some());
+        if let Some(n) = told {
+            emit(n.event());
+        }
     }
+}
+
+/// One line per notification Steam had, in Ludrift's state folder (`steam-notifications.log`):
+/// when, its kind, how it came (Steam's toast or its list), and whether Ludrift showed it. No names,
+/// no message text.
+fn log_notification(steam: &serde_json::Value, shown: bool) {
+    use std::io::Write;
+    let dir = ludrift_core::dirs::state();
+    let file = dir.join("steam-notifications.log");
+    let _ = std::fs::create_dir_all(&dir);
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::rename(&file, file.with_extension("log.1"));
+    }
+    let kind = steam["kind"]
+        .as_str()
+        .filter(|k| !k.is_empty())
+        .or(steam["cls"].as_str())
+        .unwrap_or("?");
+    let via = steam["via"].as_str().unwrap_or("?");
+    let what = if shown { "shown" } else { "left out" };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+    {
+        let _ = writeln!(
+            f,
+            "{} {kind} ({via}): {what}",
+            utc_text(std::time::SystemTime::now())
+        );
+    }
+}
+
+/// `2026-12-12 21:07:49 UTC`.
+fn utc_text(t: std::time::SystemTime) -> String {
+    let s = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rest) = (s.div_euclid(86_400), s.rem_euclid(86_400));
+    // the civil date of a day number (H. Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
@@ -897,6 +957,13 @@ mod dev {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_tell_utc_time() {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1797109669);
+        assert_eq!(utc_text(t), "2026-12-12 21:07:49 UTC");
+        assert_eq!(utc_text(std::time::UNIX_EPOCH), "1970-01-01 00:00:00 UTC");
+    }
 
     #[test]
     fn launch_needs_a_numeric_id() {

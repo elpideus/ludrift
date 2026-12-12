@@ -256,9 +256,11 @@ pub fn running(page: &str, app: u64) -> Result<bool, String> {
 /// Takes over Steam's notifications, in its interface's memory for this run of Steam: Steam shows
 /// none (no desktop toast, nothing in a game, no sound) and keeps each one for Ludrift, which
 /// collects them with [`notifications`]. Steam's notification store is found in the interface's
-/// modules by its method names; only the toasts Steam itself would show are taken, so the user's
-/// notification preferences in that Steam still apply. Its own in-game messages (the overlay's
-/// welcome, broadcasts) are dropped. Safe to run again.
+/// modules by its method names. Ludrift gets the toasts Steam would show, and the new entries of
+/// Steam's notification list (the bell of its hidden window): Steam lists a friend's message, say,
+/// but makes no toast of it while it thinks a chat or the game has the user's attention. Either
+/// way the user's notification settings in that Steam apply. Its own in-game messages (the
+/// overlay's welcome, broadcasts) are dropped. Safe to run again.
 pub fn take_notifications(page: &str) -> Result<(), String> {
     match eval(page, TAKE_NOTIFICATIONS)?.as_str() {
         Some("ok") => Ok(()),
@@ -269,7 +271,8 @@ pub fn take_notifications(page: &str) -> Result<(), String> {
 
 /// The notifications Steam had for Ludrift since the last call (oldest first), as Steam described
 /// them: `cls` (its type, `CClientNotificationAchievement`), `kind` ("Achievement"), `source` (1:
-/// this Steam, 2: Steam's servers), `data`, and `app`/`app_name`/`who` when Steam knew them.
+/// this Steam, 2: Steam's servers), `via` ("toast" or "list"), `data`, and `app`/`app_name`/`who`
+/// when Steam knew them.
 pub fn notifications(page: &str) -> Result<Vec<Value>, String> {
     let v = eval(
         page,
@@ -298,13 +301,17 @@ const appName=id=>{ try{ const a=window.appStore.GetAppOverviewByAppID(Number(id
 const who=sid=>{ try{ const acct=Number(BigInt(sid)-76561197960265728n);
   const f=(window.friendStore.allFriends||[]).find(f=>f.m_unAccountID===acct);
   return f?(f.m_strNickname||(f.m_persona&&f.m_persona.m_strPlayerName)||''):'' }catch(e){ return '' } };
+// each notification once, whichever way it comes; only those newer than this
+const seen=window.__ludriftSeen=window.__ludriftSeen||new Set(), since=Math.floor(Date.now()/1000)-5;
 const plain=d=>{ try{ return d&&typeof d.toObject==='function'?d.toObject():JSON.parse(JSON.stringify(d,(k,v)=>typeof v==='bigint'?String(v):v)) }catch(e){ return {} } };
-const keep=n=>{ try{
+const keep=(n,via)=>{ try{
+  const key=n.eSource+':'+n.notificationID;
+  if(seen.has(key)) return; seen.add(key);
   const data=plain(n.data)||{};
   const item=data.item;
   if(item&&typeof item.body_data==='string'){ try{ item.body=JSON.parse(item.body_data) }catch(e){} }
   const note={id:String(n.notificationID),type:n.eType,kind:(kinds[n.eType]||{}).strTest||'',
-    cls:n.data&&typeof n.data.getClassName==='function'?n.data.getClassName():'',source:n.eSource,data};
+    cls:n.data&&typeof n.data.getClassName==='function'?n.data.getClassName():'',source:n.eSource,via,data};
   const app=data.appid||(item&&item.body&&item.body.appid);
   if(app){ note.app=Number(app); note.app_name=appName(app); }
   const sid=data.steamid||data.steamid_sender;
@@ -314,7 +321,13 @@ const keep=n=>{ try{
 }catch(e){} };
 // Steam's toasts (on the desktop, or in a game) wait in this queue: Ludrift takes each one as it
 // comes, and Steam's current toast stays empty
-nt.DispatchNextToast=function(){ const q=this.m_rgNotificationToasts.splice(0); for(const n of q) keep(n); this.m_valueCurrentToast.Set(null); };
+nt.DispatchNextToast=function(){ const q=this.m_rgNotificationToasts.splice(0); for(const n of q) keep(n,'toast'); this.m_valueCurrentToast.Set(null); };
+// new entries of Steam's notification list from this Steam (Steam's servers' own come as toasts,
+// which leave out what the user has already seen)
+if(window.__ludriftList&&window.__ludriftList.Unregister) window.__ludriftList.Unregister();
+if(nt.m_cbkNotificationTray&&typeof nt.m_cbkNotificationTray.Register==='function')
+  window.__ludriftList=nt.m_cbkNotificationTray.Register(groups=>{ try{ for(const g of groups||[]) for(const n of (g&&g.notifications)||[])
+    if(n&&n.eSource===1&&(n.rtCreated||0)>=since) keep(n,'list'); }catch(e){} });
 // Steam's own in-game messages (the overlay's welcome, broadcasts) have nowhere to go
 const overlays=nt.m_mapAppOverlayToasts; overlays.clear(); overlays.set=function(){ return this };
 nt.PlayNotificationSound=function(){};

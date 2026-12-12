@@ -6,7 +6,8 @@
 //! - [`data`]: what the library's actions return, loaded in the background.
 //! - [`theme`]: colours and sizes, in one place.
 //! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
-//! - [`pages`]: what each page shows (Library, Store).
+//! - [`pages`]: the Library page and the game page.
+//! - [`store`]: the Store page (every store's price for any game).
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
@@ -33,6 +34,7 @@ pub mod panels;
 pub mod prefs_panel;
 pub mod setup;
 pub mod shell;
+pub mod store;
 pub mod theme;
 
 /// The window's starting size, in logical pixels.

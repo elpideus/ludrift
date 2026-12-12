@@ -31,6 +31,8 @@ pub struct View {
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
     pub downloading: bool,
+    /// The Store page, comparing prices for this game (uses the network).
+    pub compare: Option<&'static str>,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -53,6 +55,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     });
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
+    let mut shell_entity = None;
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
             let shell = cx.new(|cx| {
@@ -63,9 +66,16 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
                     shell.skip_setup()
                 }
             });
+            shell_entity = Some(shell.clone());
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .map_err(|e| e.to_string())?;
+    if let (Some(name), Some(shell)) = (view.compare, &shell_entity) {
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |s, cx| s.compare_prices(name.to_string(), window, cx))
+        })
+        .map_err(|e| e.to_string())?;
+    }
     if view.downloading {
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
@@ -86,7 +96,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     }
     // let the library load, then the images it names (both happen off the UI thread); the
     // window's own timers (AI requests, library changes) run on the test clock
-    let rounds = if view.empty && !view.ai_request {
+    let rounds = if view.empty && !view.ai_request && view.compare.is_none() {
         2
     } else {
         20

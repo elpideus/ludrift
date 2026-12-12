@@ -35,7 +35,8 @@
 - **Store comparison** (`prices compare`): a Prices card on the game page, every seller cheapest first,
   each row opens its offer. From AllKeyShop (official stores and key resellers, in euros; it has no API,
   Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
-  stores, in dollars). Kept 12 hours, the old answer when offline.
+  stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
+  for any game: type its name, press Enter.
 - Not tried end to end here (they need downloads, your accounts and windows on your screen): installing
   and signing in to Ludrift's Steam, the Epic and GOG sign-ins, launching and installing games through
   them, moving your games in.

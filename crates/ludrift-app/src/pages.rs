@@ -1,7 +1,7 @@
 //! What each page shows. Pages read everything through the library model ([`crate::data`]), which
 //! talks to the engine's actions like every front end.
 
-use crate::data::{self, Game, Library, Sort};
+use crate::data::{self, Game, Layout, Library, Sort};
 use crate::shell::Shell;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -49,7 +49,10 @@ fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     } else if count == 0 {
         message("No matches", "")
     } else {
-        cover_grid(count, cx).into_any_element()
+        match library.layout {
+            Layout::Covers => cover_grid(count, cx).into_any_element(),
+            Layout::List => game_list(count, cx).into_any_element(),
+        }
     };
     let summary = if count == total {
         format!("{total} games")
@@ -120,11 +123,20 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
             let Some(l) = library.upgrade() else {
                 return menu;
             };
-            let (sort, names) = {
+            let (sort, names, layout) = {
                 let l = l.read(cx);
-                (l.sort, l.show_names)
+                (l.sort, l.show_names, l.layout)
             };
-            let mut menu = menu.item(PopupMenuItem::label("Sort by"));
+            let mut menu = menu
+                .item(PopupMenuItem::label("Show as"))
+                .item(toggle(&library, "Covers", layout == Layout::Covers, |l| {
+                    l.layout = Layout::Covers
+                }))
+                .item(toggle(&library, "List", layout == Layout::List, |l| {
+                    l.layout = Layout::List
+                }))
+                .item(PopupMenuItem::separator())
+                .item(PopupMenuItem::label("Sort by"));
             for s in Sort::ALL {
                 menu = menu.item(toggle(&library, s.label(), sort == s, move |l| l.sort = s));
             }
@@ -193,6 +205,112 @@ fn cover_grid(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
     )
     .flex_1()
     .min_h_0()
+}
+
+/// The list: one line per game. Only the lines on screen are built.
+fn game_list(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
+    uniform_list(
+        "game-list",
+        count,
+        cx.processor(|this: &mut Shell, range: Range<usize>, _, cx| {
+            let library = this.library.read(cx);
+            let selected = library.selected;
+            let games: Vec<Game> = library.visible()[range]
+                .iter()
+                .map(|g| (*g).clone())
+                .collect();
+            let mut rows = Vec::with_capacity(games.len());
+            for g in &games {
+                rows.push(list_row(g, selected == Some(g.id), cx));
+            }
+            rows
+        }),
+    )
+    .flex_1()
+    .min_h_0()
+}
+
+fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let id = game.id;
+    // the square icon, else (missing, or it won't load) the cover
+    let picture = |path: &String| {
+        img(PathBuf::from(path))
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+    };
+    let cover = game.art.cover.clone();
+    let art = match (&game.art.icon, &game.art.cover) {
+        (Some(icon), _) => Some(
+            picture(icon)
+                .with_fallback(move || match &cover {
+                    Some(c) => img(PathBuf::from(c))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    None => div().into_any_element(),
+                })
+                .into_any_element(),
+        ),
+        (None, Some(c)) => Some(picture(c).into_any_element()),
+        (None, None) => None,
+    };
+    div()
+        .id(ElementId::from(("row", id as u64)))
+        .w_full()
+        .h(px(44.))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded_lg()
+        .cursor_pointer()
+        .when(selected, |d| d.bg(theme::control()))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
+        .child(
+            div()
+                .size(px(32.))
+                .flex_none()
+                .rounded_md()
+                .overflow_hidden()
+                .bg(theme::control())
+                .when(!game.installed, |d| d.opacity(0.55))
+                .children(art),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_sm()
+                        .truncate()
+                        .text_color(if game.installed {
+                            theme::text()
+                        } else {
+                            theme::text_dim()
+                        })
+                        .child(game.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .truncate()
+                        .child(data::playtime(game.playtime_minutes)),
+                ),
+        )
+        .when(game.favorite, |d| {
+            d.child(
+                Icon::new(IconName::StarFill)
+                    .small()
+                    .text_color(theme::accent()),
+            )
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.library.update(cx, |l, cx| l.select(id, cx));
+        }))
 }
 
 fn cover(

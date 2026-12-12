@@ -10,6 +10,7 @@
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
+//! - [`drag`]: moving floating panels by their header.
 //! - [`palette`]: the command palette (Ctrl+K).
 //! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
 //!
@@ -19,6 +20,7 @@
 pub mod approvals;
 pub mod assets;
 pub mod data;
+pub mod drag;
 pub mod game_settings;
 pub mod pages;
 pub mod palette;

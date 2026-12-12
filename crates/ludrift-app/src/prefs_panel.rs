@@ -2,6 +2,7 @@
 //! and what this Ludrift is. Reads and changes them through actions, like every front end.
 
 use crate::data;
+use crate::drag;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
@@ -37,6 +38,13 @@ pub struct PrefsPanel {
     access: Option<Access>,
     version: String,
     error: Option<String>,
+    position: drag::Position,
+}
+
+impl drag::Movable for PrefsPanel {
+    fn position(&mut self) -> &mut drag::Position {
+        &mut self.position
+    }
 }
 
 impl EventEmitter<DismissEvent> for PrefsPanel {}
@@ -48,6 +56,7 @@ impl PrefsPanel {
             access: None,
             version: String::new(),
             error: None,
+            position: drag::Position::default(),
         };
         panel.load(cx);
         data::call(
@@ -117,7 +126,8 @@ fn line(label: &'static str, value: impl Into<SharedString>) -> gpui_kit::Div {
 }
 
 impl Render for PrefsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = drag::place(&self.position, theme::PANEL_WIDTH, window);
         let current = self.access.as_ref().map(|a| a.access.clone());
         let levels: Vec<_> = LEVELS
             .iter()
@@ -170,10 +180,34 @@ impl Render for PrefsPanel {
             })
             .unwrap_or_default();
 
-        div()
+        let header = drag::handle(
+            div()
+                .id("prefs-header")
+                .flex()
+                .items_center()
+                .cursor_grab()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Settings"),
+                )
+                .child(
+                    Button::new("prefs-close")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .tooltip("Close")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                ),
+            gpui_kit::point(px(16.), px(16.)),
+            cx,
+        );
+        let root = div()
             .absolute()
-            .top(px(16.))
-            .right(px(16.))
+            .left(at.x)
+            .top(at.y)
             .w(px(theme::PANEL_WIDTH))
             .flex()
             .flex_col()
@@ -185,26 +219,7 @@ impl Render for PrefsPanel {
             .border_color(theme::edge())
             .shadow_lg()
             .occlude()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child("Settings"),
-                    )
-                    .child(
-                        Button::new("prefs-close")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip("Close")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    ),
-            )
+            .child(header)
             .children(self.error.clone().map(|e| {
                 div()
                     .p_2()
@@ -223,6 +238,7 @@ impl Render for PrefsPanel {
             .child(line(
                 "Preferences",
                 ludrift_core::prefs::path().display().to_string(),
-            ))
+            ));
+        drag::follow(root, false, cx)
     }
 }

@@ -5,7 +5,7 @@
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
 use gpui_kit::Context;
-use ludrift_core::{Caller, Engine, GameDetails};
+use ludrift_core::{Caller, Engine, GameDetails, Review};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -113,6 +113,10 @@ pub struct Library {
     pub info: Option<GameInfo>,
     /// Store details per game; `None` inside: asked, and the store has none.
     pub details: HashMap<i64, Option<GameDetails>>,
+    /// Players' reviews per game (empty: none, or the store didn't answer).
+    pub reviews: HashMap<i64, Vec<Review>>,
+    /// The screenshot shown big in the selected game's Media card.
+    pub screenshot: usize,
     /// The search box's text.
     pub search: String,
     /// The last thing that happened, for the status line ("Started Syberia").
@@ -144,6 +148,8 @@ impl Library {
             selected: None,
             info: None,
             details: HashMap::new(),
+            reviews: HashMap::new(),
+            screenshot: 0,
             search: String::new(),
             notice: None,
             sort: Sort::Name,
@@ -201,6 +207,8 @@ impl Library {
             selected: None,
             info: None,
             details: HashMap::new(),
+            reviews: HashMap::new(),
+            screenshot: 0,
             search: String::new(),
             notice: None,
             sort: Sort::Name,
@@ -301,6 +309,9 @@ impl Library {
 
     /// Selects a game and loads its info, then its store details (once per game).
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.selected != Some(id) {
+            self.screenshot = 0;
+        }
         self.selected = Some(id);
         if self.info.as_ref().is_none_or(|i| i.game.id != id) {
             self.info = None;
@@ -316,6 +327,17 @@ impl Library {
                 }
             },
         );
+        if let std::collections::hash_map::Entry::Vacant(e) = self.reviews.entry(id) {
+            e.insert(Vec::new());
+            self.call(
+                "game.reviews",
+                game.clone(),
+                cx,
+                move |this, result: Result<Vec<Review>, String>, _| {
+                    this.reviews.insert(id, result.unwrap_or_default());
+                },
+            );
+        }
         if !self.details.contains_key(&id) {
             self.call(
                 "game.details",
@@ -383,6 +405,13 @@ impl Library {
                         swap(&mut g.art.hero);
                         swap(&mut g.art.logo);
                         swap(&mut g.art.icon);
+                    }
+                    for d in this.details.values_mut().flatten() {
+                        for shot in &mut d.screenshots {
+                            if shot == &url {
+                                *shot = f.path.clone();
+                            }
+                        }
                     }
                 },
             );
@@ -495,6 +524,19 @@ pub fn playtime(minutes: u64) -> String {
     }
 }
 
+/// A count with thousands separated: "686,177".
+pub fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Bytes as people say them: "1.4 GB".
 pub fn size(bytes: u64) -> String {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -538,6 +580,8 @@ mod tests {
         assert_eq!(size(110_559_769), "105 MB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
         assert_eq!(date(0), "1 Jan 1970");
+        assert_eq!(count(686_177), "686,177");
+        assert_eq!(count(12), "12");
         assert_eq!(date(1_796_938_342), "10 Dec 2026");
     }
 

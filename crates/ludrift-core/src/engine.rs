@@ -300,6 +300,13 @@ struct EngineModule;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Finish {
+    /// The main Ludrift folder (launchers, games, prefixes, runtimes, clips): /… or ~/…
+    folder: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Emit {
     /// What happened, as `group.what`: `library.changed`, `game.stopped`.
     topic: String,
@@ -385,6 +392,43 @@ impl Module for EngineModule {
                         .map_err(|e| ActionError::Failed(format!("preferences not saved: {e}")))?;
                 }
                 Ok(serde_json::json!({ "access": input.access }))
+            },
+        ));
+        r.action(action::action(
+            "setup.status",
+            "Shows whether the first-start setup is done, and the main Ludrift folder.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let prefs = crate::prefs::Prefs::load();
+                Ok(serde_json::json!({
+                    "done": prefs.setup_done,
+                    "folder": prefs.folder().display().to_string(),
+                }))
+            },
+        ));
+        r.action(action::action(
+            "setup.finish",
+            "Finishes the first-start setup, optionally with another main Ludrift folder.",
+            Safety::Changes,
+            |_, input: Finish| {
+                let mut prefs = crate::prefs::Prefs::load();
+                if let Some(f) = input
+                    .folder
+                    .map(|f| f.trim().to_string())
+                    .filter(|f| !f.is_empty())
+                {
+                    if !(f.starts_with('/') || f.starts_with("~/")) {
+                        return Err(ActionError::BadInput(format!(
+                            "“{f}”: give a full path (/… or ~/…)"
+                        )));
+                    }
+                    prefs.folder = Some(f);
+                }
+                prefs.setup_done = true;
+                prefs
+                    .save()
+                    .map_err(|e| ActionError::Failed(format!("preferences not saved: {e}")))?;
+                Ok(serde_json::json!({ "folder": prefs.folder().display().to_string() }))
             },
         ));
         r.action(action::action(

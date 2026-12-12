@@ -233,7 +233,21 @@ impl Store for SteamStore {
 
     /// From Steam's public store API, cached for a week in `~/.cache/ludrift/steam/appdetails/`.
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
-        details::details(id, &dirs::cache().join("steam/appdetails"))
+        let cache = dirs::cache().join("steam/appdetails");
+        let mut d = details::details(id, &cache)?;
+        // the players' rating and ProtonDB's tier, when the network allows (kept a day)
+        if let Some(d) = d.as_mut() {
+            d.player_rating = details::reviews(id, &cache)
+                .ok()
+                .and_then(|(r, _)| r)
+                .or_else(|| details::steamspy_rating(id, &cache));
+            d.protondb_tier = details::protondb(id, &cache);
+        }
+        Ok(d)
+    }
+
+    fn reviews(&self, id: &str) -> Result<Vec<ludrift_core::Review>, String> {
+        details::reviews(id, &dirs::cache().join("steam/appdetails")).map(|(_, list)| list)
     }
 
     /// `steam steam://rungameid/<id>`: Steam starts the game (and itself, if needed) and returns,

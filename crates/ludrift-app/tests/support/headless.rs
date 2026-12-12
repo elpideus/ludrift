@@ -27,6 +27,8 @@ pub struct View {
     pub layout: ludrift_app::data::Layout,
     /// Drags the left mouse button from one point to another (logical pixels) before the picture.
     pub drag: Option<((f32, f32), (f32, f32))>,
+    /// Shows the first-start setup when it isn't done (else never).
+    pub setup: bool,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -51,8 +53,14 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
-            let shell =
-                cx.new(|cx| Shell::new(library, window, cx).with_view(view.page, view.panel));
+            let shell = cx.new(|cx| {
+                let shell = Shell::new(library, window, cx).with_view(view.page, view.panel);
+                if view.setup {
+                    shell
+                } else {
+                    shell.skip_setup()
+                }
+            });
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .map_err(|e| e.to_string())?;

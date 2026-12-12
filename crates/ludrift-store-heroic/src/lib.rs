@@ -280,6 +280,7 @@ fn details(dir: &Path, kind: Kind, id: &str) -> Option<GameDetails> {
         screenshots: Vec::new(),
         trailers: Vec::new(),
         website: text(&g, "store_url").filter(|u| u.starts_with("https://")),
+        ..Default::default()
     })
 }
 

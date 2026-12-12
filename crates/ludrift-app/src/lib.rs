@@ -13,6 +13,7 @@
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
 //! - [`palette`]: the command palette (Ctrl+K).
+//! - [`setup`]: the first-start setup (stores found, main folder, system check).
 //! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
 //!
 //! The views live in this library so that tools can use them without a screen: the `shot` example
@@ -28,6 +29,7 @@ pub mod pages;
 pub mod palette;
 pub mod panels;
 pub mod prefs_panel;
+pub mod setup;
 pub mod shell;
 pub mod theme;
 

@@ -1,0 +1,13 @@
+[package]
+name = "ludrift-store-twintail"
+description = "Ludrift's Twintail store: games installed with TwintailLauncher (Genshin Impact, Honkai…)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

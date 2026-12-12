@@ -29,7 +29,84 @@ impl Module for DetectModule {
             Safety::Reads,
             |_, _: NoInput| Ok(system_info()),
         ));
+        r.action(action(
+            "system.check",
+            "Checks what games need from the system: 32-bit graphics drivers, controller rules, umu-launcher, Steam.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(check(Path::new("/"))),
+        ));
     }
+}
+
+/// One thing games need from the system.
+#[derive(Debug, Serialize)]
+pub struct Check {
+    pub check: &'static str,
+    pub ok: bool,
+    /// What to do when it isn't.
+    pub fix: Option<&'static str>,
+}
+
+/// Checks the system under `root` (`/`, or a test folder).
+pub fn check(root: &Path) -> Vec<Check> {
+    let any = |paths: &[&str]| {
+        paths
+            .iter()
+            .any(|p| root.join(p.trim_start_matches('/')).exists())
+    };
+    let gpus = system_info().gpus;
+    let vendor = |v: &str| gpus.iter().any(|g| g.vendor == v);
+    // the 32-bit Vulkan driver of each card in the PC (32-bit games and many launchers need it)
+    let mut drivers: Vec<bool> = Vec::new();
+    if vendor("NVIDIA") {
+        drivers.push(any(&["/usr/lib32/libGLX_nvidia.so.0"]));
+    }
+    if vendor("AMD") {
+        drivers.push(any(&["/usr/lib32/libvulkan_radeon.so"]));
+    }
+    if vendor("Intel") {
+        drivers.push(any(&["/usr/lib32/libvulkan_intel.so"]));
+    }
+    let on_path = |name: &str| {
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(name).is_file()))
+    };
+    vec![
+        Check {
+            check: "32-bit Vulkan loader",
+            ok: any(&["/usr/lib32/libvulkan.so.1"]),
+            fix: Some("Install the 32-bit Vulkan loader (lib32-vulkan-icd-loader)."),
+        },
+        Check {
+            check: "32-bit graphics driver",
+            ok: !drivers.is_empty() && drivers.iter().all(|d| *d),
+            fix: Some("Install the 32-bit driver of each graphics card (lib32-nvidia-utils, lib32-vulkan-radeon, lib32-vulkan-intel)."),
+        },
+        Check {
+            check: "Controller rules",
+            ok: any(&[
+                "/usr/lib/udev/rules.d/60-steam-input.rules",
+                "/etc/udev/rules.d/60-steam-input.rules",
+            ]),
+            fix: Some("Install Steam's udev rules (steam-devices, or the steam package)."),
+        },
+        Check {
+            check: "umu-launcher",
+            ok: on_path("umu-run"),
+            fix: Some("Install umu-launcher. It starts Windows games outside Steam."),
+        },
+        Check {
+            check: "Steam",
+            ok: on_path("steam"),
+            fix: Some("Install Steam, or let Ludrift manage one (setup)."),
+        },
+    ]
+    .into_iter()
+    .map(|c| Check {
+        fix: if c.ok { None } else { c.fix },
+        ..c
+    })
+    .collect()
 }
 
 /// A summary of the PC.

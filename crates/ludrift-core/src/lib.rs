@@ -31,4 +31,4 @@ pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, Engine
 pub use event::Event;
 pub use module::{Module, ModuleInfo, Registrar};
 pub use runner::LaunchCommand;
-pub use store::{Art, GameDetails, Store, StoreGame, Trailer};
+pub use store::{Art, GameDetails, Rating, Review, Store, StoreGame, Trailer};

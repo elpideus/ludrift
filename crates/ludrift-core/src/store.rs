@@ -40,6 +40,7 @@ pub struct Art {
 /// What a store tells about a game beyond the basics, for its page. Fetching it may use the network,
 /// so stores should cache it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct GameDetails {
     /// "game", "dlc", "music", "demo"… as the store says.
     pub kind: Option<String>,
@@ -58,6 +59,50 @@ pub struct GameDetails {
     pub screenshots: Vec<String>,
     pub trailers: Vec<Trailer>,
     pub website: Option<String>,
+    /// What players think, on Ludrift's scale (SPEC.md section 7).
+    #[serde(default)]
+    pub player_rating: Option<Rating>,
+    /// ProtonDB's tier for it ("platinum", "gold"…), when the store's id is a Steam app id.
+    #[serde(default)]
+    pub protondb_tier: Option<String>,
+}
+
+/// A rating on Ludrift's one scale: 0 to 5 stars in half-star steps.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Rating {
+    pub stars: f32,
+    /// The store's own words for it ("Very Positive"), when it has them.
+    pub summary: Option<String>,
+    /// How many reviews it comes from.
+    pub reviews: u64,
+}
+
+impl Rating {
+    /// From a share of positive reviews (0 to 100): 87 % becomes 4.5 stars.
+    pub fn from_percent(percent: f64, reviews: u64, summary: Option<String>) -> Rating {
+        let stars = ((percent.clamp(0.0, 100.0) / 100.0 * 10.0).round() / 2.0) as f32;
+        Rating {
+            stars,
+            summary,
+            reviews,
+        }
+    }
+}
+
+/// One player's review.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Review {
+    /// Recommends the game.
+    pub positive: bool,
+    /// Plain text.
+    pub text: String,
+    /// The reviewer's playtime when they wrote it, in minutes.
+    pub playtime_minutes: u64,
+    /// How many people found it helpful.
+    pub helpful: u64,
+    /// When it was written (Unix seconds).
+    pub date: Option<i64>,
+    pub language: Option<String>,
 }
 
 /// A trailer, streamed (never saved).
@@ -83,6 +128,10 @@ pub trait Store: Send + Sync {
     }
     /// The command that starts one of its games, before the game's settings are applied.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;
+    /// Some players' reviews of a game, most helpful first. Empty when the store has none.
+    fn reviews(&self, _id: &str) -> Result<Vec<Review>, String> {
+        Ok(Vec::new())
+    }
     /// The command that uninstalls one of its games (the store may ask the user to confirm).
     /// `Ok(None)`: this store can't uninstall from Ludrift.
     fn uninstall(&self, _id: &str) -> Result<Option<LaunchCommand>, String> {

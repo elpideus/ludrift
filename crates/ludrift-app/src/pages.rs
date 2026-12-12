@@ -563,9 +563,17 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
+    let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
+    let shot = library.screenshot;
+    let shots: Vec<String> = store
+        .as_ref()
+        .and_then(|d| d.as_ref())
+        .map(|d| d.screenshots.iter().take(MAX_SHOTS).cloned().collect())
+        .unwrap_or_default();
     let wanted: Vec<String> = [&game.art.hero, &game.art.logo]
         .into_iter()
         .flatten()
+        .chain(shots.iter())
         .filter(|u| u.starts_with("https://"))
         .cloned()
         .collect();
@@ -601,8 +609,14 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .flex()
                                 .flex_col()
                                 .gap_4()
+                                .children(media(
+                                    store.as_ref().and_then(|d| d.as_ref()),
+                                    shot,
+                                    shell.library.downgrade(),
+                                ))
                                 .children(about(store.as_ref()))
-                                .children(requirements(store.as_ref().and_then(|d| d.as_ref()))),
+                                .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
+                                .children(reviews_card(&reviews)),
                         )
                         .child(info_card(
                             shell,
@@ -826,6 +840,140 @@ pub fn open(target: &str) {
         .ok();
 }
 
+/// How many screenshots the Media card shows.
+const MAX_SHOTS: usize = 8;
+
+/// Media: the store's screenshots, one big and the others as thumbnails. (Trailers come later.)
+fn media(
+    store: Option<&GameDetails>,
+    shown: usize,
+    library: WeakEntity<Library>,
+) -> Option<gpui_kit::Div> {
+    let shots: Vec<String> = store?.screenshots.iter().take(MAX_SHOTS).cloned().collect();
+    if shots.is_empty() {
+        return None;
+    }
+    let shown = shown.min(shots.len() - 1);
+    // a web address means the picture is still being fetched
+    let picture = |path: &str| -> AnyElement {
+        if path.starts_with("https://") {
+            div().size_full().bg(theme::control()).into_any_element()
+        } else {
+            img(PathBuf::from(path))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        }
+    };
+    let thumbs: Vec<_> = shots
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let library = library.clone();
+            div()
+                .id(ElementId::from(("shot", i as u64)))
+                .w(px(96.))
+                .h(px(54.))
+                .flex_none()
+                .rounded_md()
+                .overflow_hidden()
+                .border_2()
+                .border_color(if i == shown {
+                    theme::accent()
+                } else {
+                    Rgba {
+                        a: 0.,
+                        ..theme::accent()
+                    }
+                })
+                .cursor_pointer()
+                .child(picture(path))
+                .on_click(move |_, _, cx| {
+                    library
+                        .update(cx, |l, cx| {
+                            l.screenshot = i;
+                            cx.notify();
+                        })
+                        .ok();
+                })
+        })
+        .collect();
+    Some(
+        card("Media")
+            .child(
+                div()
+                    .w_full()
+                    .h(px(300.))
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .child(picture(&shots[shown])),
+            )
+            .child(
+                div()
+                    .id("shots")
+                    .flex()
+                    .gap_2()
+                    .overflow_x_scroll()
+                    .children(thumbs),
+            ),
+    )
+}
+
+/// Reviews: what players wrote, most helpful first.
+fn reviews_card(reviews: &[ludrift_core::Review]) -> Option<gpui_kit::Div> {
+    if reviews.is_empty() {
+        return None;
+    }
+    let items: Vec<_> = reviews
+        .iter()
+        .take(6)
+        .map(|r| {
+            let mut text = r.text.clone();
+            if text.chars().count() > 420 {
+                text = text
+                    .chars()
+                    .take(420)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+                    + "…";
+            }
+            let meta = format!(
+                "{} at review · {} helpful",
+                data::playtime(r.playtime_minutes).trim_end_matches(" played"),
+                data::count(r.helpful)
+            );
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    Icon::new(if r.positive {
+                        IconName::ThumbsUp
+                    } else {
+                        IconName::ThumbsDown
+                    })
+                    .small()
+                    .text_color(if r.positive {
+                        theme::accent()
+                    } else {
+                        theme::text_dim()
+                    }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme::text_dim()).child(meta))
+                        .child(div().text_sm().child(text)),
+                )
+        })
+        .collect();
+    Some(card("Reviews").gap_4().children(items))
+}
+
 /// About: the store's description, a paragraph per block.
 fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
     let text = match store {
@@ -922,6 +1070,24 @@ fn info_card(
         if !d.genres.is_empty() {
             rows.push(("Genres", d.genres.join(", ")));
         }
+        if let Some(r) = &d.player_rating {
+            let words = r
+                .summary
+                .as_ref()
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default();
+            rows.push((
+                "Players",
+                format!("{} ★{words} · {} reviews", r.stars, data::count(r.reviews)),
+            ));
+        }
+        if let Some(t) = &d.protondb_tier {
+            let mut tier = t.clone();
+            if let Some(first) = tier.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            rows.push(("ProtonDB", tier));
+        }
     }
     rows.retain(|(_, v)| !v.is_empty());
 
@@ -969,6 +1135,7 @@ fn store_name(id: &str) -> String {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
+        "twintail" => "Twintail".into(),
         "custom" => "Custom".into(),
         other => other.to_string(),
     }

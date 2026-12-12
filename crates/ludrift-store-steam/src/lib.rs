@@ -267,8 +267,12 @@ impl Store for SteamStore {
         Ok(d)
     }
 
-    fn reviews(&self, id: &str) -> Result<Vec<ludrift_core::Review>, String> {
-        details::reviews(id, &dirs::cache().join("steam/appdetails")).map(|(_, list)| list)
+    fn reviews(
+        &self,
+        id: &str,
+        query: &ludrift_core::ReviewQuery,
+    ) -> Result<ludrift_core::ReviewPage, String> {
+        details::review_page(id, query, &dirs::cache().join("steam/appdetails"))
     }
 
     fn news(&self, id: &str) -> Result<Vec<ludrift_core::News>, String> {

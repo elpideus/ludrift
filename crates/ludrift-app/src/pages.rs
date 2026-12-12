@@ -564,6 +564,10 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
+    let review_query = library.review_query.clone();
+    let has_reviews = library.has_reviews.contains(&game.id);
+    let more_reviews = library.review_cursor.contains_key(&game.id);
+    let review_error = library.review_error.get(&game.id).cloned();
     let prices = library.prices.get(&game.id).cloned();
     let verdict = library.verdicts.get(&game.id).cloned();
     let news = library.news.get(&game.id).cloned().unwrap_or_default();
@@ -621,7 +625,15 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .children(about(store.as_ref()))
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
                                 .children(news_card(&news))
-                                .children(reviews_card(&reviews)),
+                                .children(reviews_card(
+                                    game.id,
+                                    &reviews,
+                                    &review_query,
+                                    has_reviews,
+                                    more_reviews,
+                                    review_error,
+                                    shell.library.downgrade(),
+                                )),
                         )
                         .child(
                             div()
@@ -995,14 +1007,129 @@ fn news_card(news: &[ludrift_core::News]) -> Option<gpui_kit::Div> {
     Some(card("News").gap_1().children(items))
 }
 
-/// Reviews: what players wrote, most helpful first.
-fn reviews_card(reviews: &[ludrift_core::Review]) -> Option<gpui_kit::Div> {
-    if reviews.is_empty() {
+/// A filter of the Reviews card: a small pill, accent when on.
+fn pill(
+    id: &'static str,
+    label: String,
+    on: bool,
+    library: WeakEntity<Library>,
+    change: impl Fn(&mut ludrift_core::ReviewQuery) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_2()
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .text_xs()
+        .cursor_pointer()
+        .border_color(if on { theme::accent() } else { theme::edge() })
+        .text_color(if on {
+            theme::accent()
+        } else {
+            theme::text_dim()
+        })
+        .hover(|s| s.bg(theme::hover()))
+        .child(label)
+        .on_click(move |_, _, cx| {
+            library
+                .update(cx, |l, cx| {
+                    let mut q = l.review_query.clone();
+                    change(&mut q);
+                    l.set_review_query(q, cx);
+                })
+                .ok();
+        })
+}
+
+/// Reviews: what players wrote, most helpful or newest, with filters, more on request.
+fn reviews_card(
+    game: i64,
+    reviews: &[ludrift_core::Review],
+    q: &ludrift_core::ReviewQuery,
+    has_reviews: bool,
+    more: bool,
+    error: Option<String>,
+    library: WeakEntity<Library>,
+) -> Option<gpui_kit::Div> {
+    if reviews.is_empty() && !has_reviews {
         return None;
+    }
+    let lib = || library.clone();
+    let mut filters = div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .child(pill(
+            "rv-all",
+            "All".into(),
+            q.positive.is_none(),
+            lib(),
+            |q| q.positive = None,
+        ))
+        .child(pill(
+            "rv-positive",
+            "Positive".into(),
+            q.positive == Some(true),
+            lib(),
+            |q| q.positive = Some(true),
+        ))
+        .child(pill(
+            "rv-negative",
+            "Negative".into(),
+            q.positive == Some(false),
+            lib(),
+            |q| q.positive = Some(false),
+        ))
+        .child(div().w(px(8.)))
+        .child(pill(
+            "rv-helpful",
+            "Most helpful".into(),
+            !q.newest,
+            lib(),
+            |q| q.newest = false,
+        ))
+        .child(pill("rv-newest", "Newest".into(), q.newest, lib(), |q| {
+            q.newest = true
+        }))
+        .child(div().w(px(8.)))
+        .child(pill(
+            "rv-hours",
+            "Played 10+ h".into(),
+            q.min_hours.is_some(),
+            lib(),
+            |q| {
+                q.min_hours = if q.min_hours.is_some() {
+                    None
+                } else {
+                    Some(10)
+                }
+            },
+        ))
+        .child(pill(
+            "rv-bombs",
+            "Include review bombs".into(),
+            q.with_bombs,
+            lib(),
+            |q| q.with_bombs = !q.with_bombs,
+        ));
+    if let Some((code, name)) = data::steam_language() {
+        filters = filters.child(pill(
+            "rv-language",
+            format!("Only {name}"),
+            q.language.as_deref() == Some(code),
+            lib(),
+            move |q| {
+                q.language = if q.language.as_deref() == Some(code) {
+                    None
+                } else {
+                    Some(code.to_string())
+                }
+            },
+        ));
     }
     let items: Vec<_> = reviews
         .iter()
-        .take(6)
         .map(|r| {
             let mut text = r.text.clone();
             if text.chars().count() > 420 {
@@ -1047,7 +1174,34 @@ fn reviews_card(reviews: &[ludrift_core::Review]) -> Option<gpui_kit::Div> {
                 )
         })
         .collect();
-    Some(card("Reviews").gap_4().children(items))
+    let empty = reviews.is_empty().then(|| {
+        div()
+            .text_xs()
+            .text_color(theme::text_dim())
+            .child(error.unwrap_or_else(|| "No reviews match.".into()))
+    });
+    Some(
+        card("Reviews")
+            .gap_4()
+            .child(filters)
+            .children(items)
+            .children(empty)
+            .when(more, |d| {
+                d.child(
+                    div().child(
+                        Button::new(("rv-more", game as usize))
+                            .small()
+                            .ghost()
+                            .label("More reviews")
+                            .on_click(move |_, _, cx| {
+                                library
+                                    .update(cx, |l, cx| l.load_reviews(game, true, cx))
+                                    .ok();
+                            }),
+                    ),
+                )
+            }),
+    )
 }
 
 /// About: the store's description, a paragraph per block.

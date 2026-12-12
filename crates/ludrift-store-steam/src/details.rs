@@ -72,6 +72,13 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(plain_from_html).filter(|s| !s.is_empty())
 }
 
+/// A requirements list without the heading Steam puts in it ("Minimum:"): the page shows its own.
+fn requirement(v: &Value, heading: &str) -> Option<String> {
+    let text = text(v)?;
+    let rest = text.strip_prefix(heading).unwrap_or(&text).trim();
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
 /// Turns the API's entry into [`GameDetails`]. `None` when Steam has no store page for it.
 pub fn parse(entry: &Value) -> Option<GameDetails> {
     if entry.get("success").and_then(Value::as_bool) != Some(true) {
@@ -96,8 +103,8 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
                     .collect()
             })
             .unwrap_or_default(),
-        requirements_minimum: text(&requirements["minimum"]),
-        requirements_recommended: text(&requirements["recommended"]),
+        requirements_minimum: requirement(&requirements["minimum"], "Minimum:"),
+        requirements_recommended: requirement(&requirements["recommended"], "Recommended:"),
         screenshots: d["screenshots"]
             .as_array()
             .map(|s| {
@@ -155,10 +162,7 @@ mod tests {
         assert_eq!(d.developers, ["Microids"]);
         assert_eq!(d.release_date.as_deref(), Some("19 May, 2011"));
         assert_eq!(d.genres, ["Adventure"]);
-        assert_eq!(
-            d.requirements_minimum.as_deref(),
-            Some("Minimum:\n\n• OS: Windows XP")
-        );
+        assert_eq!(d.requirements_minimum.as_deref(), Some("• OS: Windows XP"));
         assert_eq!(d.requirements_recommended, None);
         assert_eq!(d.trailers[0].stream, "https://example.com/m.m3u8");
         assert_eq!(d.website, None, "only web links");

@@ -81,9 +81,73 @@ pub fn on_accent() -> Rgba {
     rgb(0x0f1f15)
 }
 
+/// Applies Ludrift's colours and font to GPUI Kit's components (inputs, buttons, menus, lists):
+/// dark mode first, then the palette above on top of it.
+pub fn apply(cx: &mut gpui_kit::App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    let c = |rgba: Rgba| -> gpui_kit::Hsla { rgba.into() };
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |t| {
+        t.background = c(ground());
+        t.foreground = c(text());
+        t.border = c(edge());
+        t.input = c(edge());
+        t.primary = c(accent());
+        t.primary_hover = c(rgb(0xa3e2b8));
+        t.primary_active = c(rgb(0x7ccb97));
+        t.primary_foreground = c(on_accent());
+        // buttons have their own colours, apart from the ones above
+        t.button_primary = c(accent());
+        t.button_primary_hover = c(rgb(0xa3e2b8));
+        t.button_primary_active = c(rgb(0x7ccb97));
+        t.button_primary_foreground = c(on_accent());
+        t.button = c(control());
+        t.button_hover = c(hover());
+        t.button_active = c(hover());
+        t.button_foreground = c(text());
+        t.button_secondary = c(control());
+        t.button_secondary_hover = c(hover());
+        t.button_secondary_active = c(hover());
+        t.button_secondary_foreground = c(text());
+        t.switch = c(accent());
+        t.slider_bar = c(accent());
+        t.slider_thumb = c(text());
+        t.progress_bar = c(accent());
+        t.link = c(accent());
+        t.scrollbar_thumb = c(edge());
+        t.scrollbar_thumb_hover = c(rgb(0x3a3a3a));
+        t.secondary = c(control());
+        t.secondary_hover = c(hover());
+        t.secondary_active = c(hover());
+        t.secondary_foreground = c(text());
+        t.accent = c(hover());
+        t.accent_foreground = c(text());
+        t.muted = c(control());
+        t.muted_foreground = c(text_dim());
+        t.popover = c(flyout());
+        t.popover_foreground = c(text());
+        // `t.list` alone is the theme's list *settings*: the colour is on `colors`
+        t.colors.list = c(island());
+        t.list_even = c(island());
+        t.list_head = c(card());
+        t.list_hover = c(hover());
+        t.list_active = c(control());
+        t.list_active_border = c(accent());
+        t.ring = c(accent());
+        t.selection = c(rgb(0x2f4a39));
+        t.caret = c(accent());
+        t.font_family = ui_font();
+    });
+}
+
 /// The rail's width.
 pub const RAIL_WIDTH: f32 = 84.;
 /// The library column's starting width (resizable later).
 pub const LIBRARY_WIDTH: f32 = 340.;
 /// A floating panel's width.
 pub const PANEL_WIDTH: f32 = 420.;
+/// A cover in the library column (2:3, Steam's capsule shape).
+pub const COVER_W: f32 = 92.;
+pub const COVER_H: f32 = 138.;
+/// Covers per row in the library column.
+pub const COVERS_PER_ROW: usize = 3;

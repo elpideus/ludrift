@@ -12,6 +12,7 @@
 //! The views live in this library so that tools can use them without a screen: the `shot` example
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
 
+pub mod assets;
 pub mod data;
 pub mod pages;
 pub mod panels;

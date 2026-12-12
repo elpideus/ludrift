@@ -2,7 +2,7 @@
 //! the `ludrift_app` library.
 
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
-use ludrift_app::{WINDOW_SIZE, shell};
+use ludrift_app::{WINDOW_SIZE, shell, theme};
 use std::sync::Arc;
 
 fn main() {
@@ -49,29 +49,35 @@ fn main() {
         }
     };
 
-    gpui_kit::application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _window| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+    gpui_kit::application()
+        .with_assets(ludrift_app::assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_kit::init(cx);
+            theme::apply(cx);
+            cx.on_window_closed(|cx, _window| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Ludrift".into()),
+            let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
+            let library = shell::library_model(engine.clone(), false, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Ludrift".into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some("ludrift".into()),
+                    window_min_size: Some(size(px(960.), px(620.))),
                     ..Default::default()
-                }),
-                app_id: Some("ludrift".into()),
-                window_min_size: Some(size(px(960.), px(620.))),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|_| shell::Shell::new(engine.clone())),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                },
+                cx,
+                move |window, cx| cx.new(|cx| shell::Shell::new(library, window, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }

@@ -1,27 +1,16 @@
 //! Renders the window without a screen (gpui's headless renderer) and checks its pixels, so a
 //! broken view fails `cargo test`. Skipped, with a note, on a machine without a usable GPU.
 
-use gpui_kit::{AppContext, HeadlessAppContext, px, size};
+mod support {
+    pub mod headless;
+}
+
 use image::RgbaImage;
-use ludrift_app::shell::{Page, Panel, Shell};
+use ludrift_app::shell::{Page, Panel};
 use ludrift_app::{WINDOW_SIZE, theme};
-use std::sync::Arc;
 
 fn render(page: Page, panel: Option<Panel>) -> Option<RgbaImage> {
-    let engine = Arc::new(ludrift_modules::engine().unwrap());
-    let text_system = gpui_kit::platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(()),
-        gpui_kit::platform::current_headless_renderer,
-    );
-    let window = cx
-        .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |_, cx| {
-            cx.new(|_| Shell::new(engine).with_view(page, panel))
-        })
-        .unwrap();
-    cx.run_until_parked();
-    match cx.capture_screenshot(window.into()) {
+    match support::headless::render(page, panel, true) {
         Ok(image) => Some(image),
         Err(e) => {
             eprintln!("skipped: no headless renderer here ({e})");

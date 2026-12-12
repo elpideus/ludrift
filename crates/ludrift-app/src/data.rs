@@ -64,6 +64,27 @@ pub struct GameInfo {
     pub collections: Vec<String>,
 }
 
+/// How the library column sorts games.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Name,
+    LastPlayed,
+    Playtime,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 3] = [Sort::Name, Sort::LastPlayed, Sort::Playtime];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Name => "Name",
+            Sort::LastPlayed => "Last played",
+            Sort::Playtime => "Playtime",
+        }
+    }
+}
+
 /// The library as the window sees it.
 pub struct Library {
     engine: Arc<Engine>,
@@ -81,6 +102,13 @@ pub struct Library {
     pub search: String,
     /// The last thing that happened, for the status line ("Started Syberia").
     pub notice: Option<String>,
+    pub sort: Sort,
+    /// Only installed games.
+    pub installed_only: bool,
+    /// Only favourites.
+    pub favorites_only: bool,
+    /// Names under the covers (on by default; off: only on hover and on the selected game).
+    pub show_names: bool,
 }
 
 impl Library {
@@ -96,6 +124,10 @@ impl Library {
             details: HashMap::new(),
             search: String::new(),
             notice: None,
+            sort: Sort::Name,
+            installed_only: false,
+            favorites_only: false,
+            show_names: true,
         };
         library.reload(true, cx);
         library
@@ -113,6 +145,10 @@ impl Library {
             details: HashMap::new(),
             search: String::new(),
             notice: None,
+            sort: Sort::Name,
+            installed_only: false,
+            favorites_only: false,
+            show_names: true,
         }
     }
 
@@ -182,7 +218,7 @@ impl Library {
         );
     }
 
-    /// The games the search box lets through.
+    /// The games the search box and the filters let through, sorted.
     pub fn visible(&self) -> Vec<&Game> {
         let words: Vec<String> = self
             .search
@@ -190,13 +226,22 @@ impl Library {
             .split_whitespace()
             .map(str::to_string)
             .collect();
-        self.games
+        let mut list: Vec<&Game> = self
+            .games
             .iter()
+            .filter(|g| !self.installed_only || g.installed)
+            .filter(|g| !self.favorites_only || g.favorite)
             .filter(|g| {
                 let name = g.name.to_lowercase();
                 words.iter().all(|w| name.contains(w))
             })
-            .collect()
+            .collect();
+        match self.sort {
+            Sort::Name => list.sort_by_key(|g| g.name.to_lowercase()),
+            Sort::LastPlayed => list.sort_by_key(|g| std::cmp::Reverse(g.last_played)),
+            Sort::Playtime => list.sort_by_key(|g| std::cmp::Reverse(g.playtime_minutes)),
+        }
+        list
     }
 
     pub fn selected_game(&self) -> Option<&Game> {

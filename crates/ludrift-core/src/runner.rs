@@ -57,6 +57,25 @@ pub fn ludrift_cli() -> Option<PathBuf> {
     })
 }
 
+/// `ludrift-gui`, Ludrift's window program: `LUDRIFT_GUI`, else next to the running program, else on
+/// the PATH.
+pub fn ludrift_gui() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("LUDRIFT_GUI").map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift-gui")))
+        .filter(|p| p.is_file());
+    beside.or_else(|| {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join("ludrift-gui"))
+                .find(|p| p.is_file())
+        })
+    })
+}
+
 /// `ludrift-run`, which applies a game's settings to its command: next to the running program, else
 /// on the PATH.
 pub fn ludrift_run() -> Option<PathBuf> {

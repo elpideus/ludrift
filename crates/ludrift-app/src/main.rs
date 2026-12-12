@@ -1,14 +1,19 @@
 //! `ludrift-gui`: Ludrift's window. Usually started by `ludrift` with no arguments. The views are in
 //! the `ludrift_app` library.
+//!
+//!     ludrift-gui                 the window (or, when Ludrift already runs, its window brought back)
+//!     ludrift-gui --background    no window: for a game's notifications (a play session starts it)
 
-use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
-use ludrift_app::{WINDOW_SIZE, shell, theme};
+use gpui_kit::App;
+use ludrift_app::{app, shell, theme};
 use std::sync::Arc;
 
 fn main() {
     // gpui reports problems (a window that can't open, a GPU it can't use) through `log`: print
     // them. Warnings and errors by default; RUST_LOG=info or debug shows more.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+
+    let background = std::env::args().skip(1).any(|a| a == "--background");
 
     // Without a display server gpui would run headless: no error, and no window. Say so instead.
     let has_screen = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
@@ -29,6 +34,8 @@ fn main() {
         }
     };
 
+    // listening first: a notification may be what started this program, and comes at once
+    let inbox = app::listen(&engine);
     // serve this engine to the terminal, AI and play-session trackers while the window is open;
     // `_server` lives as long as `main`, which `run` below keeps busy until the app quits
     let _server = match ludrift_ipc::serve(engine.clone()) {
@@ -40,7 +47,11 @@ fn main() {
             Some(server)
         }
         Err(ludrift_ipc::ServeError::AlreadyRunning) => {
-            eprintln!("ludrift-gui: Ludrift is already open");
+            // Ludrift runs (perhaps windowless, for a game's notifications): its window comes back
+            if !background && let Some(mut running) = ludrift_ipc::Client::connect() {
+                let show = serde_json::json!({ "topic": "window.show", "data": null });
+                let _ = running.call(ludrift_core::Caller::Window, "events.emit", show);
+            }
             std::process::exit(0);
         }
         Err(e) => {
@@ -57,30 +68,6 @@ fn main() {
             theme::apply(cx);
             theme::follow_accent(cx);
             shell::init(cx);
-            cx.on_window_closed(|cx, _window| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-
-            let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
-            let library = shell::library_model(engine.clone(), false, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Ludrift".into()),
-                        ..Default::default()
-                    }),
-                    app_id: Some("ludrift".into()),
-                    window_min_size: Some(size(px(960.), px(620.))),
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| cx.new(|cx| shell::Shell::new(library, window, cx)),
-            )
-            .detach_and_log_err(cx);
-            cx.activate(true);
+            app::start(engine.clone(), inbox, background, cx);
         });
 }

@@ -150,6 +150,11 @@ fn command(engine: &Engine, flags: &Flags, words: &[String]) -> ExitCode {
         ludrift_ipc::forward_events(engine);
         engine.call(Caller::Terminal, &action.name, input)
     } else {
+        // no window to run it: this engine runs it, and an open (or windowless) Ludrift still hears
+        // what it tells (a notification starts Ludrift windowless to show it)
+        if ludrift_ipc::Client::connect().is_none() {
+            ludrift_ipc::forward_events(engine);
+        }
         ludrift_ipc::call(engine, Caller::Terminal, &action.name, input)
     };
     match result {
@@ -215,7 +220,7 @@ fn open_window_or_help(engine: &Engine) -> ExitCode {
         .iter()
         .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
     if has_screen {
-        if let Some(gui) = find_window_program() {
+        if let Some(gui) = ludrift_core::runner::ludrift_gui() {
             use std::os::unix::process::CommandExt;
             let err = std::process::Command::new(&gui).exec();
             eprintln!("ludrift: can't open the window ({}): {err}", gui.display());
@@ -226,19 +231,4 @@ fn open_window_or_help(engine: &Engine) -> ExitCode {
         );
     }
     help(engine)
-}
-
-/// `ludrift-gui` next to this program, or on the PATH.
-fn find_window_program() -> Option<std::path::PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("ludrift-gui")))
-        .filter(|p| p.is_file());
-    beside.or_else(|| {
-        std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|d| d.join("ludrift-gui"))
-                .find(|p| p.is_file())
-        })
-    })
 }

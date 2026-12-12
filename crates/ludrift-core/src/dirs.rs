@@ -41,3 +41,22 @@ pub fn cache() -> PathBuf {
 pub fn state() -> PathBuf {
     pick("LUDRIFT_STATE_DIR", "XDG_STATE_HOME", ".local/state")
 }
+
+/// Files that last only while the session does (sockets, markers): `$XDG_RUNTIME_DIR/ludrift`, else
+/// a private folder in /tmp. `LUDRIFT_RUNTIME_DIR` moves it.
+pub fn runtime() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LUDRIFT_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .map(|p| p.join("ludrift"))
+        .unwrap_or_else(|| {
+            // our own uid: the owner of our /proc entry
+            let uid = std::fs::metadata("/proc/self")
+                .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+                .unwrap_or(0);
+            PathBuf::from(format!("/tmp/ludrift-{uid}"))
+        })
+}

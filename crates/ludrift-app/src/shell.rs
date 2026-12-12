@@ -217,38 +217,12 @@ impl Shell {
                     let _ = asked.lock().map(|tx| tx.send(q));
                 }
             });
-        // Ludrift's own notifications (Steam's, told as Ludrift's): its toasts, and its panel
-        let notices = cx.new(|_| {
-            crate::notices::Notices::new(Some(
-                ludrift_core::dirs::state().join("notifications.json"),
-            ))
-        });
-        let (noted, notes) = std::sync::mpsc::channel::<ludrift_core::Notification>();
-        let noted = std::sync::Mutex::new(noted);
-        library
-            .read(cx)
-            .engine()
-            .subscribe(ludrift_core::Notification::TOPIC, move |e| {
-                if let Ok(n) = serde_json::from_value(e.data.clone()) {
-                    let _ = noted.lock().map(|tx| tx.send(n));
-                }
-            });
-        let arriving = notices.clone();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
-                let new: Vec<ludrift_core::Notification> = notes.try_iter().collect();
-                if this.upgrade().is_none() {
-                    break;
-                }
-                for n in new {
-                    arriving.update(cx, |list, cx| list.push(n, cx));
-                }
-            }
-        })
-        .detach();
+        // Ludrift's notifications belong to the program (they outlive the window): its list here
+        let notices = match cx.try_global::<crate::app::LudriftApp>() {
+            Some(app) => app.notices.clone(),
+            // drawn alone (tests, pictures): a list of its own, kept nowhere
+            None => cx.new(|_| crate::notices::Notices::new(None)),
+        };
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -284,14 +258,6 @@ impl Shell {
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
             cx.observe(&notices, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &notices,
-                window,
-                |this, _, event: &crate::notices::NoticeEvent, window, cx| {
-                    let crate::notices::NoticeEvent::Open(game) = event;
-                    this.open_from_notice(game.clone(), window, cx);
-                },
-            ),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if theme::follow_window(window.appearance()) {
                     theme::apply(cx);

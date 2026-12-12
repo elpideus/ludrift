@@ -14,6 +14,7 @@ use serde_json::Value;
 pub fn library(engine: &Engine) -> impl IntoElement + use<> {
     div()
         .flex_1()
+        .min_w_0()
         .h_full()
         .flex()
         .gap_2()
@@ -41,7 +42,7 @@ fn library_column() -> impl IntoElement {
                         .px_3()
                         .py_2()
                         .rounded_lg()
-                        .bg(theme::raised())
+                        .bg(theme::control())
                         .text_sm()
                         .text_color(theme::text_dim())
                         .child("Search games…"),
@@ -77,7 +78,7 @@ fn pill(label: &'static str) -> impl IntoElement {
         .px_3()
         .py_2()
         .rounded_lg()
-        .bg(theme::raised())
+        .bg(theme::control())
         .text_sm()
         .text_color(theme::text_dim())
         .child(label)
@@ -95,6 +96,7 @@ fn details(engine: &Engine) -> impl IntoElement + use<> {
 
     div()
         .flex_1()
+        .min_w_0()
         .h_full()
         .flex()
         .flex_col()
@@ -131,7 +133,9 @@ fn details(engine: &Engine) -> impl IntoElement + use<> {
                 .gap_3()
                 .p_2()
                 .rounded_xl()
-                .bg(theme::raised())
+                .bg(theme::card())
+                .border_1()
+                .border_color(theme::edge())
                 .child(
                     div()
                         .px_5()
@@ -179,12 +183,15 @@ fn details(engine: &Engine) -> impl IntoElement + use<> {
 fn card(title: &'static str) -> gpui::Div {
     div()
         .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
         .rounded_xl()
-        .bg(theme::raised())
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
         .child(
             div()
                 .text_sm()

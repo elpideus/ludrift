@@ -21,8 +21,16 @@
   - `ludrift-app`: the window (`ludrift-gui`): rail, Library page (library column + details with the
     Play bar and bento), Store and Clips placeholders, floating panels for Stats, Downloads, Settings.
 - **Checks:** 57 tests pass, clippy is clean, rustfmt is clean, the whole workspace builds with no
-  warnings. The window opens and runs without errors, but **nobody has looked at it yet**: start it
-  with `cargo run -p ludrift-app` (or `target/debug/ludrift-gui`).
+  warnings. The window opens and shows correctly (checked on screen): `cargo run -p ludrift-app`.
+- **Window fixes after the skeleton commit** (on the `skeleton` branch, not committed yet):
+  - No window appeared: `gpui_platform` needs its `wayland` and `x11` features named, otherwise gpui
+    runs headless without any error. Now named, and `ludrift-gui` refuses to start without a screen.
+  - gpui's problems now reach the terminal (env_logger; `RUST_LOG=info` for more).
+  - Fonts: gpui's ".SystemUIFont" isn't a real font on Linux, so bold was lost. The window now uses
+    the desktop's sans-serif font from fontconfig.
+  - The page area could grow past the window's edge; it now shrinks and text wraps (`min_w_0`).
+  - Colours: Fluent-style neutral greys in layers (ground, islands, cards, controls, flyouts) and a
+    mint accent, matching the desktop palette Ludrift is developed on.
 - **Docs:** [README.md](../README.md), [architecture.md](architecture.md) (how to add, change or
   remove a module), [LICENSE](../LICENSE) (GPL-3.0-or-later).
 

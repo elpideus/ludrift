@@ -40,7 +40,7 @@ pub fn floating(
         .gap_3()
         .p_4()
         .rounded_2xl()
-        .bg(theme::raised())
+        .bg(theme::flyout())
         .border_1()
         .border_color(theme::edge())
         .shadow_lg()

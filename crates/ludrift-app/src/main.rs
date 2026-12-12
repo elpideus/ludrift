@@ -18,6 +18,21 @@ use gpui_platform::application;
 use std::sync::Arc;
 
 fn main() {
+    // gpui reports problems (a window that can't open, a GPU it can't use) through `log`: print
+    // them. Warnings and errors by default; RUST_LOG=info or debug shows more.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+
+    // Without a display server gpui would run headless: no error, and no window. Say so instead.
+    let has_screen = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    if !has_screen {
+        eprintln!(
+            "ludrift-gui: no screen found (neither Wayland nor X11). Over SSH or in a terminal, use the `ludrift` command instead."
+        );
+        std::process::exit(1);
+    }
+
     let engine = match ludrift_modules::engine() {
         Ok(e) => Arc::new(e),
         Err(e) => {

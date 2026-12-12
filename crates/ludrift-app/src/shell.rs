@@ -140,7 +140,7 @@ impl Shell {
             .gap_1()
             .rounded_lg()
             .when(available, |d| {
-                d.cursor_pointer().hover(|s| s.bg(theme::raised()))
+                d.cursor_pointer().hover(|s| s.bg(theme::hover()))
             })
             .when(!available, |d| d.opacity(0.4))
             .child(icon)
@@ -218,9 +218,10 @@ impl Render for Shell {
             .gap_2()
             .p_2()
             .bg(theme::ground())
+            .font_family(theme::ui_font())
             .text_color(theme::text())
             .child(self.rail(cx))
-            .child(div().flex_1().h_full().flex().gap_2().child(page))
+            .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
     }
 }

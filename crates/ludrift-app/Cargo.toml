@@ -15,6 +15,7 @@ default = ["all-modules"]
 all-modules = ["ludrift-modules/default"]
 
 [dependencies]
+env_logger.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 ludrift-core.workspace = true

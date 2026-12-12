@@ -67,7 +67,7 @@ struct Registered {
 pub struct Engine {
     modules: Vec<ModuleInfo>,
     actions: BTreeMap<String, Registered>,
-    listeners: Vec<(String, Listener)>,
+    listeners: RwLock<Vec<(String, Listener)>>,
     stores: Vec<Arc<dyn Store>>,
     ai_access: RwLock<AiAccess>,
     approver: RwLock<Option<Arc<dyn Approver>>>,
@@ -97,7 +97,7 @@ impl EngineBuilder {
         let mut engine = Engine {
             modules: Vec::new(),
             actions: BTreeMap::new(),
-            listeners: Vec::new(),
+            listeners: RwLock::new(Vec::new()),
             stores: Vec::new(),
             ai_access: RwLock::new(AiAccess::default()),
             approver: RwLock::new(None),
@@ -130,7 +130,11 @@ impl EngineBuilder {
                     .actions
                     .insert(ai.name.clone(), Registered { info: ai, action });
             }
-            engine.listeners.extend(r.listeners);
+            engine
+                .listeners
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(r.listeners);
             for store in r.stores {
                 if engine.stores.iter().any(|s| s.id() == store.id()) {
                     return Err(BuildError::DuplicateStore(store.id().to_string()));
@@ -250,13 +254,29 @@ impl Engine {
         Ok(())
     }
 
-    /// Sends an event to every module listening to its topic.
+    /// Sends an event to every module (and front end) listening to its topic.
     pub fn emit(&self, event: &Event) {
-        for (pattern, listener) in &self.listeners {
-            if event::matches(pattern, &event.topic) {
-                listener(event);
-            }
+        // copy the matching listeners out first, so a listener may subscribe or emit itself
+        let matching: Vec<Listener> = self
+            .listeners
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(pattern, _)| event::matches(pattern, &event.topic))
+            .map(|(_, l)| l.clone())
+            .collect();
+        for listener in matching {
+            listener(event);
         }
+    }
+
+    /// Listens to a topic while the engine runs (front ends: the window, the socket). A topic
+    /// ending with a dot hears its whole group (`library.`); `""` hears everything.
+    pub fn subscribe(&self, topic: &str, listener: impl Fn(&Event) + Send + Sync + 'static) {
+        self.listeners
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((topic.to_string(), std::sync::Arc::new(listener)));
     }
 }
 

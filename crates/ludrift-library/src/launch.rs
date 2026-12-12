@@ -120,7 +120,8 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
     {
         let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store });
         let mut tracker = Command::new(ludrift);
-        tracker.args(["game", "track", &format!("--input={input}")]);
+        // --local: the session is recorded by this tracker's own engine, so it survives the window
+        tracker.args(["--local", "game", "track", &format!("--input={input}")]);
         spawn_detached(tracker).map_err(|e| format!("can't start {name}: {e}"))?;
         true
     } else {

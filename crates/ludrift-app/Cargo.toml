@@ -16,8 +16,10 @@ all-modules = ["ludrift-modules/default"]
 
 [dependencies]
 env_logger.workspace = true
+log = "0.4"
 gpui-kit.workspace = true
 ludrift-core.workspace = true
+ludrift-ipc.workspace = true
 ludrift-modules.workspace = true
 serde.workspace = true
 serde_json.workspace = true

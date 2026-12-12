@@ -29,6 +29,26 @@ fn main() {
         }
     };
 
+    // serve this engine to the terminal, AI and play-session trackers while the window is open;
+    // `_server` lives as long as `main`, which `run` below keeps busy until the app quits
+    let _server = match ludrift_ipc::serve(engine.clone()) {
+        Ok(server) => {
+            log::info!(
+                "serving the engine on {}",
+                ludrift_ipc::socket_path().display()
+            );
+            Some(server)
+        }
+        Err(ludrift_ipc::ServeError::AlreadyRunning) => {
+            eprintln!("ludrift-gui: Ludrift is already open");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            log::warn!("{e}: the terminal and AI will use their own engine");
+            None
+        }
+    };
+
     gpui_kit::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _window| {
             if cx.windows().is_empty() {

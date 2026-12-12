@@ -4393,7 +4393,9 @@ dependencies = [
  "env_logger",
  "gpui-kit",
  "image",
+ "log",
  "ludrift-core",
+ "ludrift-ipc",
  "ludrift-modules",
  "serde",
  "serde_json",
@@ -4405,6 +4407,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "ludrift-core",
+ "ludrift-ipc",
  "ludrift-mcp",
  "ludrift-modules",
  "serde_json",
@@ -4429,6 +4432,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-ipc"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ludrift-library"
 version = "0.1.0"
 dependencies = [
@@ -4445,6 +4458,7 @@ name = "ludrift-mcp"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
+ "ludrift-ipc",
  "ludrift-modules",
  "rmcp",
  "serde_json",

@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 /// What AI assistants may do. A user setting; the default is [`AiAccess::Ask`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AiAccess {
     /// No AI access at all: the MCP server offers nothing.
@@ -189,6 +191,14 @@ impl Engine {
         *self.approver.write().unwrap_or_else(|e| e.into_inner()) = approver;
     }
 
+    /// Whether someone (the window) can approve AI changes right now.
+    pub fn has_approver(&self) -> bool {
+        self.approver
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     /// Whether an AI assistant is offered this action at all, with the current AI access.
     pub fn offered_to_ai(&self, info: &ActionInfo) -> bool {
         !matches!(
@@ -243,10 +253,15 @@ impl Engine {
                 action: info.clone(),
                 input: input.clone(),
             };
-            let approved = approver.is_some_and(|a| a.approve(&request));
-            if !approved {
+            let Some(approver) = approver else {
                 return Err(ActionError::Denied(format!(
-                    "the user didn't approve “{}” (changes from AI need approval in Ludrift)",
+                    "“{}” needs approval. Open the Ludrift window to approve AI changes.",
+                    info.name
+                )));
+            };
+            if !approver.approve(&request) {
+                return Err(ActionError::Denied(format!(
+                    "“{}” denied by the user.",
                     info.name
                 )));
             }
@@ -282,6 +297,24 @@ impl Engine {
 
 /// The engine's own module: describes Ludrift itself, so every front end (and AI) can discover it.
 struct EngineModule;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Emit {
+    /// What happened, as `group.what`: `library.changed`, `game.stopped`.
+    topic: String,
+    /// Details, as the event's topic defines them.
+    #[serde(default)]
+    data: Value,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetAccess {
+    /// off: nothing; read_only: look, never change; ask: changes need your approval; allow: look
+    /// and change without asking, until Ludrift closes.
+    access: AiAccess,
+}
 
 #[derive(Serialize)]
 struct ActionSummary {
@@ -323,6 +356,45 @@ impl Module for EngineModule {
             "Lists the modules (features) built into this Ludrift.",
             Safety::Reads,
             |cx, _: NoInput| Ok(cx.engine().modules().to_vec()),
+        ));
+        r.action(action::action(
+            "ai.access",
+            "Shows what AI assistants may do: off, read_only, ask (changes need approval) or allow.",
+            Safety::Reads,
+            |cx, _: NoInput| {
+                let engine = cx.engine();
+                let offered = engine.actions().filter(|a| engine.offered_to_ai(a)).count();
+                Ok(serde_json::json!({
+                    "access": engine.ai_access(),
+                    "offered_actions": offered,
+                    "approver": engine.has_approver(),
+                }))
+            },
+        ));
+        r.action(action::action(
+            "ai.set-access",
+            "Sets what AI assistants may do. off, read_only and ask are saved; allow lasts until Ludrift closes.",
+            Safety::NeverForAi,
+            |cx, input: SetAccess| {
+                cx.engine().set_ai_access(input.access);
+                let mut prefs = crate::prefs::Prefs::load();
+                if input.access != AiAccess::Allow {
+                    prefs.ai_access = input.access;
+                    prefs
+                        .save()
+                        .map_err(|e| ActionError::Failed(format!("preferences not saved: {e}")))?;
+                }
+                Ok(serde_json::json!({ "access": input.access }))
+            },
+        ));
+        r.action(action::action(
+            "events.emit",
+            "Announces an event to everything listening. Other Ludrift processes use it to tell the window what changed.",
+            Safety::NeverForAi,
+            |cx, input: Emit| {
+                cx.emit(Event::new(input.topic, input.data));
+                Ok(Value::Null)
+            },
         ));
         r.action(action::action(
             "ludrift.version",

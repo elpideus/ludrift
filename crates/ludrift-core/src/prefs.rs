@@ -1,0 +1,82 @@
+//! Ludrift's own preferences (not a game's settings): `~/.config/ludrift/ludrift.toml`.
+//!
+//! Only what the engine itself needs lives here. Front ends keep their own preferences elsewhere.
+
+use crate::engine::AiAccess;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The preferences file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// What AI assistants may do. `allow` is never saved: it lasts until Ludrift closes.
+    pub ai_access: AiAccess,
+}
+
+/// Where the preferences file is.
+pub fn path() -> PathBuf {
+    crate::dirs::config().join("ludrift.toml")
+}
+
+impl Prefs {
+    /// Reads the preferences. A missing or broken file gives the defaults (and a broken one is
+    /// reported on stderr, not fatal).
+    pub fn load() -> Prefs {
+        Prefs::load_from(&path())
+    }
+
+    pub fn load_from(file: &Path) -> Prefs {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return Prefs::default();
+        };
+        toml::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("ludrift: {} ignored: {e}", file.display());
+            Prefs::default()
+        })
+    }
+
+    /// Writes the preferences (to a temporary file first, then renamed over the old one).
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&path())
+    }
+
+    pub fn save_to(&self, file: &Path) -> std::io::Result<()> {
+        let mut saved = self.clone();
+        if saved.ai_access == AiAccess::Allow {
+            saved.ai_access = AiAccess::Ask;
+        }
+        let text = toml::to_string(&saved).map_err(std::io::Error::other)?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_loads_but_never_saves_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ludrift.toml");
+        assert_eq!(Prefs::load_from(&file), Prefs::default());
+        let p = Prefs {
+            ai_access: AiAccess::ReadOnly,
+        };
+        p.save_to(&file).unwrap();
+        assert_eq!(Prefs::load_from(&file), p);
+        Prefs {
+            ai_access: AiAccess::Allow,
+        }
+        .save_to(&file)
+        .unwrap();
+        assert_eq!(Prefs::load_from(&file).ai_access, AiAccess::Ask);
+        std::fs::write(&file, "ai_access = 7").unwrap();
+        assert_eq!(Prefs::load_from(&file), Prefs::default());
+    }
+}

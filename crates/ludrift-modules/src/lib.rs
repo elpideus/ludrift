@@ -27,12 +27,14 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list
 }
 
-/// Builds the engine with every module.
+/// Builds the engine with every module, with the AI access saved in Ludrift's preferences.
 pub fn engine() -> Result<Engine, BuildError> {
-    modules()
+    let engine = modules()
         .into_iter()
         .fold(Engine::builder(), |b, m| b.boxed(m))
-        .build()
+        .build()?;
+    engine.set_ai_access(ludrift_core::prefs::Prefs::load().ai_access);
+    Ok(engine)
 }
 
 #[cfg(test)]

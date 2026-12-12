@@ -21,6 +21,7 @@ pub mod dirs;
 pub mod engine;
 pub mod event;
 pub mod module;
+pub mod prefs;
 pub mod runner;
 pub mod store;
 pub mod text;

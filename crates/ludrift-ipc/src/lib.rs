@@ -283,6 +283,23 @@ impl Client {
     }
 }
 
+/// Passes every event of a separate engine (one started with `--local`, like the play-session
+/// tracker) on to the window's engine, when a window is open at that moment. So the window hears
+/// that a session ended even though another process recorded it.
+pub fn forward_events(engine: &Engine) {
+    forward_events_to(engine, socket_path());
+}
+
+/// [`forward_events`] to a given socket path (tests).
+pub fn forward_events_to(engine: &Engine, path: PathBuf) {
+    engine.subscribe("", move |event| {
+        if let Some(mut client) = Client::connect_at(&path) {
+            let input = serde_json::json!({ "topic": event.topic, "data": event.data });
+            client.call(Caller::Terminal, "events.emit", input).ok();
+        }
+    });
+}
+
 /// Calls an action on the window's engine when a window is open, else on `local`.
 pub fn call(
     local: &Engine,
@@ -321,6 +338,26 @@ mod tests {
                 },
             ));
         }
+    }
+
+    #[test]
+    fn a_separate_engine_tells_the_window_what_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("w.sock");
+        let window = Arc::new(Engine::builder().build().unwrap());
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = heard.clone();
+        window.subscribe("game.", move |e| h.lock().unwrap().push(e.topic.clone()));
+        let _server = serve_at(window, &path).unwrap();
+
+        // the play-session tracker's own engine
+        let tracker = Engine::builder().module(Counter).build().unwrap();
+        forward_events_to(&tracker, path);
+        tracker.emit(&Event::new(
+            "game.stopped",
+            serde_json::json!({ "game": 7 }),
+        ));
+        assert_eq!(*heard.lock().unwrap(), ["game.stopped"]);
     }
 
     #[test]

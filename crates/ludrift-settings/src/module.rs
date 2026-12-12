@@ -105,9 +105,44 @@ struct ChangesInput {
 }
 
 /// Who asked, for the change log.
-/// Fills the "Proton / Wine" choices of a page: Steam's compatibility tools for a Steam game (its
-/// app cache and compatibilitytools.d; Steam fetches a Valve Proton it doesn't have yet), the
-/// builds Ludrift can use for the others. "Default" first.
+/// A build's name for matching: lower case letters and digits ("Proton - Experimental" and
+/// "Proton Experimental" are one build).
+fn build_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// Where a build goes in the list: Experimental, Hotfix, numbered Protons newest first, other
+/// builds by name, Steam's runtimes last.
+fn build_order(label: &str) -> (u8, i64, String) {
+    let lower = label.to_lowercase();
+    if lower.starts_with("proton") && lower.contains("experimental") {
+        return (0, 0, lower);
+    }
+    if lower.starts_with("proton") && lower.contains("hotfix") {
+        return (1, 0, lower);
+    }
+    if lower.starts_with("steam linux runtime") || lower.starts_with("legacy steam runtime") {
+        return (4, 0, lower);
+    }
+    // "Proton 9.0-4" → 9000, "Proton 3.16-9" → 3016
+    if let Some(v) = lower.strip_prefix("proton ") {
+        let v = v.split(['-', ' ']).next().unwrap_or("");
+        let mut parts = v.split('.');
+        if let Some(Ok(major)) = parts.next().map(str::parse::<i64>) {
+            let minor: i64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            return (2, -(major * 1000 + minor), lower);
+        }
+    }
+    (3, 0, lower)
+}
+
+/// Fills the "Proton / Wine" choices of a page: the builds Ludrift offers, and for a Steam game also
+/// Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when first used),
+/// each build once. Steam can't start a game with plain Wine: Wine builds are left out for Steam
+/// games. "Default" first.
 fn with_runtimes(
     cx: &ludrift_core::Context,
     which: &crate::page::Which,
@@ -115,27 +150,39 @@ fn with_runtimes(
 ) -> crate::page::Page {
     use crate::schema::Choice;
     let steam = which.steam_id.is_some() || which.store.as_deref() == Some("steam");
+    // (value, label)
+    let mut builds: Vec<(String, String)> = Vec::new();
+    if let Ok(list) = cx.call("runtimes.list", serde_json::Value::Null) {
+        for r in list.as_array().into_iter().flatten() {
+            let Some(name) = r["name"].as_str() else {
+                continue;
+            };
+            if steam && r["kind"] == "wine" {
+                continue;
+            }
+            builds.push((name.to_string(), name.to_string()));
+        }
+    }
+    if steam {
+        for (tool, shown) in ludrift_steam::compat_tools(&crate::ludrift_steam_root()) {
+            let known = builds.iter().any(|(_, label)| {
+                let k = build_key(label);
+                k == build_key(&shown) || k == build_key(&tool)
+            });
+            if !known {
+                builds.push((tool, shown));
+            }
+        }
+    }
+    builds.sort_by_key(|b| build_order(&b.1));
     let mut choices = vec![Choice {
         value: Value::str(""),
         label: "Default".into(),
     }];
-    if steam {
-        for (name, shown) in ludrift_steam::compat_tools(&crate::ludrift_steam_root()) {
-            choices.push(Choice {
-                value: Value::str(&name),
-                label: shown,
-            });
-        }
-    } else if let Ok(list) = cx.call("runtimes.list", serde_json::Value::Null) {
-        for r in list.as_array().into_iter().flatten() {
-            if let Some(name) = r["name"].as_str() {
-                choices.push(Choice {
-                    value: Value::str(name),
-                    label: name.to_string(),
-                });
-            }
-        }
-    }
+    choices.extend(builds.into_iter().map(|(value, label)| Choice {
+        value: Value::str(&value),
+        label,
+    }));
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
@@ -330,5 +377,40 @@ impl Module for SettingsModule {
                 })
             },
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn proton_builds_match_and_order() {
+        assert_eq!(
+            super::build_key("Proton - Experimental"),
+            super::build_key("Proton Experimental")
+        );
+        let mut labels = vec![
+            "System Wine",
+            "Proton 3.16-9",
+            "Steam Linux Runtime 3.0",
+            "Proton 11.0-3",
+            "Proton Hotfix",
+            "GE-Proton11-18",
+            "Proton - Experimental",
+            "Proton 9.0-4",
+        ];
+        labels.sort_by_key(|l| super::build_order(l));
+        assert_eq!(
+            labels,
+            [
+                "Proton - Experimental",
+                "Proton Hotfix",
+                "Proton 11.0-3",
+                "Proton 9.0-4",
+                "Proton 3.16-9",
+                "GE-Proton11-18",
+                "System Wine",
+                "Steam Linux Runtime 3.0"
+            ]
+        );
     }
 }

@@ -673,19 +673,29 @@ fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> O
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
         });
-    if chosen.is_some() {
-        return chosen;
-    }
+    // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build
+    let wanted = chosen.or_else(|| ludrift_core::prefs::Prefs::load().runtime)?;
+    steam_name_for(root, &wanted)
+}
+
+/// Steam's name for a build: Steam's own tool name as it is, or a Ludrift build matched to Steam's
+/// list by name ("Proton - Experimental" is Steam's proton_experimental; Ludrift's GE-Proton
+/// builds are linked into Steam's compatibilitytools.d).
+fn steam_name_for(root: &std::path::Path, wanted: &str) -> Option<String> {
     let norm = |s: &str| -> String {
         s.chars()
             .filter(char::is_ascii_alphanumeric)
             .flat_map(|c| c.to_lowercase())
             .collect()
     };
-    let default = norm(&ludrift_core::prefs::Prefs::load().runtime?);
-    ludrift_steam::compat_tools(root)
+    let tools = ludrift_steam::compat_tools(root);
+    if tools.iter().any(|(name, _)| name == wanted) {
+        return Some(wanted.to_string());
+    }
+    let w = norm(wanted);
+    tools
         .into_iter()
-        .find(|(name, shown)| norm(name) == default || norm(shown) == default)
+        .find(|(name, shown)| norm(name) == w || norm(shown) == w)
         .map(|(name, _)| name)
 }
 

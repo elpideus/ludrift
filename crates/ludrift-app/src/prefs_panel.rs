@@ -220,9 +220,15 @@ impl PrefsPanel {
             ),
         };
         let mut rows = vec![launcher_line("Steam", steam, None)];
-        for (name, which, status, action) in [
-            ("Epic Games", "epic", &l.epic, "epic.sign-out"),
-            ("GOG", "gog", &l.gog, "gog.sign-out"),
+        for (name, which, status, action, sign_in) in [
+            (
+                "Epic Games",
+                "epic",
+                &l.epic,
+                "epic.sign-out",
+                "epic.sign-in",
+            ),
+            ("GOG", "gog", &l.gog, "gog.sign-out", "gog.sign-in"),
         ] {
             let on = signed(status);
             let text = match status {
@@ -230,17 +236,19 @@ impl PrefsPanel {
                 Some(_) if on => "Signed in.",
                 Some(_) => "Not signed in.",
             };
-            let button = on.then(|| {
-                Button::new(SharedString::from(format!("sign-out-{which}")))
+            let busy = self.launcher_busy == Some(which);
+            let button = status.as_ref().map(|_| {
+                let (label, act) = if on {
+                    (if busy { "Signing out…" } else { "Sign out" }, action)
+                } else {
+                    (if busy { "Signing in…" } else { "Sign in" }, sign_in)
+                };
+                Button::new(SharedString::from(format!("account-{which}")))
                     .ghost()
                     .xsmall()
-                    .label(if self.launcher_busy == Some(which) {
-                        "Signing out…"
-                    } else {
-                        "Sign out"
-                    })
+                    .label(label)
                     .on_click(
-                        cx.listener(move |this, _, _, cx| this.launcher_action(which, action, cx)),
+                        cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
                     )
                     .into_any_element()
             });

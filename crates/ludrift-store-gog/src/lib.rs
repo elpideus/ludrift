@@ -489,8 +489,10 @@ impl Store for GogStore {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SignInInput {
-    /// The address GOG's sign-in page ended on (or just its code=… part).
-    code: String,
+    /// The address GOG's sign-in page ended on (or just its code=… part). Leave it out: Ludrift's
+    /// sign-in window opens and takes it itself.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 pub struct GogModule;
@@ -520,11 +522,24 @@ impl Module for GogModule {
         ));
         r.action(action(
             "gog.sign-in",
-            "Signs Ludrift in to GOG with the address GOG's sign-in page ended on (see gog status for the page).",
+            "Signs Ludrift in to GOG: opens Ludrift's sign-in window and takes the code when you've signed in (or give the address GOG's page ended on).",
             Safety::NeverForAi,
             |_, i: SignInInput| {
-                let code = code_from(&i.code)
-                    .ok_or_else(|| ActionError::BadInput("no code in that address".into()))?;
+                let address = match i.code.filter(|c| !c.trim().is_empty()) {
+                    Some(c) => c,
+                    None => {
+                        ludrift_core::runner::sign_in_window(
+                            "Sign in to GOG",
+                            SIGN_IN_URL,
+                            "embed.gog.com/on_login_success",
+                            false,
+                        )
+                        .map_err(ActionError::Failed)?
+                        .0
+                    }
+                };
+                let code = code_from(&address)
+                    .ok_or_else(|| ActionError::BadInput("No code in that address.".into()))?;
                 sign_in(&code).map_err(ActionError::Failed)?;
                 Ok(serde_json::json!({ "signed_in": true }))
             },

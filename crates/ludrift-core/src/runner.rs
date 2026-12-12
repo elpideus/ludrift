@@ -73,6 +73,60 @@ pub fn ludrift_run() -> Option<PathBuf> {
         })
 }
 
+/// Ludrift's sign-in window (`ludrift-signin`): beside this program, or on the PATH.
+pub fn ludrift_signin() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift-signin")))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|d| d.join("ludrift-signin"))
+                    .find(|p| p.is_file())
+            })
+        })
+}
+
+/// Opens Ludrift's sign-in window on a store's login page and waits until the login reaches an
+/// address containing `until`. Gives that address, and with `read_page` the page's text. Blocks
+/// while the user signs in.
+pub fn sign_in_window(
+    title: &str,
+    url: &str,
+    until: &str,
+    read_page: bool,
+) -> Result<(String, String), String> {
+    let program =
+        ludrift_signin().ok_or("Ludrift's sign-in window (ludrift-signin) is missing.")?;
+    let out = std::process::Command::new(&program)
+        .args(["--title", title, "--url", url, "--until", until])
+        .args(["--read", if read_page { "page" } else { "url" }])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("The sign-in window didn't open: {e}"))?;
+    match out.status.code() {
+        Some(0) => {
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .map_err(|_| "The sign-in window gave no answer.".to_string())?;
+            Ok((
+                v["url"].as_str().unwrap_or("").to_string(),
+                v["text"].as_str().unwrap_or("").to_string(),
+            ))
+        }
+        Some(1) => Err("Sign-in window closed. Not signed in.".into()),
+        _ => {
+            let why = String::from_utf8_lossy(&out.stderr);
+            let why = why.trim().trim_start_matches("ludrift-signin: ");
+            Err(if why.is_empty() {
+                "The sign-in window failed.".into()
+            } else {
+                format!("The sign-in window failed: {why}")
+            })
+        }
+    }
+}
+
 impl LaunchCommand {
     /// The same command run through `ludrift-run --game=<key>`, so the game's settings apply
     /// (Gamescope, variables, arguments, what runs before…).

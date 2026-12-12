@@ -321,8 +321,10 @@ impl Store for EpicStore {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SignInInput {
-    /// What Epic's sign-in page showed (its JSON, or just the authorizationCode).
-    code: String,
+    /// What Epic's sign-in page showed (its JSON, or just the authorizationCode). Leave it out:
+    /// Ludrift's sign-in window opens and takes it itself.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 pub struct EpicModule;
@@ -352,11 +354,24 @@ impl Module for EpicModule {
         ));
         r.action(action(
             "epic.sign-in",
-            "Signs Ludrift in to Epic Games with what Epic's sign-in page showed (see epic status for the page).",
+            "Signs Ludrift in to Epic Games: opens Ludrift's sign-in window and takes the code when you've signed in (or give the code Epic's page showed).",
             Safety::NeverForAi,
             |_, i: SignInInput| {
-                let code = code_from(&i.code)
-                    .ok_or_else(|| ActionError::BadInput("no code in that text".into()))?;
+                let text = match i.code.filter(|c| !c.trim().is_empty()) {
+                    Some(c) => c,
+                    None => {
+                        ludrift_core::runner::sign_in_window(
+                            "Sign in to Epic Games",
+                            SIGN_IN_URL,
+                            "/id/api/redirect",
+                            true,
+                        )
+                        .map_err(ActionError::Failed)?
+                        .1
+                    }
+                };
+                let code = code_from(&text)
+                    .ok_or_else(|| ActionError::BadInput("No code in that text.".into()))?;
                 sign_in(&code).map_err(ActionError::Failed)?;
                 Ok(serde_json::json!({ "signed_in": true }))
             },

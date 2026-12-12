@@ -30,7 +30,7 @@ if [[ -z "$gui" ]]; then
         [[ -x "$c" ]] && gui=$c && break
     done
 fi
-[[ -x "${gui:-}" ]] || { echo "No ludrift-gui found. Build it: cargo build --release -p ludrift-app" >&2; exit 1; }
+[[ -x "${gui:-}" ]] || { echo "No ludrift-gui found. Build it: cargo build --release --workspace" >&2; exit 1; }
 gui=$(realpath "$gui")
 
 kit="$root/branding/kit/icons/hicolor"

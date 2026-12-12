@@ -37,11 +37,24 @@ you wanted to change and why, so the user can do it or allow it.";
 #[derive(Clone)]
 pub struct LudriftMcp {
     engine: Arc<Engine>,
+    /// Calls go to an open Ludrift window when there is one.
+    forward: bool,
 }
 
 impl LudriftMcp {
     pub fn new(engine: Arc<Engine>) -> LudriftMcp {
-        LudriftMcp { engine }
+        LudriftMcp {
+            engine,
+            forward: true,
+        }
+    }
+
+    /// A server that runs every call on its own engine, never an open window's (tests).
+    pub fn local(engine: Arc<Engine>) -> LudriftMcp {
+        LudriftMcp {
+            engine,
+            forward: false,
+        }
     }
 
     /// The tools an AI is offered right now (depends on the AI access setting).
@@ -64,18 +77,21 @@ impl LudriftMcp {
         let input = arguments.map(Value::Object).unwrap_or(Value::Null);
         // with a window open, its engine runs the call, so the change shows there and can be
         // approved in a dialog
-        Ok(
-            match ludrift_ipc::call(&self.engine, Caller::Ai, &name, input) {
-                Ok(output) => CallToolResult::success(vec![ContentBlock::text(pretty(&output))]),
-                Err(ActionError::NotFound(_)) => {
-                    return Err(ErrorData::invalid_params(
-                        format!("Ludrift has no tool called “{tool_name}”"),
-                        None,
-                    ));
-                }
-                Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
-            },
-        )
+        let result = if self.forward {
+            ludrift_ipc::call(&self.engine, Caller::Ai, &name, input)
+        } else {
+            self.engine.call(Caller::Ai, &name, input)
+        };
+        Ok(match result {
+            Ok(output) => CallToolResult::success(vec![ContentBlock::text(pretty(&output))]),
+            Err(ActionError::NotFound(_)) => {
+                return Err(ErrorData::invalid_params(
+                    format!("Ludrift has no tool called “{tool_name}”"),
+                    None,
+                ));
+            }
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
+        })
     }
 }
 
@@ -162,8 +178,9 @@ mod tests {
     use super::*;
     use ludrift_core::AiAccess;
 
+    // local: an open Ludrift window (the developer's own) must not answer the tests
     fn server() -> LudriftMcp {
-        LudriftMcp::new(Arc::new(ludrift_modules::engine().unwrap()))
+        LudriftMcp::local(Arc::new(ludrift_modules::engine().unwrap()))
     }
 
     #[test]

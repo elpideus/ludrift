@@ -1,0 +1,97 @@
+//! Facts about the game and the PC that settings can depend on (smart filtering, SPEC.md section
+//! 11): what the game's folder holds (DLSS, FSR, XeSS, anti-cheat) and the graphics cards. They join
+//! the values `when` conditions read, on the settings page only: scanning a folder takes too long for
+//! every launch.
+//!
+//! - `dlss`, `fsr`, `xess`: the game ships that upscaler (true when the folder isn't known, so
+//!   nothing is greyed out by mistake)
+//! - `anticheat`: eac, battleye, or empty
+//! - `gpu_nvidia`, `gpu_amd`, `gpu_intel`: a card of that brand is in the PC; `gpus`: how many
+
+use crate::value::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// The facts' names, which `when` conditions may use besides the settings' own keys.
+pub const KEYS: &[&str] = &[
+    "dlss",
+    "fsr",
+    "xess",
+    "anticheat",
+    "gpu_nvidia",
+    "gpu_amd",
+    "gpu_intel",
+    "gpus",
+];
+
+/// The brands of the graphics cards, from `/sys/class/drm` (`root` is `/`, or a test folder).
+pub fn gpus(root: &Path) -> Vec<&'static str> {
+    let Ok(entries) = std::fs::read_dir(root.join("sys/class/drm")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        // card0, card1…: not their outputs (card0-DP-1)
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let vendor = std::fs::read_to_string(e.path().join("device/vendor")).unwrap_or_default();
+        out.push(match vendor.trim() {
+            "0x10de" => "nvidia",
+            "0x1002" => "amd",
+            "0x8086" => "intel",
+            _ => "other",
+        });
+    }
+    out
+}
+
+/// The facts for a game whose folder is `dir` (when known).
+pub fn facts(dir: Option<&Path>, gpus: &[&str]) -> BTreeMap<String, Value> {
+    let mut f = BTreeMap::new();
+    let features = dir.filter(|d| d.is_dir()).map(ludrift_steam::scan);
+    let known = features.is_some();
+    let features = features.unwrap_or_default();
+    f.insert("dlss".into(), Value::Bool(features.dlss || !known));
+    f.insert("fsr".into(), Value::Bool(features.fsr || !known));
+    f.insert("xess".into(), Value::Bool(features.xess || !known));
+    f.insert(
+        "anticheat".into(),
+        Value::str(features.anticheat.unwrap_or_default()),
+    );
+    for brand in ["nvidia", "amd", "intel"] {
+        f.insert(format!("gpu_{brand}"), Value::Bool(gpus.contains(&brand)));
+    }
+    f.insert("gpus".into(), Value::Int(gpus.len() as i64));
+    f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_cards_and_folders() {
+        let d = tempfile::tempdir().unwrap();
+        for (card, vendor) in [("card0", "0x10de"), ("card1", "0x8086")] {
+            let p = d.path().join("sys/class/drm").join(card).join("device");
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("vendor"), format!("{vendor}\n")).unwrap();
+        }
+        std::fs::create_dir_all(d.path().join("sys/class/drm/card0-DP-1")).unwrap();
+        let g = gpus(d.path());
+        assert_eq!(g.len(), 2);
+        let f = facts(None, &g);
+        assert_eq!(
+            f["dlss"],
+            Value::Bool(true),
+            "unknown folder: nothing greyed out"
+        );
+        assert_eq!(f["gpu_nvidia"], Value::Bool(true));
+        assert_eq!(f["gpus"], Value::Int(2));
+        let game = d.path().join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        assert_eq!(facts(Some(&game), &g)["dlss"], Value::Bool(false));
+    }
+}

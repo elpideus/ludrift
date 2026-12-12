@@ -78,6 +78,33 @@ struct SetInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct UndoInput {
+    /// The game's settings file: its key or its name.
+    game: Option<String>,
+    /// Or a Steam app id.
+    steam_id: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangesInput {
+    /// Only this game's changes (its name).
+    game: Option<String>,
+    /// How many (default 30).
+    limit: Option<usize>,
+}
+
+/// Who asked, for the change log.
+fn caller(cx: &ludrift_core::Context) -> &'static str {
+    match cx.caller {
+        ludrift_core::Caller::Window => "window",
+        ludrift_core::Caller::Terminal => "terminal",
+        ludrift_core::Caller::Ai => "ai",
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ResetInput {
     /// The game's settings file: its key or its name.
     game: Option<String>,
@@ -158,22 +185,54 @@ impl Module for SettingsModule {
             "settings.set",
             "Changes some of a game's settings (null removes the game's own value, so it follows the defaults).",
             Safety::Changes,
-            |_, i: SetInput| {
+            |cx, i: SetInput| {
                 let which = crate::page::Which { game: i.game, steam_id: i.steam_id, name: i.name };
-                crate::page::set(&Paths::new(), &which, &i.values).map_err(ActionError::Failed)
+                let paths = Paths::new();
+                let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
+                let keys: Vec<String> = i.values.keys().cloned().collect();
+                crate::page::log_change(&paths, caller(cx), "set", &page.name, &keys);
+                Ok(page)
             },
         ));
         r.action(action(
             "settings.reset",
             "Puts some (or all) of a game's settings back to the defaults.",
             Safety::Changes,
-            |_, i: ResetInput| {
+            |cx, i: ResetInput| {
                 let which = crate::page::Which {
                     game: i.game,
                     steam_id: i.steam_id,
                     name: None,
                 };
-                crate::page::reset(&Paths::new(), &which, &i.keys).map_err(ActionError::Failed)
+                let paths = Paths::new();
+                let page =
+                    crate::page::reset(&paths, &which, &i.keys).map_err(ActionError::Failed)?;
+                crate::page::log_change(&paths, caller(cx), "reset", &page.name, &i.keys);
+                Ok(page)
+            },
+        ));
+        r.action(action(
+            "settings.undo",
+            "Puts a game's settings back as they were before its last change (again: one further back).",
+            Safety::Changes,
+            |cx, i: UndoInput| {
+                let which = crate::page::Which {
+                    game: i.game,
+                    steam_id: i.steam_id,
+                    name: None,
+                };
+                let paths = Paths::new();
+                let page = crate::page::undo(&paths, &which).map_err(ActionError::Failed)?;
+                crate::page::log_change(&paths, caller(cx), "undo", &page.name, &[]);
+                Ok(page)
+            },
+        ));
+        r.action(action(
+            "settings.changes",
+            "Lists the latest settings changes, newest first: when, by whom (window, terminal, ai), what.",
+            Safety::Reads,
+            |_, i: ChangesInput| {
+                Ok(crate::page::changes(&Paths::new(), i.game.as_deref(), i.limit.unwrap_or(30)))
             },
         ));
         r.action(action(

@@ -206,6 +206,17 @@ impl GameSettings {
         input
     }
 
+    /// The game (without the name, which only `settings view` and `settings set` take) plus `extra`.
+    fn which_only(&self, extra: Value) -> Value {
+        match self.input(extra) {
+            Value::Object(mut m) => {
+                m.remove("name");
+                Value::Object(m)
+            }
+            other => other,
+        }
+    }
+
     /// Gives the game its own value for a setting.
     fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         self.saving = true;
@@ -216,10 +227,18 @@ impl GameSettings {
         cx.notify();
     }
 
+    /// Puts the settings back as they were before the last change.
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        self.saving = true;
+        let input = self.which_only(json!({}));
+        self.load("settings.undo", input, cx);
+        cx.notify();
+    }
+
     /// Takes away the game's own value: the setting goes back to the default.
     fn reset(&mut self, key: &str, cx: &mut Context<Self>) {
         self.saving = true;
-        let input = self.input(json!({ "keys": [key] }));
+        let input = self.which_only(json!({ "keys": [key] }));
         self.load("settings.reset", input, cx);
         cx.notify();
     }
@@ -539,6 +558,17 @@ impl Render for GameSettings {
                             },
                         )),
                 )
+                // undo the last change (a settings file exists once something was changed)
+                .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
+                    d.child(
+                        Button::new("game-settings-undo")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Undo2)
+                            .tooltip("Undo the last change")
+                            .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                    )
+                })
                 .when(self.saving, |d| {
                     d.child(
                         div()

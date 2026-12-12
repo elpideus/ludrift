@@ -227,6 +227,54 @@ pub fn engine_of(root: &Path) -> Option<String> {
     None
 }
 
+/// What a game's folder shows about it, for smart filtering (SPEC.md section 11).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Features {
+    /// NVIDIA DLSS (nvngx_dlss.dll)
+    pub dlss: bool,
+    /// AMD FSR 2 or later (FidelityFX libraries)
+    pub fsr: bool,
+    /// Intel XeSS (libxess.dll)
+    pub xess: bool,
+    /// eac (Easy Anti-Cheat) or battleye
+    pub anticheat: Option<String>,
+}
+
+/// Scans a game's folder (five levels deep, at most 50,000 entries) for upscalers and anti-cheat.
+pub fn scan(root: &Path) -> Features {
+    let mut f = Features::default();
+    let mut seen = 0usize;
+    let mut stack = vec![(root.to_path_buf(), 5u32)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            seen += 1;
+            if seen > 50_000 {
+                return f;
+            }
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            match name.as_str() {
+                "nvngx_dlss.dll" | "nvngx_dlssg.dll" => f.dlss = true,
+                "libxess.dll" => f.xess = true,
+                "easyanticheat" | "easyanticheat_eos.sys" | "start_protected_game.exe" => {
+                    f.anticheat.get_or_insert_with(|| "eac".into());
+                }
+                "battleye" | "beservice.exe" | "beservice_x64.exe" => {
+                    f.anticheat.get_or_insert_with(|| "battleye".into());
+                }
+                n if n.starts_with("amd_fidelityfx") || n.starts_with("ffx_fsr") => f.fsr = true,
+                _ => {}
+            }
+            if depth > 1 && e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push((e.path(), depth - 1));
+            }
+        }
+    }
+    f
+}
+
 fn find(dir: &Path, depth: u32, hit: &dyn Fn(&str) -> bool) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -251,6 +299,19 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn scans_upscalers_and_anticheat() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("Game/Binaries/Win64");
+        std::fs::create_dir_all(bin.join("EasyAntiCheat")).unwrap();
+        std::fs::write(bin.join("nvngx_dlss.dll"), "").unwrap();
+        std::fs::write(bin.join("amd_fidelityfx_dx12.dll"), "").unwrap();
+        let f = scan(d.path());
+        assert!(f.dlss && f.fsr && !f.xess);
+        assert_eq!(f.anticheat.as_deref(), Some("eac"));
+        assert_eq!(scan(&d.path().join("none")), Features::default());
     }
 
     #[test]

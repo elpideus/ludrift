@@ -31,6 +31,9 @@
   - The page area could grow past the window's edge; it now shrinks and text wraps (`min_w_0`).
   - Colours: Fluent-style neutral greys in layers (ground, islands, cards, controls, flyouts) and a
     mint accent, matching the desktop palette Ludrift is developed on.
+- **Testing without the screen** ([testing.md](testing.md)): render tests and a `shot` tool draw the
+  window with gpui's headless GPU renderer; `scripts/bench.sh` checks the window opens under a private,
+  invisible KWin.
 - **Docs:** [README.md](../README.md), [architecture.md](architecture.md) (how to add, change or
   remove a module), [LICENSE](../LICENSE) (GPL-3.0-or-later).
 

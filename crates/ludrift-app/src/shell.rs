@@ -100,6 +100,13 @@ impl Shell {
         }
     }
 
+    /// Opens on a given page, with a panel open or not (for tools, tests and startup options).
+    pub fn with_view(mut self, page: Page, panel: Option<Panel>) -> Shell {
+        self.page = page;
+        self.panel = panel;
+        self
+    }
+
     fn click(&mut self, item: RailItem) {
         match item.kind() {
             Kind::Page(p) => self.page = p,

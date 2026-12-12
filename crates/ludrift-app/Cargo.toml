@@ -21,3 +21,9 @@ gpui_platform.workspace = true
 ludrift-core.workspace = true
 ludrift-modules.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# rendering without a screen, for the `shot` example and the render tests
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

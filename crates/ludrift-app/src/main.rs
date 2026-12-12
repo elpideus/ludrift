@@ -1,20 +1,9 @@
-//! `ludrift-gui`: Ludrift's window. Usually started by `ludrift` with no arguments.
-//!
-//! The window is only a front end: it shows what the engine's actions return and calls actions when
-//! you click, exactly like the terminal and the MCP server do. It holds no feature logic of its own.
-//!
-//! - [`theme`]: colours and sizes, in one place.
-//! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
-//! - [`pages`]: what each page shows (Library, Store, Clips).
-//! - [`panels`]: the floating panels (Stats, Downloads, Settings).
-
-mod pages;
-mod panels;
-mod shell;
-mod theme;
+//! `ludrift-gui`: Ludrift's window. Usually started by `ludrift` with no arguments. The views are in
+//! the `ludrift_app` library.
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
+use ludrift_app::{WINDOW_SIZE, shell};
 use std::sync::Arc;
 
 fn main() {
@@ -49,7 +38,7 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1320.), px(840.)), cx);
+        let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -1,0 +1,38 @@
+# Testing Ludrift
+
+Four kinds of checks. All of them run without touching the screen, so they're safe while someone uses
+the PC.
+
+| What | Command | Checks |
+|---|---|---|
+| Unit tests | `cargo test` | The engine, modules, the terminal's argument parsing, MCP |
+| Render tests | `cargo test -p ludrift-app` | Every page and panel renders; key pixels have the theme's colours |
+| Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings]` | A picture of the window, to look at |
+| Compositor check | `scripts/bench.sh` | The window really opens under a real Wayland compositor |
+| Style | `cargo clippy --workspace --all-targets` and `cargo fmt --all -- --check` | Lints and formatting |
+
+## Render tests and screenshots
+
+They use gpui's headless app with its real GPU renderer (wgpu, drawing into memory) and the real
+Linux text system, so text and colours are exactly what the window shows. They draw at 2× scale. On a
+machine without a usable GPU the render tests are skipped with a note instead of failing.
+
+## The compositor check
+
+`scripts/bench.sh` starts a private KDE session with no visible screen (`kwin_wayland --virtual`),
+runs `ludrift-gui` in it, and asks KWin whether a Ludrift window opened. It catches what headless
+rendering can't: a build without Wayland support (gpui then runs headless and shows nothing), or a
+window the compositor refuses.
+
+The private session gets its own runtime folder and a D-Bus that can't start services, so it can't
+disturb the real desktop's portals. The script checks afterwards that `/run/user/1000/doc` is still
+mounted. KWin's screenshots of a virtual session come out black on this NVIDIA system, which is why
+pictures come from the headless renderer instead.
+
+## Terminal and MCP by hand
+
+```
+target/debug/ludrift actions
+target/debug/ludrift system info --json
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' | target/debug/ludrift mcp
+```

@@ -11,7 +11,6 @@
 use crate::config::{AppConfig, GameConfig, NewGames};
 use crate::profile::Profile;
 use crate::schema::Schema;
-use crate::screen::Screen;
 use crate::value::Value;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -106,18 +105,17 @@ pub enum PresetWhy {
     Asked,
     /// pinned on the game's page
     Pinned,
-    /// a screen with this mode is on
-    Screen { mode: String },
+    /// the global quick switch ([app] preset)
+    Global,
     /// no preset applies
     None,
 }
 
-/// The preset a launch uses: the one asked for, else the game's pinned one, else the first whose
-/// screen rule matches a screen that's on.
+/// The preset a launch uses, always one picked by hand: the one asked for, else the game's pinned
+/// one, else the global quick switch.
 pub fn pick_preset(
     app: &AppConfig,
     game: &GameConfig,
-    screens: &[Screen],
     asked: Option<&str>,
 ) -> (Option<String>, PresetWhy) {
     if let Some(a) = asked {
@@ -133,12 +131,10 @@ pub fn pick_preset(
     {
         return (Some(p.clone()), PresetWhy::Pinned);
     }
-    for p in &app.presets {
-        if let Some(rule) = &p.screen
-            && let Some(s) = screens.iter().find(|s| s.mode() == *rule)
-        {
-            return (Some(p.id.clone()), PresetWhy::Screen { mode: s.mode() });
-        }
+    if let Some(p) = &app.preset
+        && app.preset(p).is_some()
+    {
+        return (Some(p.clone()), PresetWhy::Global);
     }
     (None, PresetWhy::None)
 }
@@ -200,7 +196,6 @@ mod tests {
         app.put_preset(Preset {
             id: "work".into(),
             name: "Work".into(),
-            screen: Some("1920x1080".into()),
             values: [("frame_cap".into(), Value::Int(60))].into(),
         });
         let mut game = GameConfig::new(
@@ -223,21 +218,12 @@ mod tests {
         assert_eq!(base.get("frame_cap"), Value::Int(120));
         assert_eq!(base.get("engine"), Value::str("unreal"));
 
-        let screens = vec![Screen {
-            name: "DP-2".into(),
-            description: String::new(),
-            width: 1920,
-            height: 1080,
-            refresh: 60,
-        }];
-        let (p, why) = pick_preset(&app, &game, &screens, None);
-        assert_eq!(p.as_deref(), Some("work"));
-        assert_eq!(
-            why,
-            PresetWhy::Screen {
-                mode: "1920x1080".into()
-            }
-        );
+        // nothing picked: no preset
+        assert_eq!(pick_preset(&app, &game, None), (None, PresetWhy::None));
+        // the global quick switch
+        app.set_global_preset(Some("work"));
+        let (p, why) = pick_preset(&app, &game, None);
+        assert_eq!((p.as_deref(), why), (Some("work"), PresetWhy::Global));
         let work = resolve(&schema, &app, &game, p.as_deref());
         assert_eq!(work.get("frame_cap"), Value::Int(60));
         assert_eq!(work.get("render_scale"), Value::Int(100));
@@ -245,25 +231,16 @@ mod tests {
             work.source["render_scale"],
             Source::GamePreset("work".into())
         );
-
-        let ultrawide = vec![Screen {
-            name: "DP-2".into(),
-            description: String::new(),
-            width: 3440,
-            height: 1440,
-            refresh: 165,
-        }];
-        assert_eq!(pick_preset(&app, &game, &ultrawide, None).0, None);
+        // asked for beats everything; "none" means none
+        assert_eq!(pick_preset(&app, &game, Some("none")).0, None);
+        app.set_global_preset(None);
         assert_eq!(
-            pick_preset(&app, &game, &ultrawide, Some("work"))
-                .0
-                .as_deref(),
+            pick_preset(&app, &game, Some("work")).0.as_deref(),
             Some("work")
         );
-        assert_eq!(pick_preset(&app, &game, &screens, Some("none")).0, None);
         game.pin(Some("work"));
         assert_eq!(
-            pick_preset(&app, &game, &ultrawide, None),
+            pick_preset(&app, &game, None),
             (Some("work".into()), PresetWhy::Pinned)
         );
     }

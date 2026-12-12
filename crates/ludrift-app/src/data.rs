@@ -88,6 +88,16 @@ impl Sort {
     }
 }
 
+/// How the library column shows games.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Box art, three to a row.
+    #[default]
+    Covers,
+    /// One line per game: icon, name, playtime.
+    List,
+}
+
 /// The library as the window sees it.
 pub struct Library {
     engine: Arc<Engine>,
@@ -110,8 +120,9 @@ pub struct Library {
     pub installed_only: bool,
     /// Only favourites.
     pub favorites_only: bool,
-    /// Names under the covers (on by default; off: only on hover and on the selected game).
+    /// Names under the covers (on by default; off: only on the selected game).
     pub show_names: bool,
+    pub layout: Layout,
 }
 
 impl Library {
@@ -131,6 +142,7 @@ impl Library {
             installed_only: false,
             favorites_only: false,
             show_names: true,
+            layout: Layout::Covers,
         };
         library.reload(true, cx);
         library.follow_changes(cx);
@@ -184,6 +196,7 @@ impl Library {
             installed_only: false,
             favorites_only: false,
             show_names: true,
+            layout: Layout::Covers,
         }
     }
 

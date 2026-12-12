@@ -1,0 +1,57 @@
+/* Ludrift colours. Dark is the default; light applies with data-theme="light" on an ancestor,
+   or automatically when the system prefers light and no data-theme="dark" is set. */
+
+:root {
+  --ld-brand-mint: #8fd9a8;
+  --ld-brand-mint-deep: #267046;
+  --ld-brand-near-black: #0e0e0e;
+  --ld-brand-white: #ffffff;
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ld-ground: #0e0e0e;
+  --ld-flyout: #121212;
+  --ld-island: #171717;
+  --ld-card: #1c1c1c;
+  --ld-control: #252525;
+  --ld-hover: #2c2c2c;
+  --ld-edge: #2e2e2e;
+  --ld-text: #ebebeb;
+  --ld-text-dim: #a0a0a0;
+  --ld-accent: #8fd9a8;
+  --ld-on-accent: #0f1f15;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ld-ground: #eeeeee;
+  --ld-flyout: #fafafa;
+  --ld-island: #f6f6f6;
+  --ld-card: #fbfbfb;
+  --ld-control: #ffffff;
+  --ld-hover: #efefef;
+  --ld-edge: #d4d4d4;
+  --ld-text: #1b1b1b;
+  --ld-text-dim: #5c5c5c;
+  --ld-accent: #267046;
+  --ld-on-accent: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --ld-ground: #eeeeee;
+    --ld-flyout: #fafafa;
+    --ld-island: #f6f6f6;
+    --ld-card: #fbfbfb;
+    --ld-control: #ffffff;
+    --ld-hover: #efefef;
+    --ld-edge: #d4d4d4;
+    --ld-text: #1b1b1b;
+    --ld-text-dim: #5c5c5c;
+    --ld-accent: #267046;
+    --ld-on-accent: #ffffff;
+  }
+}

@@ -25,14 +25,15 @@ fn render(page: Page, panel: Option<Panel>) -> Option<RgbaImage> {
     }
 }
 
+// the dark colours, as fixed values: the theme is process-wide, and another test may be drawing the
+// light colours while this one checks its picture
+const DARK_GROUND: u32 = 0x0e0e0e;
+const DARK_ISLAND: u32 = 0x171717;
+const DARK_FLYOUT: u32 = 0x121212;
+
 fn hex(image: &RgbaImage, x: u32, y: u32) -> u32 {
     let p = image.get_pixel(x, y).0;
     (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
-}
-
-fn rgb_of(c: gpui_kit::Rgba) -> u32 {
-    let byte = |v: f32| (v * 255.0).round() as u32;
-    byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
 }
 
 #[test]
@@ -45,11 +46,46 @@ fn library_page_uses_the_theme() {
     assert!(scale >= 1);
     assert_eq!(image.height(), WINDOW_SIZE.1 as u32 * scale);
     // the window's edge is the ground, the rail is an island
-    assert_eq!(hex(&image, 3 * scale, 300 * scale), rgb_of(theme::ground()));
-    assert_eq!(
-        hex(&image, 40 * scale, 400 * scale),
-        rgb_of(theme::island())
-    );
+    assert_eq!(hex(&image, 3 * scale, 300 * scale), DARK_GROUND);
+    assert_eq!(hex(&image, 40 * scale, 400 * scale), DARK_ISLAND);
+}
+
+#[test]
+fn the_light_colours_apply() {
+    let Ok(image) = support::headless::render(View {
+        empty: true,
+        light: true,
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    // the brand kit's light ground and island
+    assert_eq!(hex(&image, 3 * scale, 300 * scale), 0xeeeeee);
+    assert_eq!(hex(&image, 40 * scale, 400 * scale), 0xf6f6f6);
+}
+
+#[test]
+fn a_panel_moves_by_its_header() {
+    // the settings panel opens at the top right; drag its title to the middle of the window
+    let width = WINDOW_SIZE.0;
+    let from = (width - theme::PANEL_WIDTH - 16. + 60., 36.);
+    let to = (500., 200.);
+    let Ok(image) = support::headless::render(View {
+        empty: true,
+        panel: Some(Panel::Settings),
+        drag: Some((from, to)),
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    let px = |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale);
+    // where the panel was is the page again; where it went is the panel
+    assert_ne!(px(width - 40., 120.), DARK_FLYOUT);
+    assert_eq!(px(to.0 + 150., to.1 + 120.), DARK_FLYOUT);
 }
 
 #[test]
@@ -78,10 +114,7 @@ fn an_ai_request_shows_the_approval_dialog() {
     };
     // the dialog's dim backdrop darkens the rail
     let scale = image.width() / WINDOW_SIZE.0 as u32;
-    assert_ne!(
-        hex(&image, 40 * scale, 400 * scale),
-        rgb_of(theme::island())
-    );
+    assert_ne!(hex(&image, 40 * scale, 400 * scale), DARK_ISLAND);
 }
 
 #[test]

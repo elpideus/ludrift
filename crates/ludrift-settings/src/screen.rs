@@ -1,6 +1,7 @@
 //! The screens that are on and their current modes, asked from the Wayland compositor (KDE, GNOME,
 //! Hyprland, Sway, … all answer the same way). It takes a few milliseconds, and nothing keeps running.
-//! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying presets out).
+//! Used for what depends on the screen: Gamescope's output size and refresh rate ("the screen's").
+//! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying things out).
 
 use serde::Serialize;
 use std::time::Duration;

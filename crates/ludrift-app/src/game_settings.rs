@@ -3,6 +3,7 @@
 //! and every change goes through `settings set` and `settings reset` like theirs.
 
 use crate::data::{self, GameInfo};
+use crate::drag;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -138,10 +139,17 @@ pub struct GameSettings {
     saving: bool,
     /// The text boxes, by setting, with the value last put in each.
     texts: HashMap<String, (Entity<InputState>, String)>,
+    position: drag::Position,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for GameSettings {}
+
+impl drag::Movable for GameSettings {
+    fn position(&mut self) -> &mut drag::Position {
+        &mut self.position
+    }
+}
 
 impl GameSettings {
     /// Opens the settings of a game, as `game.info` describes it.
@@ -164,6 +172,7 @@ impl GameSettings {
             error: None,
             saving: false,
             texts: HashMap::new(),
+            position: drag::Position::default(),
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -496,8 +505,11 @@ fn choice_item(
 
 impl Render for GameSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = drag::place(&self.position, WIDTH, window);
         let header =
             div()
+                .id("game-settings-header")
+                .cursor_grab()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -593,10 +605,11 @@ impl Render for GameSettings {
             }
         }
 
-        div()
+        let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
+        let root = div()
             .absolute()
+            .left(at.x)
             .top(px(16.))
-            .right(px(16.))
             .bottom(px(16.))
             .w(px(WIDTH))
             .flex()
@@ -617,6 +630,7 @@ impl Render for GameSettings {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .child(div().flex().flex_col().pr_2().children(body)),
-            )
+            );
+        drag::follow(root, true, cx)
     }
 }

@@ -21,10 +21,19 @@ pub struct View {
     pub palette: bool,
     /// An AI assistant asks to change something (the approval dialog shows).
     pub ai_request: bool,
+    /// The light colours (else dark, whatever the desktop says).
+    pub light: bool,
+    /// The library as a list (else covers).
+    pub list: bool,
+    /// Drags the left mouse button from one point to another (logical pixels) before the picture.
+    pub drag: Option<((f32, f32), (f32, f32))>,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
 pub fn render(view: View) -> Result<RgbaImage, String> {
+    // the colours are process-wide (dark or light): renders take turns
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -34,10 +43,14 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     );
     cx.update(|cx| {
         gpui_kit::init(cx);
+        theme::force(Some(view.light));
         theme::apply(cx);
         shell::init(cx);
     });
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
+    if view.list {
+        cx.update(|cx| library.update(cx, |l, _| l.layout = ludrift_app::data::Layout::List));
+    }
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
             let shell =
@@ -68,6 +81,43 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+    }
+    if let Some((from, to)) = view.drag {
+        use gpui_kit::{
+            MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
+        };
+        let at = |(x, y): (f32, f32)| point(px(x), px(y));
+        let mut send = |e: PlatformInput| {
+            cx.update_window(window.into(), |_, w, cx| {
+                w.dispatch_event(e, cx);
+            })
+            .ok();
+            cx.run_until_parked();
+        };
+        send(PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(from),
+            ..Default::default()
+        }));
+        send(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at(from),
+            click_count: 1,
+            ..Default::default()
+        }));
+        for step in 1..=8 {
+            let t = step as f32 / 8.0;
+            send(PlatformInput::MouseMove(MouseMoveEvent {
+                position: at((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }));
+        }
+        send(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at(to),
+            click_count: 1,
+            ..Default::default()
+        }));
     }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {

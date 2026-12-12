@@ -25,14 +25,13 @@ ludrift-run: game launch settings
 
   ludrift-run [options] COMMAND…           start a game; in Steam's launch options: ludrift-run %command%
       --game=NAME                   use the game file NAME (for what Steam doesn't start, like Heroic)
-      --preset=NAME                 use this preset whatever the screen (--preset=none: no preset)
+      --preset=NAME                 use this preset (--preset=none: no preset)
       --dry-run                     print what would run, and change nothing
 
   ludrift-run --import[=DIR]               bring games over from ~/.config/launch-options (the old scripts)
       --force                       replace games Ludrift already has
       --dry-run                     print what would be written
   ludrift-run --list                       the games Ludrift knows
-  ludrift-run --screens                    the screens that are on, and the preset each game would use
   ludrift-run --check-profiles=DIR         check a folder of game profiles as the profiles repository does
   ludrift-run --bundle-profiles=DIR        print the bundle of a folder of profiles (JSON), as Ludrift downloads it
   ludrift-run --version
@@ -48,7 +47,6 @@ struct Opts {
     force: bool,
     import: Option<Option<String>>,
     list: bool,
-    screens: bool,
     check_profiles: Option<String>,
     bundle_profiles: Option<String>,
     help: bool,
@@ -68,7 +66,6 @@ fn main() -> ExitCode {
             "--dry-run" => o.dry_run = true,
             "--force" => o.force = true,
             "--list" => o.list = true,
-            "--screens" => o.screens = true,
             "--help" | "-h" => o.help = true,
             "--version" | "-V" => o.version = true,
             "--import" => o.import = Some(None),
@@ -103,9 +100,6 @@ fn main() -> ExitCode {
     }
     if o.list {
         return list(&paths);
-    }
-    if o.screens {
-        return screens(&paths);
     }
     if let Some(dir) = &o.check_profiles {
         let (ok, problems) = ludrift_settings::profile::check_dir(&paths.expand(dir));
@@ -251,13 +245,13 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     let profile = game.info.profile.as_deref().and_then(|id| profiles.get(id));
     let schema = Schema::of(profile, runner);
     let screens = screen::screens();
-    let (preset, why) = resolve::pick_preset(&app, &game, &screens, o.preset.as_deref());
+    let (preset, why) = resolve::pick_preset(&app, &game, o.preset.as_deref());
     let values = resolve::resolve(&schema, &app, &game, preset.as_deref());
     let host = Host::detect(paths);
     let p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
     let preset_text = match (&preset, &why) {
-        (Some(id), PresetWhy::Screen { mode }) => {
-            format!("preset {} (the screen is {mode})", preset_name(&app, id))
+        (Some(id), PresetWhy::Global) => {
+            format!("preset {} (quick switch)", preset_name(&app, id))
         }
         (Some(id), PresetWhy::Pinned) => format!("preset {} (pinned)", preset_name(&app, id)),
         (Some(id), _) => format!("preset {} (asked for)", preset_name(&app, id)),
@@ -414,13 +408,9 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
 }
 
 fn preset_name(app: &AppConfig, id: &str) -> String {
-    match app.preset(id) {
-        Some(p) => match p.ratio() {
-            Some(r) => format!("{} {r}", p.name),
-            None => p.name.clone(),
-        },
-        None => id.into(),
-    }
+    app.preset(id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| id.into())
 }
 
 /// Started from Steam: back to the desktop's environment, which steam.sh keeps in SYSTEM_*, so
@@ -781,42 +771,6 @@ fn list(paths: &Paths) -> ExitCode {
     }
     for p in problems {
         eprintln!("ludrift-run: {p}");
-    }
-    ExitCode::SUCCESS
-}
-
-fn screens(paths: &Paths) -> ExitCode {
-    let s = screen::screens();
-    if s.is_empty() {
-        println!("No screens found (no Wayland compositor answered).");
-    }
-    for x in &s {
-        println!(
-            "{} {} at {} Hz  {}",
-            x.name,
-            x.mode(),
-            x.refresh,
-            x.description
-        );
-    }
-    let Ok(app) = AppConfig::load(paths) else {
-        return ExitCode::from(1);
-    };
-    for p in &app.presets {
-        let rule = p
-            .screen
-            .as_deref()
-            .map(|r| format!("when the screen is {r}"))
-            .unwrap_or_else(|| "no screen rule".into());
-        let on = p
-            .screen
-            .as_deref()
-            .is_some_and(|r| s.iter().any(|x| x.mode() == r));
-        println!(
-            "preset {:<12} {rule}{}",
-            p.name,
-            if on { "  ← in use now" } else { "" }
-        );
     }
     ExitCode::SUCCESS
 }

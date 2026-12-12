@@ -42,6 +42,9 @@ env_logger = "0.11"
 # It turns on Wayland itself, and X11 through its default features. Without both, gpui would start
 # headless and no window would ever appear.
 gpui-kit = "0.13"
+# the desktop's accent colour (XDG settings portal); the same version and features GPUI Kit uses
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+futures = "0.3"
 libc = "0.2"
 rmcp = { version = "3.13", features = ["transport-io"] }
 schemars = "1.2"

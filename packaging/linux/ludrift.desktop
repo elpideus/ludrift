@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ludrift
+GenericName=Game Launcher
+Comment=All your games, one calm place.
+Exec=ludrift-gui
+Icon=ludrift
+Terminal=false
+Categories=Game;
+Keywords=games;launcher;library;steam;proton;
+StartupWMClass=ludrift

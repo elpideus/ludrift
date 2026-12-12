@@ -147,7 +147,9 @@ fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profi
 fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool) -> Page {
     let profile = profile_of(profiles, game);
     let schema = Schema::of(profile, Runner::of(&game.info));
-    let resolved = resolve::resolve(&schema, app, game, game.pinned.as_deref());
+    // the game's own pick, else the global quick switch
+    let preset = game.pinned.as_deref().or(app.preset.as_deref());
+    let resolved = resolve::resolve(&schema, app, game, preset);
     let open = resolve::open_suggestions(&schema, profile, game, &resolved);
     let settings = schema
         .settings

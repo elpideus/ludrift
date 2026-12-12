@@ -243,6 +243,8 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **Moving existing games in** (Steam libraries, Heroic/legendary installs) into the Ludrift folder,
   checking the files instead of downloading again. Same drive by default (instant), or a drive the user
   picks (section 6). **v1**
+- **After moving games in,** Ludrift asks the user to check that everything works (each moved game
+  listed, with Play), then says the old launchers can be uninstalled: "Ludrift will take it from here."
 - **System check:** 32-bit Vulkan/GL drivers and controller udev rules are present. (Uninstalling a
   distro's Steam package can remove them.)
 - Detecting and importing external tools (ProtonPlus, existing Proton builds) stays a separate import

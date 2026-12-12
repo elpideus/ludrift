@@ -9,6 +9,7 @@
 //! - [`launch`]: starting games and tracking play sessions.
 //! - [`model`]: what the actions take and return.
 
+pub mod art;
 pub mod db;
 pub mod launch;
 pub mod model;
@@ -38,6 +39,13 @@ fn changed(cx: &Context, game: Option<i64>) {
         "library.changed",
         serde_json::json!({ "game": game }),
     ));
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtInput {
+    /// The picture's https address, as a game's art lists it.
+    url: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -194,6 +202,16 @@ impl Module for LibraryModule {
             "Lists games, filtered and sorted (installed, favourites, status, store, collection, search).",
             Safety::Reads,
             |_, filter: Filter| queries::list(&open()?, &filter).map_err(failed),
+        ));
+        r.action(action(
+            "art.fetch",
+            "Fetches a game picture from the web into Ludrift's cache (once) and gives its local path.",
+            Safety::Reads,
+            |_, input: ArtInput| {
+                art::fetch(&input.url)
+                    .map(|p| serde_json::json!({ "path": p.display().to_string() }))
+                    .map_err(failed)
+            },
         ));
         r.action(action(
             "game.info",

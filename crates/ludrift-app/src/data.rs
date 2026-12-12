@@ -9,7 +9,7 @@ use ludrift_core::{Caller, Engine, GameDetails};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -129,6 +129,8 @@ pub struct Library {
     pub column_width: f32,
     /// The library column is folded away.
     pub folded: bool,
+    /// Web pictures being fetched (or that failed: not asked again this session).
+    fetching: HashSet<String>,
 }
 
 impl Library {
@@ -151,6 +153,7 @@ impl Library {
             layout: Layout::Covers,
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
+            fetching: HashSet::new(),
         };
         library.reload(true, cx);
         library.follow_changes(cx);
@@ -207,6 +210,7 @@ impl Library {
             layout: Layout::Covers,
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
+            fetching: HashSet::new(),
         }
     }
 
@@ -345,6 +349,44 @@ impl Library {
                 });
             },
         );
+    }
+
+    /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
+    /// shows the local copies. Each address is asked once.
+    pub fn want_art(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Fetched {
+            path: String,
+        }
+        for url in urls {
+            if !url.starts_with("https://") || !self.fetching.insert(url.clone()) {
+                continue;
+            }
+            let input = serde_json::json!({ "url": url });
+            self.call(
+                "art.fetch",
+                input,
+                cx,
+                move |this, result: Result<Fetched, String>, _| {
+                    let Ok(f) = result else { return };
+                    let swap = |a: &mut Option<String>| {
+                        if a.as_deref() == Some(url.as_str()) {
+                            *a = Some(f.path.clone());
+                        }
+                    };
+                    for g in this
+                        .games
+                        .iter_mut()
+                        .chain(this.info.iter_mut().map(|i| &mut i.game))
+                    {
+                        swap(&mut g.art.cover);
+                        swap(&mut g.art.hero);
+                        swap(&mut g.art.logo);
+                        swap(&mut g.art.icon);
+                    }
+                },
+            );
+        }
     }
 
     /// Asks the game's store to uninstall it (the store asks to confirm).

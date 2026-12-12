@@ -255,6 +255,16 @@ fn cover_grid(count: usize, per_row: usize, cx: &mut Context<Shell>) -> impl Int
                         .collect()
                 })
                 .collect();
+            // web covers on screen are fetched into the cache
+            let wanted: Vec<String> = rows
+                .iter()
+                .flatten()
+                .filter_map(|g| g.art.cover.clone())
+                .filter(|u| u.starts_with("https://"))
+                .collect();
+            if !wanted.is_empty() {
+                this.library.update(cx, |l, cx| l.want_art(wanted, cx));
+            }
             let mut out = Vec::with_capacity(rows.len());
             for games in rows {
                 let mut covers = Vec::with_capacity(games.len());
@@ -290,6 +300,14 @@ fn game_list(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
                 .iter()
                 .map(|g| (*g).clone())
                 .collect();
+            let wanted: Vec<String> = games
+                .iter()
+                .filter_map(|g| g.art.icon.clone().or_else(|| g.art.cover.clone()))
+                .filter(|u| u.starts_with("https://"))
+                .collect();
+            if !wanted.is_empty() {
+                this.library.update(cx, |l, cx| l.want_art(wanted, cx));
+            }
             let mut rows = Vec::with_capacity(games.len());
             for g in &games {
                 rows.push(list_row(g, selected == Some(g.id), cx));
@@ -545,6 +563,15 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
+    let wanted: Vec<String> = [&game.art.hero, &game.art.logo]
+        .into_iter()
+        .flatten()
+        .filter(|u| u.starts_with("https://"))
+        .cloned()
+        .collect();
+    if !wanted.is_empty() {
+        shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
+    }
 
     area.child(hero(&game))
         .child(play_bar(

@@ -4455,6 +4455,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -4477,6 +4478,7 @@ dependencies = [
  "ludrift-detect",
  "ludrift-library",
  "ludrift-settings",
+ "ludrift-store-heroic",
  "ludrift-store-steam",
 ]
 
@@ -4510,6 +4512,17 @@ dependencies = [
 name = "ludrift-steam"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "ludrift-store-heroic"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

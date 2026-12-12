@@ -153,6 +153,8 @@ pub struct Shell {
     setup_skipped: bool,
     /// The Clips page, once opened.
     clips: Option<Entity<crate::clips::ClipsPage>>,
+    /// The Store page, once opened.
+    store: Option<Entity<crate::store::StorePage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,6 +278,7 @@ impl Shell {
             setup: None,
             setup_skipped: false,
             clips: None,
+            store: None,
             _subscriptions: subscriptions,
         }
     }
@@ -315,6 +318,25 @@ impl Shell {
         self.page = page;
         self.panel = panel;
         self
+    }
+
+    fn store_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::store::StorePage> {
+        let engine = self.library.read(cx).engine().clone();
+        self.store
+            .get_or_insert_with(|| cx.new(|cx| crate::store::StorePage::new(engine, window, cx)))
+            .clone()
+    }
+
+    /// Opens the Store page on a game's prices.
+    pub fn compare_prices(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Store;
+        let store = self.store_page(window, cx);
+        store.update(cx, |s, cx| s.show(name, window, cx));
+        cx.notify();
     }
 
     /// Opens the selected game's settings (or closes them, when they're open).
@@ -708,8 +730,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
-            Page::Store => pages::later("Store", "Price comparison. Not built yet (milestone 5).")
-                .into_any_element(),
+            Page::Store => self.store_page(window, cx).into_any_element(),
             Page::Clips => {
                 let engine = self.library.read(cx).engine().clone();
                 self.clips

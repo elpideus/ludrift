@@ -1160,7 +1160,14 @@ fn prices_card(
     if p.offers.is_empty() {
         return Some(card("Prices").child(note("No offers found.".into())));
     }
-    let rows = p.offers.iter().take(MAX_OFFERS).enumerate().map(|(i, o)| {
+    Some(card("Prices").gap_1().child(offers(p, MAX_OFFERS)))
+}
+
+/// A price list: up to `max` sellers, cheapest first (each row opens its offer), the lowest price
+/// ever when known, and a link to the source's page. Also used by the Store page.
+pub fn offers(p: &ludrift_core::Prices, max: usize) -> gpui_kit::Div {
+    let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
+    let rows = p.offers.iter().take(max).enumerate().map(|(i, o)| {
         let url = o.url.clone();
         let discount = o
             .regular
@@ -1196,34 +1203,37 @@ fn prices_card(
             )
     });
     let source = match p.source.as_str() {
-        "AllKeyShop" => format!("All {} sellers on AllKeyShop", p.offers.len()),
+        "AllKeyShop" if p.offers.len() > max => {
+            format!("All {} sellers on AllKeyShop", p.offers.len())
+        }
+        "AllKeyShop" => "Prices from AllKeyShop".to_string(),
         other => format!("Official stores, from {other}"),
     };
     let page = p.page.clone();
-    Some(
-        card("Prices")
-            .gap_1()
-            .children(rows)
-            .children(
-                p.lowest_ever
-                    .map(|l| note(format!("Lowest ever: {}", data::money(l, &p.currency)))),
-            )
-            .child(
-                div()
-                    .id("offers-source")
-                    .pt_2()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(theme::text()))
-                    .on_click(move |_, _, _| open(&page))
-                    .child(source)
-                    .child(Icon::new(IconName::ExternalLink).xsmall()),
-            ),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children(rows)
+        .children(
+            p.lowest_ever
+                .map(|l| note(format!("Lowest ever: {}", data::money(l, &p.currency)))),
+        )
+        .child(
+            div()
+                .id("offers-source")
+                .pt_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme::text()))
+                .on_click(move |_, _, _| open(&page))
+                .child(source)
+                .child(Icon::new(IconName::ExternalLink).xsmall()),
+        )
 }
 
 /// A store's id as people say it.

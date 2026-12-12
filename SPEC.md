@@ -25,11 +25,14 @@ Tags: **v1** = first version. **later** = planned, not in v1. **no** = decided a
    - **Users install only Ludrift.** umu-launcher, Proton and Wine builds, legendary, gogdl and any other
      tool are fetched and kept by Ludrift in its own folder. The setup never asks the user to install
      them; it checks only what needs root (32-bit graphics drivers, controller rules).
-   - **Store launchers stay closed.** A game starts without its store's launcher whenever nothing is
-     lost: Epic and GOG through Ludrift's own legendary and gogdl (never Heroic or Galaxy), Twintail games
-     directly with their runner and prefix (Twintail opens only for an update). **Steam** is the
-     exception: most Steam games need its client running, so Ludrift starts Steam in the background only
-     while a Steam game runs and closes it afterwards (confirmed 12 Dec 2026).
+   - **Ludrift's launchers are its own.** Ludrift keeps its own Steam (`Launchers/Steam`, its own data
+     and sign-in), its own legendary and gogdl (its own Epic and GOG sign-ins), its own Twintail. They
+     work completely apart from any launcher the user already has: Ludrift never reads or changes the
+     user's own Steam, Heroic or others. Existing installs come in only through the setup's one-time
+     "move them in" step, which checks files instead of downloading again (confirmed 12 Dec 2026).
+   - **Launcher windows stay closed.** Epic and GOG games start through legendary and gogdl, GOG games
+     from their own files, Twintail games directly when nothing is lost. Ludrift's Steam runs silently,
+     only while one of its games runs, and closes afterwards.
    - **No extra tray icons, as few processes as possible.**
 2. **Everything in one place.** Launchers, games, prefixes and runtimes live in one Ludrift folder that the
    user can see and understand (section 6).
@@ -234,8 +237,9 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 ## 8. Setup wizard
 
 - Lists the launchers. (Emulators join the wizard later.)
-- **Per launcher, the user picks:** "Use my existing one" or "Let Ludrift manage a fresh one". Ludrift
-  recommends a fresh one and tells users to uninstall their external launchers for a clean setup.
+- **Every launcher is Ludrift's own** (confirmed 12 Dec 2026): Ludrift installs its own Steam and
+  fetches its own legendary and gogdl; the user signs in to each once, inside Ludrift. Launchers the user
+  already has are left alone and never read.
 - **Moving existing games in** (Steam libraries, Heroic/legendary installs) into the Ludrift folder,
   checking the files instead of downloading again. Same drive by default (instant), or a drive the user
   picks (section 6). **v1**

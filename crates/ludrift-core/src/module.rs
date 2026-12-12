@@ -6,6 +6,7 @@
 
 use crate::action::Action;
 use crate::event::Event;
+use crate::store::Store;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -34,6 +35,7 @@ pub struct Registrar {
     pub(crate) module: &'static str,
     pub(crate) actions: Vec<Box<dyn Action>>,
     pub(crate) listeners: Vec<(String, Listener)>,
+    pub(crate) stores: Vec<Arc<dyn Store>>,
 }
 
 impl Registrar {
@@ -42,6 +44,7 @@ impl Registrar {
             module,
             actions: Vec::new(),
             listeners: Vec::new(),
+            stores: Vec::new(),
         }
     }
 
@@ -59,6 +62,12 @@ impl Registrar {
         listener: impl Fn(&Event) + Send + Sync + 'static,
     ) -> &mut Self {
         self.listeners.push((topic.to_string(), Arc::new(listener)));
+        self
+    }
+
+    /// Adds a store (Steam, Epic…). The library module reads every registered store.
+    pub fn store(&mut self, store: impl Store + 'static) -> &mut Self {
+        self.stores.push(Arc::new(store));
         self
     }
 

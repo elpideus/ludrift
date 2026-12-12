@@ -1,0 +1,9 @@
+[package]
+name = "ludrift-steam"
+description = "Reads Steam's files: libraries, installed games, users, playtime, artwork, shortcuts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

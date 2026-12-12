@@ -25,7 +25,9 @@ impl Event {
 /// Whether a listener for `pattern` hears `topic`: the same topic, or every topic in a group when
 /// the pattern ends with a dot (`game.` hears `game.started`).
 pub(crate) fn matches(pattern: &str, topic: &str) -> bool {
-    if pattern.ends_with('.') {
+    if pattern.is_empty() {
+        true
+    } else if pattern.ends_with('.') {
         topic.starts_with(pattern)
     } else {
         pattern == topic

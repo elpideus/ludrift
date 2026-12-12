@@ -1,52 +1,53 @@
 # Where development stands
 
-12 Dec 2026. **Step 0 (the skeleton) of [SPEC.md](../SPEC.md) section 5 is done.** Next is milestone 1.
+12 Dec 2026. **Step 0 (the skeleton) is done, and milestone 1 is about half done.** See
+[SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
+(nothing blocks: each question has a default).
 
-## The skeleton
+## What works today
 
-- **Git repository** with 18 commits: the spec and review rounds, plus gset-core and gset-cli brought
-  in **with their GSet history** (`crates/ludrift-settings`, `crates/ludrift-run`).
-- **Not committed yet:** everything else listed here (the spec updates, GSet's four uncommitted
-  gset-core files copied on top, the gset → Ludrift rename, the new crates, the docs).
-- **Crates** (see [architecture.md](architecture.md)):
-  - `ludrift-core`: modules, actions with safety levels, events, the AI rules and approvals, draft
-    Store/Runner/Game types.
-  - `ludrift-settings`: GSet's engine, plus `module.rs` with `settings games`, `settings show`,
-    `settings paths`.
-  - `ludrift-detect`: `system info`.
-  - `ludrift-modules`: the one list of modules, with a Cargo feature each. Programs can be built with
-    fewer modules (`--no-default-features --features ludrift-modules/system`).
-  - `ludrift-cli`: the `ludrift` terminal command; every action is a command.
-  - `ludrift-mcp`: every action as an MCP tool (`ludrift mcp`). Checked end to end over stdio.
-  - `ludrift-app`: the window (`ludrift-gui`): rail, Library page (library column + details with the
-    Play bar and bento), Store and Clips placeholders, floating panels for Stats, Downloads, Settings.
-- **Checks:** 57 tests pass, clippy is clean, rustfmt is clean, the whole workspace builds with no
-  warnings. The window opens and shows correctly (checked on screen): `cargo run -p ludrift-app`.
-- **Window fixes after the skeleton commit** (on the `skeleton` branch, not committed yet):
-  - No window appeared: `gpui_platform` needs its `wayland` and `x11` features named, otherwise gpui
-    runs headless without any error. Now named, and `ludrift-gui` refuses to start without a screen.
-  - gpui's problems now reach the terminal (env_logger; `RUST_LOG=info` for more).
-  - Fonts: gpui's ".SystemUIFont" isn't a real font on Linux, so bold was lost. The window now uses
-    the desktop's sans-serif font from fontconfig.
-  - The page area could grow past the window's edge; it now shrinks and text wraps (`min_w_0`).
-  - Colours: Fluent-style neutral greys in layers (ground, islands, cards, controls, flyouts) and a
-    mint accent, matching the desktop palette Ludrift is developed on.
-- **Testing without the screen** ([testing.md](testing.md)): render tests and a `shot` tool draw the
-  window with gpui's headless GPU renderer; `scripts/bench.sh` checks the window opens under a private,
-  invisible KWin.
-- **Docs:** [README.md](../README.md), [architecture.md](architecture.md) (how to add, change or
-  remove a module), [LICENSE](../LICENSE) (GPL-3.0-or-later).
+- **The library.** Ludrift reads your Steam libraries (every library folder, installed games, playtime
+  and last played from your Steam account, art from Steam's cache) into its own SQLite library. Games
+  you add yourself sit beside them. Statuses, ratings, notes, favourites, hidden games, collections,
+  a random pick, and play sessions that Ludrift records itself.
+- **Store details.** A game's description, developer, publisher, genres, release date and system
+  requirements come from Steam's store and are cached for a week.
+- **Launching.** `game launch` starts a game through its store and records the session.
+- **The window** (`ludrift-gui`):
+  - the rail (Library, Store, Stats, Clips, Downloads, Settings, Big Picture), with Lucide icons
+  - the library column: a cover grid that only builds the rows on screen, search, filters (installed,
+    favourites) and a View menu (sort by name, last played or playtime; names under covers)
+  - the selected game's page: its hero art fading into the page with the game's logo, a Play bar
+    (Play, favourite, playtime, last played), the store's About and Requirements, and an Info card
+    with the status menu, store, size, folder, collections, release date, developer, publisher, genres
+  - floating panels (Stats, Downloads, Settings) that open over the page; their content comes later
+- **One engine, many front ends.** While the window is open it serves its engine on a local socket, so
+  the terminal and an AI act on the same live library. Without the window, they use their own engine.
+- **The terminal** (`ludrift`): all 33 actions are commands, with shell completion for fish, zsh and
+  bash. Works over SSH.
+- **AI** (`ludrift mcp`): every action is an MCP tool. Changes ask for approval by default; some
+  actions (like recording a play session) are never available to AI.
+- **Per-game settings** (GSet's engine): view, set and reset a game's settings from the terminal.
+  `steam wrapper` puts `ludrift-run` in a Steam game's launch options (and leaves games that start
+  through GSet alone unless told otherwise; see question 1).
+- **Logo:** 31 concepts in `branding/logos/`; Pip L refined with nine variations (question 2).
 
-## Next: milestone 1
+## Checks
 
-From SPEC.md section 5: the library with Steam (existing install), Details/Grid/List views, floating
-panels you can drag, playtime, statuses, collections, filters, launching through `ludrift-run`. All of
-it usable from the terminal and readable by AI.
+92 tests pass, clippy and rustfmt are clean. The render tests draw the window with gpui's headless
+renderer and check its pixels; `scripts/bench.sh` opens the real window under a private, invisible
+KWin and checks it appears (see [testing.md](testing.md)).
 
-Foundation pieces to build along the way:
-- the local socket, so the window, the terminal and an AI share one live engine
-- background tasks with progress (long actions)
-- approvers in the window and the terminal (so AI changes can be approved)
-- shell completion (fish, zsh, bash) from the action list
-- removing GSet's per-screen preset code (`screen.rs`, `--screens`, the `--preset` help text)
-- theming: light mode and the system accent colour (XDG portal)
+## Next in milestone 1
+
+- the game's settings panel, built from `settings view`
+- Ludrift's settings panel (AI access, theme)
+- approving AI changes from the window
+- Ctrl+K command palette (every action, searchable)
+- grid and list views of the library; dragging floating panels
+- the window updating by itself after a play session ends
+- light mode and the system accent colour (XDG settings portal)
+- removing GSet's per-screen preset code
+
+Then milestones 2 to 6: Ludrift-managed Steam, Epic and GOG, Proton management, community profiles,
+downloads, store price comparison, Twintail.

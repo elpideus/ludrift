@@ -1,0 +1,389 @@
+//! The library module: the games of every store in one list, with what's yours about them
+//! (status, rating, notes, favourites, hidden games, collections) and playtime.
+//!
+//! It reads stores only through the [`ludrift_core::Store`] trait, so stores can be added or removed
+//! without touching it. Everything it does is an action: see [`LibraryModule`].
+//!
+//! - [`db`]: the SQLite database and its schema.
+//! - [`queries`]: reading and changing it.
+//! - [`launch`]: starting games and tracking play sessions.
+//! - [`model`]: what the actions take and return.
+
+pub mod db;
+pub mod launch;
+pub mod model;
+pub mod queries;
+
+use ludrift_core::{
+    ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
+};
+use model::{Filter, Status};
+use queries::Field;
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// The library module.
+pub struct LibraryModule;
+
+fn open() -> Result<rusqlite::Connection, ActionError> {
+    db::open(&db::path()).map_err(|e| ActionError::failed(format!("the library database: {e}")))
+}
+
+fn failed(e: String) -> ActionError {
+    ActionError::Failed(e)
+}
+
+fn changed(cx: &Context, game: Option<i64>) {
+    cx.emit(Event::new(
+        "library.changed",
+        serde_json::json!({ "game": game }),
+    ));
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GameRef {
+    /// The game: `#12` (its id), its name, or words matching only its name.
+    game: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LaunchInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// The store copy to start, for a game owned on several stores (`steam`, `custom`…).
+    store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StatusInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    status: Status,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RateInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// 0 to 10, in half stars (7 = three and a half stars). Leave it out to clear the rating.
+    rating: Option<u8>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoteInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// The game's notes (replaces what was there).
+    notes: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FlagInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// true to set, false to clear (default true).
+    #[serde(default = "yes")]
+    on: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PreferInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// The store a game owned on several stores starts from. Leave it out to let Ludrift choose.
+    store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AddInput {
+    /// The game's name, as it should show in the library.
+    name: String,
+    /// The program that starts it (a path, or a command on the PATH).
+    program: String,
+    /// Arguments for the program.
+    #[serde(default)]
+    args: Vec<String>,
+    /// The folder it starts in.
+    working_dir: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollectionInput {
+    /// The collection's name.
+    name: String,
+    /// For a smart collection: the rules that fill it (like `library list`'s filters). Leave out
+    /// for a manual collection.
+    rules: Option<Filter>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollectionRef {
+    /// The collection's name.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MemberInput {
+    /// The collection's name.
+    collection: String,
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+}
+
+/// Runs `f` on the game `reference` points at.
+fn with_game<T>(
+    reference: &str,
+    f: impl FnOnce(&rusqlite::Connection, i64) -> Result<T, String>,
+) -> Result<T, ActionError> {
+    let conn = open()?;
+    let id = queries::find(&conn, reference).map_err(failed)?;
+    f(&conn, id).map_err(failed)
+}
+
+fn set_field(
+    cx: &Context,
+    reference: &str,
+    field: impl FnOnce() -> Field,
+) -> Result<model::GameSummary, ActionError> {
+    let info = with_game(reference, |conn, id| {
+        queries::set(conn, id, field())?;
+        queries::info(conn, id)
+    })?;
+    changed(cx, Some(info.summary.id));
+    Ok(info.summary)
+}
+
+impl Module for LibraryModule {
+    fn info(&self) -> ModuleInfo {
+        ModuleInfo {
+            id: "library",
+            name: "Library",
+            summary: "Every store's games in one list, with your statuses, ratings, notes, collections and playtime.",
+        }
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        r.action(action(
+            "library.refresh",
+            "Reads every store and brings the library up to date (changes nothing in the stores).",
+            Safety::Reads,
+            |cx, _: NoInput| {
+                let conn = open()?;
+                let report = queries::refresh(&conn, cx.engine().stores()).map_err(failed)?;
+                changed(cx, None);
+                Ok(report)
+            },
+        ));
+        r.action(action(
+            "library.list",
+            "Lists games, filtered and sorted (installed, favourites, status, store, collection, search).",
+            Safety::Reads,
+            |_, filter: Filter| queries::list(&open()?, &filter).map_err(failed),
+        ));
+        r.action(action(
+            "game.info",
+            "Shows everything about one game: its copies on each store, playtime, status, rating, notes and collections.",
+            Safety::Reads,
+            |_, g: GameRef| with_game(&g.game, queries::info),
+        ));
+        r.action(action(
+            "game.details",
+            "Shows a game's store page details: description, developers, release date, genres, requirements, trailers (may use the network).",
+            Safety::Reads,
+            |cx, g: LaunchInput| {
+                let info = with_game(&g.game, queries::info)?;
+                let copy = match &g.store {
+                    Some(s) => info.copies.iter().find(|c| &c.store == s),
+                    None => info
+                        .preferred_store
+                        .as_deref()
+                        .and_then(|p| info.copies.iter().find(|c| c.store == p))
+                        .or_else(|| info.copies.iter().find(|c| c.store != "custom")),
+                };
+                let Some(copy) = copy else {
+                    return Ok(None);
+                };
+                match cx.engine().store(&copy.store) {
+                    Some(store) => store.details(&copy.store_id).map_err(failed),
+                    None => Ok(None),
+                }
+            },
+        ));
+        r.action(action(
+            "game.launch",
+            "Starts a game.",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                launch::launch(cx, id, g.store.as_deref()).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.track",
+            "Starts a game and stays until it quits, recording the play session (for games Ludrift starts directly).",
+            Safety::NeverForAi,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                let played = launch::track(cx, id, g.store.as_deref()).map_err(failed)?;
+                changed(cx, Some(id));
+                Ok(played)
+            },
+        ));
+        r.action(action(
+            "game.status",
+            "Sets how far along you are with a game: not-played, plan-to-play, playing, on-hold, beaten, completed, abandoned.",
+            Safety::Changes,
+            |cx, i: StatusInput| set_field(cx, &i.game, || Field::Status(i.status)),
+        ));
+        r.action(action(
+            "game.rate",
+            "Sets your rating of a game: 0 to 10, in half stars.",
+            Safety::Changes,
+            |cx, i: RateInput| {
+                if i.rating.is_some_and(|r| r > 10) {
+                    return Err(ActionError::BadInput("the rating goes from 0 to 10".into()));
+                }
+                set_field(cx, &i.game, || Field::Rating(i.rating))
+            },
+        ));
+        r.action(action(
+            "game.note",
+            "Replaces a game's notes.",
+            Safety::Changes,
+            |cx, i: NoteInput| set_field(cx, &i.game, || Field::Notes(i.notes)),
+        ));
+        r.action(action(
+            "game.favorite",
+            "Marks a game as a favourite (on=false to unmark).",
+            Safety::Changes,
+            |cx, i: FlagInput| set_field(cx, &i.game, || Field::Favorite(i.on)),
+        ));
+        r.action(action(
+            "game.hide",
+            "Hides a game from the library (on=false to show it again).",
+            Safety::Changes,
+            |cx, i: FlagInput| set_field(cx, &i.game, || Field::Hidden(i.on)),
+        ));
+        r.action(action(
+            "game.prefer",
+            "Picks the store a game owned on several stores starts from.",
+            Safety::Changes,
+            |cx, i: PreferInput| set_field(cx, &i.game, || Field::PreferredStore(i.store)),
+        ));
+        r.action(action(
+            "game.add",
+            "Adds one of your own games: a program or script no store knows.",
+            Safety::Changes,
+            |cx, i: AddInput| {
+                let conn = open()?;
+                let id = queries::add_custom(
+                    &conn,
+                    &i.name,
+                    &i.program,
+                    &i.args,
+                    i.working_dir.as_deref(),
+                )
+                .map_err(failed)?;
+                changed(cx, Some(id));
+                Ok(queries::info(&conn, id).map_err(failed)?.summary)
+            },
+        ));
+        r.action(action(
+            "game.remove",
+            "Removes one of your own games from the library (the program itself stays).",
+            Safety::Changes,
+            |cx, g: GameRef| {
+                with_game(&g.game, queries::remove_custom)?;
+                changed(cx, None);
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "game.random",
+            "Picks a random game, from all of them or from those matching the filters.",
+            Safety::Reads,
+            |_, filter: Filter| {
+                let list = queries::list(
+                    &open()?,
+                    &Filter {
+                        limit: None,
+                        ..filter
+                    },
+                )
+                .map_err(failed)?;
+                if list.is_empty() {
+                    return Ok(None);
+                }
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.subsec_nanos() as usize ^ d.as_secs() as usize);
+                Ok(Some(list[seed % list.len()].clone()))
+            },
+        ));
+        r.action(action(
+            "collections.list",
+            "Lists your collections, manual and smart, with how many games each has.",
+            Safety::Reads,
+            |_, _: NoInput| queries::collections(&open()?).map_err(failed),
+        ));
+        r.action(action(
+            "collections.create",
+            "Creates a collection: manual, or smart (filled by rules, like library list's filters).",
+            Safety::Changes,
+            |cx, i: CollectionInput| {
+                queries::create_collection(&open()?, &i.name, i.rules.as_ref()).map_err(failed)?;
+                changed(cx, None);
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "collections.delete",
+            "Deletes a collection (its games stay in the library).",
+            Safety::Changes,
+            |cx, i: CollectionRef| {
+                queries::delete_collection(&open()?, &i.name).map_err(failed)?;
+                changed(cx, None);
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "collections.add",
+            "Puts a game in a manual collection.",
+            Safety::Changes,
+            |cx, i: MemberInput| {
+                with_game(&i.game, |conn, id| {
+                    queries::collect(conn, &i.collection, id, true)
+                })?;
+                changed(cx, None);
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "collections.remove",
+            "Takes a game out of a manual collection.",
+            Safety::Changes,
+            |cx, i: MemberInput| {
+                with_game(&i.game, |conn, id| {
+                    queries::collect(conn, &i.collection, id, false)
+                })?;
+                changed(cx, None);
+                Ok(true)
+            },
+        ));
+    }
+}

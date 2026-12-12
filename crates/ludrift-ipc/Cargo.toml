@@ -1,0 +1,14 @@
+[package]
+name = "ludrift-ipc"
+description = "One engine, many front ends: the local socket the window serves and the terminal and MCP use"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

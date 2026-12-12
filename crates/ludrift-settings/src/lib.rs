@@ -7,6 +7,7 @@ pub mod config;
 pub mod fixes;
 pub mod import;
 pub mod module;
+pub mod page;
 pub mod paths;
 pub mod plan;
 pub mod profile;
@@ -14,7 +15,8 @@ pub mod resolve;
 pub mod runner;
 pub mod schema;
 pub mod screen;
-pub mod steam;
+/// Steam's files (in its own crate, shared with the Steam store module).
+pub use ludrift_steam as steam;
 pub mod value;
 pub mod when;
 

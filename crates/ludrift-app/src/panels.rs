@@ -3,7 +3,7 @@
 
 use crate::shell::Panel;
 use crate::theme;
-use gpui::{App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_kit::{App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 fn title(panel: Panel) -> &'static str {
     match panel {

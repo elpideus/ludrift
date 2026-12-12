@@ -4,6 +4,7 @@
 //! its name (`ludrift settings show` runs `settings.show`). A new action is a new command, with
 //! nothing to change here.
 
+mod complete;
 mod input;
 mod render;
 
@@ -20,9 +21,11 @@ ludrift: Ludrift from the terminal
   ludrift GROUP VERB [ARGS…]     run a command, for example: ludrift settings show \"Elden Ring\"
   ludrift GROUP VERB --help      what a command does, and what it takes
   ludrift mcp                    the MCP server for AI assistants (your AI app starts it)
+  ludrift completions SHELL      shell completion (fish, zsh, bash); see its first line for where it goes
 
 Arguments go in order (ludrift settings show \"Elden Ring\") or by name (game=\"Elden Ring\").
   --json                         print the result as JSON, for scripts
+  --local                        don't hand the command to an open Ludrift window
   --input=JSON                   give the whole input as one JSON object
   --version
 ";
@@ -33,6 +36,8 @@ const USAGE: u8 = 2;
 
 struct Flags {
     json: bool,
+    /// Run on this program's own engine, even when a window is open.
+    local: bool,
     help: bool,
     version: bool,
     input: Option<String>,
@@ -53,6 +58,7 @@ fn main() -> ExitCode {
 fn split_flags(args: impl Iterator<Item = String>) -> (Flags, Vec<String>) {
     let mut flags = Flags {
         json: false,
+        local: false,
         help: false,
         version: false,
         input: None,
@@ -61,6 +67,7 @@ fn split_flags(args: impl Iterator<Item = String>) -> (Flags, Vec<String>) {
     for a in args {
         match a.as_str() {
             "--json" => flags.json = true,
+            "--local" => flags.local = true,
             "--help" | "-h" => flags.help = true,
             "--version" | "-V" => flags.version = true,
             s if s.starts_with("--input=") => flags.input = Some(s["--input=".len()..].to_string()),
@@ -79,6 +86,22 @@ fn run(engine: Engine, flags: Flags, words: Vec<String>) -> ExitCode {
         None if flags.help => help(&engine),
         None => open_window_or_help(&engine),
         Some("help") => help(&engine),
+        Some("completions") => match words.get(1).and_then(|s| complete::script(s)) {
+            Some(script) => {
+                print!("{script}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("ludrift completions: pick a shell: fish, zsh or bash");
+                ExitCode::from(USAGE)
+            }
+        },
+        Some("__complete") => {
+            for c in complete::candidates(&engine, &words[1..]) {
+                println!("{c}");
+            }
+            ExitCode::SUCCESS
+        }
         Some("actions") => {
             let all: Vec<&ActionInfo> = engine.actions().collect();
             if flags.json {
@@ -121,7 +144,13 @@ fn command(engine: &Engine, flags: &Flags, words: &[String]) -> ExitCode {
             return ExitCode::from(USAGE);
         }
     };
-    match engine.call(Caller::Terminal, &action.name, input) {
+    // with a window open, its engine runs the command: one live engine for everything
+    let result = if flags.local {
+        engine.call(Caller::Terminal, &action.name, input)
+    } else {
+        ludrift_ipc::call(engine, Caller::Terminal, &action.name, input)
+    };
+    match result {
         Ok(output) => {
             if flags.json {
                 render::print_json(&output);

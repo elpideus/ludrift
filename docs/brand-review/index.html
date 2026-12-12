@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ludrift logo and brand</title>
+<meta name="claude:search" content="A short questionnaire that settles the final logo and the brand idea for Ludrift, a Linux game launcher. The chosen mark, a die whose five pips form an L, is shown large with its variations; each card asks one question with explained options, a recommended pick and a notes box. Answers save automatically and can be copied as Markdown.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f2f2,#0e0e0e);--card:light-dark(#ffffff,#171717);--well:light-dark(#f5f5f5,#0e0e0e);--ink:light-dark(#151515,#ebebeb);--mute:light-dark(#555,#a0a0a0);--line:light-dark(#e2e2e2,#2e2e2e);--mint:#8fd9a8;--mintd:light-dark(#1f6b3c,#8fd9a8);--onmint:#0f1f15}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:0 16px 64px}
+h1,h2{line-height:1.05;margin:0;font-weight:800}
+h1{font-size:clamp(32px,6vw,52px)}
+h2{font-size:22px;line-height:1.2}
+p{margin:0}
+.hero{background:#0e0e0e;color:#ebebeb}
+.hero .in{max-width:1000px;margin:0 auto;padding:40px 16px 28px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px;align-items:center}
+.hero p{color:#a0a0a0;max-width:34em;margin-top:14px;font-size:17px}
+.big{color:var(--mint);display:grid;place-items:center}
+.big svg{width:min(100%,340px);height:auto}
+.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;max-width:1000px;margin:0 auto;padding:0 16px 32px}
+.strip figure{margin:0;background:#171717;border-radius:14px;padding:12px 8px;text-align:center;color:#ebebeb;font-size:13px}
+.strip svg{width:56px;height:56px;display:block;margin:0 auto 6px;color:#ebebeb}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .in{max-width:1000px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.meter{flex:1 1 160px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--mint);transition:width .3s}
+#count,#state{font-size:14px;color:var(--mute)}
+button{font:inherit;color:inherit;cursor:pointer}
+.copy{background:var(--mint);color:var(--onmint);border:0;border-radius:10px;padding:10px 16px;font-weight:600;min-height:44px}
+.copy:focus-visible,.opt:focus-visible,textarea:focus-visible{outline:3px solid var(--mintd);outline-offset:2px}
+.sec{font-size:15px;font-weight:600;color:var(--mintd);margin:36px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin-bottom:16px}
+.why{color:var(--mute);margin:8px 0 16px;max-width:60ch}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.opts.chips{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.opt{display:flex;gap:12px;align-items:flex-start;text-align:start;background:var(--well);border:2px solid transparent;border-radius:14px;padding:12px;min-height:44px}
+.opt:hover{border-color:var(--line)}
+.opt[aria-checked=true]{border-color:var(--mintd)}
+.opt svg{flex:none;width:52px;height:52px;color:var(--ink)}
+.opt b{display:block;font-weight:600}
+.opt span{display:block;color:var(--mute);font-size:14px;margin-top:2px}
+.opt em{display:inline-block;font-style:normal;font-size:12px;font-weight:600;color:var(--onmint);background:var(--mint);border-radius:6px;padding:1px 6px;margin-top:6px}
+.chips .opt{align-items:center;justify-content:center;text-align:center}
+.rec{margin-top:14px;font-size:15px}
+.rec strong{color:var(--mintd)}
+textarea{width:100%;margin-top:12px;font:16px/1.5 inherit;font-family:inherit;color:var(--ink);background:var(--well);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:72px;resize:vertical}
+.saved{font-size:13px;color:var(--mute);margin-top:6px;min-height:1.2em}
+.done{margin-top:28px;color:var(--mute)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+#sheet{position:fixed;inset:0;background:rgb(0 0 0/.5);display:grid;place-items:center;padding:16px;z-index:5}
+#sheet[hidden]{display:none}
+#sheet div{background:var(--card);border-radius:16px;padding:18px;width:min(640px,100%)}
+#sheet textarea{min-height:260px;font-size:14px}
+@media(max-width:720px){.hero .in{grid-template-columns:1fr}.big svg{width:200px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="in">
+    <div>
+      <h1>Ludrift's logo, almost done</h1>
+      <p>You liked Pip L: a die whose five pips make an L (ludus is Latin for play). Twelve quick questions settle the final version and what the brand should feel like. Then I build the brand kit. Every question has my pick: skip any you don't care about.</p>
+    </div>
+    <div class="big" id="big"></div>
+  </div>
+  <div class="strip" id="strip"></div>
+</header>
+<div class="bar"><div class="in">
+  <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+  <span id="count">0 of 12 answered</span>
+  <span id="state">Saving in this browser</span>
+  <button class="copy" id="copy" type="button">Copy answers</button>
+</div></div>
+<main id="main"></main>
+<div id="sheet" hidden><div>
+  <p style="margin-bottom:8px">Copying didn't work here. Select this text and copy it:</p>
+  <textarea id="sheet-text" readonly></textarea>
+  <button class="copy" id="sheet-close" type="button" style="margin-top:10px">Close</button>
+</div></div>
+<div id="toast" role="status"></div>
+<script id="svgs" type="application/json">{"master": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M97 76 A21 21 0 1 1 55 76 A21 21 0 1 1 97 76 Z M97 128 A21 21 0 1 1 55 128 A21 21 0 1 1 97 128 Z M97 180 A21 21 0 1 1 55 180 A21 21 0 1 1 97 180 Z M149 180 A21 21 0 1 1 107 180 A21 21 0 1 1 149 180 Z M201 180 A21 21 0 1 1 159 180 A21 21 0 1 1 201 180 Z\"/> \u003c/svg>", "lockup": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 518.3 256\" role=\"img\" aria-hidden=\"true\"> \u003cg id=\"symbol\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M84.57 58 L135.43 58 C168.08 58 180 69.92 180 102.57 L180 153.43 C180 186.08 168.08 198 135.43 198 L84.57 198 C51.92 198 40 186.08 40 153.43 L40 102.57 C40 69.92 51.92 58 84.57 58 Z M87.86 90.86 A15 15 0 1 1 57.86 90.86 A15 15 0 1 1 87.86 90.86 Z M87.86 128 A15 15 0 1 1 57.86 128 A15 15 0 1 1 87.86 128 Z M87.86 165.14 A15 15 0 1 1 57.86 165.14 A15 15 0 1 1 87.86 165.14 Z M125 165.14 A15 15 0 1 1 95 165.14 A15 15 0 1 1 125 165.14 Z M162.14 165.14 A15 15 0 1 1 132.14 165.14 A15 15 0 1 1 162.14 165.14 Z\"/> \u003c/g> \u003cpath id=\"wordmark\" fill=\"currentColor\" d=\"M222 96 L231.92 96 L231.92 160 L222 160 Z M222 151.04 L254.64 151.04 L254.64 160 L222 160 Z M258.16 113.92 L268.08 113.92 L268.08 142.14 L258.16 142.14 Z M295.92 142.14 A18.88 18.88 0 0 1 258.16 142.14 L268.08 142.14 A8.96 8.96 0 0 0 286 142.14 Z M286 113.92 L295.92 113.92 L295.92 160 L286 160 Z M351.73 136.96 A24.06 24.06 0 1 1 303.6 136.96 A24.06 24.06 0 1 1 351.73 136.96 Z M341.81 136.96 A14.14 14.14 0 1 0 313.52 136.96 A14.14 14.14 0 1 0 341.81 136.96 Z M341.81 94.08 L351.73 94.08 L351.73 160 L341.81 160 Z M360.37 113.92 L370.29 113.92 L370.29 160 L360.37 160 Z M360.37 132.1 A19.2 19.2 0 0 1 391.91 117.39 L385.79 124.68 A9.68 9.68 0 0 0 369.89 132.1 Z M394.79 113.92 L404.71 113.92 L404.71 160 L394.79 160 Z M405.7 102.21 A5.95 5.95 0 1 1 393.8 102.21 A5.95 5.95 0 1 1 405.7 102.21 Z M417.51 109.7 L427.43 109.7 L427.43 160 L417.51 160 Z M417.51 109.7 A16.64 16.64 0 0 1 446.51 98.56 L439.14 105.2 A6.72 6.72 0 0 0 427.43 109.7 Z M407.91 113.92 L441.51 113.92 L441.51 122.88 L407.91 122.88 Z M454.95 101.76 L464.87 101.76 L464.87 160 L454.95 160 Z M445.35 113.92 L478.31 113.92 L478.31 122.88 L445.35 122.88 Z\"/> \u003c/svg>", "a": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M101 76 A25 25 0 1 1 51 76 A25 25 0 1 1 101 76 Z M101 180 A25 25 0 1 1 51 180 A25 25 0 1 1 101 180 Z M205 180 A25 25 0 1 1 155 180 A25 25 0 1 1 205 180 Z\"/> \u003c/svg>", "b": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M92.9 50 L163.1 50 C194.53 50 206 61.47 206 92.9 L206 163.1 C206 194.53 194.53 206 163.1 206 L92.9 206 C61.47 206 50 194.53 50 163.1 L50 92.9 C50 61.47 61.47 50 92.9 50 Z\"/> \u003cpath fill=\"currentColor\" d=\"M97 78 A19 19 0 1 1 59 78 A19 19 0 1 1 97 78 Z M97 128 A19 19 0 1 1 59 128 A19 19 0 1 1 97 128 Z M97 178 A19 19 0 1 1 59 178 A19 19 0 1 1 97 178 Z M147 178 A19 19 0 1 1 109 178 A19 19 0 1 1 147 178 Z M197 178 A19 19 0 1 1 159 178 A19 19 0 1 1 197 178 Z\"/> \u003c/svg>", "c": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M71.82 57 L80.18 57 C91.04 57 95 60.96 95 71.82 L95 80.18 C95 91.04 91.04 95 80.18 95 L71.82 95 C60.96 95 57 91.04 57 80.18 L57 71.82 C57 60.96 60.96 57 71.82 57 Z M71.82 109 L80.18 109 C91.04 109 95 112.96 95 123.82 L95 132.18 C95 143.04 91.04 147 80.18 147 L71.82 147 C60.96 147 57 143.04 57 132.18 L57 123.82 C57 112.96 60.96 109 71.82 109 Z M71.82 161 L80.18 161 C91.04 161 95 164.96 95 175.82 L95 184.18 C95 195.04 91.04 199 80.18 199 L71.82 199 C60.96 199 57 195.04 57 184.18 L57 175.82 C57 164.96 60.96 161 71.82 161 Z M123.82 161 L132.18 161 C143.04 161 147 164.96 147 175.82 L147 184.18 C147 195.04 143.04 199 132.18 199 L123.82 199 C112.96 199 109 195.04 109 184.18 L109 175.82 C109 164.96 112.96 161 123.82 161 Z M175.82 161 L184.18 161 C195.04 161 199 164.96 199 175.82 L199 184.18 C199 195.04 195.04 199 184.18 199 L175.82 199 C164.96 199 161 195.04 161 184.18 L161 175.82 C161 164.96 164.96 161 175.82 161 Z\"/> \u003c/svg>", "d": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M97 76 A21 21 0 1 1 55 76 A21 21 0 1 1 97 76 Z M97 128 A21 21 0 1 1 55 128 A21 21 0 1 1 97 128 Z M149 180 A21 21 0 1 1 107 180 A21 21 0 1 1 149 180 Z M201 180 A21 21 0 1 1 159 180 A21 21 0 1 1 201 180 Z\"/> \u003cpath fill=\"#8fd9a8\" d=\"M97 180 A21 21 0 1 1 55 180 A21 21 0 1 1 97 180 Z\"/> \u003c/svg>", "e": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"#171717\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z\"/> \u003cpath fill=\"#8fd9a8\" d=\"M97 76 A21 21 0 1 1 55 76 A21 21 0 1 1 97 76 Z M97 128 A21 21 0 1 1 55 128 A21 21 0 1 1 97 128 Z M97 180 A21 21 0 1 1 55 180 A21 21 0 1 1 97 180 Z M149 180 A21 21 0 1 1 107 180 A21 21 0 1 1 149 180 Z M201 180 A21 21 0 1 1 159 180 A21 21 0 1 1 201 180 Z\"/> \u003c/svg>", "f": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M80.8 8 L175.2 8 C228.53 8 248 27.47 248 80.8 L248 175.2 C248 228.53 228.53 248 175.2 248 L80.8 248 C27.47 248 8 228.53 8 175.2 L8 80.8 C8 27.47 27.47 8 80.8 8 Z M91 62 A29 29 0 1 1 33 62 A29 29 0 1 1 91 62 Z M91 128 A29 29 0 1 1 33 128 A29 29 0 1 1 91 128 Z M91 194 A29 29 0 1 1 33 194 A29 29 0 1 1 91 194 Z M157 194 A29 29 0 1 1 99 194 A29 29 0 1 1 157 194 Z M223 194 A29 29 0 1 1 165 194 A29 29 0 1 1 223 194 Z\"/> \u003c/svg>", "g": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M119.88 34.54 L181.76 51.11 C221.49 61.76 232.12 80.15 221.46 119.88 L204.89 181.76 C194.24 221.49 175.85 232.12 136.12 221.46 L74.24 204.89 C34.51 194.24 23.88 175.85 34.54 136.12 L51.11 74.24 C61.76 34.51 80.15 23.88 119.88 34.54 Z M113.16 75.59 A18.9 18.9 0 1 1 76.67 65.8 A18.9 18.9 0 1 1 113.16 75.59 Z M101.06 120.78 A18.9 18.9 0 1 1 64.55 111 A18.9 18.9 0 1 1 101.06 120.78 Z M88.95 165.97 A18.9 18.9 0 1 1 52.44 156.19 A18.9 18.9 0 1 1 88.95 165.97 Z M134.15 178.08 A18.9 18.9 0 1 1 97.64 168.3 A18.9 18.9 0 1 1 134.15 178.08 Z M179.33 190.2 A18.9 18.9 0 1 1 142.84 180.41 A18.9 18.9 0 1 1 179.33 190.2 Z\"/> \u003c/svg>", "h": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M92.4 30 L163.6 30 C209.31 30 226 46.69 226 92.4 L226 163.6 C226 209.31 209.31 226 163.6 226 L92.4 226 C46.69 226 30 209.31 30 163.6 L30 92.4 C30 46.69 46.69 30 92.4 30 Z M76 55 L76 55 A21 21 0 0 1 97 76 L97 92 A5 5 0 0 1 92 97 L60 97 A5 5 0 0 1 55 92 L55 76 A21 21 0 0 1 76 55 Z M60 107 L92 107 A5 5 0 0 1 97 112 L97 144 A5 5 0 0 1 92 149 L60 149 A5 5 0 0 1 55 144 L55 112 A5 5 0 0 1 60 107 Z M60 159 L92 159 A5 5 0 0 1 97 164 L97 196 A5 5 0 0 1 92 201 L76 201 A21 21 0 0 1 55 180 L55 164 A5 5 0 0 1 60 159 Z M112 159 L144 159 A5 5 0 0 1 149 164 L149 196 A5 5 0 0 1 144 201 L112 201 A5 5 0 0 1 107 196 L107 164 A5 5 0 0 1 112 159 Z M164 159 L180 159 A21 21 0 0 1 201 180 L201 180 A21 21 0 0 1 180 201 L164 201 A5 5 0 0 1 159 196 L159 164 A5 5 0 0 1 164 159 Z\"/> \u003c/svg>", "i": "\u003csvg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" role=\"img\" aria-hidden=\"true\"> \u003cpath fill=\"currentColor\" d=\"M88 58 A30 30 0 1 1 28 58 A30 30 0 1 1 88 58 Z M88 128 A30 30 0 1 1 28 128 A30 30 0 1 1 88 128 Z M88 198 A30 30 0 1 1 28 198 A30 30 0 1 1 88 198 Z M158 198 A30 30 0 1 1 98 198 A30 30 0 1 1 158 198 Z M228 198 A30 30 0 1 1 168 198 A30 30 0 1 1 228 198 Z\"/> \u003c/svg>"}</script>
+<script>
+{
+const SVG=JSON.parse(document.getElementById("svgs").textContent);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const words=(list)=>list.map(x=>({v:x.toLowerCase(),l:x}));
+const Q=[
+{id:"mark",sec:"The logo",t:"Which version is the main logo?",why:"The main logo goes on the website, the README, the About box and large icons. The other versions are cut from it.",opts:[
+ {v:"master",l:"Refined master",d:"Five round pips on a solid die. Reads as a die first, then as an L. One colour, so it works on any background.",svg:"master",rec:1},
+ {v:"square",l:"Square pips",d:"The pips are rounded squares, like Ludrift's islands. More software, less board game.",svg:"c"},
+ {v:"stencil",l:"Stencil L",d:"The pips join into one L-shaped slot. The L is clearer, the die less obvious.",svg:"h"},
+ {v:"pips",l:"Pips only",d:"No die, just five dots in an L. Lightest and most abstract; weaker when small.",svg:"i"},
+ {v:"tilted",l:"Tilted",d:"The die mid-roll. More motion; harder to line up in layouts.",svg:"g"}],
+ rec:"Refined master: clearest at every size, and the easiest to recolour."},
+{id:"icon",sec:"The logo",t:"What should the app icon look like?",why:"This is what you see in the app menu, the taskbar and Alt+Tab, next to other apps' icons.",opts:[
+ {v:"island",l:"Island tile",d:"A dark tile with mint pips: Ludrift's own look (dark islands, mint accent) in one square.",svg:"e",rec:1},
+ {v:"solid",l:"Solid die",d:"The main logo as it is. Brighter; stands out more in a dark taskbar.",svg:"master"},
+ {v:"twotone",l:"One mint pip",d:"A die with one mint corner pip. Distinctive, but needs two colours.",svg:"d"}],
+ rec:"Island tile: it looks like the app itself."},
+{id:"small",sec:"The logo",t:"Use a special cut for tiny sizes (16 to 32 px)?",why:"At 16 px (browser tabs, the tray) the normal pips blur together. The small cut has bigger pips and smaller gaps, so the L still reads.",opts:[
+ {v:"cut",l:"Yes, the small cut",d:"Used only at 16 to 32 px. Nobody notices the swap; the icon just stays sharp.",svg:"f",rec:1},
+ {v:"same",l:"No, one logo everywhere",d:"Simpler, but blurrier in tabs and the tray.",svg:"master"}],
+ rec:"Yes. Many apps ship a separate small icon for this reason."},
+{id:"colour",sec:"The logo",t:"What colour is the logo?",why:"Ludrift follows your system accent colour. The logo can follow it too, or keep one colour so it's always recognisable.",opts:[
+ {v:"accent",l:"Follows the accent",d:"Inside the app it takes your accent colour (mint by default). Outside the app (website, README) it's mint.",rec:1},
+ {v:"mint",l:"Always mint",d:"Mint everywhere, whatever the accent. Most recognisable."},
+ {v:"mono",l:"Always white or black",d:"No colour, like a tray icon. Calmest, least branded."}],
+ rec:"Follow the accent inside the app, mint everywhere else."},
+{id:"dice",sec:"The logo",t:"Is a die okay as the symbol?",why:"Some people link dice with gambling. The calm style and the L make it read as play, but it's worth a conscious yes.",opts:[
+ {v:"fine",l:"Fine, keep the die",d:"Dice are one of the oldest games there are. That's the point.",rec:1},
+ {v:"soften",l:"Soften it",d:"Keep the pips, lose the die shape (the pips-only version)."},
+ {v:"other",l:"Switch concept",d:"Use another of the 31 concepts. Say which in the notes."}],
+ rec:"Keep it."},
+{id:"word",sec:"The logo",t:"How should the name look next to the icon?",why:"The lockup is the icon plus the name. Its letters are drawn by hand: rounded and geometric, to match the soft die.",opts:[
+ {v:"keep",l:"Keep these letters",d:"Rounded and geometric.",svg:"lockup",wide:1,rec:1},
+ {v:"rounder",l:"Friendlier",d:"Rounder and heavier, more playful."},
+ {v:"sharper",l:"More technical",d:"Tighter, squarer letters: more tool than toy."},
+ {v:"none",l:"Icon only",d:"No drawn name; it's just written in the interface font."}],
+ rec:"Keep them. I'll fine-tune the spacing in the brand kit."},
+{id:"promise",sec:"What Ludrift stands for",t:"What's Ludrift's promise, in one line?",why:"It becomes the tagline and the README's first line, and it guides every choice in the brand kit.",opts:[
+ {v:"calm",l:"All your games, one calm place.",d:"About the feeling: tidy, quiet, no clutter.",rec:1},
+ {v:"control",l:"Your games, your rules, on Linux.",d:"About control: settings per game, no lock-in, open source."},
+ {v:"away",l:"A launcher that gets out of the way.",d:"About speed: click Play, and play."},
+ {v:"own",l:"My own words",d:"Write them in the notes."}],
+ rec:"The first one, but your own words beat all three."},
+{id:"feel",sec:"What Ludrift stands for",multi:3,t:"Pick up to three words for how Ludrift should feel.",why:"These steer the colours, shapes and tone of voice in the brand kit.",opts:words(["Calm","Playful","Precise","Open","Powerful","Cosy","Technical","Friendly","Bold","Light"]),
+ rec:"My guess: calm, open and playful."},
+{id:"who",sec:"What Ludrift stands for",t:"Who is Ludrift for, first?",why:"A brand speaks best to one person. Everyone else still fits.",opts:[
+ {v:"me",l:"Me",d:"Built for my own setup and taste. Others are welcome."},
+ {v:"tinkerers",l:"Linux gamers who tinker",d:"People who use Proton, tweak settings and read ProtonDB.",rec:1},
+ {v:"new",l:"People new to Linux gaming",d:"Coming from Windows; they want it to just work."},
+ {v:"all",l:"Everyone",d:"No one in particular."}],
+ rec:"Tinkerers: per-game settings, the terminal and AI access serve them best."},
+{id:"voice",sec:"What Ludrift stands for",t:"How should Ludrift talk?",why:"Buttons, errors, the website: one voice everywhere.",opts:[
+ {v:"plain",l:"Plain and friendly",d:"“Couldn't start Syberia: Proton 9 isn't installed. Install it?”",rec:1},
+ {v:"witty",l:"Nerdy and witty",d:"“Syberia won't wake up. Proton 9 went missing. Fetch it?”"},
+ {v:"quiet",l:"Short and quiet",d:"“Proton 9 missing.”"}],
+ rec:"Plain and friendly. It's how the app already talks."},
+{id:"never",sec:"What Ludrift stands for",multi:8,t:"What must Ludrift never look or feel like?",why:"What to avoid is often clearer than what to aim for. Pick as many as you like.",opts:words(["Corporate","Gamer RGB","Cluttered","Windows-like","Childish","Cold","Ads and upsells","Busy animation"]),
+ rec:"My guess: gamer RGB, cluttered, and ads."},
+{id:"name",sec:"What Ludrift stands for",t:"What does the name mean to you?",why:"My reading: ludus (Latin for play) plus drift (moving freely, no lock-in). If you meant something else, the brand story should say so.",opts:[
+ {v:"yes",l:"That's it",d:"Play, plus drift."},
+ {v:"else",l:"Something else",d:"Tell me in the notes."}],
+ rec:"Only you know this one."}
+];
+const BY=Object.fromEntries(Q.map(q=>[q.id,q]));
+const KEY="ludrift-brand-review";
+let st={};try{st=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){st={}}
+let db=null,online=false;
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
+const done=id=>{const a=st[id];return !!a&&((Array.isArray(a.c)?a.c.length:a.c)||(a.n||"").trim())};
+const icon=(k,wide)=>k&&SVG[k]?SVG[k].replace("<svg",wide?'<svg style="width:104px"':"<svg"):"";
+$("big").innerHTML=SVG.master;
+const STRIP=[["master","Refined master"],["c","Square pips"],["h","Stencil L"],["i","Pips only"],["e","Island tile"],["f","Small cut"],["d","One mint pip"]];
+$("strip").innerHTML=STRIP.map(([k,l])=>`<figure>${SVG[k]||""}<figcaption>${esc(l)}</figcaption></figure>`).join("");
+let html="",sec="";
+for(const q of Q){
+ if(q.sec!==sec){sec=q.sec;html+=`<h2 class="sec">${esc(sec)}</h2>`}
+ html+=`<section class="card" id="q-${q.id}"><h2>${esc(q.t)}</h2><p class="why">${esc(q.why)}</p>
+ <div class="opts${q.multi?" chips":""}" role="${q.multi?"group":"radiogroup"}" aria-label="${esc(q.t)}">
+ ${q.opts.map(o=>`<button type="button" class="opt" role="${q.multi?"checkbox":"radio"}" aria-checked="false" data-q="${q.id}" data-v="${esc(o.v)}">${icon(o.svg,o.wide)}<div><b>${esc(o.l)}</b>${o.d?`<span>${esc(o.d)}</span>`:""}${o.rec?"<em>My pick</em>":""}</div></button>`).join("")}
+ </div><p class="rec"><strong>I'd pick:</strong> ${esc(q.rec)}</p>
+ <textarea data-n="${q.id}" placeholder="Anything to add? (optional)" aria-label="Notes for: ${esc(q.t)}"></textarea>
+ <p class="saved" id="s-${q.id}"></p></section>`;
+}
+html+=`<p class="done">When you're done, nothing else is needed: Claude reads the answers from here. If this page says it's saving only in this browser, press Copy answers and paste them into the chat.</p>`;
+$("main").innerHTML=html;
+const paint=id=>{const a=st[id]||{},q=BY[id];
+ for(const b of document.querySelectorAll(`.opt[data-q="${id}"]`)){const on=q.multi?(a.c||[]).includes(b.dataset.v):a.c===b.dataset.v;b.setAttribute("aria-checked",on?"true":"false")}
+ const t=document.querySelector(`textarea[data-n="${id}"]`);if(t&&document.activeElement!==t)t.value=a.n||""};
+const mark=(id,text)=>{const el=$("s-"+id);if(el)el.textContent=text};
+const progress=()=>{const n=Q.filter(q=>done(q.id)).length;$("count").textContent=`${n} of ${Q.length} answered`;$("meter").style.width=(100*n/Q.length)+"%"};
+const setStatus=s=>{$("state").textContent={local:"Saving in this browser only",loading:"Connecting…",slow:"Still connecting…",online:"Saved where Claude can read it",error:"Couldn't connect: saving in this browser only"}[s]||""};
+const timers={};
+const push=id=>{if(!db||!online)return;const a=st[id];clearTimeout(timers[id]);timers[id]=setTimeout(()=>{
+ db.doc("answers/"+id).set({choice:a.c??null,notes:a.n||"",at:a.at||Date.now()}).then(()=>mark(id,"Saved")).catch(()=>mark(id,"Not saved: kept in this browser"))},400)};
+const change=(id,fn)=>{const a={...(st[id]||{c:null,n:""})};fn(a);a.at=Date.now();st[id]=a;saveLocal();paint(id);progress();mark(id,db&&online?"Saving…":"Saved in this browser");push(id)};
+document.addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;const q=BY[b.dataset.q],v=b.dataset.v;
+ change(q.id,a=>{if(q.multi){const c=new Set(a.c||[]);if(c.has(v))c.delete(v);else if(c.size<q.multi)c.add(v);a.c=[...c]}else a.c=a.c===v?null:v})});
+document.addEventListener("input",e=>{const t=e.target.closest("textarea[data-n]");if(!t)return;change(t.dataset.n,a=>{a.n=t.value})});
+const md=()=>"# Ludrift logo and brand: answers\n\n"+Q.map(q=>{const a=st[q.id]||{};const lab=v=>(q.opts.find(o=>o.v===v)||{}).l||v;
+ const pick=q.multi?((a.c||[]).map(lab).join(", ")||"(no pick)"):(a.c?lab(a.c):"(no pick, use the default)");
+ return `## ${q.t}\n\n**Pick:** ${pick}\n${(a.n||"").trim()?`\n**Notes:** ${a.n.trim()}\n`:""}`}).join("\n");
+const toast=t=>{const el=$("toast");el.textContent=t;el.classList.add("on");setTimeout(()=>el.classList.remove("on"),1800)};
+$("copy").addEventListener("click",async()=>{const text=md();try{await navigator.clipboard.writeText(text);toast("Copied")}catch(e){$("sheet-text").value=text;$("sheet").hidden=false;$("sheet-text").select()}});
+$("sheet-close").addEventListener("click",()=>{$("sheet").hidden=true});
+for(const q of Q)paint(q.id);progress();setStatus("local");
+const connect=async()=>{let d=null;try{d=window.claude&&window.claude.use?await window.claude.use("db"):null}catch(e){d=null}
+ if(!d){setStatus("local");return}
+ db=d;setStatus("loading");const tm=setTimeout(()=>{if(!online)setStatus("slow")},10000);let first=true;
+ db.collection("answers").onSnapshot(snap=>{const remote={};
+  for(const doc of snap.docs){const r=doc.data();if(!r||!BY[doc.id])continue;remote[doc.id]=r.at||0;const l=st[doc.id];
+   if(!l||(r.at||0)>(l.at||0)){st[doc.id]={c:r.choice??null,n:r.notes||"",at:r.at||0};paint(doc.id);mark(doc.id,"Saved")}}
+  if(!snap.metadata.fromCache){clearTimeout(tm);online=true;setStatus("online");
+   if(first){first=false;for(const id in st){if(BY[id]&&done(id)&&(st[id].at||0)>(remote[id]??-1))push(id)}}}
+  saveLocal();progress()},()=>{clearTimeout(tm);setStatus("error")})};
+connect();
+}
+</script>
+</body>
+</html>

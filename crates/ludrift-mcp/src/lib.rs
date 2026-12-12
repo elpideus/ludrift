@@ -62,16 +62,20 @@ impl LudriftMcp {
     ) -> Result<CallToolResult, ErrorData> {
         let name = action_name(tool_name);
         let input = arguments.map(Value::Object).unwrap_or(Value::Null);
-        Ok(match self.engine.call(Caller::Ai, &name, input) {
-            Ok(output) => CallToolResult::success(vec![ContentBlock::text(pretty(&output))]),
-            Err(ActionError::NotFound(_)) => {
-                return Err(ErrorData::invalid_params(
-                    format!("Ludrift has no tool called “{tool_name}”"),
-                    None,
-                ));
-            }
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
-        })
+        // with a window open, its engine runs the call, so the change shows there and can be
+        // approved in a dialog
+        Ok(
+            match ludrift_ipc::call(&self.engine, Caller::Ai, &name, input) {
+                Ok(output) => CallToolResult::success(vec![ContentBlock::text(pretty(&output))]),
+                Err(ActionError::NotFound(_)) => {
+                    return Err(ErrorData::invalid_params(
+                        format!("Ludrift has no tool called “{tool_name}”"),
+                        None,
+                    ));
+                }
+                Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
+            },
+        )
     }
 }
 

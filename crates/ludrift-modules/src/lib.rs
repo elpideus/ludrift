@@ -20,6 +20,10 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_settings::module::SettingsModule));
     #[cfg(feature = "system")]
     list.push(Box::new(ludrift_detect::DetectModule));
+    #[cfg(feature = "steam")]
+    list.push(Box::new(ludrift_store_steam::SteamModule));
+    #[cfg(feature = "library")]
+    list.push(Box::new(ludrift_library::LibraryModule));
     list
 }
 

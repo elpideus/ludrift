@@ -1,27 +1,35 @@
-//! The trait every runner implements: how a game is started (Steam, umu, native, Twintail…).
+//! How a game is started.
 //!
-//! First draft, to be shaped by milestone 1. The settings engine (`ludrift-settings`) already has
-//! runners of its own from GSet; this trait will wrap them once the library module exists.
+//! Stores return a [`LaunchCommand`] (see [`crate::store::Store::launch`]). Runners that wrap games
+//! of any store (umu-launcher for Windows games, later) will plug in here too.
 
-use crate::game::Game;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The command that starts a game.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct LaunchCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Variables added to the environment.
     pub env: BTreeMap<String, String>,
     pub working_dir: Option<PathBuf>,
+    /// Whether the started process is the game itself, so its lifetime is the play session. False
+    /// when a launcher starts the game and returns (Steam): that store records playtime itself.
+    pub is_game_process: bool,
 }
 
-/// A way to start games.
-pub trait Runner: Send + Sync {
-    /// Lowercase id: `steam`, `umu`, `native`, `twintail`.
-    fn id(&self) -> &'static str;
-    /// Whether this runner can start the game.
-    fn can_run(&self, game: &Game) -> bool;
-    /// The command that starts it, before the game's settings are applied.
-    fn command(&self, game: &Game) -> Result<LaunchCommand, String>;
+impl LaunchCommand {
+    pub fn new(program: impl Into<PathBuf>) -> LaunchCommand {
+        LaunchCommand {
+            program: program.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn arg(mut self, arg: impl Into<String>) -> LaunchCommand {
+        self.args.push(arg.into());
+        self
+    }
 }

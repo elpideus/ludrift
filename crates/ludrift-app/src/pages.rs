@@ -1,30 +1,71 @@
-//! What each page shows. Pages read everything through the engine's actions, like every front end.
+//! What each page shows. Pages read everything through the library model ([`crate::data`]), which
+//! talks to the engine's actions like every front end.
 
+use crate::data::{self, Game, Library, Sort};
+use crate::shell::Shell;
 use crate::theme;
-use gpui::{
-    FontWeight, IntoElement, ParentElement, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb,
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::Select;
+use gpui_kit::component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
+use gpui_kit::{
+    AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
+    SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    uniform_list,
 };
-use ludrift_core::{Caller, Engine};
-use serde_json::Value;
+use ludrift_core::GameDetails;
+use std::ops::Range;
+use std::path::PathBuf;
 
 /// The Library page: the library column on the left, the selected game's details on the right
-/// (the layout of the drawing in SPEC.md section 7). Until the library exists (milestone 1), the
-/// details area shows what this Ludrift is built from.
-pub fn library(engine: &Engine) -> impl IntoElement + use<> {
+/// (the layout of the drawing in SPEC.md section 7).
+pub fn library(shell: &Shell, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
         .h_full()
         .flex()
         .gap_2()
-        .child(library_column())
-        .child(details(engine))
+        .child(library_column(shell, cx))
+        .child(details(shell, cx))
 }
 
-fn library_column() -> impl IntoElement {
+// ---- the library column ----
+
+fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    let library = shell.library.read(cx);
+    let count = library.visible().len();
+    let total = library.games.len();
+    let filtered = library.installed_only || library.favorites_only;
+    let body: AnyElement = if library.loading {
+        message("Reading your library…", "Looking at your stores.")
+    } else if let Some(error) = &library.error {
+        message("Couldn't read the library", error)
+    } else if total == 0 {
+        message(
+            "No games yet",
+            "Install a game in Steam, or add one with: ludrift game add",
+        )
+    } else if count == 0 {
+        message(
+            "Nothing matches",
+            "Try another search, or clear the filters.",
+        )
+    } else {
+        cover_grid(count, cx).into_any_element()
+    };
+    let summary = if count == total {
+        format!("{total} games")
+    } else {
+        format!("{count} of {total} games")
+    };
+
     div()
         .w(px(theme::LIBRARY_WIDTH))
+        .flex_none()
         .h_full()
         .flex()
         .flex_col()
@@ -35,155 +76,577 @@ fn library_column() -> impl IntoElement {
         .child(
             div()
                 .flex()
+                .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .flex_1()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(theme::control())
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child("Search games…"),
+                    div().flex_1().min_w_0().child(
+                        Input::new(&shell.search)
+                            .cleanable(true)
+                            .prefix(Icon::new(IconName::Search).small()),
+                    ),
                 )
-                .child(pill("Filters"))
-                .child(pill("View")),
+                .child(filters_menu(shell.library.downgrade(), filtered))
+                .child(view_menu(shell.library.downgrade())),
+        )
+        .child(div().text_xs().text_color(theme::text_dim()).child(summary))
+        .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+}
+
+/// Filters: what the column lets through.
+fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement {
+    Button::new("filters")
+        .ghost()
+        .icon(Icon::new(Lucide::Funnel))
+        .tooltip("Filters")
+        .selected(active)
+        .dropdown_menu(move |menu, _, cx| {
+            let Some(l) = library.upgrade() else {
+                return menu;
+            };
+            let (installed, favorites) = {
+                let l = l.read(cx);
+                (l.installed_only, l.favorites_only)
+            };
+            menu.item(toggle(&library, "Installed only", installed, |l| {
+                l.installed_only = !l.installed_only
+            }))
+            .item(toggle(&library, "Favourites only", favorites, |l| {
+                l.favorites_only = !l.favorites_only
+            }))
+        })
+}
+
+/// View: how the column sorts and shows games.
+fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
+    Button::new("view")
+        .ghost()
+        .icon(Icon::new(Lucide::LayoutGrid))
+        .tooltip("View")
+        .dropdown_menu(move |menu, _, cx| {
+            let Some(l) = library.upgrade() else {
+                return menu;
+            };
+            let (sort, names) = {
+                let l = l.read(cx);
+                (l.sort, l.show_names)
+            };
+            let mut menu = menu.item(PopupMenuItem::label("Sort by"));
+            for s in Sort::ALL {
+                menu = menu.item(toggle(&library, s.label(), sort == s, move |l| l.sort = s));
+            }
+            menu.item(PopupMenuItem::separator()).item(toggle(
+                &library,
+                "Names under covers",
+                names,
+                |l| l.show_names = !l.show_names,
+            ))
+        })
+}
+
+/// A menu item with a check mark that changes the library model.
+fn toggle(
+    library: &WeakEntity<Library>,
+    label: &'static str,
+    checked: bool,
+    change: impl Fn(&mut Library) + 'static,
+) -> PopupMenuItem {
+    let library = library.clone();
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            library
+                .update(cx, |l, cx| {
+                    change(l);
+                    cx.notify();
+                })
+                .ok();
+        })
+}
+
+/// The covers, a row at a time. Only the rows on screen are built, so big libraries stay fast.
+fn cover_grid(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
+    let rows = count.div_ceil(theme::COVERS_PER_ROW);
+    uniform_list(
+        "covers",
+        rows,
+        cx.processor(|this: &mut Shell, range: Range<usize>, _, cx| {
+            let library = this.library.read(cx);
+            let selected = library.selected;
+            let names = library.show_names;
+            let visible = library.visible();
+            let per_row = theme::COVERS_PER_ROW;
+            let rows: Vec<Vec<Game>> = range
+                .map(|row| {
+                    let start = row * per_row;
+                    let end = (start + per_row).min(visible.len());
+                    visible[start.min(end)..end]
+                        .iter()
+                        .map(|g| (*g).clone())
+                        .collect()
+                })
+                .collect();
+            let mut out = Vec::with_capacity(rows.len());
+            for games in rows {
+                let mut covers = Vec::with_capacity(games.len());
+                for g in &games {
+                    let on = selected == Some(g.id);
+                    covers.push(cover(g, on, names || on, cx));
+                }
+                out.push(div().w_full().flex().gap_3().pb_3().children(covers));
+            }
+            out
+        }),
+    )
+    .flex_1()
+    .min_h_0()
+}
+
+fn cover(
+    game: &Game,
+    selected: bool,
+    show_name: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let id = game.id;
+    let name = game.name.clone();
+    let art = match &game.art.cover {
+        Some(path) => {
+            let fallback = name.clone();
+            img(PathBuf::from(path))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || cover_placeholder(&fallback))
+                .into_any_element()
+        }
+        None => cover_placeholder(&name),
+    };
+    div()
+        .id(ElementId::from(("cover", id as u64)))
+        .w(px(theme::COVER_W))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(theme::COVER_W))
+                .h(px(theme::COVER_H))
+                .rounded_lg()
+                .overflow_hidden()
+                .border_2()
+                .border_color(if selected {
+                    theme::accent()
+                } else {
+                    Rgba {
+                        a: 0.,
+                        ..theme::accent()
+                    }
+                })
+                .bg(theme::control())
+                // games that aren't installed are dimmed, like in the stores
+                .when(!game.installed, |d| d.opacity(0.55))
+                .hover(|s| s.border_color(theme::edge()))
+                .child(art),
+        )
+        // the name line keeps its height when hidden, so every row is the same height
+        .child(
+            div()
+                .h(px(16.))
+                .text_xs()
+                .truncate()
+                .text_color(if selected {
+                    theme::text()
+                } else {
+                    theme::text_dim()
+                })
+                .when(show_name, |d| d.child(name)),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.library.update(cx, |l, cx| l.select(id, cx));
+        }))
+}
+
+/// A cover without art: the game's name on a plain tile.
+fn cover_placeholder(name: &str) -> AnyElement {
+    div()
+        .size_full()
+        .p_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::control())
+        .text_xs()
+        .text_center()
+        .text_color(theme::text_dim())
+        .child(name.to_string())
+        .into_any_element()
+}
+
+/// A short message in the middle of an area: a title and a line under it.
+fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_4()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_center()
+                .child(title.into()),
         )
         .child(
             div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("No games yet"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child("Your library appears here in milestone 1."),
-                ),
+                .text_xs()
+                .text_center()
+                .text_color(theme::text_dim())
+                .child(text.into()),
         )
+        .into_any_element()
 }
 
-fn pill(label: &'static str) -> impl IntoElement {
-    div()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .bg(theme::control())
-        .text_sm()
-        .text_color(theme::text_dim())
-        .child(label)
-}
+// ---- the details area ----
 
-fn details(engine: &Engine) -> impl IntoElement + use<> {
-    let modules = engine
-        .call(Caller::Window, "modules.list", Value::Null)
-        .unwrap_or_default();
-    let action_count = engine
-        .call(Caller::Window, "actions.list", Value::Null)
-        .ok()
-        .and_then(|v| v.as_array().map(Vec::len))
-        .unwrap_or(0);
-
-    div()
+fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    let area = div()
         .flex_1()
         .min_w_0()
         .h_full()
         .flex()
         .flex_col()
-        .gap_4()
         .rounded_2xl()
         .overflow_hidden()
-        .bg(theme::island())
-        // the background: the game's art, blurred into the page (here a gradient stands in)
+        .bg(theme::island());
+    let library = shell.library.read(cx);
+    let Some(game) = library.selected_game().cloned() else {
+        let text = if library.loading {
+            "Loading…"
+        } else {
+            "Pick a game on the left to see it here."
+        };
+        return area.child(message("No game selected", text));
+    };
+    let info = library.info.clone().filter(|i| i.game.id == game.id);
+    let store = library.details.get(&game.id).cloned();
+    let notice = library.notice.clone();
+
+    area.child(hero(&game))
+        .child(play_bar(&game, notice, cx))
         .child(
             div()
-                .w_full()
-                .h(px(230.))
-                .flex()
-                .items_end()
-                .p_6()
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(rgb(0x2b4a5e), 0.),
-                    linear_color_stop(theme::island(), 1.),
-                ))
-                .child(
-                    div()
-                        .text_3xl()
-                        .font_weight(FontWeight::BOLD)
-                        .child("LUDRIFT"),
-                ),
-        )
-        // the Play bar
-        .child(
-            div()
-                .mx_4()
-                .flex()
-                .items_center()
-                .gap_3()
-                .p_2()
-                .rounded_xl()
-                .bg(theme::card())
-                .border_1()
-                .border_color(theme::edge())
-                .child(
-                    div()
-                        .px_5()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(theme::accent())
-                        .text_color(theme::on_accent())
-                        .font_weight(FontWeight::BOLD)
-                        .child("Play"),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child("Pick a game in the library to play it."),
-                ),
-        )
-        // the bento
-        .child(
-            div()
+                .id("details-body")
                 .flex_1()
-                .flex()
-                .gap_4()
-                .px_4()
-                .pb_4()
-                .child(card("Built from these modules").children(module_rows(&modules)))
+                .min_h_0()
+                .overflow_y_scrollbar()
                 .child(
-                    card("Actions")
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_4()
+                        .px_4()
+                        .pb_4()
                         .child(
                             div()
-                                .text_3xl()
-                                .font_weight(FontWeight::BOLD)
-                                .child(action_count.to_string()),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .children(about(store.as_ref()))
+                                .children(requirements(store.as_ref().and_then(|d| d.as_ref()))),
                         )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::text_dim())
-                                .child("Everything Ludrift can do. The same list works in a terminal (ludrift actions) and for AI assistants (ludrift mcp)."),
-                        ),
+                        .child(info_card(
+                            shell,
+                            &game,
+                            info.as_ref(),
+                            store.as_ref().and_then(|d| d.as_ref()),
+                        )),
                 ),
         )
 }
 
-fn card(title: &'static str) -> gpui::Div {
+/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it.
+fn hero(game: &Game) -> impl IntoElement {
+    let background = match &game.art.hero {
+        Some(path) => img(PathBuf::from(path))
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .absolute()
+            .inset_0()
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(theme::card(), 0.),
+                linear_color_stop(theme::island(), 1.),
+            ))
+            .into_any_element(),
+    };
+    let title = match &game.art.logo {
+        Some(path) => img(PathBuf::from(path))
+            .w(px(360.))
+            .h(px(110.))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => div()
+            .text_3xl()
+            .font_weight(FontWeight::BOLD)
+            .child(game.name.clone())
+            .into_any_element(),
+    };
     div()
-        .flex_1()
-        .min_w_0()
+        .relative()
+        .w_full()
+        .h(px(260.))
+        .flex_none()
+        .overflow_hidden()
+        .child(background)
+        .child(div().absolute().inset_0().bg(linear_gradient(
+            180.,
+            linear_color_stop(
+                Rgba {
+                    a: 0.,
+                    ..theme::island()
+                },
+                0.35,
+            ),
+            linear_color_stop(theme::island(), 1.),
+        )))
+        .child(div().absolute().left(px(24.)).bottom(px(12.)).child(title))
+}
+
+/// Play, favourite, and how much it's been played.
+fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> impl IntoElement {
+    let id = game.id;
+    let favorite = game.favorite;
+    let played = match game.last_played {
+        Some(t) => format!(
+            "{} · last played {}",
+            data::playtime(game.playtime_minutes),
+            data::date(t)
+        ),
+        None => data::playtime(game.playtime_minutes),
+    };
+    div()
+        .mx_4()
+        .mb_4()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .p_2()
+        .rounded_xl()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
+        .child(
+            Button::new("play")
+                .primary()
+                .large()
+                .icon(IconName::Play)
+                .label(if game.installed {
+                    "Play"
+                } else {
+                    "Not installed"
+                })
+                .disabled(!game.installed)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.library.update(cx, |l, cx| l.launch(id, cx));
+                })),
+        )
+        .child(
+            Button::new("favorite")
+                .ghost()
+                .icon(if favorite {
+                    IconName::StarFill
+                } else {
+                    IconName::Star
+                })
+                .tooltip(if favorite {
+                    "Remove from favourites"
+                } else {
+                    "Add to favourites"
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.library
+                        .update(cx, |l, cx| l.set_favorite(id, !favorite, cx));
+                })),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(theme::text_dim())
+                .truncate()
+                .child(played),
+        )
+        .children(notice.map(|n| {
+            div()
+                .max_w(px(260.))
+                .text_sm()
+                .truncate()
+                .text_color(theme::text_dim())
+                .child(n)
+        }))
+}
+
+/// About: the store's description, a paragraph per block.
+fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
+    let text = match store {
+        // still asking the store
+        None => "Loading the store's description…".to_string(),
+        Some(None) => return None,
+        Some(Some(d)) => d.description.clone()?,
+    };
+    let paragraphs: Vec<_> = text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            div()
+                .text_sm()
+                .text_color(theme::text_dim())
+                .child(p.to_string())
+        })
+        .collect();
+    Some(card("About").gap_2().children(paragraphs))
+}
+
+/// System requirements, as the store lists them.
+fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
+    let store = store?;
+    let parts: Vec<_> = [
+        ("Minimum", &store.requirements_minimum),
+        ("Recommended", &store.requirements_recommended),
+    ]
+    .into_iter()
+    .filter_map(|(label, text)| {
+        let text = text.as_ref()?.trim().to_string();
+        (!text.is_empty()).then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_dim())
+                        .child(label),
+                )
+                .child(div().text_xs().text_color(theme::text_dim()).child(text))
+        })
+    })
+    .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Some(card("Requirements").child(div().flex().gap_4().children(parts)))
+}
+
+/// The facts: status, store, size, folder, collections, and what the store says.
+fn info_card(
+    shell: &Shell,
+    game: &Game,
+    info: Option<&data::GameInfo>,
+    store: Option<&GameDetails>,
+) -> impl IntoElement {
+    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    rows.push((
+        "Store",
+        game.stores
+            .iter()
+            .map(|s| store_name(s))
+            .collect::<Vec<_>>()
+            .join(", "),
+    ));
+    if let Some(info) = info {
+        if let Some(size) = info.copies.iter().find_map(|c| c.size_bytes) {
+            rows.push(("Size", data::size(size)));
+        }
+        if let Some(dir) = info.copies.iter().find_map(|c| c.install_dir.clone()) {
+            rows.push(("Folder", dir));
+        }
+        if !info.collections.is_empty() {
+            rows.push(("Collections", info.collections.join(", ")));
+        }
+    }
+    if let Some(d) = store {
+        if let Some(date) = &d.release_date {
+            rows.push(("Released", date.clone()));
+        }
+        if !d.developers.is_empty() {
+            rows.push(("Developer", d.developers.join(", ")));
+        }
+        if !d.publishers.is_empty() {
+            rows.push(("Publisher", d.publishers.join(", ")));
+        }
+        if !d.genres.is_empty() {
+            rows.push(("Genres", d.genres.join(", ")));
+        }
+    }
+    rows.retain(|(_, v)| !v.is_empty());
+
+    card("Info")
+        .w(px(300.))
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(96.))
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child("Status"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Select::new(&shell.status).small().placeholder("Not played")),
+                ),
+        )
+        .children(rows.into_iter().map(|(label, value)| {
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().text_xs().child(value))
+        }))
+}
+
+/// A store's id as people say it.
+fn store_name(id: &str) -> String {
+    match id {
+        "steam" => "Steam".into(),
+        "epic" => "Epic Games".into(),
+        "gog" => "GOG".into(),
+        "custom" => "Added by you".into(),
+        other => other.to_string(),
+    }
+}
+
+fn card(title: &'static str) -> gpui_kit::Div {
+    div()
         .flex()
         .flex_col()
         .gap_3()
@@ -198,30 +661,6 @@ fn card(title: &'static str) -> gpui::Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
-}
-
-fn module_rows(modules: &Value) -> Vec<gpui::Div> {
-    modules
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .map(|m| {
-                    let field =
-                        |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_sm().child(field("name")))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme::text_dim())
-                                .child(field("summary")),
-                        )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// A page that comes later: its name and when.

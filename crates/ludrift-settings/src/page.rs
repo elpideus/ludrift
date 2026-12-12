@@ -1,0 +1,341 @@
+//! A game's settings page, as the window, the terminal and AI assistants see it: every setting that
+//! reaches the game, with its effective value, where that value comes from, whether it applies
+//! right now, and what the game's community profile suggests. Also the changes to it.
+
+use crate::config::{self, AppConfig, GameConfig, GameInfo};
+use crate::profile::{self, Profile, Profiles};
+use crate::resolve::{self, Source};
+use crate::runner::Runner;
+use crate::schema::{GROUPS, Group, Schema, SettingDef};
+use crate::value::Value;
+use crate::{Paths, slug};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Which game: its settings file (by key or name), or a Steam app id.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Which {
+    /// The game's settings file: its key (as `settings games` shows it) or its name.
+    pub game: Option<String>,
+    /// Or a Steam app id. A Steam game gets its settings file the first time a value is set.
+    pub steam_id: Option<u64>,
+    /// The game's name, used when a Steam game's settings file is made.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Suggestion {
+    pub value: Value,
+    pub why: String,
+}
+
+/// One setting on the page.
+#[derive(Debug, Serialize)]
+pub struct Item {
+    #[serde(flatten)]
+    pub def: SettingDef,
+    /// What the game gets: from the layers (defaults → your defaults → this game → preset).
+    pub value: Value,
+    /// Where `value` comes from.
+    pub source: Source,
+    /// The game's own value, if it has one.
+    pub own: Option<Value>,
+    /// Whether it applies right now, given the other values (see `off` for why not).
+    pub applies: bool,
+    /// What the game's community profile suggests, when that differs from the value and you
+    /// haven't hidden it.
+    pub suggestion: Option<Suggestion>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Page {
+    /// The settings file's key, once the game has one.
+    pub key: Option<String>,
+    pub name: String,
+    pub file: Option<PathBuf>,
+    /// The community profile describing the game.
+    pub profile: Option<String>,
+    pub notes: Vec<String>,
+    /// The preset in use (picked by hand, or none).
+    pub preset: Option<String>,
+    pub groups: Vec<Group>,
+    pub settings: Vec<Item>,
+}
+
+fn profiles(paths: &Paths) -> Profiles {
+    Profiles::load(&profile::dirs(paths))
+}
+
+/// The game's settings file, if it has one.
+fn existing(paths: &Paths, which: &Which) -> Result<Option<GameConfig>, String> {
+    if let Some(id) = which.steam_id {
+        return Ok(config::game_for_steam(paths, id).0);
+    }
+    let Some(wanted) = which.game.as_deref() else {
+        return Err("say which game: game=<key or name>, or steam_id=<app id>".into());
+    };
+    let lower = wanted.to_lowercase();
+    let (games, _) = config::all_games(paths);
+    games
+        .into_iter()
+        .find(|g| g.key.to_lowercase() == lower || g.info.name.to_lowercase() == lower)
+        .map(Some)
+        .ok_or_else(|| {
+            format!("no game called “{wanted}” has settings (see: ludrift settings games)")
+        })
+}
+
+/// A Steam game's new settings file (not saved), named and filled like the launcher does the first
+/// time it meets a game.
+fn new_steam_game(
+    paths: &Paths,
+    app: &AppConfig,
+    profiles: &Profiles,
+    id: u64,
+    name: Option<&str>,
+) -> GameConfig {
+    let profile = profiles.for_steam(id);
+    let root = ludrift_steam::steam_root(&paths.home);
+    let installed = ludrift_steam::installed_apps(&root)
+        .into_iter()
+        .find(|a| a.id == id);
+    let name = profile
+        .map(|p| p.name.clone())
+        .or_else(|| name.map(str::to_string))
+        .or_else(|| installed.as_ref().map(|a| a.name.clone()))
+        .unwrap_or_else(|| format!("Steam game {id}"));
+    let base = profile.map(|p| p.id.clone()).unwrap_or_else(|| slug(&name));
+    let base = if base.is_empty() {
+        format!("steam-{id}")
+    } else {
+        base
+    };
+    let mut key = base.clone();
+    let mut n = 2;
+    while GameConfig::path_for(paths, &key).exists() {
+        key = format!("{base}-{n}");
+        n += 1;
+    }
+    let info = GameInfo {
+        name,
+        steam: Some(id),
+        profile: profile.map(|p| p.id.clone()),
+        engine: profile
+            .and_then(|p| p.engine.clone())
+            .or_else(|| installed.and_then(|a| ludrift_steam::engine_of(&a.install_dir))),
+        via: Some("Steam".into()),
+        ..Default::default()
+    };
+    let mut game = GameConfig::new(paths, &key, info);
+    for (k, v) in resolve::start_values(profile, app.new_games) {
+        game.set(&k, Some(v));
+    }
+    game
+}
+
+fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profile> {
+    game.info
+        .profile
+        .as_deref()
+        .and_then(|p| profiles.get(p))
+        .or_else(|| game.info.steam.and_then(|s| profiles.for_steam(s)))
+}
+
+fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool) -> Page {
+    let profile = profile_of(profiles, game);
+    let schema = Schema::of(profile, Runner::of(&game.info));
+    let resolved = resolve::resolve(&schema, app, game, game.pinned.as_deref());
+    let open = resolve::open_suggestions(&schema, profile, game, &resolved);
+    let settings = schema
+        .settings
+        .iter()
+        .filter(|d| !d.hidden || game.values.contains_key(&d.key))
+        .map(|d| Item {
+            value: resolved.get(&d.key),
+            source: resolved
+                .source
+                .get(&d.key)
+                .cloned()
+                .unwrap_or(Source::Default),
+            own: game.values.get(&d.key).cloned(),
+            applies: schema.applies(&d.key, &resolved.values),
+            suggestion: profile
+                .filter(|_| open.contains(&d.key))
+                .and_then(|p| p.suggest.get(&d.key))
+                .map(|s| Suggestion {
+                    value: s.value.clone(),
+                    why: s.why.clone(),
+                }),
+            def: d.clone(),
+        })
+        .collect();
+    Page {
+        key: saved.then(|| game.key.clone()),
+        name: game.info.name.clone(),
+        file: saved.then(|| game.path.clone()),
+        profile: profile.map(|p| p.id.clone()),
+        notes: profile.map(|p| p.notes.clone()).unwrap_or_default(),
+        preset: resolved.preset,
+        groups: GROUPS.to_vec(),
+        settings,
+    }
+}
+
+/// The settings page of a game. A Steam game without a settings file shows what it would start
+/// with.
+pub fn view(paths: &Paths, which: &Which) -> Result<Page, String> {
+    let app = AppConfig::load(paths)?;
+    let profiles = profiles(paths);
+    match existing(paths, which)? {
+        Some(game) => Ok(page_of(&app, &profiles, &game, true)),
+        None => {
+            let id = which.steam_id.ok_or("no such game")?;
+            let game = new_steam_game(paths, &app, &profiles, id, which.name.as_deref());
+            Ok(page_of(&app, &profiles, &game, false))
+        }
+    }
+}
+
+/// Sets (or, with `null`, removes) some of a game's own values, then saves. Unknown settings are
+/// refused, so a typo can't slip into the file.
+pub fn set(
+    paths: &Paths,
+    which: &Which,
+    values: &BTreeMap<String, Option<serde_json::Value>>,
+) -> Result<Page, String> {
+    let app = AppConfig::load(paths)?;
+    let profiles = profiles(paths);
+    let mut game = match existing(paths, which)? {
+        Some(g) => g,
+        None => {
+            let id = which.steam_id.ok_or("no such game")?;
+            new_steam_game(paths, &app, &profiles, id, which.name.as_deref())
+        }
+    };
+    let schema = Schema::of(profile_of(&profiles, &game), Runner::of(&game.info));
+    for (key, v) in values {
+        if schema.get(key).is_none() {
+            return Err(format!(
+                "“{key}” isn't one of this game's settings (see: ludrift settings view)"
+            ));
+        }
+        let v = match v {
+            None => None,
+            Some(json) => Some(
+                serde_json::from_value::<Value>(json.clone())
+                    .map_err(|_| format!("{key}: a setting is a switch, a number or text"))?,
+            ),
+        };
+        game.set(key, v);
+    }
+    game.save()?;
+    Ok(page_of(&app, &profiles, &game, true))
+}
+
+/// Removes some (or all) of a game's own values, so they follow the defaults again.
+pub fn reset(paths: &Paths, which: &Which, keys: &[String]) -> Result<Page, String> {
+    let app = AppConfig::load(paths)?;
+    let profiles = profiles(paths);
+    let Some(mut game) = existing(paths, which)? else {
+        return view(paths, which);
+    };
+    let keys: Vec<String> = if keys.is_empty() {
+        game.values.keys().cloned().collect()
+    } else {
+        keys.to_vec()
+    };
+    for k in &keys {
+        game.set(k, None);
+    }
+    game.save()?;
+    Ok(page_of(&app, &profiles, &game, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths() -> (tempfile::TempDir, Paths) {
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths {
+            config: d.path().join("c"),
+            data: d.path().join("d"),
+            state: d.path().join("s"),
+            home: d.path().join("home"),
+        };
+        (d, p)
+    }
+
+    #[test]
+    fn a_steam_game_gets_its_file_on_the_first_change() {
+        let (_d, p) = paths();
+        let which = Which {
+            steam_id: Some(46500),
+            name: Some("Syberia".into()),
+            ..Default::default()
+        };
+        let page = view(&p, &which).unwrap();
+        assert_eq!((page.key.as_deref(), page.name.as_str()), (None, "Syberia"));
+        let mangohud = page
+            .settings
+            .iter()
+            .find(|i| i.def.key == "mangohud")
+            .unwrap();
+        assert_eq!(mangohud.source, Source::Default);
+        assert!(mangohud.own.is_none());
+
+        let mut values = BTreeMap::new();
+        values.insert("mangohud".to_string(), Some(serde_json::json!(true)));
+        let page = set(&p, &which, &values).unwrap();
+        assert_eq!(page.key.as_deref(), Some("syberia"));
+        let mangohud = page
+            .settings
+            .iter()
+            .find(|i| i.def.key == "mangohud")
+            .unwrap();
+        assert_eq!(
+            (mangohud.source.clone(), mangohud.value.as_bool()),
+            (Source::Game, true)
+        );
+
+        // by key now, and a typo is refused
+        let by_key = Which {
+            game: Some("syberia".into()),
+            ..Default::default()
+        };
+        let mut bad = BTreeMap::new();
+        bad.insert("mangohudd".to_string(), Some(serde_json::json!(true)));
+        assert!(set(&p, &by_key, &bad).unwrap_err().contains("isn't one of"));
+
+        let page = reset(&p, &by_key, &[]).unwrap();
+        let mangohud = page
+            .settings
+            .iter()
+            .find(|i| i.def.key == "mangohud")
+            .unwrap();
+        assert!(mangohud.own.is_none());
+    }
+
+    #[test]
+    fn asks_which_game() {
+        let (_d, p) = paths();
+        assert!(
+            view(&p, &Which::default())
+                .unwrap_err()
+                .contains("which game")
+        );
+        assert!(
+            view(
+                &p,
+                &Which {
+                    game: Some("nope".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+}

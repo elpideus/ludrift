@@ -48,6 +48,13 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 [[ "${1:-}" == "--" ]] && shift
 
+portal_mounted() { [[ "$(findmnt -no FSTYPE /run/user/1000/doc 2>/dev/null || true)" == "fuse.portal" ]]; }
+if ! portal_mounted; then
+    echo "NOT STARTING: /run/user/1000/doc is already unmounted (not by this bench)." >&2
+    echo "Fix: systemctl --user stop xdg-document-portal; (wait for fusermount3 to exit); systemctl --user start xdg-document-portal" >&2
+    exit 2
+fi
+
 # short path: Unix socket paths can't be longer than 108 bytes
 export BENCH=/tmp/claude-1000/lb
 rm -rf "$BENCH"
@@ -74,8 +81,9 @@ export GUI=${GUI:-$root/target/debug/ludrift-gui}
 
 dbus-run-session --config-file="$BENCH/bus.conf" -- "$0" --inner "$@"
 
-if [[ "$(findmnt -no FSTYPE /run/user/1000/doc 2>/dev/null || true)" != "fuse.portal" ]]; then
-    echo "WARNING: /run/user/1000/doc isn't mounted any more: restart xdg-document-portal" >&2
+if ! portal_mounted; then
+    echo "WARNING: this bench run unmounted /run/user/1000/doc. Fix: systemctl --user stop xdg-document-portal; (wait for fusermount3 to exit); systemctl --user start xdg-document-portal" >&2
+    exit 3
 fi
 if window=$(grep -o 'WINDOW Ludrift | ludrift .*' "$BENCH/kwin.log" | head -1) && [[ -n "$window" ]]; then
     echo "ok: ${window#WINDOW }"

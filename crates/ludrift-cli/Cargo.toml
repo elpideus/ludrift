@@ -15,7 +15,9 @@ default = ["all-modules"]
 all-modules = ["ludrift-modules/default"]
 
 [dependencies]
+libc.workspace = true
 ludrift-core.workspace = true
 ludrift-modules.workspace = true
 ludrift-mcp.workspace = true
+ludrift-ipc.workspace = true
 serde_json.workspace = true

@@ -7,10 +7,14 @@ members = ["crates/*"]
 default-members = [
     "crates/ludrift-core",
     "crates/ludrift-settings",
+    "crates/ludrift-steam",
+    "crates/ludrift-store-steam",
+    "crates/ludrift-library",
     "crates/ludrift-run",
     "crates/ludrift-detect",
     "crates/ludrift-modules",
     "crates/ludrift-mcp",
+    "crates/ludrift-ipc",
     "crates/ludrift-cli",
 ]
 
@@ -23,16 +27,21 @@ license = "GPL-3.0-or-later"
 # Ludrift's own crates
 ludrift-core = { path = "crates/ludrift-core" }
 ludrift-settings = { path = "crates/ludrift-settings" }
+ludrift-steam = { path = "crates/ludrift-steam" }
+ludrift-store-steam = { path = "crates/ludrift-store-steam" }
+ludrift-library = { path = "crates/ludrift-library" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)
 ludrift-modules = { path = "crates/ludrift-modules", default-features = false }
 ludrift-mcp = { path = "crates/ludrift-mcp" }
+ludrift-ipc = { path = "crates/ludrift-ipc" }
 
 # Libraries (latest stable versions, checked on crates.io in December 2026)
 env_logger = "0.11"
-gpui = "0.3"
-# wayland + x11 must be named: without them gpui starts headless and no window ever appears
-gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+# GPUI Kit: Zed's GPUI (a newer snapshot) + its platform layer + 60+ components + Lucide icons.
+# It turns on Wayland itself, and X11 through its default features. Without both, gpui would start
+# headless and no window would ever appear.
+gpui-kit = "0.13"
 libc = "0.2"
 rmcp = { version = "3.13", features = ["transport-io"] }
 schemars = "1.2"
@@ -44,7 +53,9 @@ tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std"] }
 toml = "1.2"
+rusqlite = { version = "0.44", features = ["bundled"] }
 toml_edit = "0.25"
+ureq = "3.6"
 wayland-client = "0.31"
 
 [profile.release]

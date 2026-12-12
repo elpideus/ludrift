@@ -16,10 +16,16 @@ Everything Ludrift can do works from three places:
   ```
   ludrift actions              every command there is
   ludrift system info          this PC: system, desktop, CPU, memory, graphics cards
-  ludrift settings games       the games that have settings
-  ludrift settings show nte    one game's settings
-  ludrift settings games --json
+  ludrift library refresh      read every store
+  ludrift library list sort=playtime
+  ludrift game info syberia    one game: copies, playtime, status, notes
+  ludrift game status syberia playing
+  ludrift game launch syberia
+  ludrift collections create Co-op
+  ludrift library list --json
   ```
+  Shell completion (including your game names): `ludrift completions fish > ~/.config/fish/completions/ludrift.fish`
+  (also `zsh` and `bash`).
 - **AI assistants**, through MCP: `ludrift mcp` offers the same features as tools, so an assistant can
   help debug and configure your games. Changes need your approval.
 
@@ -47,8 +53,11 @@ changed or removed without touching the rest. See [docs/architecture.md](docs/ar
 
 | Crate | What it is |
 |---|---|
-| `ludrift-core` | The engine: modules, actions, events, the AI rules |
+| `ludrift-core` | The engine: modules, actions, events, the AI rules, the Store trait |
 | `ludrift-modules` | The one list of modules built in |
+| `ludrift-library` | Every store's games in one list: statuses, ratings, notes, collections, playtime |
+| `ludrift-store-steam` | Steam as a store: installed games, playtime, artwork, store details, launching |
+| `ludrift-steam` | Reads Steam's files (shared by the Steam store and the settings engine) |
 | `ludrift-settings` | Per-game settings, presets and community profiles (from GSet) |
 | `ludrift-run` | The launch wrapper: `ludrift-run %command%` in Steam's launch options |
 | `ludrift-detect` | Hardware and system detection |

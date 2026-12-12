@@ -1,0 +1,15 @@
+[package]
+name = "ludrift-signin"
+description = "Ludrift's sign-in window: a small browser (the system's WebKit) that opens a store's login page and hands Ludrift the result when the login finishes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ludrift-signin"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+tao = "0.38"
+wry = "0.58"

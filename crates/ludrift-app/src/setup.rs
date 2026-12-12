@@ -78,6 +78,8 @@ pub struct Setup {
     gog_code: Entity<InputState>,
     /// What's being done (steam, epic, gog), so its button waits.
     busy: Option<&'static str>,
+    /// Launchers showing the paste-a-code fallback (epic, gog).
+    paste: std::collections::HashSet<&'static str>,
     /// A line under each launcher: what happened, or what went wrong.
     notes: HashMap<&'static str, String>,
     error: Option<String>,
@@ -128,6 +130,7 @@ impl Setup {
             epic_code,
             gog_code,
             busy: None,
+            paste: std::collections::HashSet::new(),
             notes: HashMap::new(),
             error: None,
             candidates: Vec::new(),
@@ -538,7 +541,8 @@ impl Setup {
         )
     }
 
-    /// Epic or GOG: open the sign-in page, paste what it gives back, sign in.
+    /// Epic or GOG: Sign in opens Ludrift's sign-in window, which takes the code itself. Pasting a
+    /// code from the browser stays as a fallback.
     fn sign_in_row(
         &self,
         name: &'static str,
@@ -557,15 +561,50 @@ impl Setup {
         } else {
             "gog.sign-in"
         };
+        let sign_in = Button::new(SharedString::from(format!("setup-{which}-window")))
+            .small()
+            .label(if busy { "Signing in…" } else { "Sign in" })
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.act(which, action, json!({}), "Signed in.", cx)
+            }))
+            .into_any_element();
+        let state = if busy {
+            "Sign in in the window that opened."
+        } else {
+            "Not signed in."
+        };
+        let row = self.launcher(name, which, state, vec![sign_in]);
+        if !self.paste.contains(which) {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(row)
+                .child(
+                    div().pl(px(108.)).child(
+                        div()
+                            .id(SharedString::from(format!("setup-{which}-paste")))
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::text()))
+                            .child("Paste a code instead")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.paste.insert(which);
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .into_any_element();
+        }
         let code_entity = code.clone();
         let open = Button::new(SharedString::from(format!("setup-{which}-page")))
             .small()
             .ghost()
             .icon(IconName::ExternalLink)
             .label("Open sign-in page")
-            .on_click(move |_, _, _| crate::pages::open(&page))
-            .into_any_element();
-        let row = self.launcher(name, which, "Not signed in.", vec![open]);
+            .on_click(move |_, _, _| crate::pages::open(&page));
         div()
             .flex()
             .flex_col()
@@ -576,11 +615,12 @@ impl Setup {
                     .pl(px(108.))
                     .flex()
                     .gap_2()
+                    .child(open)
                     .child(div().flex_1().min_w_0().child(Input::new(code).small()))
                     .child(
                         Button::new(SharedString::from(format!("setup-{which}-sign-in")))
                             .small()
-                            .label(if busy { "Working…" } else { "Sign in" })
+                            .label(if busy { "Working…" } else { "Use code" })
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let text = code_entity.read(cx).value().to_string();

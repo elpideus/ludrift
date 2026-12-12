@@ -1,0 +1,812 @@
+//! Proton and Wine builds, "runtimes" (SPEC.md section 10): the ones on this PC, wherever they are
+//! (Ludrift's own Runtimes folder, Steam's compatibility tools, Valve's Proton, Heroic's tools, the
+//! system's Wine), the ones to download (GE-Proton, Proton-CachyOS, Proton-EM, Wine builds), and
+//! installing and removing Ludrift's own.
+//!
+//! Ludrift's builds go in `<main folder>/Runtimes` (`~/Games/Ludrift/Runtimes` by default). A Proton
+//! build is also linked into Steam's `compatibilitytools.d`, so Steam can use it too.
+
+use ludrift_core::prefs::Prefs;
+use ludrift_core::{
+    ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Proton,
+    Wine,
+}
+
+/// A build on this PC.
+#[derive(Clone, Debug, Serialize)]
+pub struct Runtime {
+    pub name: String,
+    pub kind: Kind,
+    /// Where it comes from: ludrift, steam (your compatibility tools), steam-system, valve (Steam's
+    /// own Proton), heroic, system.
+    pub source: &'static str,
+    pub path: PathBuf,
+    pub version: Option<String>,
+    /// Ludrift installed it, so it can remove it.
+    pub removable: bool,
+}
+
+/// Ludrift's own Runtimes folder.
+pub fn runtimes_dir() -> PathBuf {
+    Prefs::load().folder().join("Runtimes")
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The value of `"key" "value"` in a VDF-style file.
+fn vdf_value(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        let rest = l.strip_prefix(&format!("\"{key}\""))?.trim();
+        Some(rest.trim_matches('"').to_string()).filter(|v| !v.is_empty())
+    })
+}
+
+/// What a folder holds: a Proton build (a `proton` script) or a Wine build (`bin/wine`).
+fn kind_of(dir: &Path) -> Option<Kind> {
+    if dir.join("proton").is_file() {
+        Some(Kind::Proton)
+    } else if dir.join("bin/wine").exists() || dir.join("bin/wine64").exists() {
+        Some(Kind::Wine)
+    } else {
+        None
+    }
+}
+
+/// The builds directly inside a folder.
+fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Runtime> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter_map(|path| {
+            let kind = kind_of(&path)?;
+            let folder = path.file_name()?.to_string_lossy().to_string();
+            let name = std::fs::read_to_string(path.join("compatibilitytool.vdf"))
+                .ok()
+                .and_then(|t| vdf_value(&t, "display_name"))
+                .unwrap_or(folder);
+            // `version`: "<unix time> <name>"
+            let version = std::fs::read_to_string(path.join("version"))
+                .ok()
+                .and_then(|t| t.split_whitespace().nth(1).map(str::to_string));
+            Some(Runtime {
+                name,
+                kind,
+                source,
+                path,
+                version,
+                removable,
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| r.name.to_lowercase());
+    out
+}
+
+/// Every build on this PC.
+pub fn installed(home: &Path, ludrift: &Path) -> Vec<Runtime> {
+    let mut all = scan(ludrift, "ludrift", true);
+    let steam = ludrift_steam::steam_root(home);
+    // Ludrift's builds are linked into Steam's folder: don't list them twice
+    let ours = |p: &Path| std::fs::canonicalize(p).is_ok_and(|c| c.starts_with(ludrift));
+    all.extend(
+        scan(&steam.join("compatibilitytools.d"), "steam", false)
+            .into_iter()
+            .filter(|r| !ours(&r.path)),
+    );
+    all.extend(scan(
+        Path::new("/usr/share/steam/compatibilitytools.d"),
+        "steam-system",
+        false,
+    ));
+    for lib in ludrift_steam::libraries(&steam) {
+        all.extend(
+            scan(&lib.join("steamapps/common"), "valve", false)
+                .into_iter()
+                .filter(|r| r.kind == Kind::Proton),
+        );
+    }
+    let heroic = home.join(".config/heroic/tools");
+    all.extend(scan(&heroic.join("proton"), "heroic", false));
+    all.extend(scan(&heroic.join("wine"), "heroic", false));
+    if Path::new("/usr/bin/wine").exists() {
+        all.push(Runtime {
+            name: "System Wine".into(),
+            kind: Kind::Wine,
+            source: "system",
+            path: "/usr".into(),
+            version: None,
+            removable: false,
+        });
+    }
+    all
+}
+
+/// The Proton build for Windows games that don't pick one: the one named in the preferences, else
+/// the newest GE-Proton (Ludrift's first, then Steam's), else Proton Experimental. `None`: umu picks
+/// (it fetches its own UMU-Proton).
+pub fn default_runtime(all: &[Runtime], preferred: Option<&str>) -> Option<Runtime> {
+    let protons: Vec<&Runtime> = all.iter().filter(|r| r.kind == Kind::Proton).collect();
+    if let Some(name) = preferred
+        && let Some(r) = protons.iter().find(|r| r.name == name)
+    {
+        return Some((*r).clone());
+    }
+    let ge = |r: &&&Runtime| {
+        let n = r.version.as_deref().unwrap_or(&r.name).to_ascii_lowercase();
+        n.contains("ge-proton") || r.name.to_ascii_lowercase().contains("proton-ge")
+    };
+    let newest = |list: Vec<&&Runtime>| -> Option<Runtime> {
+        list.into_iter()
+            .max_by_key(|r| version_key(r.version.as_deref().unwrap_or(&r.name)))
+            .map(|r| (*r).clone())
+    };
+    newest(
+        protons
+            .iter()
+            .filter(|r| r.source == "ludrift")
+            .filter(ge)
+            .collect(),
+    )
+    .or_else(|| newest(protons.iter().filter(ge).collect()))
+    .or_else(|| {
+        protons
+            .iter()
+            .find(|r| r.name.contains("Experimental"))
+            .map(|r| (*r).clone())
+    })
+}
+
+/// Sorts versions like GE-Proton10-9 < GE-Proton10-25 < GE-Proton11-1: by their numbers.
+fn version_key(v: &str) -> Vec<u64> {
+    v.split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect()
+}
+
+/// Where builds can be downloaded from: GitHub releases.
+pub struct Source {
+    pub id: &'static str,
+    pub name: &'static str,
+    repo: &'static str,
+    kind: Kind,
+    /// Picks the release's archive from its file name.
+    asset: fn(&str) -> bool,
+}
+
+pub const SOURCES: [Source; 4] = [
+    Source {
+        id: "ge-proton",
+        name: "GE-Proton",
+        repo: "GloriousEggroll/proton-ge-custom",
+        kind: Kind::Proton,
+        // the x86-64 build (newer releases also ship one for ARM)
+        asset: |n| n.ends_with(".tar.gz") && !is_arm(n),
+    },
+    Source {
+        id: "proton-cachyos",
+        name: "Proton-CachyOS",
+        repo: "CachyOS/proton-cachyos",
+        kind: Kind::Proton,
+        // the build for every x86-64 CPU (the _v3/_v4 ones need newer CPUs)
+        asset: |n| n.ends_with("-x86_64.tar.xz"),
+    },
+    Source {
+        id: "proton-em",
+        name: "Proton-EM",
+        repo: "Etaash-mathamsetty/Proton",
+        kind: Kind::Proton,
+        asset: |n| n.starts_with("proton-EM") && n.ends_with(".tar.xz") && !is_arm(n),
+    },
+    Source {
+        id: "wine-staging",
+        name: "Wine Staging (Kron4ek)",
+        repo: "Kron4ek/Wine-Builds",
+        kind: Kind::Wine,
+        asset: |n| n.ends_with("-staging-amd64.tar.xz"),
+    },
+];
+
+fn is_arm(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("aarch64") || n.contains("arm64")
+}
+
+fn source(id: Option<&str>) -> Result<&'static Source, String> {
+    let id = id.unwrap_or("ge-proton");
+    SOURCES.iter().find(|s| s.id == id).ok_or_else(|| {
+        let ids: Vec<&str> = SOURCES.iter().map(|s| s.id).collect();
+        format!("no source “{id}” (sources: {})", ids.join(", "))
+    })
+}
+
+/// A build to download.
+#[derive(Clone, Debug, Serialize)]
+pub struct Release {
+    pub source: &'static str,
+    /// The build's name: its release tag (GE-Proton11-18), else its archive's name.
+    pub name: String,
+    pub kind: Kind,
+    /// When it was published (as GitHub writes it).
+    pub published: String,
+    pub size_bytes: u64,
+    pub url: String,
+    /// Already in Ludrift's Runtimes folder.
+    pub installed: bool,
+}
+
+fn base_name(file: &str) -> &str {
+    file.trim_end_matches(".tar.gz")
+        .trim_end_matches(".tar.xz")
+        .trim_end_matches(".tar.zst")
+}
+
+/// Whether a release is already in the Runtimes folder: a folder named like its tag or its
+/// archive (archives may add the CPU: GE-Proton11-18-x86_64.tar.gz unpacks to GE-Proton11-18).
+fn is_installed(ludrift: &Path, tag: &str, archive_base: &str) -> bool {
+    list_dirs(ludrift).iter().any(|d| {
+        let n = d
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        n == tag || n == archive_base || archive_base.starts_with(&format!("{n}-"))
+    })
+}
+
+/// The releases in GitHub's answer that have an archive this source uses, newest first.
+fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Release> {
+    json.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|r| {
+            let asset = r.get("assets")?.as_array()?.iter().find(|a| {
+                a.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| (src.asset)(n))
+            })?;
+            let file = asset.get("name")?.as_str()?;
+            let base = base_name(file);
+            let name = r
+                .get("tag_name")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(base)
+                .to_string();
+            Some(Release {
+                source: src.id,
+                installed: is_installed(ludrift, &name, base),
+                name,
+                kind: src.kind,
+                published: r
+                    .get("published_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(10)
+                    .collect(),
+                size_bytes: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                url: asset.get("browser_download_url")?.as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .user_agent("ludrift")
+        .build()
+        .new_agent()
+}
+
+/// A source's recent releases (GitHub's answer is kept for an hour).
+pub fn available(src: &'static Source) -> Result<Vec<Release>, String> {
+    let cache = ludrift_core::dirs::cache()
+        .join("runtimes")
+        .join(format!("{}.json", src.id));
+    let fresh = std::fs::metadata(&cache)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < Duration::from_secs(3600));
+    let json: Value = match fresh
+        .then(|| std::fs::read_to_string(&cache).ok())
+        .flatten()
+        .and_then(|t| serde_json::from_str(&t).ok())
+    {
+        Some(v) => v,
+        None => {
+            let url = format!(
+                "https://api.github.com/repos/{}/releases?per_page=10",
+                src.repo
+            );
+            let text = agent(Duration::from_secs(20))
+                .get(&url)
+                .header("Accept", "application/vnd.github+json")
+                .call()
+                .and_then(|mut r| r.body_mut().read_to_string())
+                .map_err(|e| format!("can't reach GitHub for {}: {e}", src.name))?;
+            if let Some(dir) = cache.parent() {
+                std::fs::create_dir_all(dir).ok();
+            }
+            std::fs::write(&cache, &text).ok();
+            serde_json::from_str(&text).map_err(|e| format!("GitHub sent bad JSON: {e}"))?
+        }
+    };
+    Ok(parse_releases(src, &json, &runtimes_dir()))
+}
+
+/// What installing did.
+#[derive(Debug, Serialize)]
+pub struct Installed {
+    pub name: String,
+    pub path: PathBuf,
+    /// Also linked into Steam's compatibility tools.
+    pub linked_to_steam: bool,
+}
+
+/// Unpacks a downloaded archive into the Runtimes folder and, for Proton, links it into Steam's
+/// compatibility tools (when `steam_tools` is given). The archive's one top folder is the build.
+pub fn install_archive(
+    archive: &Path,
+    ludrift: &Path,
+    steam_tools: Option<&Path>,
+) -> Result<Installed, String> {
+    std::fs::create_dir_all(ludrift).map_err(|e| format!("{}: {e}", ludrift.display()))?;
+    let before: Vec<PathBuf> = list_dirs(ludrift);
+    let status = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(ludrift)
+        .status()
+        .map_err(|e| format!("can't run tar: {e}"))?;
+    if !status.success() {
+        return Err(format!("{} didn't unpack ({status})", archive.display()));
+    }
+    let path = list_dirs(ludrift)
+        .into_iter()
+        .find(|d| !before.contains(d))
+        .ok_or_else(|| "the archive held no new folder".to_string())?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut linked_to_steam = false;
+    if let Some(tools) = steam_tools
+        && kind_of(&path) == Some(Kind::Proton)
+    {
+        let link = tools.join(&name);
+        if !link.exists() {
+            std::fs::create_dir_all(tools).ok();
+            linked_to_steam = std::os::unix::fs::symlink(&path, &link).is_ok();
+        }
+    }
+    Ok(Installed {
+        name,
+        path,
+        linked_to_steam,
+    })
+}
+
+fn list_dirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Downloads a release and installs it, announcing progress (`runtimes.progress`: name, done,
+/// total bytes).
+pub fn install(
+    cx: &Context,
+    src: &'static Source,
+    name: Option<&str>,
+    link_steam: bool,
+) -> Result<Installed, String> {
+    let releases = available(src)?;
+    let release = match name {
+        Some(n) => releases
+            .iter()
+            .find(|r| r.name == n)
+            .ok_or_else(|| format!("no {} release called “{n}”", src.name))?,
+        None => releases
+            .first()
+            .ok_or_else(|| format!("{} has no releases", src.name))?,
+    };
+    let ludrift = runtimes_dir();
+    if release.installed {
+        return Err(format!("{} is already installed.", release.name));
+    }
+    let downloads = ludrift_core::dirs::cache().join("runtimes");
+    std::fs::create_dir_all(&downloads).map_err(|e| format!("{}: {e}", downloads.display()))?;
+    let file_name = release.url.rsplit('/').next().unwrap_or("runtime.tar");
+    let archive = downloads.join(file_name);
+    let part = archive.with_extension("part");
+    let progress = |done: u64| {
+        cx.emit(Event::new(
+            "runtimes.progress",
+            serde_json::json!({ "name": release.name, "done": done, "total": release.size_bytes }),
+        ));
+    };
+    {
+        let mut resp = agent(Duration::from_secs(3600))
+            .get(&release.url)
+            .call()
+            .map_err(|e| format!("can't download {}: {e}", release.name))?;
+        let mut reader = resp.body_mut().as_reader();
+        let mut out =
+            std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+        let mut buf = vec![0u8; 1 << 16];
+        let (mut done, mut told) = (0u64, 0u64);
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("download of {} broke: {e}", release.name))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])
+                .map_err(|e| format!("{}: {e}", part.display()))?;
+            done += n as u64;
+            // about every 2 %
+            if release.size_bytes > 0 && done - told > release.size_bytes / 50 {
+                told = done;
+                progress(done);
+            }
+        }
+        if release.size_bytes > 0 && done != release.size_bytes {
+            std::fs::remove_file(&part).ok();
+            return Err(format!(
+                "{}: got {done} bytes of {}",
+                release.name, release.size_bytes
+            ));
+        }
+        progress(done);
+    }
+    std::fs::rename(&part, &archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let steam_tools =
+        link_steam.then(|| ludrift_steam::steam_root(&home()).join("compatibilitytools.d"));
+    let result = install_archive(&archive, &ludrift, steam_tools.as_deref());
+    std::fs::remove_file(&archive).ok();
+    let installed = result?;
+    cx.emit(Event::new(
+        "runtimes.changed",
+        serde_json::json!({ "installed": installed.name }),
+    ));
+    Ok(installed)
+}
+
+/// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
+pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return Err(format!("“{name}” isn't a runtime name"));
+    }
+    let path = ludrift.join(name);
+    if !path.is_dir() {
+        return Err(format!(
+            "{name} isn't in {} (only Ludrift's own builds can be removed here)",
+            ludrift.display()
+        ));
+    }
+    let link = steam_tools.join(name);
+    if std::fs::read_link(&link).is_ok_and(|t| t == path) {
+        std::fs::remove_file(&link).ok();
+    }
+    std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AvailableInput {
+    /// ge-proton (default), proton-cachyos, proton-em or wine-staging.
+    source: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct InstallInput {
+    /// The release to install, as `runtimes available` names it (default: the newest).
+    name: Option<String>,
+    /// ge-proton (default), proton-cachyos, proton-em or wine-staging.
+    source: Option<String>,
+    /// Also link a Proton build into Steam's compatibility tools (default: yes).
+    link_steam: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DefaultInput {
+    /// The Proton build's name, as `runtimes list` shows it; empty: back to the newest GE-Proton.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RemoveInput {
+    /// The build's name, as `runtimes list` shows it for a Ludrift build.
+    name: String,
+}
+
+fn failed(e: String) -> ActionError {
+    ActionError::Failed(e)
+}
+
+/// The Proton and Wine manager.
+pub struct RuntimesModule;
+
+impl Module for RuntimesModule {
+    fn info(&self) -> ModuleInfo {
+        ModuleInfo {
+            id: "runtimes",
+            name: "Proton and Wine",
+            summary: "The Proton and Wine builds on this PC; downloads, installs and removes Ludrift's own.",
+        }
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        r.action(action(
+            "runtimes.list",
+            "Lists the Proton and Wine builds on this PC: Ludrift's, Steam's, Heroic's and the system's.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(installed(&home(), &runtimes_dir())),
+        ));
+        r.action(action(
+            "runtimes.default",
+            "Shows the Proton build Windows games use when they don't pick one.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let prefs = Prefs::load();
+                let all = installed(&home(), &runtimes_dir());
+                Ok(serde_json::json!({
+                    "runtime": default_runtime(&all, prefs.runtime.as_deref()),
+                    "chosen": prefs.runtime,
+                }))
+            },
+        ));
+        r.action(action(
+            "runtimes.set-default",
+            "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton).",
+            Safety::Changes,
+            |_, input: DefaultInput| {
+                let all = installed(&home(), &runtimes_dir());
+                let name = input.name.trim();
+                if !name.is_empty() && !all.iter().any(|r| r.kind == Kind::Proton && r.name == name) {
+                    return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)")));
+                }
+                let mut prefs = Prefs::load();
+                prefs.runtime = (!name.is_empty()).then(|| name.to_string());
+                prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
+                Ok(serde_json::json!({ "runtime": prefs.runtime }))
+            },
+        ));
+        r.action(action(
+            "runtimes.sources",
+            "Lists where Proton and Wine builds can be downloaded from.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                Ok(SOURCES
+                    .iter()
+                    .map(|s| serde_json::json!({ "id": s.id, "name": s.name, "kind": s.kind }))
+                    .collect::<Vec<_>>())
+            },
+        ));
+        r.action(action(
+            "runtimes.available",
+            "Lists the recent builds of a source, to install (uses the network).",
+            Safety::Reads,
+            |_, input: AvailableInput| {
+                available(source(input.source.as_deref()).map_err(failed)?).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "runtimes.install",
+            "Downloads and installs a Proton or Wine build into Ludrift's Runtimes folder (the newest by default).",
+            Safety::Changes,
+            |cx, input: InstallInput| {
+                let src = source(input.source.as_deref()).map_err(failed)?;
+                install(
+                    cx,
+                    src,
+                    input.name.as_deref(),
+                    input.link_steam.unwrap_or(true),
+                )
+                .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "runtimes.remove",
+            "Removes one of Ludrift's Proton or Wine builds.",
+            Safety::NeverForAi,
+            |cx, input: RemoveInput| {
+                let tools = ludrift_steam::steam_root(&home()).join("compatibilitytools.d");
+                let path = remove(&runtimes_dir(), &tools, &input.name).map_err(failed)?;
+                cx.emit(Event::new(
+                    "runtimes.changed",
+                    serde_json::json!({ "removed": input.name }),
+                ));
+                Ok(serde_json::json!({ "removed": path }))
+            },
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proton(dir: &Path, name: &str, display: &str) {
+        let p = dir.join(name);
+        std::fs::create_dir_all(p.join("files")).unwrap();
+        std::fs::write(p.join("proton"), "#!/usr/bin/env python3\n").unwrap();
+        std::fs::write(
+            p.join("compatibilitytool.vdf"),
+            format!("\"compatibilitytools\"\n{{\n  \"display_name\" \"{display}\"\n}}\n"),
+        )
+        .unwrap();
+        std::fs::write(p.join("version"), format!("1796543759 {name}\n")).unwrap();
+    }
+
+    #[test]
+    fn finds_builds_and_lists_ludrift_ones_once() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let ludrift = d.path().join("Runtimes");
+        let tools = home.join(".local/share/Steam/compatibilitytools.d");
+        proton(&ludrift, "GE-Proton10-25", "GE-Proton10-25");
+        proton(&tools, "Proton-GE Latest", "Proton-GE Latest");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::os::unix::fs::symlink(ludrift.join("GE-Proton10-25"), tools.join("GE-Proton10-25"))
+            .unwrap();
+        let wine = home.join(".config/heroic/tools/wine/Wine-GE");
+        std::fs::create_dir_all(wine.join("bin")).unwrap();
+        std::fs::write(wine.join("bin/wine"), "").unwrap();
+
+        let all = installed(&home, &ludrift);
+        let names: Vec<(&str, &str)> = all
+            .iter()
+            .filter(|r| r.source != "steam-system" && r.source != "system")
+            .map(|r| (r.name.as_str(), r.source))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("GE-Proton10-25", "ludrift"),
+                ("Proton-GE Latest", "steam"),
+                ("Wine-GE", "heroic")
+            ]
+        );
+        assert_eq!(all[0].version.as_deref(), Some("GE-Proton10-25"));
+        assert!(all[0].removable);
+    }
+
+    #[test]
+    fn the_default_is_the_newest_ge_proton() {
+        let r = |name: &str, source: &'static str, version: &str| Runtime {
+            name: name.into(),
+            kind: Kind::Proton,
+            source,
+            path: "/x".into(),
+            version: Some(version.into()),
+            removable: source == "ludrift",
+        };
+        let all = vec![
+            r("Proton - Experimental", "valve", "experimental-11.0"),
+            r("Proton-GE Latest", "steam", "GE-Proton11-17"),
+            r("GE-Proton10-25", "ludrift", "GE-Proton10-25"),
+            r("GE-Proton10-9", "ludrift", "GE-Proton10-9"),
+        ];
+        assert_eq!(default_runtime(&all, None).unwrap().name, "GE-Proton10-25");
+        assert_eq!(
+            default_runtime(&all, Some("Proton - Experimental"))
+                .unwrap()
+                .name,
+            "Proton - Experimental"
+        );
+        assert_eq!(
+            default_runtime(&all[..2], None).unwrap().name,
+            "Proton-GE Latest"
+        );
+        assert_eq!(
+            default_runtime(&all[..1], None).unwrap().name,
+            "Proton - Experimental"
+        );
+        assert!(default_runtime(&[], None).is_none());
+    }
+
+    #[test]
+    fn picks_each_sources_archive() {
+        let json = serde_json::json!([
+            {"tag_name": "GE-Proton10-25", "published_at": "2026-11-30T10:00:00Z", "assets": [
+                {"name": "GE-Proton10-25.sha512sum", "size": 1, "browser_download_url": "https://x/s"},
+                {"name": "GE-Proton10-25.tar.gz", "size": 500, "browser_download_url": "https://x/a.tar.gz"}]},
+            {"tag_name": "draft", "draft": true, "assets": []}
+        ]);
+        let d = tempfile::tempdir().unwrap();
+        let r = parse_releases(&SOURCES[0], &json, d.path());
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].name, "GE-Proton10-25");
+        assert!(!r[0].installed);
+        std::fs::create_dir_all(d.path().join("GE-Proton10-25")).unwrap();
+        assert!(is_installed(
+            d.path(),
+            "GE-Proton10-25",
+            "GE-Proton10-25-x86_64"
+        ));
+        assert!(!is_installed(
+            d.path(),
+            "GE-Proton10-2",
+            "GE-Proton10-2-x86_64"
+        ));
+        assert_eq!(r[0].published, "2026-11-30");
+        assert_eq!(r[0].size_bytes, 500);
+        assert!(!(SOURCES[0].asset)("GE-Proton11-18-aarch64.tar.gz"));
+        assert!((SOURCES[1].asset)(
+            "proton-cachyos-10.0-20251201-slr-x86_64.tar.xz"
+        ));
+        assert!(!(SOURCES[1].asset)(
+            "proton-cachyos-10.0-20251201-slr-x86_64_v3.tar.xz"
+        ));
+    }
+
+    #[test]
+    fn installs_an_archive_links_it_and_removes_it() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        proton(&src, "GE-Proton10-25", "GE-Proton10-25");
+        let archive = d.path().join("GE-Proton10-25.tar.gz");
+        let ok = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&src)
+            .arg("GE-Proton10-25")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let ludrift = d.path().join("Runtimes");
+        let tools = d.path().join("compatibilitytools.d");
+        let got = install_archive(&archive, &ludrift, Some(&tools)).unwrap();
+        assert_eq!(got.name, "GE-Proton10-25");
+        assert!(got.linked_to_steam);
+        assert!(
+            tools.join("GE-Proton10-25/proton").is_file(),
+            "Steam sees it"
+        );
+
+        assert!(remove(&ludrift, &tools, "../etc").is_err());
+        remove(&ludrift, &tools, "GE-Proton10-25").unwrap();
+        assert!(!ludrift.join("GE-Proton10-25").exists());
+        assert!(
+            std::fs::symlink_metadata(tools.join("GE-Proton10-25")).is_err(),
+            "the link went too"
+        );
+    }
+}

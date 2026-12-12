@@ -1,0 +1,114 @@
+//! Long jobs and their progress (a runtime downloading, later games installing): any engine event
+//! whose topic ends in `.progress`, with `name`, `done` and `total`, becomes a running job here
+//! until it's done. Views observe the model to draw progress bars.
+
+use gpui_kit::{AppContext as _, Context, Entity};
+use ludrift_core::Engine;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub name: String,
+    pub done: u64,
+    pub total: u64,
+}
+
+impl Job {
+    /// 0.0 to 1.0 (0 when the total isn't known).
+    pub fn fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.done as f64 / self.total as f64).min(1.0) as f32
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Jobs {
+    pub running: Vec<Job>,
+}
+
+impl Jobs {
+    pub fn get(&self, name: &str) -> Option<&Job> {
+        self.running.iter().find(|j| j.name == name)
+    }
+
+    fn update(&mut self, job: Job) {
+        let finished = job.total > 0 && job.done >= job.total;
+        self.running.retain(|j| j.name != job.name);
+        if !finished {
+            self.running.push(job);
+        }
+    }
+}
+
+/// The jobs model, following the engine's progress events.
+pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<Jobs> {
+    let jobs = cx.new(|_| Jobs::default());
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    engine.subscribe("", move |event| {
+        if !event.topic.ends_with(".progress") {
+            return;
+        }
+        let d = &event.data;
+        let field = |k: &str| d.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        if let Some(name) = d.get("name").and_then(serde_json::Value::as_str) {
+            tx.send(Job {
+                name: name.to_string(),
+                done: field("done"),
+                total: field("total"),
+            })
+            .ok();
+        }
+    });
+    let model = jobs.downgrade();
+    cx.spawn(async move |_, cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let news: Vec<Job> = rx.try_iter().collect();
+            if news.is_empty() {
+                if model.upgrade().is_none() {
+                    break;
+                }
+                continue;
+            }
+            let alive = model.update(cx, |j, cx| {
+                for job in news {
+                    j.update(job);
+                }
+                cx.notify();
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    jobs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_runs_until_done() {
+        let mut j = Jobs::default();
+        j.update(Job {
+            name: "GE-Proton10-26".into(),
+            done: 10,
+            total: 100,
+        });
+        assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
+        j.update(Job {
+            name: "GE-Proton10-26".into(),
+            done: 100,
+            total: 100,
+        });
+        assert!(j.running.is_empty());
+    }
+}

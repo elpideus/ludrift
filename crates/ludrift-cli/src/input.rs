@@ -5,6 +5,7 @@
 //! - `--input=JSON` gives the whole input; the words above are added on top.
 //!
 //! A value goes in as text when the field is text, and as JSON otherwise (`75`, `true`, `[1,2]`).
+//! A list of text takes commas too: `verbs=vcrun2022,corefonts`.
 
 use ludrift_core::ActionInfo;
 use serde_json::{Map, Value};
@@ -53,8 +54,24 @@ pub fn build(action: &ActionInfo, args: &[String], json: Option<&str>) -> Result
     Ok(Value::Object(input))
 }
 
-/// Text for text fields; JSON for the others, falling back to text.
+/// Text for text fields; JSON for the others, falling back to text. A list of text that isn't
+/// JSON is split at commas.
 fn value(raw: &str, schema: Option<&Value>) -> Value {
+    let is_text_list = schema.is_some_and(|s| {
+        s.get("type") == Some(&Value::String("array".into()))
+            && s.get("items")
+                .and_then(|i| i.get("type"))
+                .is_some_and(|t| t == "string")
+    });
+    if is_text_list && !raw.trim_start().starts_with('[') {
+        return Value::Array(
+            raw.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(|x| Value::String(x.to_string()))
+                .collect(),
+        );
+    }
     let is_text = schema.and_then(|s| s.get("type")).is_some_and(|t| {
         t == "string"
             || t.as_array()
@@ -81,7 +98,8 @@ mod tests {
                 "type": "object",
                 "properties": {
                     "game": {"type": "string"},
-                    "render_scale": {"type": "integer"}
+                    "render_scale": {"type": "integer"},
+                    "verbs": {"type": "array", "items": {"type": "string"}}
                 },
                 "required": ["game"]
             }),
@@ -117,5 +135,18 @@ mod tests {
         assert!(build(&info(), &[], Some("[1]")).is_err());
         let i = build(&info(), &[], Some(r#"{"game":"Hades"}"#)).unwrap();
         assert_eq!(i["game"], "Hades");
+    }
+
+    #[test]
+    fn lists_of_text_take_commas() {
+        let v = build(
+            &info(),
+            &["Hades".into(), "verbs=vcrun2022, corefonts".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(v["verbs"], json!(["vcrun2022", "corefonts"]));
+        let v = build(&info(), &["Hades".into(), r#"verbs=["a,b"]"#.into()], None).unwrap();
+        assert_eq!(v["verbs"], json!(["a,b"]), "JSON stays JSON");
     }
 }

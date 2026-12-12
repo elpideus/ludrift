@@ -221,11 +221,12 @@ fn best_art(rows: &[EntryRow], preferred: Option<&str>) -> Art {
     let mut ordered: Vec<&EntryRow> = rows.iter().collect();
     ordered.sort_by_key(|e| Some(e.copy.store.as_str()) != preferred);
     let pick = |f: fn(&Art) -> &Option<String>| ordered.iter().find_map(|e| f(&e.art).clone());
+    // web art becomes its local copy once it was fetched (art.fetch)
     Art {
-        cover: pick(|a| &a.cover),
-        hero: pick(|a| &a.hero),
-        logo: pick(|a| &a.logo),
-        icon: pick(|a| &a.icon),
+        cover: crate::art::local(pick(|a| &a.cover)),
+        hero: crate::art::local(pick(|a| &a.hero)),
+        logo: crate::art::local(pick(|a| &a.logo)),
+        icon: crate::art::local(pick(|a| &a.icon)),
     }
 }
 

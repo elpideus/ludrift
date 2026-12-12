@@ -45,6 +45,11 @@
   Linux version, anti-cheat (AreWeAntiCheatYet's list) and the Steam Deck rating. Details show this PC
   next to the minimum and recommended requirements. `system info` now names graphics cards and their
   video memory.
+- **Installing Steam games with no dialog:** Ludrift's Steam starts hidden in a private network
+  (a network namespace: `unshare` + `pasta`, no root) with its interface's debugging port open only
+  there, and Ludrift's bridge (`ludrift-steam-bridge`, run inside with `nsenter`) drives Steam's
+  install wizard into `PC_Games/Steam`. No other program can see the port; normal starts (playing)
+  never open it. Without `pasta` (the passt package) Steam's own install dialog shows instead.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).

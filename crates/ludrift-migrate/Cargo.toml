@@ -1,12 +1,15 @@
 [package]
-name = "ludrift-store-heroic"
-description = "Ludrift's Epic Games and GOG stores: libraries read from Heroic, games started directly (legendary for Epic)"
+name = "ludrift-migrate"
+description = "Moving games in: bringing games other launchers installed into Ludrift's folders, without downloading again"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 ludrift-core.workspace = true
+ludrift-steam.workspace = true
+ludrift-store-steam.workspace = true
+ludrift-library.workspace = true
 ludrift-runtimes.workspace = true
 schemars.workspace = true
 serde.workspace = true

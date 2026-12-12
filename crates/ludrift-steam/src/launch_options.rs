@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Whether the Steam client is running (its pid file names a live `steam` process).
 pub fn steam_running(steam_root: &Path) -> bool {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::home_of(steam_root);
     let pid_files = [
         home.as_ref().map(|h| h.join(".steam/steam.pid")),
         Some(steam_root.join("steam.pid")),

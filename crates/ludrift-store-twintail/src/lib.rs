@@ -1,12 +1,11 @@
-//! Games installed with TwintailLauncher (SPEC.md section 9): Genshin Impact, Honkai, Zenless Zone
-//! Zero and the others it installs. Read from Twintail's database (read only, so Twintail can keep
-//! running).
+//! Games installed with Ludrift's own TwintailLauncher (SPEC.md section 9): Genshin Impact, Honkai,
+//! Zenless Zone Zero and the others it installs. Its data lives in Ludrift's folder
+//! (`Launchers/Twintail/data`), apart from a Twintail the user may have; its database is read read-only.
 //!
-//! A game starts **without Twintail** when nothing is lost (SPEC.md section 2): with the Proton
-//! build, prefix, variables, arguments and pre-launch command Twintail set for it, through umu. It
-//! goes through Twintail when Twintail does something Ludrift doesn't: a game that needs Twintail's
-//! patch (jadeite), mods (XXMI), the FPS unlocker, Gamescope or a custom launch command, or an update
-//! that's waiting.
+//! A game starts **without Twintail** when nothing is lost (SPEC.md section 2): in the prefix Twintail
+//! made for it (the game's login and data are there), through umu, with Ludrift's own per-game
+//! settings. It goes through Twintail when Twintail does something Ludrift doesn't yet: a game that
+//! needs Twintail's patch (jadeite), mods (XXMI), the FPS unlocker, or an update that's waiting.
 
 use ludrift_core::{Art, LaunchCommand, Module, ModuleInfo, Registrar, Store, StoreGame};
 use rusqlite::{Connection, OpenFlags};
@@ -15,21 +14,20 @@ use std::path::{Path, PathBuf};
 /// Twintail's program.
 pub const PROGRAM: &str = "/usr/bin/twintaillauncher";
 
-/// Twintail's database: `$LUDRIFT_TWINTAIL_DB`, else `~/.local/share/twintaillauncher/storage.db`.
+/// Ludrift's own Twintail data: `<main folder>/Launchers/Twintail/data` (its XDG data folder), apart
+/// from a Twintail the user may have (SPEC.md section 2).
+pub fn data_home() -> PathBuf {
+    ludrift_core::prefs::Prefs::load()
+        .folder()
+        .join("Launchers/Twintail/data")
+}
+
+/// Its database: `$LUDRIFT_TWINTAIL_DB`, else `<data_home>/twintaillauncher/storage.db`.
 pub fn database() -> PathBuf {
     if let Some(p) = std::env::var_os("LUDRIFT_TWINTAIL_DB") {
         return PathBuf::from(p);
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/"))
-                .join(".local/share")
-        });
-    data.join("twintaillauncher/storage.db")
+    data_home().join("twintaillauncher/storage.db")
 }
 
 /// "GenshinImpact (Global)" → "Genshin Impact"; other regions stay ("Genshin Impact (China)").
@@ -121,29 +119,26 @@ impl Store for TwintailStore {
                 if !Path::new(PROGRAM).is_file() {
                     return Err("TwintailLauncher not installed.".into());
                 }
-                Ok(LaunchCommand::new(PROGRAM).arg(format!("--install={id}")))
+                // Ludrift's own Twintail: its data folder, never the user's
+                let mut cmd = LaunchCommand::new(PROGRAM).arg(format!("--install={id}"));
+                cmd.env
+                    .insert("XDG_DATA_HOME".into(), data_home().display().to_string());
+                Ok(cmd)
             }
         }
     }
 }
 
-/// What Twintail keeps about one install.
+/// What Ludrift reads of one Twintail install.
 #[derive(Clone, Debug, Default)]
 pub struct Install {
     pub version: String,
     pub directory: PathBuf,
-    pub runner_path: String,
-    pub runner_version: String,
+    /// The prefix Twintail made (the game's login and data).
     pub prefix: String,
-    pub env_vars: String,
-    pub pre_launch: String,
-    pub launch_command: String,
-    pub launch_args: String,
+    /// XXMI mods are on.
     pub xxmi: bool,
     pub fps_unlock: bool,
-    pub gamemode: bool,
-    pub mangohud: bool,
-    pub gamescope: bool,
     pub ignore_updates: bool,
     /// The game's manifest: `manifests/<repo>/<file>`.
     pub manifest: PathBuf,
@@ -156,11 +151,10 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
     )
     .map_err(|e| format!("Twintail's database: {e}"))?;
     conn.query_row(
-        "SELECT i.version, i.directory, i.runner_path, i.runner_version, i.runner_prefix_path, \
-         i.env_vars, i.pre_launch_command, i.launch_command, i.launch_args, i.use_xxmi, \
-         i.use_fps_unlock, i.use_gamemode, i.use_mangohud, i.use_gamescope, i.ignore_updates, \
-         r.github_id, m.filename FROM install i JOIN manifest m ON m.id = i.manifest_id \
-         JOIN repository r ON r.id = m.repository_id WHERE i.id = ?1",
+        "SELECT i.version, i.directory, i.runner_prefix_path, i.use_xxmi, i.use_fps_unlock, \
+         i.ignore_updates, r.github_id, m.filename FROM install i \
+         JOIN manifest m ON m.id = i.manifest_id JOIN repository r ON r.id = m.repository_id \
+         WHERE i.id = ?1",
         [id],
         |r| {
             let t = |i: usize| -> rusqlite::Result<String> {
@@ -172,20 +166,11 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
             Ok(Install {
                 version: t(0)?,
                 directory: PathBuf::from(t(1)?),
-                runner_path: t(2)?,
-                runner_version: t(3)?,
-                prefix: t(4)?,
-                env_vars: t(5)?,
-                pre_launch: t(6)?,
-                launch_command: t(7)?,
-                launch_args: t(8)?,
-                xxmi: b(9)?,
-                fps_unlock: b(10)?,
-                gamemode: b(11)?,
-                mangohud: b(12)?,
-                gamescope: b(13)?,
-                ignore_updates: b(14)?,
-                manifest: Path::new("manifests").join(t(15)?).join(t(16)?),
+                prefix: t(2)?,
+                xxmi: b(3)?,
+                fps_unlock: b(4)?,
+                ignore_updates: b(5)?,
+                manifest: Path::new("manifests").join(t(6)?).join(t(7)?),
             })
         },
     )
@@ -215,17 +200,11 @@ pub fn direct(data: &Path, i: &Install) -> Result<LaunchCommand, String> {
     if i.xxmi || i.fps_unlock {
         return Err("mods or the FPS unlocker are on".into());
     }
-    if i.gamescope || !i.launch_command.trim().is_empty() {
-        return Err("Twintail starts it its own way".into());
-    }
     if let Some(latest) = manifest["latest_version"].as_str()
         && !i.ignore_updates
         && newer(latest, &i.version)
     {
         return Err(format!("update {latest} is waiting"));
-    }
-    if !i.runner_version.to_ascii_lowercase().contains("proton") {
-        return Err("its runner isn't a Proton build".into());
     }
     let exe = manifest["paths"]["exe_filename"]
         .as_str()
@@ -237,35 +216,9 @@ pub fn direct(data: &Path, i: &Install) -> Result<LaunchCommand, String> {
     let mut cmd = LaunchCommand::new(&program);
     cmd.working_dir = Some(i.directory.clone());
     cmd.is_game_process = true;
-    cmd.env.insert("PROTONPATH".into(), i.runner_path.clone());
+    // only the prefix (the game's login and data are there): Twintail's variables, pre-launch
+    // command and Proton choice aren't taken; Ludrift's own per-game settings decide those
     cmd.env.insert("WINEPREFIX".into(), i.prefix.clone());
-    for pair in i
-        .env_vars
-        .split(';')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
-        if let Some((k, v)) = pair.split_once('=') {
-            cmd.env.insert(k.trim().to_string(), v.trim().to_string());
-        }
-    }
-    if i.mangohud {
-        cmd.env.insert("MANGOHUD".into(), "1".into());
-    }
-    cmd.args
-        .extend(i.launch_args.split_whitespace().map(str::to_string));
-    // the pre-launch command runs first, then the game
-    if !i.pre_launch.trim().is_empty() {
-        cmd.wrapper = vec![
-            "sh".into(),
-            "-c".into(),
-            format!("{}; exec \"$@\"", i.pre_launch.trim()),
-            "sh".into(),
-        ];
-    }
-    if i.gamemode {
-        cmd.wrapper.push("gamemoderun".into());
-    }
     Ok(cmd)
 }
 
@@ -346,24 +299,16 @@ mod tests {
         let i = Install {
             version: "7.2.0".into(),
             directory: game.clone(),
-            runner_path: "/tt/runners/11.7-proton-ge".into(),
-            runner_version: "11.7-proton-ge".into(),
             prefix: "/tt/prefixes/gi".into(),
-            env_vars: "ENABLE_VKBASALT=1;OBS_VKCAPTURE=1".into(),
-            pre_launch: "systemctl --user start game-mouse.service".into(),
-            mangohud: true,
             manifest: "manifests/T/game-manifests/hk4e_global.json".into(),
             ..Default::default()
         };
         write(false, "7.2.0");
         let cmd = direct(d.path(), &i).unwrap();
         assert_eq!(cmd.program, game.join("GenshinImpact.exe"));
-        assert_eq!(cmd.env["PROTONPATH"], "/tt/runners/11.7-proton-ge");
         assert_eq!(cmd.env["WINEPREFIX"], "/tt/prefixes/gi");
-        assert_eq!(cmd.env["ENABLE_VKBASALT"], "1");
-        assert_eq!(cmd.env["MANGOHUD"], "1");
-        assert_eq!(cmd.wrapper[0], "sh");
-        assert!(cmd.wrapper[2].starts_with("systemctl --user start game-mouse.service; exec"));
+        assert_eq!(cmd.env.len(), 1, "only the prefix comes from Twintail");
+        assert!(cmd.wrapper.is_empty());
 
         write(false, "7.3.0");
         assert!(direct(d.path(), &i).unwrap_err().contains("update 7.3.0"));

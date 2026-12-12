@@ -148,7 +148,12 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 | `ludrift-core` | (only serde, schemars, toml) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `text` |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
-| `ludrift-store-steam` | core, steam | Steam as a `Store`, store details from Steam's public API (cached) |
+| `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play) as a `Store`; store details, ratings, ProtonDB |
+| `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in |
+| `ludrift-store-gog` | core | GOG with Ludrift's own sign-in; games started from their own files |
+| `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
+| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher and legendary (`tools.rs`) |
+| `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |

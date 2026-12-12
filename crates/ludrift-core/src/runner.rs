@@ -56,3 +56,37 @@ pub fn ludrift_cli() -> Option<PathBuf> {
         })
     })
 }
+
+/// `ludrift-run`, which applies a game's settings to its command: next to the running program, else
+/// on the PATH.
+pub fn ludrift_run() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift-run")))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|d| d.join("ludrift-run"))
+                    .find(|p| p.is_file())
+            })
+        })
+}
+
+impl LaunchCommand {
+    /// The same command run through `ludrift-run --game=<key>`, so the game's settings apply
+    /// (Gamescope, variables, arguments, what runs before…).
+    pub fn with_settings(self, ludrift_run: PathBuf, key: &str) -> LaunchCommand {
+        let mut args = vec![
+            format!("--game={key}"),
+            "--".to_string(),
+            self.program.display().to_string(),
+        ];
+        args.extend(self.args);
+        LaunchCommand {
+            program: ludrift_run,
+            args,
+            ..self
+        }
+    }
+}

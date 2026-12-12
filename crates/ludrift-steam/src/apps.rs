@@ -117,7 +117,7 @@ fn read_manifest(file: &Path, library: &Path) -> Option<InstalledApp> {
 /// signs in automatically (matched in `config/loginusers.vdf`). Else the user whose
 /// `localconfig.vdf` was written last.
 pub fn active_user(steam_root: &Path) -> Option<u32> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::home_of(steam_root);
     if let Some(registry) = home
         .map(|h| h.join(".steam/registry.vdf"))
         .and_then(|p| std::fs::read_to_string(p).ok())

@@ -41,30 +41,17 @@ The kit is in `branding/kit/`. Its guidelines page: https://claude.ai/artifact/X
 
 **Your answer:**
 
-## 4. Moving your existing games into the Ludrift folder
+## 4. Moving your existing games in: answered (12 Dec 2026)
 
-SPEC.md wants existing games moved into `~/Games/Ludrift/PC_Games/<Store>/`. Your games are on
-`/mnt/Storage/Games` (Steam, Rocket League). Moving a Steam library means closing Steam, moving the
-folder and changing Steam's `libraryfolders.vdf`.
+The setup offers a one-time "move them in" step: games your own Steam or Heroic installed come into
+Ludrift's folder and Ludrift's launchers, files checked instead of downloaded again. Until then Ludrift
+doesn't look at them.
 
-- **A. Don't move anything yet.** Ludrift reads games where they are. *(my default)*
-- **B. Make `/mnt/Storage/Ludrift` the second drive's folder** (SPEC section 6) and move games there
-  on the same drive (instant: a rename), Steam closed first, with a backup of Steam's file.
-- **C. Leave Steam's libraries where they are forever;** only new installs go in the Ludrift folder.
+## 5. Ludrift-managed launchers: answered (12 Dec 2026)
 
-**Your answer:**
-
-## 5. Ludrift-managed launchers (setup wizard)
-
-"Let Ludrift manage a fresh one" means Ludrift installs its own Steam and its own legendary/gogdl.
-Signing in to Epic and GOG then happens in Ludrift (a browser page; you type your password there,
-never me). Until you choose, Ludrift uses your existing Steam and Heroic.
-
-- **A. Keep using the existing Steam and Heroic** for v1. *(my default)*
-- **B. Ludrift-managed Epic and GOG** (its own legendary and gogdl, you sign in once), existing Steam.
-- **C. Everything Ludrift-managed,** Steam included (a fresh Steam in `Launchers/`).
-
-**Your answer:**
+Every launcher is Ludrift's own and works apart from yours: its own Steam (in `Launchers/Steam`, its
+own sign-in), its own legendary and gogdl (its own Epic and GOG sign-ins), its own Twintail. Ludrift
+never reads or changes your Steam or Heroic.
 
 ## 6. Community profiles: where they live
 
@@ -84,19 +71,7 @@ free API key tied to an account. Default: AllKeyShop only until you add a key in
 
 **Your answer:**
 
-## 8. Steam: the one launcher Ludrift can't skip
+## 8. Steam: answered (12 Dec 2026)
 
-You said Ludrift should handle everything without firing the store launchers. That works for Epic, GOG
-and Twintail. Most Steam games, though, refuse to start unless the Steam client is running (their DRM and
-Steam's game features need it). Steam always runs as its own program, and shows a tray icon while it
-runs.
-
-- **A. Start Steam only while a Steam game runs.** Ludrift starts it in the background (no window),
-  starts the game, and closes Steam a few seconds after the game quits. *(my default)*
-- **B. Keep Steam running** once it was started (faster next launch, but it stays in the tray).
-- **C. Try each game without Steam first** and fall back to A when it refuses. (Only DRM-free Steam games
-  start this way; Ludrift remembers which ones.)
-
-I'll also try to keep Steam's tray icon from showing while Ludrift runs it.
-
-**Your answer:**
+**A: start Steam only while a Steam game runs, and close it afterwards.** That's what Ludrift does
+(`steam play`); a Steam you started yourself stays open.

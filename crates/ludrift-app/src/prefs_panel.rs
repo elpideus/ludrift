@@ -38,10 +38,9 @@ struct Release {
 fn source_name(source: &str) -> &str {
     match source {
         "ludrift" => "Ludrift",
-        "steam" => "Steam (yours)",
+        "steam" => "Ludrift's Steam",
         "steam-system" => "Steam (system)",
         "valve" => "Valve",
-        "heroic" => "Heroic",
         "system" => "System",
         other => other,
     }

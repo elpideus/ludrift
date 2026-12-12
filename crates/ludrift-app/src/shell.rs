@@ -293,8 +293,7 @@ impl Shell {
         }
         if self.setup.is_none() {
             let engine = self.library.read(cx).engine().clone();
-            let library = self.library.clone();
-            let view = cx.new(|cx| Setup::new(engine, library, window, cx));
+            let view = cx.new(|cx| Setup::new(engine, window, cx));
             let sub = cx.subscribe(&view, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.setup_wanted = false;
                 this.setup = None;

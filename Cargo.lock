@@ -4471,15 +4471,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-migrate"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "ludrift-library",
+ "ludrift-runtimes",
+ "ludrift-steam",
+ "ludrift-store-steam",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ludrift-modules"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
  "ludrift-detect",
  "ludrift-library",
+ "ludrift-migrate",
  "ludrift-runtimes",
  "ludrift-settings",
- "ludrift-store-heroic",
+ "ludrift-store-epic",
+ "ludrift-store-gog",
  "ludrift-store-steam",
  "ludrift-store-twintail",
 ]
@@ -4531,7 +4548,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ludrift-store-heroic"
+name = "ludrift-store-epic"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
@@ -4540,6 +4557,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ludrift-store-gog"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

@@ -157,13 +157,23 @@ impl GameSettings {
         let name = info.game.name.clone();
         // a Steam game is found by its app id (its settings file is made on the first change);
         // other games by name
-        let which = info
+        // a Steam game by its app id; a game Ludrift starts itself by its store and id (its
+        // settings file is made on the first change, either way)
+        let steam = info
             .copies
             .iter()
             .find(|c| c.store == "steam")
-            .and_then(|c| c.store_id.parse::<u64>().ok())
-            .map(|id| json!({ "steam_id": id, "name": name }))
-            .unwrap_or_else(|| json!({ "game": name }));
+            .and_then(|c| c.store_id.parse::<u64>().ok());
+        let which = match (steam, info.copies.first()) {
+            (Some(id), _) => json!({ "steam_id": id, "name": name }),
+            (None, Some(c)) => json!({
+                "store": c.store,
+                "store_id": c.store_id,
+                "name": name,
+                "dir": c.install_dir,
+            }),
+            (None, None) => json!({ "game": name }),
+        };
         let panel = GameSettings {
             engine,
             which,
@@ -206,11 +216,13 @@ impl GameSettings {
         input
     }
 
-    /// The game (without the name, which only `settings view` and `settings set` take) plus `extra`.
+    /// The game (without the name and folder, which only `settings view` and `settings set` take)
+    /// plus `extra`.
     fn which_only(&self, extra: Value) -> Value {
         match self.input(extra) {
             Value::Object(mut m) => {
                 m.remove("name");
+                m.remove("dir");
                 Value::Object(m)
             }
             other => other,

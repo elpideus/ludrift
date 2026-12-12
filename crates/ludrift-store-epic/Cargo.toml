@@ -1,0 +1,16 @@
+[package]
+name = "ludrift-store-epic"
+description = "Ludrift's Epic Games store: its own legendary and sign-in, the account's games, launching without Epic's launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+ludrift-runtimes.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

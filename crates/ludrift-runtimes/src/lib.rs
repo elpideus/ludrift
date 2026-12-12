@@ -1,10 +1,10 @@
-//! Proton and Wine builds, "runtimes" (SPEC.md section 10): the ones on this PC, wherever they are
-//! (Ludrift's own Runtimes folder, Steam's compatibility tools, Valve's Proton, Heroic's tools, the
-//! system's Wine), the ones to download (GE-Proton, Proton-CachyOS, Proton-EM, Wine builds), and
-//! installing and removing Ludrift's own.
+//! Proton and Wine builds, "runtimes" (SPEC.md section 10): the ones Ludrift can use (its own
+//! Runtimes folder, its own Steam's compatibility tools and Valve's Proton there, the system's
+//! packages), the ones to download (GE-Proton, Proton-CachyOS, Proton-EM, Wine builds), and installing
+//! and removing Ludrift's own.
 //!
 //! Ludrift's builds go in `<main folder>/Runtimes` (`~/Games/Ludrift/Runtimes` by default). A Proton
-//! build is also linked into Steam's `compatibilitytools.d`, so Steam can use it too.
+//! build is also linked into Ludrift's own Steam's `compatibilitytools.d`, so its games can use it.
 
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{
@@ -32,8 +32,8 @@ pub enum Kind {
 pub struct Runtime {
     pub name: String,
     pub kind: Kind,
-    /// Where it comes from: ludrift, steam (your compatibility tools), steam-system, valve (Steam's
-    /// own Proton), heroic, system.
+    /// Where it comes from: ludrift, steam (Ludrift's Steam's compatibility tools), steam-system
+    /// (a system package), valve (Proton in Ludrift's Steam), system.
     pub source: &'static str,
     pub path: PathBuf,
     pub version: Option<String>,
@@ -44,12 +44,6 @@ pub struct Runtime {
 /// Ludrift's own Runtimes folder.
 pub fn runtimes_dir() -> PathBuf {
     Prefs::load().folder().join("Runtimes")
-}
-
-fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// The value of `"key" "value"` in a VDF-style file.
@@ -105,10 +99,17 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
     out
 }
 
-/// Every build on this PC.
-pub fn installed(home: &Path, ludrift: &Path) -> Vec<Runtime> {
+/// Ludrift's own Steam's data folder (the only Steam Ludrift reads or writes).
+pub fn ludrift_steam_root() -> PathBuf {
+    ludrift_steam::steam_root(&Prefs::load().steam_home())
+}
+
+/// Every build Ludrift can use: its own, its Steam's (and Valve's Proton there), the system's
+/// packages. A Steam or launcher of the user's own is never read (SPEC.md section 2). `steam_home` is
+/// Ludrift's Steam's home.
+pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
     let mut all = scan(ludrift, "ludrift", true);
-    let steam = ludrift_steam::steam_root(home);
+    let steam = ludrift_steam::steam_root(steam_home);
     // Ludrift's builds are linked into Steam's folder: don't list them twice
     let ours = |p: &Path| std::fs::canonicalize(p).is_ok_and(|c| c.starts_with(ludrift));
     all.extend(
@@ -128,9 +129,6 @@ pub fn installed(home: &Path, ludrift: &Path) -> Vec<Runtime> {
                 .filter(|r| r.kind == Kind::Proton),
         );
     }
-    let heroic = home.join(".config/heroic/tools");
-    all.extend(scan(&heroic.join("proton"), "heroic", false));
-    all.extend(scan(&heroic.join("wine"), "heroic", false));
     if Path::new("/usr/bin/wine").exists() {
         all.push(Runtime {
             name: "System Wine".into(),
@@ -493,8 +491,7 @@ pub fn install(
         progress(done);
     }
     std::fs::rename(&part, &archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    let steam_tools =
-        link_steam.then(|| ludrift_steam::steam_root(&home()).join("compatibilitytools.d"));
+    let steam_tools = link_steam.then(|| ludrift_steam_root().join("compatibilitytools.d"));
     let result = install_archive(&archive, &ludrift, steam_tools.as_deref());
     std::fs::remove_file(&archive).ok();
     let installed = result?;
@@ -539,7 +536,7 @@ struct InstallInput {
     name: Option<String>,
     /// ge-proton (default), proton-cachyos, proton-em or wine-staging.
     source: Option<String>,
-    /// Also link a Proton build into Steam's compatibility tools (default: yes).
+    /// Also link a Proton build into Ludrift's Steam's compatibility tools (default: yes).
     link_steam: Option<bool>,
 }
 
@@ -576,9 +573,9 @@ impl Module for RuntimesModule {
     fn register(&self, r: &mut Registrar) {
         r.action(action(
             "runtimes.list",
-            "Lists the Proton and Wine builds on this PC: Ludrift's, Steam's, Heroic's and the system's.",
+            "Lists the Proton and Wine builds Ludrift can use: its own, its Steam's, and the system's.",
             Safety::Reads,
-            |_, _: NoInput| Ok(installed(&home(), &runtimes_dir())),
+            |_, _: NoInput| Ok(installed(&Prefs::load().steam_home(), &runtimes_dir())),
         ));
         r.action(action(
             "runtimes.default",
@@ -586,7 +583,7 @@ impl Module for RuntimesModule {
             Safety::Reads,
             |_, _: NoInput| {
                 let prefs = Prefs::load();
-                let all = installed(&home(), &runtimes_dir());
+                let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
                 Ok(serde_json::json!({
                     "runtime": default_runtime(&all, prefs.runtime.as_deref()),
                     "chosen": prefs.runtime,
@@ -598,7 +595,7 @@ impl Module for RuntimesModule {
             "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton).",
             Safety::Changes,
             |_, input: DefaultInput| {
-                let all = installed(&home(), &runtimes_dir());
+                let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
                 let name = input.name.trim();
                 if !name.is_empty() && !all.iter().any(|r| r.kind == Kind::Proton && r.name == name) {
                     return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)")));
@@ -689,7 +686,7 @@ impl Module for RuntimesModule {
             "Removes one of Ludrift's Proton or Wine builds.",
             Safety::NeverForAi,
             |cx, input: RemoveInput| {
-                let tools = ludrift_steam::steam_root(&home()).join("compatibilitytools.d");
+                let tools = ludrift_steam_root().join("compatibilitytools.d");
                 let path = remove(&runtimes_dir(), &tools, &input.name).map_err(failed)?;
                 cx.emit(Event::new(
                     "runtimes.changed",
@@ -728,6 +725,7 @@ mod tests {
         std::fs::create_dir_all(&tools).unwrap();
         std::os::unix::fs::symlink(ludrift.join("GE-Proton10-25"), tools.join("GE-Proton10-25"))
             .unwrap();
+        // a launcher of the user's own is never read
         let wine = home.join(".config/heroic/tools/wine/Wine-GE");
         std::fs::create_dir_all(wine.join("bin")).unwrap();
         std::fs::write(wine.join("bin/wine"), "").unwrap();
@@ -740,11 +738,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [
-                ("GE-Proton10-25", "ludrift"),
-                ("Proton-GE Latest", "steam"),
-                ("Wine-GE", "heroic")
-            ]
+            [("GE-Proton10-25", "ludrift"), ("Proton-GE Latest", "steam"),]
         );
         assert_eq!(all[0].version.as_deref(), Some("GE-Proton10-25"));
         assert!(all[0].removable);

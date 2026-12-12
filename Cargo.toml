@@ -29,9 +29,11 @@ ludrift-core = { path = "crates/ludrift-core" }
 ludrift-settings = { path = "crates/ludrift-settings" }
 ludrift-steam = { path = "crates/ludrift-steam" }
 ludrift-store-steam = { path = "crates/ludrift-store-steam" }
-ludrift-store-heroic = { path = "crates/ludrift-store-heroic" }
+ludrift-store-epic = { path = "crates/ludrift-store-epic" }
+ludrift-store-gog = { path = "crates/ludrift-store-gog" }
 ludrift-runtimes = { path = "crates/ludrift-runtimes" }
 ludrift-store-twintail = { path = "crates/ludrift-store-twintail" }
+ludrift-migrate = { path = "crates/ludrift-migrate" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)

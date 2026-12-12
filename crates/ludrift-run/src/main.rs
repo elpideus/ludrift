@@ -11,7 +11,7 @@ use ludrift_settings::plan::{self, Host, Plan};
 use ludrift_settings::resolve::{self, PresetWhy};
 use ludrift_settings::runner::Runner;
 use ludrift_settings::schema::Schema;
-use ludrift_settings::{Paths, Profiles, import, profile, screen};
+use ludrift_settings::{Paths, Profiles, profile, screen};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -24,13 +24,10 @@ const HELP: &str = "\
 ludrift-run: game launch settings
 
   ludrift-run [options] COMMAND…           start a game; in Steam's launch options: ludrift-run %command%
-      --game=NAME                   use the game file NAME (for what Steam doesn't start, like Heroic)
+      --game=NAME                   use the game file NAME (games Ludrift starts itself)
       --preset=NAME                 use this preset (--preset=none: no preset)
       --dry-run                     print what would run, and change nothing
 
-  ludrift-run --import[=DIR]               bring games over from ~/.config/launch-options (the old scripts)
-      --force                       replace games Ludrift already has
-      --dry-run                     print what would be written
   ludrift-run --list                       the games Ludrift knows
   ludrift-run --check-profiles=DIR         check a folder of game profiles as the profiles repository does
   ludrift-run --bundle-profiles=DIR        print the bundle of a folder of profiles (JSON), as Ludrift downloads it
@@ -44,8 +41,6 @@ struct Opts {
     game: Option<String>,
     preset: Option<String>,
     dry_run: bool,
-    force: bool,
-    import: Option<Option<String>>,
     list: bool,
     check_profiles: Option<String>,
     bundle_profiles: Option<String>,
@@ -53,7 +48,27 @@ struct Opts {
     version: bool,
 }
 
+/// Started by Ludrift's own Steam (which lives in a private home): the game gets the real home and
+/// XDG folders back, so native games keep their saves where they always are. Ludrift's own folders
+/// come through LUDRIFT_CONFIG_DIR and the others, which Paths reads.
+fn real_home_back() {
+    let Ok(home) = std::env::var("LUDRIFT_REAL_HOME") else {
+        return;
+    };
+    // SAFETY: at the very start of main, before any thread exists
+    unsafe {
+        std::env::set_var("HOME", &home);
+        for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
+            match std::env::var(format!("LUDRIFT_REAL_{var}")) {
+                Ok(v) if !v.is_empty() => std::env::set_var(var, v),
+                _ => std::env::remove_var(var),
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    real_home_back();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut o = Opts::default();
     // our options come first; the game's command starts at the first word that isn't one
@@ -64,14 +79,9 @@ fn main() -> ExitCode {
                 break;
             }
             "--dry-run" => o.dry_run = true,
-            "--force" => o.force = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
             "--version" | "-V" => o.version = true,
-            "--import" => o.import = Some(None),
-            _ if a.starts_with("--import=") => {
-                o.import = Some(Some(a["--import=".len()..].to_string()))
-            }
             _ if a.starts_with("--game=") => {
                 o.game = Some(a["--game=".len()..].trim_end_matches(".toml").to_string())
             }
@@ -94,9 +104,6 @@ fn main() -> ExitCode {
     if o.version {
         println!("ludrift-run {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
-    }
-    if let Some(dir) = o.import {
-        return run_import(&paths, dir, o.dry_run, o.force);
     }
     if o.list {
         return list(&paths);
@@ -681,78 +688,6 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 // ------------------------------------------------------------------------------------------ the other commands
-
-fn run_import(paths: &Paths, dir: Option<String>, dry_run: bool, force: bool) -> ExitCode {
-    let dir = dir
-        .map(|d| paths.expand(&d))
-        .unwrap_or_else(|| paths.home.join(".config/launch-options"));
-    let profiles = Profiles::load(&profile::dirs(paths));
-    let mut app = match AppConfig::load(paths) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("ludrift-run: {e}");
-            return ExitCode::from(1);
-        }
-    };
-    import::defaults_from_universal(&mut app);
-    let results = import::import_dir(&dir, paths, &profiles);
-    if results.is_empty() {
-        eprintln!("ludrift-run: no .conf files in {}", dir.display());
-        return ExitCode::from(1);
-    }
-    let mut failed = false;
-    for mut r in results {
-        let kind = if r.script_mode {
-            "its own script"
-        } else {
-            "Ludrift"
-        };
-        if r.exists && !force {
-            println!(
-                "{:<16} skipped: Ludrift already has {} (--force replaces it)",
-                r.key,
-                r.game.path.display()
-            );
-            continue;
-        }
-        let schema = Schema::of(
-            r.game.info.profile.as_deref().and_then(|p| profiles.get(p)),
-            Runner::of(&r.game.info),
-        );
-        if !r.script_mode {
-            import::pin_against_defaults(&mut r.game, &app, &schema);
-        }
-        println!(
-            "{:<16} {} → {} (started by {kind})",
-            r.key,
-            r.game.info.name,
-            r.game.path.display()
-        );
-        for n in r.notes.iter().chain(&r.unsupported) {
-            println!("{:<16}   {n}", "");
-        }
-        if dry_run {
-            for line in r.game.text().lines() {
-                println!("{:<16}   | {line}", "");
-            }
-        } else if let Err(e) = r.game.save() {
-            println!("{:<16}   not saved: {e}", "");
-            failed = true;
-        }
-    }
-    if !dry_run && let Err(e) = app.save() {
-        eprintln!("ludrift-run: {}: {e}", app.path.display());
-        failed = true;
-    }
-    if dry_run {
-        println!("\n(dry run: nothing written)");
-    }
-    if failed {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    }
-}
 
 fn list(paths: &Paths) -> ExitCode {
     let (games, problems) = config::all_games(paths);

@@ -69,8 +69,14 @@ struct SetInput {
     game: Option<String>,
     /// Or a Steam app id (the game gets its settings file now if it has none).
     steam_id: Option<u64>,
-    /// The game's name, for a Steam game's new settings file.
+    /// The game's name, for its new settings file.
     name: Option<String>,
+    /// Or, for a game Ludrift starts itself: its library store (epic, gog, twintail, custom)…
+    store: Option<String>,
+    /// …and its id there.
+    store_id: Option<String>,
+    /// The game's folder (its engine, for a new settings file).
+    dir: Option<String>,
     /// The settings to change, by key (see `settings view`): a switch, a number or text; null
     /// removes the game's own value.
     values: BTreeMap<String, Option<serde_json::Value>>,
@@ -83,6 +89,10 @@ struct UndoInput {
     game: Option<String>,
     /// Or a Steam app id.
     steam_id: Option<u64>,
+    /// Or, for a game Ludrift starts itself: its library store (epic, gog, twintail, custom)…
+    store: Option<String>,
+    /// …and its id there.
+    store_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -110,6 +120,10 @@ struct ResetInput {
     game: Option<String>,
     /// Or a Steam app id.
     steam_id: Option<u64>,
+    /// Or, for a game Ludrift starts itself: its library store (epic, gog, twintail, custom)…
+    store: Option<String>,
+    /// …and its id there.
+    store_id: Option<String>,
     /// The settings to put back; empty puts back all of the game's own values.
     #[serde(default)]
     keys: Vec<String>,
@@ -186,7 +200,14 @@ impl Module for SettingsModule {
             "Changes some of a game's settings (null removes the game's own value, so it follows the defaults).",
             Safety::Changes,
             |cx, i: SetInput| {
-                let which = crate::page::Which { game: i.game, steam_id: i.steam_id, name: i.name };
+                let which = crate::page::Which {
+                    game: i.game,
+                    steam_id: i.steam_id,
+                    name: i.name,
+                    store: i.store,
+                    store_id: i.store_id,
+                    dir: i.dir,
+                };
                 let paths = Paths::new();
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
                 let keys: Vec<String> = i.values.keys().cloned().collect();
@@ -203,12 +224,25 @@ impl Module for SettingsModule {
                     game: i.game,
                     steam_id: i.steam_id,
                     name: None,
+                    store: i.store,
+                    store_id: i.store_id,
+                    dir: None,
                 };
                 let paths = Paths::new();
                 let page =
                     crate::page::reset(&paths, &which, &i.keys).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "reset", &page.name, &i.keys);
                 Ok(page)
+            },
+        ));
+        r.action(action(
+            "settings.key",
+            "Gives a game's settings file, making it the first time (as a first launch does). Ludrift uses it to start games with their settings.",
+            Safety::Reads,
+            |_, w: crate::page::Which| {
+                crate::page::key(&Paths::new(), &w)
+                    .map(|key| serde_json::json!({ "key": key }))
+                    .map_err(ActionError::Failed)
             },
         ));
         r.action(action(
@@ -220,6 +254,9 @@ impl Module for SettingsModule {
                     game: i.game,
                     steam_id: i.steam_id,
                     name: None,
+                    store: i.store,
+                    store_id: i.store_id,
+                    dir: None,
                 };
                 let paths = Paths::new();
                 let page = crate::page::undo(&paths, &which).map_err(ActionError::Failed)?;

@@ -211,6 +211,9 @@ pub struct GameInfo {
     /// how Ludrift starts a game outside Steam (sober, umu, twintail; see runner.rs). None: Steam's
     /// (or a launcher's) own command, wrapped
     pub runner: Option<String>,
+    /// the library store of a game outside Steam (epic, gog, twintail, custom), with its id there
+    pub store: Option<String>,
+    pub store_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -292,6 +295,8 @@ impl GameConfig {
             mouse_section: s("mouse_section"),
             script: s("script"),
             runner: s("runner"),
+            store: s("store"),
+            store_id: s("store_id"),
         };
         let mut presets = BTreeMap::new();
         if let Some(t) = doc.get("presets").and_then(Item::as_table_like) {
@@ -333,6 +338,8 @@ impl GameConfig {
         put("mouse_section", info.mouse_section.as_deref());
         put("script", info.script.as_deref());
         put("runner", info.runner.as_deref());
+        put("store", info.store.as_deref());
+        put("store_id", info.store_id.as_deref());
         match info.steam {
             Some(id) => {
                 t.insert("steam", toml_edit::value(id as i64));
@@ -439,6 +446,14 @@ pub fn game_for_steam(paths: &Paths, id: u64) -> (Option<GameConfig>, Option<Str
         )
     });
     (first, warning)
+}
+
+/// The settings file of a game outside Steam, by its library store and id.
+pub fn game_for_store(paths: &Paths, store: &str, id: &str) -> Option<GameConfig> {
+    let (games, _) = all_games(paths);
+    games
+        .into_iter()
+        .find(|g| g.info.store.as_deref() == Some(store) && g.info.store_id.as_deref() == Some(id))
 }
 
 fn values_of(item: Option<&Item>) -> BTreeMap<String, Value> {

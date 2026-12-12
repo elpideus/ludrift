@@ -22,8 +22,14 @@ pub struct Which {
     pub game: Option<String>,
     /// Or a Steam app id. A Steam game gets its settings file the first time a value is set.
     pub steam_id: Option<u64>,
-    /// The game's name, used when a Steam game's settings file is made.
+    /// The game's name, used when its settings file is made.
     pub name: Option<String>,
+    /// Or, for a game Ludrift starts itself: its library store (epic, gog, twintail, custom)…
+    pub store: Option<String>,
+    /// …and its id there. It gets its settings file the first time a value is set.
+    pub store_id: Option<String>,
+    /// The game's folder, for its engine and what it ships (smart filtering).
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,6 +80,9 @@ fn existing(paths: &Paths, which: &Which) -> Result<Option<GameConfig>, String> 
     if let Some(id) = which.steam_id {
         return Ok(config::game_for_steam(paths, id).0);
     }
+    if let (Some(store), Some(id)) = (&which.store, &which.store_id) {
+        return Ok(config::game_for_store(paths, store, id));
+    }
     let Some(wanted) = which.game.as_deref() else {
         return Err("say which game: game=<key or name>, or steam_id=<app id>".into());
     };
@@ -88,6 +97,70 @@ fn existing(paths: &Paths, which: &Which) -> Result<Option<GameConfig>, String> 
         })
 }
 
+/// The settings file a game gets the first time (not saved): a Steam game's, or a store game's.
+fn new_game(
+    paths: &Paths,
+    app: &AppConfig,
+    profiles: &Profiles,
+    which: &Which,
+) -> Result<GameConfig, String> {
+    if let Some(id) = which.steam_id {
+        return Ok(new_steam_game(
+            paths,
+            app,
+            profiles,
+            id,
+            which.name.as_deref(),
+        ));
+    }
+    let (Some(store), Some(id)) = (&which.store, &which.store_id) else {
+        return Err("no such game".into());
+    };
+    let name = which
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("{store} {id}"));
+    let base = slug(&name);
+    let base = if base.is_empty() {
+        format!("{store}-{id}")
+    } else {
+        base
+    };
+    let mut key = base.clone();
+    let mut n = 2;
+    while GameConfig::path_for(paths, &key).exists() {
+        key = format!("{base}-{n}");
+        n += 1;
+    }
+    let info = GameInfo {
+        name,
+        engine: which
+            .dir
+            .as_deref()
+            .and_then(|d| ludrift_steam::engine_of(std::path::Path::new(d))),
+        via: Some(store.clone()),
+        store: Some(store.clone()),
+        store_id: Some(id.clone()),
+        ..Default::default()
+    };
+    let mut game = GameConfig::new(paths, &key, info);
+    for (k, v) in resolve::start_values(None, app.new_games) {
+        game.set(&k, Some(v));
+    }
+    Ok(game)
+}
+
+/// A game's settings file key, making (and saving) the file the first time, as a first launch does.
+pub fn key(paths: &Paths, which: &Which) -> Result<String, String> {
+    if let Some(game) = existing(paths, which)? {
+        return Ok(game.key);
+    }
+    let app = AppConfig::load(paths)?;
+    let game = new_game(paths, &app, &profiles(paths), which)?;
+    game.save()?;
+    Ok(game.key)
+}
+
 /// A Steam game's new settings file (not saved), named and filled like the launcher does the first
 /// time it meets a game.
 fn new_steam_game(
@@ -98,7 +171,8 @@ fn new_steam_game(
     name: Option<&str>,
 ) -> GameConfig {
     let profile = profiles.for_steam(id);
-    let root = ludrift_steam::steam_root(&paths.home);
+    let _ = paths;
+    let root = crate::ludrift_steam_root();
     let installed = ludrift_steam::installed_apps(&root)
         .into_iter()
         .find(|a| a.id == id);
@@ -147,15 +221,20 @@ fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profi
 /// A Steam game's install folder, from Steam's manifests.
 fn install_dir(game: &GameConfig) -> Option<PathBuf> {
     let id = game.info.steam?;
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let root = ludrift_steam::steam_root(&home);
+    let root = crate::ludrift_steam_root();
     ludrift_steam::installed_apps(&root)
         .into_iter()
         .find(|a| a.id == id)
         .map(|a| a.install_dir)
 }
 
-fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool) -> Page {
+fn page_of(
+    app: &AppConfig,
+    profiles: &Profiles,
+    game: &GameConfig,
+    saved: bool,
+    dir: Option<&str>,
+) -> Page {
     let profile = profile_of(profiles, game);
     let schema = Schema::of(profile, Runner::of(&game.info));
     // the game's own pick, else the global quick switch
@@ -165,7 +244,9 @@ fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool)
     // what the game's folder and the PC allow (smart filtering): for the page only
     let mut known = resolved.values.clone();
     known.extend(crate::facts::facts(
-        install_dir(game).as_deref(),
+        install_dir(game)
+            .or_else(|| dir.map(PathBuf::from))
+            .as_deref(),
         &crate::facts::gpus(std::path::Path::new("/")),
     ));
     let settings = schema
@@ -209,11 +290,10 @@ pub fn view(paths: &Paths, which: &Which) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
     match existing(paths, which)? {
-        Some(game) => Ok(page_of(&app, &profiles, &game, true)),
+        Some(game) => Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref())),
         None => {
-            let id = which.steam_id.ok_or("no such game")?;
-            let game = new_steam_game(paths, &app, &profiles, id, which.name.as_deref());
-            Ok(page_of(&app, &profiles, &game, false))
+            let game = new_game(paths, &app, &profiles, which)?;
+            Ok(page_of(&app, &profiles, &game, false, which.dir.as_deref()))
         }
     }
 }
@@ -229,10 +309,7 @@ pub fn set(
     let profiles = profiles(paths);
     let mut game = match existing(paths, which)? {
         Some(g) => g,
-        None => {
-            let id = which.steam_id.ok_or("no such game")?;
-            new_steam_game(paths, &app, &profiles, id, which.name.as_deref())
-        }
+        None => new_game(paths, &app, &profiles, which)?,
     };
     let schema = Schema::of(profile_of(&profiles, &game), Runner::of(&game.info));
     for (key, v) in values {
@@ -251,7 +328,7 @@ pub fn set(
         game.set(key, v);
     }
     game.save()?;
-    Ok(page_of(&app, &profiles, &game, true))
+    Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
 }
 
 /// Removes some (or all) of a game's own values, so they follow the defaults again.
@@ -270,7 +347,7 @@ pub fn reset(paths: &Paths, which: &Which, keys: &[String]) -> Result<Page, Stri
         game.set(k, None);
     }
     game.save()?;
-    Ok(page_of(&app, &profiles, &game, true))
+    Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
 }
 
 #[cfg(test)]
@@ -408,7 +485,7 @@ pub fn undo(paths: &Paths, which: &Which) -> Result<Page, String> {
     std::fs::rename(&tmp, &game.path).map_err(|e| format!("{}: {e}", game.path.display()))?;
     std::fs::remove_file(&newest).ok();
     let game = existing(paths, which)?.ok_or("the game's settings went missing")?;
-    Ok(page_of(&app, &profiles, &game, true))
+    Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
 }
 
 /// Notes a change in `<state>/settings-changes.log`: when, who (window, terminal, ai), what.
@@ -460,9 +537,9 @@ mod undo_tests {
             home: d.path().join("home"),
         };
         let which = Which {
-            game: None,
             steam_id: Some(4242),
             name: Some("Test Game".into()),
+            ..Default::default()
         };
         let one = |v: i64| -> BTreeMap<String, Option<serde_json::Value>> {
             [("frame_cap".to_string(), Some(serde_json::json!(v)))].into()

@@ -4471,12 +4471,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-migrate"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "ludrift-library",
+ "ludrift-runtimes",
+ "ludrift-steam",
+ "ludrift-store-steam",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ludrift-modules"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
  "ludrift-detect",
  "ludrift-library",
+ "ludrift-migrate",
  "ludrift-runtimes",
  "ludrift-settings",
  "ludrift-store-epic",

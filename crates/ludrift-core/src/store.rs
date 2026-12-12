@@ -105,6 +105,34 @@ pub struct Review {
     pub language: Option<String>,
 }
 
+/// What a game costs in every store (`prices.compare`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Prices {
+    /// The game's name at the source.
+    pub title: String,
+    /// Where the prices come from: AllKeyShop or CheapShark.
+    pub source: String,
+    /// The source's page for this game.
+    pub page: String,
+    /// ISO 4217 code: EUR, USD.
+    pub currency: String,
+    /// One offer per seller, cheapest first. Empty: nobody sells it.
+    pub offers: Vec<Offer>,
+    /// The lowest price the source has seen, when it says.
+    pub lowest_ever: Option<f64>,
+}
+
+/// One seller's price.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Offer {
+    pub seller: String,
+    pub price: f64,
+    /// The price without a discount, when the source says.
+    pub regular: Option<f64>,
+    /// Opens the offer, or the source's page when it has no link per offer.
+    pub url: String,
+}
+
 /// A trailer, streamed (never saved).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Trailer {

@@ -5,7 +5,7 @@
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
 use gpui_kit::Context;
-use ludrift_core::{Caller, Engine, GameDetails, Review};
+use ludrift_core::{Caller, Engine, GameDetails, Prices, Review};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -115,6 +115,8 @@ pub struct Library {
     pub details: HashMap<i64, Option<GameDetails>>,
     /// Players' reviews per game (empty: none, or the store didn't answer).
     pub reviews: HashMap<i64, Vec<Review>>,
+    /// What each game costs in every store; `None` inside: still asking.
+    pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// The screenshot shown big in the selected game's Media card.
     pub screenshot: usize,
     /// The search box's text.
@@ -149,6 +151,7 @@ impl Library {
             info: None,
             details: HashMap::new(),
             reviews: HashMap::new(),
+            prices: HashMap::new(),
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -208,6 +211,7 @@ impl Library {
             info: None,
             details: HashMap::new(),
             reviews: HashMap::new(),
+            prices: HashMap::new(),
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -335,6 +339,17 @@ impl Library {
                 cx,
                 move |this, result: Result<Vec<Review>, String>, _| {
                     this.reviews.insert(id, result.unwrap_or_default());
+                },
+            );
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.prices.entry(id) {
+            e.insert(None);
+            self.call(
+                "prices.compare",
+                game.clone(),
+                cx,
+                move |this, result: Result<Prices, String>, _| {
+                    this.prices.insert(id, Some(result));
                 },
             );
         }
@@ -559,6 +574,19 @@ pub fn count(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+/// A price with its currency: "€1.55", "$2.59", "1.55 CHF". Free: "Free".
+pub fn money(price: f64, currency: &str) -> String {
+    if price <= 0.0 {
+        return "Free".into();
+    }
+    match currency {
+        "EUR" => format!("€{price:.2}"),
+        "USD" => format!("${price:.2}"),
+        "GBP" => format!("£{price:.2}"),
+        other => format!("{price:.2} {other}"),
+    }
 }
 
 /// Bytes as people say them: "1.4 GB".

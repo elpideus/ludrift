@@ -154,6 +154,7 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
 | `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher and legendary (`tools.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
+| `ludrift-prices` | core | Store comparison: AllKeyShop (schema.org data in its pages), CheapShark as the fallback |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |

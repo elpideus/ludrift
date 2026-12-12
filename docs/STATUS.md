@@ -1,6 +1,6 @@
 # Where development stands
 
-12 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in); parts of 3 and 6 are in.** See
+12 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs and store comparison are in; parts of 3 and 6 are in.** See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -28,9 +28,17 @@
   is fetched once into `~/.cache/ludrift/art`.
 - **Game pages.** Store description, requirements, developer, publisher, genres, release date;
   **screenshots**; the **players' rating** on Ludrift's half-star scale; the **ProtonDB** tier;
-  players' **reviews** when the store gives them.
+  players' **reviews** when the store gives them; **Install** for games not installed yet.
+- **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
+  legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
+  shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
+- **Store comparison** (`prices compare`): a Prices card on the game page, every seller cheapest first,
+  each row opens its offer. From AllKeyShop (official stores and key resellers, in euros; it has no API,
+  Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
+  stores, in dollars). Kept 12 hours, the old answer when offline.
 - Not tried end to end here (they need downloads, your accounts and windows on your screen): installing
-  and signing in to Ludrift's Steam, the Epic and GOG sign-ins, launching through them.
+  and signing in to Ludrift's Steam, the Epic and GOG sign-ins, launching and installing games through
+  them, moving your games in.
 - **Proton and Wine** (`runtimes`): the builds Ludrift can use (its own, its Steam's, the system's
   packages); download and install GE-Proton, Proton-CachyOS, Proton-EM or Wine Staging into
   `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam), remove them; a default build for Windows
@@ -55,18 +63,18 @@
 
 ## Checks
 
-128 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+143 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
 ## Waiting on your answers (docs/QUESTIONS.md)
 
-- moving existing games into the Ludrift folder (4), Ludrift-managed launchers and sign-in (5)
 - where community profiles live (6), an IsThereAnyDeal key (7)
 
 ## Next
 
 - the Clips page (viewer of screenshots and recordings per game)
-- the Downloads panel (runtime downloads now, game installs later), aria2
-- store price comparison once the provider question is settled
+- aria2 for Ludrift's own downloads, torrents
+- IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
+- fetching Twintail itself into `Launchers`; a Stores section in Settings to sign in again
 - trailers (streamed through GStreamer), news, the "will it run here?" verdict

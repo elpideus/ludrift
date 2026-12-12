@@ -1,10 +1,14 @@
 //! A private network for Ludrift's Steam, so that its interface's debugging port (localhost:8080)
 //! exists only inside it: no other program on the PC can see or reach it.
 //!
-//! - `unshare --user --map-current-user --net` makes a network namespace (the user stays itself
-//!   inside: Steam refuses to run as root).
+//! - `unshare --user --map-current-user --net --mount` makes a network namespace (the user stays
+//!   itself inside: Steam refuses to run as root) with its own view of the files.
 //! - `pasta` (from the passt project, no root) connects it to the internet. No port goes in or
-//!   out of it: `-t none -u none -T none -U none`.
+//!   out of it: `-t none -u none -T none -U none`. Name lookups go to a private resolver address
+//!   that pasta forwards to the desktop's own (often systemd-resolved on 127.0.0.53, which doesn't
+//!   exist inside); only the namespace sees that `resolv.conf`.
+//! - Before Steam starts, the namespace's own powers are dropped (`setpriv`): Steam runs as the
+//!   user with no extra capability.
 //! - Ludrift reaches the port with `nsenter` into that namespace (its own bridge program).
 //!
 //! When any of these is missing, Ludrift doesn't open the port at all.
@@ -13,12 +17,33 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Waits for pasta's default route, then runs the command (Steam) in the namespace.
-const WAIT_FOR_NETWORK: &str = r#"i=0
+/// The resolver address inside the namespace; pasta forwards it to the desktop's resolver.
+const RESOLVER: &str = "169.254.1.53";
+
+/// Waits for pasta's default route, gives the namespace its resolv.conf ($1), drops the
+/// namespace's powers and runs the command (Steam).
+const WAIT_FOR_NETWORK: &str = r#"resolv="$1"; shift
+i=0
 while ! awk 'NR>1 && $2=="00000000" {f=1} END {exit !f}' /proc/net/route; do
   i=$((i+1)); [ "$i" -gt 300 ] && exit 9; sleep 0.1
 done
-exec "$@""#;
+mount --bind "$resolv" /etc/resolv.conf || exit 8
+exec setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@""#;
+
+/// The namespace's resolv.conf, in Ludrift's private runtime folder.
+fn resolv_conf() -> Result<std::path::PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ludrift");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    let file = dir.join("steam-resolv.conf");
+    std::fs::write(&file, format!("nameserver {RESOLVER}\noptions edns0\n"))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(file)
+}
 
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
@@ -27,11 +52,18 @@ fn on_path(program: &str) -> bool {
 
 /// Whether this PC can give Ludrift's Steam a private network.
 pub fn available() -> bool {
-    ["unshare", "nsenter", "pasta", "awk"]
+    ["unshare", "nsenter", "pasta", "awk", "mount", "setpriv"]
         .iter()
         .all(|p| on_path(p))
         && Command::new("unshare")
-            .args(["--user", "--map-current-user", "--net", "true"])
+            .args([
+                "--user",
+                "--map-current-user",
+                "--keep-caps",
+                "--net",
+                "--mount",
+                "true",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -47,13 +79,28 @@ pub struct Private {
 
 /// Starts `steam` (its `steam.sh` with `args`, in its own environment) in a private network with
 /// internet. Returns once the network is attached.
-pub fn start(steam: &crate::Instance, args: &[&str]) -> Result<Private, String> {
+pub fn start(
+    steam: &crate::Instance,
+    session: &crate::hidden::Session,
+    args: &[&str],
+) -> Result<Private, String> {
+    let resolv = resolv_conf()?;
     let mut c = Command::new("unshare");
-    c.args(["--user", "--map-current-user", "--net", "--", "sh", "-c"])
-        .arg(WAIT_FOR_NETWORK)
-        .arg("sh")
-        .arg(steam.steam_sh())
-        .args(args);
+    c.args([
+        "--user",
+        "--map-current-user",
+        "--keep-caps",
+        "--net",
+        "--mount",
+        "--",
+        "sh",
+        "-c",
+    ])
+    .arg(WAIT_FOR_NETWORK)
+    .arg("sh")
+    .arg(&resolv)
+    .arg(steam.steam_sh())
+    .args(args);
     for var in [
         "SteamAppId",
         "SteamGameId",
@@ -62,8 +109,9 @@ pub fn start(steam: &crate::Instance, args: &[&str]) -> Result<Private, String> 
     ] {
         c.env_remove(var);
     }
-    c.envs(steam.env())
-        .stdin(Stdio::null())
+    c.envs(steam.env());
+    session.apply(&mut c);
+    c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     {
@@ -88,6 +136,8 @@ pub fn start(steam: &crate::Instance, args: &[&str]) -> Result<Private, String> 
             "none",
             "-U",
             "none",
+            "--dns-forward",
+            RESOLVER,
         ])
         .arg(pid.to_string())
         .stdin(Stdio::null())

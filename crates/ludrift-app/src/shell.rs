@@ -127,6 +127,20 @@ pub const STATUSES: [(&str, &str); 7] = [
 ];
 
 /// The window's root view.
+/// A question an install waits on (event `install.question`).
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct InstallQuestion {
+    pub id: u64,
+    #[serde(default)]
+    pub game: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub url: String,
+}
+
 pub struct Shell {
     pub(crate) library: Entity<Library>,
     pub(crate) search: Entity<InputState>,
@@ -141,6 +155,8 @@ pub struct Shell {
     prefs: Option<(Entity<PrefsPanel>, Vec<Subscription>)>,
     /// AI changes waiting for your answer, oldest first.
     approvals: VecDeque<Pending>,
+    /// Questions installs wait on (a game's license), oldest first.
+    questions: VecDeque<InstallQuestion>,
     /// The command palette, while it's open.
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
@@ -180,6 +196,17 @@ impl Shell {
                 }
             },
         );
+        // installs ask here (a game's license to accept): the engine's events come over a channel
+        let (asked, questions) = std::sync::mpsc::channel::<InstallQuestion>();
+        let asked = std::sync::Mutex::new(asked);
+        library
+            .read(cx)
+            .engine()
+            .subscribe("install.question", move |e| {
+                if let Ok(q) = serde_json::from_value::<InstallQuestion>(e.data.clone()) {
+                    let _ = asked.lock().map(|tx| tx.send(q));
+                }
+            });
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -188,7 +215,8 @@ impl Shell {
                     .timer(Duration::from_millis(200))
                     .await;
                 let new: Vec<Pending> = requests.try_iter().collect();
-                if new.is_empty() {
+                let asked: Vec<InstallQuestion> = questions.try_iter().collect();
+                if new.is_empty() && asked.is_empty() {
                     if this.upgrade().is_none() {
                         break;
                     }
@@ -196,6 +224,7 @@ impl Shell {
                 }
                 let shown = this.update(cx, |shell, cx| {
                     shell.approvals.extend(new);
+                    shell.questions.extend(asked);
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -271,6 +300,7 @@ impl Shell {
             game_settings: None,
             prefs: None,
             approvals: VecDeque::new(),
+            questions: VecDeque::new(),
             palette: None,
             focus,
             jobs,
@@ -511,6 +541,208 @@ impl Shell {
     }
 
     /// Answers the oldest AI request.
+    /// Answers the oldest install question (accept or decline the license).
+    fn answer_question(&mut self, accept: bool, cx: &mut Context<Self>) {
+        let Some(q) = self.questions.pop_front() else {
+            return;
+        };
+        let engine = self.library.read(cx).engine().clone();
+        crate::data::call(
+            &engine,
+            "install.answer",
+            serde_json::json!({ "id": q.id, "accept": accept }),
+            cx,
+            |_: &mut Shell, _: Result<serde_json::Value, String>, _| {},
+        );
+        cx.notify();
+    }
+
+    /// "Uninstall <game>?": Ludrift asks before a game's files go.
+    fn confirm_uninstall(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        let library = self.library.read(cx);
+        let id = library.confirm_uninstall?;
+        let name = library
+            .games
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .unwrap_or_else(|| "this game".into());
+        let close = |accept: bool| {
+            move |this: &mut Shell,
+                  _: &gpui_kit::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Shell>| {
+                this.library.update(cx, |l, cx| {
+                    l.confirm_uninstall = None;
+                    if accept {
+                        l.uninstall(id, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui_kit::rgba(0x000000aa))
+                .occlude()
+                .child(
+                    div()
+                        .w(px(420.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded_2xl()
+                        .bg(theme::flyout())
+                        .border_1()
+                        .border_color(theme::edge())
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::BOLD)
+                                .child(format!("Uninstall {name}?")),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme::text_dim())
+                                .child("Its files are deleted. Cloud saves stay."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("uninstall-cancel")
+                                        .ghost()
+                                        .label("Cancel")
+                                        .on_click(cx.listener(close(false))),
+                                )
+                                .child(
+                                    Button::new("uninstall-ok")
+                                        .danger()
+                                        .label("Uninstall")
+                                        .on_click(cx.listener(close(true))),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The oldest install question: a game's license, its text, Accept or Decline.
+    fn question(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::scroll::ScrollableElement as _;
+        let q = self.questions.front()?;
+        let text = if q.text.trim().is_empty() {
+            format!(
+                "The license text couldn't be loaded. Read it at:\n{}",
+                q.url
+            )
+        } else {
+            q.text.clone()
+        };
+        let paragraphs: Vec<_> = text
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| div().text_sm().child(p.to_string()))
+            .collect();
+        let url = q.url.clone();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui_kit::rgba(0x000000aa))
+                .occlude()
+                .child(
+                    div()
+                        .w(px(640.))
+                        .max_h(px(620.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded_2xl()
+                        .bg(theme::flyout())
+                        .border_1()
+                        .border_color(theme::edge())
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::BOLD)
+                                .child(q.title.clone()),
+                        )
+                        .child(div().text_xs().text_color(theme::text_dim()).child(format!(
+                            "{} asks you to accept this before installing.",
+                            q.game
+                        )))
+                        .child(
+                            div()
+                                .id("license-text")
+                                .flex_1()
+                                .min_h(px(120.))
+                                .p_3()
+                                .rounded_lg()
+                                .bg(theme::card())
+                                .border_1()
+                                .border_color(theme::edge())
+                                .overflow_y_scrollbar()
+                                .child(div().flex().flex_col().gap_2().children(paragraphs)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("license-url")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme::text_dim())
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(theme::text()))
+                                        .child(q.url.clone())
+                                        .on_click(move |_, _, _| crate::pages::open(&url)),
+                                )
+                                .child(
+                                    Button::new("license-decline")
+                                        .ghost()
+                                        .label("Decline")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.answer_question(false, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("license-accept")
+                                        .primary()
+                                        .label("Accept")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.answer_question(true, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn answer(&mut self, allow: bool) {
         if let Some(p) = self.approvals.pop_front() {
             p.answer(allow);
@@ -781,6 +1013,8 @@ impl Render for Shell {
             .children(panel)
             .children(self.palette_view(cx))
             .children(self.setup_view(window, cx))
+            .children(self.confirm_uninstall(cx))
+            .children(self.question(cx))
             .children(self.approval(cx))
     }
 }

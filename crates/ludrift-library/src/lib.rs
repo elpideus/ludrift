@@ -80,6 +80,15 @@ struct GameRef {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AnswerInput {
+    /// The question's id, from the install.question event.
+    id: u64,
+    /// true: accept (the license); false: decline (the install stops).
+    accept: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ReviewsInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -418,6 +427,12 @@ impl Module for LibraryModule {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
                 launch::install(cx, id, g.store.as_deref()).map_err(failed)
             },
+        ));
+        r.action(action(
+            "install.answer",
+            "Answers a question an install waits on: accepts or declines a game's license.",
+            Safety::NeverForAi,
+            |_, a: AnswerInput| launch::answer(a.id, a.accept).map_err(failed),
         ));
         r.action(action(
             "game.uninstall",

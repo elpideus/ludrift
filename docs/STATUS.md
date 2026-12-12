@@ -45,11 +45,18 @@
   Linux version, anti-cheat (AreWeAntiCheatYet's list) and the Steam Deck rating. Details show this PC
   next to the minimum and recommended requirements. `system info` now names graphics cards and their
   video memory.
-- **Installing Steam games with no dialog:** Ludrift's Steam starts hidden in a private network
-  (a network namespace: `unshare` + `pasta`, no root) with its interface's debugging port open only
-  there, and Ludrift's bridge (`ludrift-steam-bridge`, run inside with `nsenter`) drives Steam's
-  install wizard into `PC_Games/Steam`. No other program can see the port; normal starts (playing)
-  never open it. Without `pasta` (the passt package) Steam's own install dialog shows instead.
+- **Ludrift's Steam is invisible.** It always starts with `-silent` (no main window) and its own
+  private D-Bus bus with a stand-in tray watcher (no tray icon, no notifications); games get the
+  desktop's bus back through `ludrift-run`. Its only window is the sign-in, and Ludrift closes it
+  once signed in. Its one library is `PC_Games/Steam` (its own `steamapps` links there).
+- **Installing Steam games with no dialog:** Ludrift drives Steam's own installer through its
+  interface's debugging port, which exists only in a private network namespace (`unshare` + `pasta`,
+  its own resolver forwarded by pasta, no root, no extra capability for Steam). Its install manager
+  (found by method names, as Decky Loader does) gets `InstallApp`; desktop Steam would then ask where
+  to install, so for Ludrift's install that one question answers "no", as Steam does on a Deck (in
+  that Steam's memory only, undone after). Licenses (from Steam's app cache) are shown in Ludrift
+  with Accept and Decline first. Uninstall: Ludrift asks, then removes the game while Steam is
+  closed. Checked live with Cuphead: installed (4 GB), no Steam window or tray icon appeared.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).

@@ -58,6 +58,14 @@ fn real_home_back() {
     // SAFETY: at the very start of main, before any thread exists
     unsafe {
         std::env::set_var("HOME", &home);
+        // Ludrift's Steam runs on a private bus (no tray icon): the game gets the real one
+        if let Ok(real) = std::env::var("LUDRIFT_REAL_DBUS_SESSION_BUS_ADDRESS") {
+            if real.is_empty() {
+                std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+            } else {
+                std::env::set_var("DBUS_SESSION_BUS_ADDRESS", real);
+            }
+        }
         for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
             match std::env::var(format!("LUDRIFT_REAL_{var}")) {
                 Ok(v) if !v.is_empty() => std::env::set_var(var, v),

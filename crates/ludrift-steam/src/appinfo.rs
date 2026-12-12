@@ -18,6 +18,19 @@ pub struct AppInfo {
     pub name: String,
     /// "game", "application", "tool", "demo", "dlc", "music"… (lower case)
     pub kind: String,
+    /// It has a license (EULA) to accept before installing.
+    pub has_eula: bool,
+    /// Its licenses: what Steam asks to accept before installing it.
+    pub eulas: Vec<Eula>,
+}
+
+/// One license (EULA) of an app, as appinfo lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Eula {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub version: String,
 }
 
 struct Reader<'a> {
@@ -86,7 +99,8 @@ pub fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
         let body = data
             .get(start + header..start + size)
             .ok_or("appinfo.vdf: cut short")?;
-        let info = read_entry(body, magic == V29, &strings);
+        let mut info = read_entry(body, magic == V29, &strings);
+        info.eulas.retain(|e| !e.id.is_empty());
         if !info.name.is_empty() {
             apps.insert(id, info);
         }
@@ -120,9 +134,31 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
             }
         };
         match kind {
-            0x00 => path.push(key),
+            0x00 => {
+                if path.len() == 2 && path[1] == "common" && key.eq_ignore_ascii_case("eulas") {
+                    info.has_eula = true;
+                }
+                path.push(key)
+            }
             0x01 => {
                 let Some(value) = r.cstr() else { break };
+                // appinfo/common/eulas/<n>/{id,name,url,version}
+                if path.len() == 4 && path[1] == "common" && path[2].eq_ignore_ascii_case("eulas") {
+                    let n: usize = path[3].parse().unwrap_or(usize::MAX);
+                    if n < 64 {
+                        while info.eulas.len() <= n {
+                            info.eulas.push(Eula::default());
+                        }
+                        let e = &mut info.eulas[n];
+                        match key.to_ascii_lowercase().as_str() {
+                            "id" => e.id = value.to_string(),
+                            "name" => e.name = value.to_string(),
+                            "url" => e.url = value.to_string(),
+                            "version" => e.version = value.to_string(),
+                            _ => {}
+                        }
+                    }
+                }
                 let in_common = path.len() == 2 && path[1] == "common";
                 if in_common && key.eq_ignore_ascii_case("name") {
                     info.name = value.to_string();
@@ -131,8 +167,22 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
                 }
             }
             0x02 | 0x03 | 0x04 | 0x06 => {
-                if r.take(4).is_none() {
-                    break;
+                let Some(raw) = r.take(4) else { break };
+                // a version may be written as a number
+                if kind == 0x02
+                    && path.len() == 4
+                    && path[1] == "common"
+                    && path[2].eq_ignore_ascii_case("eulas")
+                    && key.eq_ignore_ascii_case("version")
+                {
+                    let n: usize = path[3].parse().unwrap_or(usize::MAX);
+                    if n < 64 {
+                        while info.eulas.len() <= n {
+                            info.eulas.push(Eula::default());
+                        }
+                        let v = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                        info.eulas[n].version = v.to_string();
+                    }
                 }
             }
             0x07 | 0x0a => {
@@ -144,6 +194,11 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
         }
     }
     info
+}
+
+/// What the app cache says about one app.
+pub fn app_info(steam_root: &Path, id: u64) -> Option<AppInfo> {
+    read(steam_root).ok()?.remove(&u32::try_from(id).ok()?)
 }
 
 /// Reads `appcache/appinfo.vdf` of a Steam install.
@@ -257,7 +312,9 @@ mod tests {
             apps.get(&620),
             Some(&AppInfo {
                 name: "Portal 2".into(),
-                kind: "game".into()
+                kind: "game".into(),
+                has_eula: false,
+                eulas: Vec::new(),
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
@@ -295,8 +352,20 @@ mod real {
         let all = super::read(&root).unwrap();
         let games = super::owned_games(&root);
         println!("appinfo apps: {}, owned games: {}", all.len(), games.len());
-        for (id, name) in games.iter().take(8) {
+        for (id, name) in games.iter().take(3) {
             println!("  {id} {name}");
+        }
+        let with: Vec<_> = games
+            .iter()
+            .filter_map(|(id, _)| all.get(&(*id as u32)).map(|a| (id, a)))
+            .filter(|(_, a)| !a.eulas.is_empty())
+            .collect();
+        println!("owned games with licenses: {}", with.len());
+        if let Some(a) = all.get(&268910) {
+            println!("Cuphead: kind {}, licenses {:?}", a.kind, a.eulas);
+        }
+        for (id, a) in with.iter().take(4) {
+            println!("  {id} {}: {:?}", a.name, a.eulas);
         }
     }
 }

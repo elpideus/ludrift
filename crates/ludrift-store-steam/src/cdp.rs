@@ -94,48 +94,87 @@ pub fn steam_page(limit: Duration) -> Result<String, String> {
     }
 }
 
-/// The index Steam gives a library folder, for its install wizard.
-pub fn folder_index(page: &str, folder: &Path) -> Result<i64, String> {
-    let list = eval(
+/// Records that the user accepted one license (`SteamClient.Apps.MarkEulaAccepted`).
+pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), String> {
+    check_app(app)?;
+    // the id goes in as a JSON string, the version as a number: nothing else gets into the call
+    let id = serde_json::to_string(id).map_err(|e| e.to_string())?;
+    let version: i64 = version.trim().parse().unwrap_or(0);
+    eval(
         page,
-        "(async()=>{const f=await SteamClient.InstallFolder.GetInstallFolders();return f.map(x=>[x.nFolderIndex,x.strFolderPath]);})()",
-    )?;
-    index_of(&list, folder)
-        .ok_or_else(|| format!("Steam doesn't list {} as a library.", folder.display()))
+        &format!("(async()=>{{await SteamClient.Apps.MarkEulaAccepted({app},{id},{version});return 'ok'}})()"),
+    )
+    .map(|_| ())
 }
 
-fn index_of(list: &Value, folder: &Path) -> Option<i64> {
-    let want = folder.to_string_lossy().trim_end_matches('/').to_string();
-    list.as_array().into_iter().flatten().find_map(|pair| {
-        let path = pair[1].as_str()?.trim_end_matches('/');
-        (path == want).then(|| pair[0].as_i64()).flatten()
-    })
-}
-
-/// Starts installing a game into a library folder, without Steam's dialog: its install wizard is
-/// opened, pointed at the folder and continued. A game that needs a choice Steam can't make by
-/// itself (an EULA) stays in Steam's queue.
-pub fn install(page: &str, app: u64, folder: i64) -> Result<(), String> {
-    let js = install_expression(app, folder)?;
+/// Installs a game the way Steam's own interface does when you press Install: through its
+/// install manager's `InstallApp`, so the interface knows the install was asked for and starts it
+/// without its dialog when there's nothing to ask (one library, enough space, licenses accepted).
+/// The manager is found in the interface's loaded modules by its method names (`InstallApp`,
+/// `OnShowInstallWizard`), as Decky Loader finds Steam's parts. When Steam would need to ask
+/// (where to install, a key, a password), that step is cancelled and the reason given: no dialog
+/// is left open.
+pub fn install(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    let js = format!(
+        r#"(async()=>{{
+const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
+let req; ch.push([[Math.random()],{{}},r=>{{req=r}}]);
+if(!req||!req.m) return 'no modules';
+// loaded modules come from Steam's own cache; the module cache itself isn't always exposed
+const exportsOf=id=>{{ try{{ return req.c&&req.c[id]?req.c[id].exports:req(id) }}catch(e){{ return null }} }};
+let mgr=null;
+for(const id of Object.keys(req.m)){{
+  const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
+  for(const k of Object.keys(ex)){{ let v; try{{v=ex[k]}}catch(e){{continue}}
+    if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){{mgr=v;break}} }}
+  if(mgr) break;
+}}
+if(!mgr) return 'no install manager';
+if(typeof mgr.BShowDiskSettingsForInstall!=='function') return 'Steam changed: no silent install';
+const I=SteamClient.Installs;
+// Desktop Steam always asks where to install; in its controller mode (a Steam Deck) it doesn't
+// when there's one library. For this one install the folder question answers no, as there; the
+// change lives in this Steam's memory only and is undone below.
+const ask=mgr.BShowDiskSettingsForInstall;
+mgr.BShowDiskSettingsForInstall=function(N){{
+  const ours=this.m_unAppIDExpectedInstall==={app}&&(N.rgApps||[]).some(a=>a.nAppID==={app});
+  const fits=N.nDiskSpaceRequired<N.nDiskSpaceAvailable&&N.iUnmountedFolder===-1;
+  return ours&&fits?false:ask.call(this,N);
+}};
+const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; }};
+// "0": this PC (Steam's local client id)
+try{{ mgr.InstallApp({app},"0"); }}catch(e){{ undo(); return 'InstallApp: '+e; }}
+let seen=false, inConfig=0;
+const asks={{4:'a product key',6:'a password',8:'a license',11:'another disc',12:'a product key',13:'a sign-up'}};
+const done=r=>{{ undo(); return r; }};
+for(let i=0;i<120;i++){{
+  await new Promise(r=>setTimeout(r,250));
+  const s=await I.GetInstallManagerInfo(); const st=s.eInstallState;
+  if(s.currentAppID==={app}||(s.rgApps||[]).some(a=>a.nAppID==={app})) seen=true;
+  if(st===14||(seen&&st===0)) return done('ok');
+  if(st===15) return done('failed: '+(s.errorDetail||('error '+s.eAppError)));
+  if(st===16) return done('cancelled');
+  if(asks[st]){{ await I.CancelInstall(); return done('asks for '+asks[st]); }}
+  if(st===7){{ inConfig++; if(inConfig>12){{ await I.CancelInstall();
+    return done(s.nDiskSpaceRequired>=s.nDiskSpaceAvailable?'not enough space':'asks where to install'); }} }}
+}}
+const s=await I.GetInstallManagerInfo();
+return done(seen?'ok':'no answer (state '+s.eInstallState+')');
+}})()"#
+    );
     match eval(page, &js)?.as_str() {
         Some("ok") => Ok(()),
-        Some(other) => Err(format!("Steam's install wizard: {other}")),
-        None => Err("Steam's install wizard gave no answer.".into()),
+        Some(why) => Err(format!("Steam's installer: {why}")),
+        None => Err("Steam's installer gave no answer.".into()),
     }
 }
 
-fn install_expression(app: u64, folder: i64) -> Result<String, String> {
-    if app == 0 || app >= 0x8000_0000 || folder < 0 {
+fn check_app(app: u64) -> Result<(), String> {
+    if app == 0 || app >= 0x8000_0000 {
         return Err("not a Steam app id".into());
     }
-    Ok(format!(
-        "(async()=>{{const I=SteamClient.Installs;I.OpenInstallWizard([{app}]);\
-         await new Promise(r=>setTimeout(r,1500));\
-         try{{I.SetInstallFolder({folder});}}catch(e){{return 'folder: '+e;}}\
-         await new Promise(r=>setTimeout(r,300));\
-         try{{I.ContinueInstall();}}catch(e){{return 'continue: '+e;}}\
-         return 'ok';}})()"
-    ))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -143,26 +182,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_install_call_takes_only_numbers() {
-        let js = install_expression(268910, 1).unwrap();
-        assert!(js.contains("OpenInstallWizard([268910])"));
-        assert!(js.contains("SetInstallFolder(1)"));
-        assert!(js.contains("ContinueInstall()"));
-        assert!(install_expression(0, 1).is_err());
-        assert!(install_expression(268910, -1).is_err());
-    }
-
-    #[test]
-    fn library_folders_are_found_by_path() {
-        let list = json!([
-            [0, "/home/u/Steam"],
-            [1, "/home/u/Games/Ludrift/PC_Games/Steam/"]
-        ]);
-        assert_eq!(
-            index_of(&list, Path::new("/home/u/Games/Ludrift/PC_Games/Steam")),
-            Some(1)
-        );
-        assert_eq!(index_of(&list, Path::new("/elsewhere")), None);
+    fn only_app_ids_go_in() {
+        assert!(check_app(0).is_err());
+        assert!(check_app(268910).is_ok());
     }
 
     #[test]

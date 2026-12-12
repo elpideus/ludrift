@@ -269,7 +269,12 @@ impl Store for EpicStore {
     }
 
     /// legendary downloads it into `PC_Games/Epic`, telling its progress.
-    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+    fn install(
+        &self,
+        id: &str,
+        progress: &dyn Fn(u64, u64),
+        _ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<(), String> {
         use std::io::BufRead as _;
         if !signed_in() {
             return Err("Epic Games sign-in needed".into());

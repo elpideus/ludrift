@@ -298,6 +298,22 @@ impl Engine {
 /// The engine's own module: describes Ludrift itself, so every front end (and AI) can discover it.
 struct EngineModule;
 
+/// Takes a main folder from the setup: a full path (/… or ~/…); empty keeps the current one.
+fn set_folder(prefs: &mut crate::prefs::Prefs, folder: Option<String>) -> Result<(), ActionError> {
+    if let Some(f) = folder
+        .map(|f| f.trim().to_string())
+        .filter(|f| !f.is_empty())
+    {
+        if !(f.starts_with('/') || f.starts_with("~/")) {
+            return Err(ActionError::BadInput(format!(
+                "“{f}”: give a full path (/… or ~/…)"
+            )));
+        }
+        prefs.folder = Some(f);
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Finish {
@@ -412,19 +428,21 @@ impl Module for EngineModule {
             Safety::Changes,
             |_, input: Finish| {
                 let mut prefs = crate::prefs::Prefs::load();
-                if let Some(f) = input
-                    .folder
-                    .map(|f| f.trim().to_string())
-                    .filter(|f| !f.is_empty())
-                {
-                    if !(f.starts_with('/') || f.starts_with("~/")) {
-                        return Err(ActionError::BadInput(format!(
-                            "“{f}”: give a full path (/… or ~/…)"
-                        )));
-                    }
-                    prefs.folder = Some(f);
-                }
+                set_folder(&mut prefs, input.folder)?;
                 prefs.setup_done = true;
+                prefs
+                    .save()
+                    .map_err(|e| ActionError::Failed(format!("preferences not saved: {e}")))?;
+                Ok(serde_json::json!({ "folder": prefs.folder().display().to_string() }))
+            },
+        ));
+        r.action(action::action(
+            "setup.folder",
+            "Sets the main Ludrift folder (launchers, games, prefixes, runtimes, clips) before anything is installed in it.",
+            Safety::Changes,
+            |_, input: Finish| {
+                let mut prefs = crate::prefs::Prefs::load();
+                set_folder(&mut prefs, input.folder)?;
                 prefs
                     .save()
                     .map_err(|e| ActionError::Failed(format!("preferences not saved: {e}")))?;

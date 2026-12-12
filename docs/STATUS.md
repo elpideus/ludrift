@@ -57,6 +57,12 @@
   that Steam's memory only, undone after). Licenses (from Steam's app cache) are shown in Ludrift
   with Accept and Decline first. Uninstall: Ludrift asks, then removes the game while Steam is
   closed. Checked live with Cuphead: installed (4 GB), no Steam window or tray icon appeared.
+- **Playing Steam games with nothing of Steam on screen:** the hidden Steam starts in its private
+  network (the ports a game opens are forwarded in, never the debugging port); its interface stops
+  handling launches and Ludrift answers Steam's routine launch steps, then `RunGame`. Games keep
+  Steam's private home (Steamworks needs it) and get the desktop's bus back. Checked live: Cuphead
+  played, only its own window showed; Steam closed after it. LAN discovery between PCs doesn't
+  reach a game inside.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).

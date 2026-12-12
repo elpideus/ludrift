@@ -16,6 +16,33 @@ pub struct Opened {
     pub token: Option<String>,
 }
 
+/// One of Ludrift's notifications still on the desktop.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    game: Option<String>,
+    group: Option<String>,
+    /// How many it stands for (a friend's messages, updated in place).
+    count: u32,
+}
+
+type ShownMap = Arc<Mutex<HashMap<u32, Shown>>>;
+
+/// How to show `note`: the notification it updates (0: none), how many it then stands for, and its
+/// title. A conversation's new message updates the one still shown ("Ana (3 messages)", the newest
+/// text): the desktop refuses many similar notifications in a row, and one per message is noise.
+fn placement(shown: &HashMap<u32, Shown>, note: &Notification) -> (u32, u32, String) {
+    let open = note.group.as_ref().and_then(|g| {
+        shown
+            .iter()
+            .find(|(_, s)| s.group.as_ref() == Some(g))
+            .map(|(id, s)| (*id, s.count + 1))
+    });
+    match open {
+        Some((id, count)) => (id, count, format!("{} ({count} messages)", note.title)),
+        None => (0, 1, note.title.clone()),
+    }
+}
+
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
@@ -46,8 +73,8 @@ pub fn start(notes: Receiver<Notification>) -> Receiver<Opened> {
 /// The session bus's notification service, and what Ludrift showed on it.
 struct Desktop {
     proxy: zbus::blocking::Proxy<'static>,
-    /// Shown and not closed yet: the game each one is about.
-    shown: Arc<Mutex<HashMap<u32, Option<String>>>>,
+    /// Shown and not closed yet.
+    shown: ShownMap,
     icon: String,
 }
 
@@ -56,7 +83,7 @@ impl Desktop {
         let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
         let proxy =
             zbus::blocking::Proxy::new(&conn, SERVICE, PATH, SERVICE).map_err(|e| e.to_string())?;
-        let shown: Arc<Mutex<HashMap<u32, Option<String>>>> = Arc::default();
+        let shown: ShownMap = Arc::default();
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(SERVICE)
@@ -81,15 +108,20 @@ impl Desktop {
         let hints: HashMap<&str, Value> = HashMap::new();
         // the click on the notification itself ("default"): open Ludrift
         let actions = vec!["default", "Open in Ludrift"];
+        let (replaces, count, title) =
+            self.shown
+                .lock()
+                .map(|s| placement(&s, note))
+                .unwrap_or((0, 1, note.title.clone()));
         let id: u32 = self
             .proxy
             .call(
                 "Notify",
                 &(
                     "Ludrift",
-                    0u32,
+                    replaces,
                     self.icon.as_str(),
-                    note.title.as_str(),
+                    title.as_str(),
                     note.body.as_str(),
                     actions,
                     hints,
@@ -98,7 +130,17 @@ impl Desktop {
             )
             .map_err(|e| e.to_string())?;
         if let Ok(mut s) = self.shown.lock() {
-            s.insert(id, note.game.clone());
+            if replaces != 0 {
+                s.remove(&replaces);
+            }
+            s.insert(
+                id,
+                Shown {
+                    game: note.game.clone(),
+                    group: note.group.clone(),
+                    count,
+                },
+            );
         }
         Ok(())
     }
@@ -108,7 +150,7 @@ impl Desktop {
 /// desktop sends just before it) goes to the window; closed ones are forgotten.
 fn listen(
     signals: zbus::blocking::MessageIterator,
-    shown: &Mutex<HashMap<u32, Option<String>>>,
+    shown: &Mutex<HashMap<u32, Shown>>,
     clicked: &Sender<Opened>,
 ) {
     let mut tokens: HashMap<u32, String> = HashMap::new();
@@ -127,7 +169,11 @@ fn listen(
                 let Ok((id, _action)) = msg.body().deserialize::<(u32, String)>() else {
                     continue;
                 };
-                let Some(game) = shown.lock().ok().and_then(|s| s.get(&id).cloned()) else {
+                let Some(game) = shown
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.get(&id).map(|n| n.game.clone()))
+                else {
                     continue;
                 };
                 let token = tokens.remove(&id);
@@ -253,5 +299,40 @@ mod wayland {
         activation.activate(token.to_string(), &surface);
         activation.destroy();
         conn.flush().map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_updates_its_notification() {
+        let note = |group: Option<&str>| Notification {
+            title: "Ana".into(),
+            body: "hi".into(),
+            game: None,
+            group: group.map(str::to_string),
+        };
+        let mut shown = HashMap::new();
+        assert_eq!(
+            placement(&shown, &note(Some("steam:chat:1"))),
+            (0, 1, "Ana".into())
+        );
+        shown.insert(
+            7,
+            Shown {
+                game: None,
+                group: Some("steam:chat:1".into()),
+                count: 2,
+            },
+        );
+        assert_eq!(
+            placement(&shown, &note(Some("steam:chat:1"))),
+            (7, 3, "Ana (3 messages)".into())
+        );
+        // another friend, or no conversation: a notification of its own
+        assert_eq!(placement(&shown, &note(Some("steam:chat:2"))).0, 0);
+        assert_eq!(placement(&shown, &note(None)).0, 0);
     }
 }

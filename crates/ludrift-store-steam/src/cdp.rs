@@ -23,8 +23,8 @@ pub fn disable(root: &Path) {
     let _ = std::fs::remove_file(root.join(FLAG));
 }
 
-/// The pages Steam's interface shows: their websocket addresses.
-fn pages() -> Result<Vec<String>, String> {
+/// The pages Steam's interface shows, as `(title, url, websocket address)`.
+fn pages() -> Result<Vec<(String, String, String)>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(3)))
         .build()
@@ -41,16 +41,36 @@ fn pages() -> Result<Vec<String>, String> {
         .into_iter()
         .flatten()
         .filter(|t| t["type"] == "page")
-        .filter_map(|t| t["webSocketDebuggerUrl"].as_str().map(str::to_string))
+        .filter_map(|t| {
+            let text = |k: &str| t[k].as_str().unwrap_or("").to_string();
+            t["webSocketDebuggerUrl"]
+                .as_str()
+                .map(|ws| (text("title"), text("url"), ws.to_string()))
+        })
         .collect())
 }
 
-/// Runs JavaScript in one of Steam's pages and gives its result (promises are awaited).
+/// Steam's shared context first (where `SteamClient` and its stores live): the page titled
+/// "SharedJSContext", at Steam's own `index.html`. During a game the overlay adds pages, and some
+/// never answer.
+fn shared_context_first(mut pages: Vec<(String, String, String)>) -> Vec<(String, String, String)> {
+    pages.sort_by_key(|(title, url, _)| {
+        !(title == "SharedJSContext" || url.starts_with("https://steamloopback.host/index.html"))
+    });
+    pages
+}
+
+/// Runs JavaScript in one of Steam's pages and gives its result (promises are awaited, up to two
+/// minutes: an install waits for Steam's installer).
 pub fn eval(page: &str, expression: &str) -> Result<Value, String> {
+    eval_within(page, expression, Duration::from_secs(120))
+}
+
+fn eval_within(page: &str, expression: &str, limit: Duration) -> Result<Value, String> {
     use tungstenite::Message;
     let (mut ws, _) = tungstenite::connect(page).map_err(|e| format!("Steam's interface: {e}"))?;
     if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+        let _ = s.set_read_timeout(Some(limit));
     }
     let request = json!({
         "id": 1,
@@ -82,8 +102,13 @@ pub fn steam_page(limit: Duration) -> Result<String, String> {
     let ready = "(()=>{try{return !!(window.SteamClient&&SteamClient.Installs&&SteamClient.InstallFolder&&window.appStore)}catch(e){return false}})()";
     loop {
         if let Ok(list) = pages() {
-            for page in list {
-                if eval(&page, ready).ok().and_then(|v| v.as_bool()) == Some(true) {
+            for (_, _, page) in shared_context_first(list) {
+                // a page that doesn't answer at once isn't the one
+                if eval_within(&page, ready, Duration::from_secs(3))
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                {
                     return Ok(page);
                 }
             }
@@ -353,6 +378,20 @@ fn check_app(app: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steams_shared_context_is_asked_first() {
+        let page = |t: &str, u: &str| (t.to_string(), u.to_string(), format!("ws://{t}"));
+        let list = vec![
+            page("SP Overlay: 1/2/0", "about:blank?createflags=4354"),
+            page("Friends List", "about:blank?createflags=18"),
+            page(
+                "SharedJSContext",
+                "https://steamloopback.host/index.html?LOCAL_HOSTNAME=x",
+            ),
+        ];
+        assert_eq!(shared_context_first(list)[0].0, "SharedJSContext");
+    }
 
     #[test]
     fn only_app_ids_go_in() {

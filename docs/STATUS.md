@@ -70,7 +70,11 @@
   message but makes no toast of it while it thinks a chat or the game has your attention). Its
   notification settings still apply. Each one's fate (kind and time only) goes to
   `~/.local/state/ludrift/steam-notifications.log`. Ludrift's Steam runs only while one of its games
-  plays or installs, so messages sent at other times wait in Steam until then. Ludrift tells them in its
+  plays or installs, so messages sent at other times wait in Steam until then. A friend's messages
+  in a row update one notification ("Ana (3 messages)", the newest text): Plasma refuses many
+  similar ones at once. Plasma's Do Not Disturb (by default on while a fullscreen game has focus)
+  keeps them in its history without a popup. Ludrift asks Steam's shared page first: during a
+  game the overlay adds pages, one of which never answered, and every bridge call waited 30 s. Ludrift tells them in its
   own words (a friend's message, an achievement, a finished download, a cloud-sync problem, what's
   waiting on Steam's servers) and leaves out Steam's messages about itself (its updates, overlay,
   controllers, Deck, recordings). The window shows each as a desktop notification from Ludrift;
@@ -125,7 +129,7 @@
 
 ## Checks
 
-181 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+183 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

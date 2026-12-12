@@ -151,10 +151,21 @@ pub fn to_notification(n: &Value) -> Option<Notification> {
     if title.trim().is_empty() {
         return None;
     }
+    // one conversation, one notification: a friend's messages, a group chat's
+    let group = match n["cls"].as_str().unwrap_or("") {
+        "CClientNotificationFriendMessage" => {
+            filled(&d["steamid"]).map(|s| format!("steam:chat:{s}"))
+        }
+        "CClientNotificationGroupChatMessage" => {
+            filled(&d["chat_group_id"]).map(|g| format!("steam:group:{g}:{}", text("chat_id")))
+        }
+        _ => None,
+    };
     Some(Notification {
         title,
         body: short(&body),
         game: app.map(|a| format!("steam:{a}")),
+        group,
     })
 }
 
@@ -234,6 +245,7 @@ mod tests {
             ("Ana", "hello from the test")
         );
         assert_eq!(n.game, None);
+        assert_eq!(n.group.as_deref(), Some("steam:chat:76561197960265729"));
         let n = note(json!({"cls":"CClientNotificationFriendInGame","source":1,
             "data":{"steamid":"1","game_name":"Portal 2"}}))
         .unwrap();

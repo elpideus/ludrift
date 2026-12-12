@@ -31,6 +31,7 @@ ludrift-steam = { path = "crates/ludrift-steam" }
 ludrift-store-steam = { path = "crates/ludrift-store-steam" }
 ludrift-store-heroic = { path = "crates/ludrift-store-heroic" }
 ludrift-runtimes = { path = "crates/ludrift-runtimes" }
+ludrift-store-twintail = { path = "crates/ludrift-store-twintail" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)

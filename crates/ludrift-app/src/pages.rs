@@ -1135,6 +1135,7 @@ fn store_name(id: &str) -> String {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
+        "twintail" => "Twintail".into(),
         "custom" => "Custom".into(),
         other => other.to_string(),
     }

@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup]
 //!
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //!
@@ -45,6 +45,7 @@ fn main() {
         } else {
             ludrift_app::data::Layout::Covers
         },
+        setup: has("setup"),
         drag: std::env::var("SHOT_DRAG").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))

@@ -10,6 +10,7 @@ use crate::game_settings::GameSettings;
 use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
+use crate::setup::Setup;
 use crate::{pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -145,6 +146,11 @@ pub struct Shell {
     focus: gpui_kit::FocusHandle,
     /// Long jobs and their progress.
     jobs: Entity<Jobs>,
+    /// The first-start setup: wanted (setup isn't done), and its view once shown.
+    setup_wanted: bool,
+    setup: Option<(Entity<Setup>, Subscription)>,
+    /// Never show the setup (tests, pictures).
+    setup_skipped: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -157,6 +163,19 @@ impl Shell {
             theme::apply(cx);
         }
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
+        // the first-start setup, when it isn't done
+        crate::data::call(
+            &library.read(cx).engine().clone(),
+            "setup.status",
+            serde_json::Value::Null,
+            cx,
+            |this: &mut Shell, r: Result<serde_json::Value, String>, _| {
+                let done = r.ok().and_then(|v| v["done"].as_bool()).unwrap_or(true);
+                if !done && !this.setup_skipped {
+                    this.setup_wanted = true;
+                }
+            },
+        );
         // AI changes wait here for an answer while the window is open
         let requests = approvals::install(library.read(cx).engine());
         cx.spawn(async move |this, cx| {
@@ -250,8 +269,42 @@ impl Shell {
             palette: None,
             focus,
             jobs,
+            setup_wanted: false,
+            setup: None,
+            setup_skipped: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Never shows the first-start setup (for tests and pictures).
+    pub fn skip_setup(mut self) -> Shell {
+        self.setup_skipped = true;
+        self
+    }
+
+    /// The setup view, made when it's first shown.
+    fn setup_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.setup_wanted {
+            return None;
+        }
+        if self.setup.is_none() {
+            let engine = self.library.read(cx).engine().clone();
+            let library = self.library.clone();
+            let view = cx.new(|cx| Setup::new(engine, library, window, cx));
+            let sub = cx.subscribe(&view, |this, _, _: &gpui_kit::DismissEvent, cx| {
+                this.setup_wanted = false;
+                this.setup = None;
+                cx.notify();
+            });
+            self.setup = Some((view, sub));
+        }
+        self.setup
+            .as_ref()
+            .map(|(v, _)| v.clone().into_any_element())
     }
 
     /// Opens on a given page, with a panel open or not (for tools, tests and startup options).
@@ -671,6 +724,7 @@ impl Render for Shell {
             .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
             .children(self.palette_view(cx))
+            .children(self.setup_view(window, cx))
             .children(self.approval(cx))
     }
 }

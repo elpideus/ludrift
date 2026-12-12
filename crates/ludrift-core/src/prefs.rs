@@ -18,6 +18,8 @@ pub struct Prefs {
     /// The Proton build for Windows games that don't pick one (its name, as `runtimes list` shows
     /// it). Unset: the newest GE-Proton found.
     pub runtime: Option<String>,
+    /// The first-start setup was finished (or skipped).
+    pub setup_done: bool,
 }
 
 /// Where the preferences file is.
@@ -93,6 +95,7 @@ mod tests {
             ai_access: AiAccess::ReadOnly,
             folder: Some("~/Play".into()),
             runtime: Some("GE-Proton10-25".into()),
+            setup_done: true,
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);
@@ -100,6 +103,7 @@ mod tests {
             ai_access: AiAccess::Allow,
             folder: None,
             runtime: None,
+            setup_done: false,
         }
         .save_to(&file)
         .unwrap();

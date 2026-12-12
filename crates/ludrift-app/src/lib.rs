@@ -21,6 +21,7 @@
 //! The views live in this library so that tools can use them without a screen: the `shot` example
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
 
+pub mod activation;
 pub mod app;
 pub mod approvals;
 pub mod assets;
@@ -38,6 +39,7 @@ pub mod setup;
 pub mod shell;
 pub mod store;
 pub mod theme;
+pub mod tray;
 
 /// The window's starting size, in logical pixels.
 pub const WINDOW_SIZE: (f32, f32) = (1320., 840.);

@@ -127,6 +127,10 @@ impl Instance {
 
     /// Asks it to close, and waits until it has (up to a minute).
     pub fn shutdown_and_wait(&self) {
+        // `-shutdown` with no Steam running would start one just to close it
+        if !self.running() {
+            return;
+        }
         let _ = self.command().arg("-shutdown").status();
         let started = std::time::Instant::now();
         while self.running() && started.elapsed() < Duration::from_secs(60) {

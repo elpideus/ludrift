@@ -74,8 +74,9 @@ pub fn eval(page: &str, expression: &str) -> Result<Value, String> {
     }
 }
 
-/// The page that holds `SteamClient` (Steam's shared context), once Steam has started and signed
-/// in; waits up to `limit` (Steam may update itself first).
+/// The page that holds `SteamClient` (Steam's shared context), once Steam's interface is up; waits
+/// up to `limit` (Steam may update itself first). Steam may still be connecting then: see
+/// [`wait_online`].
 pub fn steam_page(limit: Duration) -> Result<String, String> {
     let started = Instant::now();
     let ready = "(()=>{try{return !!(window.SteamClient&&SteamClient.Installs&&SteamClient.InstallFolder&&window.appStore)}catch(e){return false}})()";
@@ -91,6 +92,24 @@ pub fn steam_page(limit: Duration) -> Result<String, String> {
             return Err("Steam's interface didn't come up.".into());
         }
         std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Waits until Steam is connected to its servers and signed in, up to `limit`. Its interface is up a
+/// second or two before that, and Steam's installer asked in between fails with "no connection".
+pub fn wait_online(page: &str, limit: Duration) -> Result<(), String> {
+    let started = Instant::now();
+    let online = "(()=>{try{const a=window.App,u=a&&a.m_CurrentUser;return !!(a&&a.m_cm&&a.m_cm.BIsConnected()&&u&&u.strAccountName&&!u.bIsOfflineMode)}catch(e){return false}})()";
+    loop {
+        if eval(page, online).ok().and_then(|v| v.as_bool()) == Some(true) {
+            return Ok(());
+        }
+        if started.elapsed() > limit {
+            return Err(
+                "Steam couldn't connect to its servers: check the internet connection.".into(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -116,6 +135,7 @@ pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), 
 /// is left open.
 pub fn install(page: &str, app: u64) -> Result<(), String> {
     check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
@@ -132,16 +152,24 @@ mgr.BShowDiskSettingsForInstall=function(N){{
 }};
 const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; }};
 // "0": this PC (Steam's local client id)
-try{{ mgr.InstallApp({app},"0"); }}catch(e){{ undo(); return 'InstallApp: '+e; }}
-let seen=false, inConfig=0;
+const start=()=>{{ try{{ mgr.InstallApp({app},"0"); return ''; }}catch(e){{ return 'InstallApp: '+e; }} }};
+let err=start(); if(err){{ undo(); return err; }}
+let seen=false, inConfig=0, retries=0;
 const asks={{4:'a product key',6:'a password',8:'a license',11:'another disc',12:'a product key',13:'a sign-up'}};
+// Steam's reasons (EAppError), in Ludrift's words
+const why={{5:"this account doesn't own it",6:"no connection to Steam's servers",7:'it timed out',10:"a disk couldn't be read",11:"a disk couldn't be written",12:'not enough disk space',15:"the games folder can't be used",16:'the game is running',20:'Steam is busy',21:'no download server answered'}};
 const done=r=>{{ undo(); return r; }};
-for(let i=0;i<120;i++){{
+for(let i=0;i<200;i++){{
   await new Promise(r=>setTimeout(r,250));
   const s=await I.GetInstallManagerInfo(); const st=s.eInstallState;
   if(s.currentAppID==={app}||(s.rgApps||[]).some(a=>a.nAppID==={app})) seen=true;
   if(st===14||(seen&&st===0)) return done('ok');
-  if(st===15) return done('failed: '+(s.errorDetail||('error '+s.eAppError)));
+  // just signed in, Steam may still answer "no connection" (its licenses arrive after): again
+  if(st===15&&s.eAppError===6&&retries<4){{
+    retries++; seen=false; await new Promise(r=>setTimeout(r,3000));
+    err=start(); if(err) return done(err); continue;
+  }}
+  if(st===15) return done('failed: '+(s.errorDetail||why[s.eAppError]||('error '+s.eAppError)));
   if(st===16) return done('cancelled');
   if(asks[st]){{ await I.CancelInstall(); return done('asks for '+asks[st]); }}
   if(st===7){{ inConfig++; if(inConfig>12){{ await I.CancelInstall();
@@ -183,6 +211,11 @@ pub fn play(page: &str, app: u64) -> Result<(), String> {
         r#"(async()=>{{
 {FIND_MANAGER}
 if(typeof mgr.BShouldHandleGameActions!=='function') return 'Steam changed: no silent launch';
+// signed in first (its cloud saves): a little while, else it starts offline as Steam would
+for(let i=0;i<60;i++){{
+  try{{ const a=window.App,u=a&&a.m_CurrentUser; if(a&&a.m_cm&&a.m_cm.BIsConnected()&&u&&u.strAccountName) break; }}catch(e){{}}
+  await new Promise(r=>setTimeout(r,500));
+}}
 // this Steam's interface leaves launches to Ludrift (in its memory only, for this run of Steam)
 mgr.BShouldHandleGameActions=()=>false;
 if(!window.__ludriftLaunches){{

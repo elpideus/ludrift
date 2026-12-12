@@ -72,8 +72,12 @@
   `~/.local/state/ludrift/steam-notifications.log`. Ludrift's Steam runs only while one of its games
   plays or installs, so messages sent at other times wait in Steam until then. A friend's messages
   in a row update one notification ("Ana (3 messages)", the newest text): Plasma refuses many
-  similar ones at once. Plasma's Do Not Disturb (by default on while a fullscreen game has focus)
-  keeps them in its history without a popup. Ludrift asks Steam's shared page first: during a
+  similar ones at once. Each names Ludrift's desktop entry (`ludrift`), so Plasma's per-app
+  settings apply: with "Show in Do Not Disturb mode" on for Ludrift only
+  (`[Applications][ludrift] ShowPopupsInDndMode=true` in `plasmanotifyrc`), Ludrift's notifications
+  pop up over a fullscreen game while every other app's stay quiet (Plasma turns Do Not Disturb on
+  while a fullscreen app has focus, and while the screen is shared). Checked live: during Do Not
+  Disturb a Ludrift notification showed, another app's didn't. Ludrift asks Steam's shared page first: during a
   game the overlay adds pages, one of which never answered, and every bridge call waited 30 s. Ludrift tells them in its
   own words (a friend's message, an achievement, a finished download, a cloud-sync problem, what's
   waiting on Steam's servers) and leaves out Steam's messages about itself (its updates, overlay,

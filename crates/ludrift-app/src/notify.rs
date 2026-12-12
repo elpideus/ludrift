@@ -44,6 +44,8 @@ fn placement(shown: &HashMap<u32, Shown>, note: &Notification) -> (u32, u32, Str
 }
 
 const SERVICE: &str = "org.freedesktop.Notifications";
+/// Ludrift's desktop entry id, as the window's Wayland app id.
+const DESKTOP_ENTRY: &str = "ludrift";
 const PATH: &str = "/org/freedesktop/Notifications";
 
 /// Shows each notification sent to `notes`; clicks come back on the receiver it returns. Nothing
@@ -105,7 +107,11 @@ impl Desktop {
 
     fn show(&self, note: &Notification) -> Result<(), String> {
         use zbus::zvariant::Value;
-        let hints: HashMap<&str, Value> = HashMap::new();
+        // Ludrift's desktop entry (packaging/linux/ludrift.desktop): the desktop knows the
+        // notification is Ludrift's, and its per-app settings apply (Plasma's "Show in Do Not
+        // Disturb mode": Ludrift's notifications over a fullscreen game, no other app's)
+        let mut hints: HashMap<&str, Value> = HashMap::new();
+        hints.insert("desktop-entry", Value::from(DESKTOP_ENTRY));
         // the click on the notification itself ("default"): open Ludrift
         let actions = vec!["default", "Open in Ludrift"];
         let (replaces, count, title) =

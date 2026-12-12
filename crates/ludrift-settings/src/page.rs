@@ -358,3 +358,135 @@ mod tests {
         );
     }
 }
+
+/// The backup a change left (`.backup/<key>-YYYYMMDD-HHMMSS.toml`), newest first.
+fn backups_of(game: &GameConfig) -> Vec<PathBuf> {
+    let Some(dir) = game.path.parent().map(|d| d.join(".backup")) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}-", game.key);
+    let mut list: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|r| r.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    list.retain(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix(&prefix))
+            .and_then(|rest| rest.strip_suffix(".toml"))
+            // only this game's: another game's key may start like this one (nte, nte-2)
+            .is_some_and(|stamp| {
+                stamp.len() == 15
+                    && stamp
+                        .chars()
+                        .enumerate()
+                        .all(|(i, c)| if i == 8 { c == '-' } else { c.is_ascii_digit() })
+            })
+    });
+    list.sort();
+    list.reverse();
+    list
+}
+
+/// Puts a game's settings back as they were before its last change. That backup is used up, so
+/// undoing again goes one change further back.
+pub fn undo(paths: &Paths, which: &Which) -> Result<Page, String> {
+    let app = AppConfig::load(paths)?;
+    let profiles = profiles(paths);
+    let Some(game) = existing(paths, which)? else {
+        return Err("no settings yet: nothing to undo".into());
+    };
+    let Some(newest) = backups_of(&game).into_iter().next() else {
+        return Err(format!("{}: nothing to undo.", game.info.name));
+    };
+    let text =
+        std::fs::read_to_string(&newest).map_err(|e| format!("{}: {e}", newest.display()))?;
+    text.parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: unreadable backup: {e}", newest.display()))?;
+    // no new backup: undoing must not undo itself
+    let tmp = game.path.with_extension("toml.tmp");
+    std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &game.path).map_err(|e| format!("{}: {e}", game.path.display()))?;
+    std::fs::remove_file(&newest).ok();
+    let game = existing(paths, which)?.ok_or("the game's settings went missing")?;
+    Ok(page_of(&app, &profiles, &game, true))
+}
+
+/// Notes a change in `<state>/settings-changes.log`: when, who (window, terminal, ai), what.
+pub fn log_change(paths: &Paths, who: &str, what: &str, game: &str, keys: &[String]) {
+    use std::io::Write as _;
+    let line = format!(
+        "{} {who} {what} {game:?} {}\n",
+        crate::clock::now_stamp(),
+        keys.join(",")
+    );
+    std::fs::create_dir_all(&paths.state).ok();
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths.state.join("settings-changes.log"))
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// The latest logged changes, newest first (only one game's, when given).
+pub fn changes(paths: &Paths, game: Option<&str>, limit: usize) -> Vec<String> {
+    let text =
+        std::fs::read_to_string(paths.state.join("settings-changes.log")).unwrap_or_default();
+    let wanted = game.map(|g| format!("{g:?}").to_lowercase());
+    text.lines()
+        .rev()
+        .filter(|l| {
+            wanted
+                .as_ref()
+                .is_none_or(|w| l.to_lowercase().contains(w.as_str()))
+        })
+        .take(limit)
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+
+    #[test]
+    fn undo_steps_back_one_change_at_a_time() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: d.path().join("c"),
+            data: d.path().join("d"),
+            state: d.path().join("s"),
+            home: d.path().join("home"),
+        };
+        let which = Which {
+            game: None,
+            steam_id: Some(4242),
+            name: Some("Test Game".into()),
+        };
+        let one = |v: i64| -> BTreeMap<String, Option<serde_json::Value>> {
+            [("frame_cap".to_string(), Some(serde_json::json!(v)))].into()
+        };
+        let cap = |p: &Page| {
+            p.settings
+                .iter()
+                .find(|s| s.def.key == "frame_cap")
+                .map(|s| s.value.clone())
+        };
+        set(&paths, &which, &one(60)).unwrap();
+        // backups are named by the second: wait for the next one
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let p = set(&paths, &which, &one(120)).unwrap();
+        assert_eq!(cap(&p), Some(Value::Int(120)));
+        let p = undo(&paths, &which).unwrap();
+        assert_eq!(cap(&p), Some(Value::Int(60)));
+        assert!(
+            undo(&paths, &which).is_err(),
+            "the first save had nothing before it"
+        );
+        log_change(&paths, "ai", "set", "Test Game", &["frame_cap".into()]);
+        let log = changes(&paths, Some("Test Game"), 10);
+        assert_eq!(log.len(), 1);
+        assert!(log[0].contains(" ai set \"Test Game\" frame_cap"));
+    }
+}

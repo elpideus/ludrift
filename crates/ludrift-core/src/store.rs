@@ -108,6 +108,33 @@ pub struct Review {
     pub language: Option<String>,
 }
 
+/// Which players' reviews to show (`game.reviews`). The default: every review, most helpful
+/// first, review bombs left out.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ReviewQuery {
+    /// Only positive (true) or only negative (false) reviews.
+    pub positive: Option<bool>,
+    /// Only reviews in this language, as Steam names it ("english", "italian").
+    pub language: Option<String>,
+    /// Newest first, instead of most helpful.
+    pub newest: bool,
+    /// Keep reviews written during review bombs (off-topic floods).
+    pub with_bombs: bool,
+    /// Only reviewers who had played at least this many hours.
+    pub min_hours: Option<u32>,
+    /// The next page: the cursor the last page gave.
+    pub cursor: Option<String>,
+}
+
+/// One page of reviews.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReviewPage {
+    pub reviews: Vec<Review>,
+    /// Gives the next page; None: no more.
+    pub cursor: Option<String>,
+}
+
 /// A news post about a game (`game.news`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct News {
@@ -173,9 +200,9 @@ pub trait Store: Send + Sync {
     }
     /// The command that starts one of its games, before the game's settings are applied.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;
-    /// Some players' reviews of a game, most helpful first. Empty when the store has none.
-    fn reviews(&self, _id: &str) -> Result<Vec<Review>, String> {
-        Ok(Vec::new())
+    /// A page of players' reviews of a game, as the query asks. Empty when the store has none.
+    fn reviews(&self, _id: &str, _query: &ReviewQuery) -> Result<ReviewPage, String> {
+        Ok(ReviewPage::default())
     }
     /// News posts about a game, newest first. Empty when the store has none.
     fn news(&self, _id: &str) -> Result<Vec<News>, String> {

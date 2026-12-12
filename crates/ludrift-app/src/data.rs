@@ -5,7 +5,7 @@
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
 use gpui_kit::Context;
-use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review};
+use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -113,8 +113,16 @@ pub struct Library {
     pub info: Option<GameInfo>,
     /// Store details per game; `None` inside: asked, and the store has none.
     pub details: HashMap<i64, Option<GameDetails>>,
-    /// Players' reviews per game (empty: none, or the store didn't answer).
+    /// Players' reviews per game, as `review_query` asks (empty: none, or the store didn't answer).
     pub reviews: HashMap<i64, Vec<Review>>,
+    /// Which reviews to show (the same for every game).
+    pub review_query: ReviewQuery,
+    /// The next page of each game's reviews; absent: no more.
+    pub review_cursor: HashMap<i64, String>,
+    /// Games whose store has reviews (the card stays, with its filters, when a filter finds none).
+    pub has_reviews: HashSet<i64>,
+    /// Why a game's reviews couldn't be read, for the filters in use.
+    pub review_error: HashMap<i64, String>,
     /// What each game costs in every store; `None` inside: still asking.
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// News posts per game (empty: none, or the store didn't answer).
@@ -157,6 +165,10 @@ impl Library {
             info: None,
             details: HashMap::new(),
             reviews: HashMap::new(),
+            review_query: ReviewQuery::default(),
+            review_cursor: HashMap::new(),
+            has_reviews: HashSet::new(),
+            review_error: HashMap::new(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
@@ -220,6 +232,10 @@ impl Library {
             info: None,
             details: HashMap::new(),
             reviews: HashMap::new(),
+            review_query: ReviewQuery::default(),
+            review_cursor: HashMap::new(),
+            has_reviews: HashSet::new(),
+            review_error: HashMap::new(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
@@ -247,6 +263,67 @@ impl Library {
         done: impl FnOnce(&mut Library, Result<T, String>, &mut Context<Self>) + 'static,
     ) {
         call(&self.engine, action, input, cx, done);
+    }
+
+    /// Loads a game's reviews as `review_query` asks: the first page, or with `more` the next one.
+    pub fn load_reviews(&mut self, id: i64, more: bool, cx: &mut Context<Self>) {
+        let mut q = self.review_query.clone();
+        if more {
+            match self.review_cursor.get(&id) {
+                Some(c) => q.cursor = Some(c.clone()),
+                None => return,
+            }
+        } else {
+            self.reviews.insert(id, Vec::new());
+            self.review_cursor.remove(&id);
+        }
+        let mut input = serde_json::to_value(&q).unwrap_or_default();
+        input["game"] = Value::String(format!("#{id}"));
+        let asked = self.review_query.clone();
+        self.call(
+            "game.reviews",
+            input,
+            cx,
+            move |this, result: Result<ReviewPage, String>, cx| {
+                // the filters changed meanwhile: this page is for the old ones
+                if this.review_query != asked {
+                    return;
+                }
+                let page = match result {
+                    Ok(page) => {
+                        this.review_error.remove(&id);
+                        page
+                    }
+                    Err(e) => {
+                        this.review_error.insert(id, e);
+                        ReviewPage::default()
+                    }
+                };
+                if !page.reviews.is_empty() {
+                    this.has_reviews.insert(id);
+                }
+                this.reviews.entry(id).or_default().extend(page.reviews);
+                match page.cursor {
+                    Some(c) => this.review_cursor.insert(id, c),
+                    None => this.review_cursor.remove(&id),
+                };
+                cx.notify();
+            },
+        );
+    }
+
+    /// Shows other reviews: every game's are read again as the new filters ask.
+    pub fn set_review_query(&mut self, q: ReviewQuery, cx: &mut Context<Self>) {
+        if q == self.review_query {
+            return;
+        }
+        self.review_query = q;
+        self.reviews.clear();
+        self.review_cursor.clear();
+        if let Some(id) = self.selected {
+            self.load_reviews(id, false, cx);
+        }
+        cx.notify();
     }
 
     /// The engine the window talks to.
@@ -343,16 +420,8 @@ impl Library {
                 }
             },
         );
-        if let std::collections::hash_map::Entry::Vacant(e) = self.reviews.entry(id) {
-            e.insert(Vec::new());
-            self.call(
-                "game.reviews",
-                game.clone(),
-                cx,
-                move |this, result: Result<Vec<Review>, String>, _| {
-                    this.reviews.insert(id, result.unwrap_or_default());
-                },
-            );
+        if !self.reviews.contains_key(&id) {
+            self.load_reviews(id, false, cx);
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
             e.insert(Vec::new());
@@ -653,6 +722,45 @@ pub struct Needs {
 pub struct VerdictAntiCheat {
     pub status: String,
     pub names: Vec<String>,
+}
+
+/// The desktop's language as Steam names it ("italian" for it_IT), for "Only Italian". None for
+/// English (most reviews are) and languages Steam doesn't list.
+pub fn steam_language() -> Option<(&'static str, &'static str)> {
+    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C"))?;
+    let code = lang.split(['.', '@']).next().unwrap_or("");
+    let (main, region) = code.split_once('_').unwrap_or((code, ""));
+    Some(match (main, region) {
+        ("it", _) => ("italian", "Italian"),
+        ("de", _) => ("german", "German"),
+        ("fr", _) => ("french", "French"),
+        ("es", "ES") | ("es", "") => ("spanish", "Spanish"),
+        ("es", _) => ("latam", "Spanish"),
+        ("pt", "BR") => ("brazilian", "Portuguese"),
+        ("pt", _) => ("portuguese", "Portuguese"),
+        ("ru", _) => ("russian", "Russian"),
+        ("pl", _) => ("polish", "Polish"),
+        ("nl", _) => ("dutch", "Dutch"),
+        ("sv", _) => ("swedish", "Swedish"),
+        ("fi", _) => ("finnish", "Finnish"),
+        ("da", _) => ("danish", "Danish"),
+        ("nb" | "no" | "nn", _) => ("norwegian", "Norwegian"),
+        ("tr", _) => ("turkish", "Turkish"),
+        ("uk", _) => ("ukrainian", "Ukrainian"),
+        ("cs", _) => ("czech", "Czech"),
+        ("hu", _) => ("hungarian", "Hungarian"),
+        ("ro", _) => ("romanian", "Romanian"),
+        ("el", _) => ("greek", "Greek"),
+        ("ja", _) => ("japanese", "Japanese"),
+        ("ko", _) => ("koreana", "Korean"),
+        ("zh", "TW" | "HK") => ("tchinese", "Chinese"),
+        ("zh", _) => ("schinese", "Chinese"),
+        ("th", _) => ("thai", "Thai"),
+        ("vi", _) => ("vietnamese", "Vietnamese"),
+        _ => return None,
+    })
 }
 
 /// A price with its currency: "€1.55", "$2.59", "1.55 CHF". Free: "Free".

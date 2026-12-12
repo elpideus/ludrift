@@ -80,6 +80,29 @@ struct GameRef {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ReviewsInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Only this store's reviews (`steam`…).
+    store: Option<String>,
+    /// Only positive (true) or only negative (false) reviews.
+    positive: Option<bool>,
+    /// Only reviews in this language, as Steam names it: english, italian, german…
+    language: Option<String>,
+    /// Newest first, instead of most helpful.
+    #[serde(default)]
+    newest: bool,
+    /// Keep reviews written during review bombs.
+    #[serde(default)]
+    with_bombs: bool,
+    /// Only reviewers who had played at least this many hours.
+    min_hours: Option<u32>,
+    /// The next page: the cursor the last page gave.
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LaunchInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -319,10 +342,18 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.reviews",
-            "Shows players' reviews of a game from its stores, most helpful first (may use the network).",
+            "Shows a page of players' reviews of a game from its stores: most helpful or newest, positive or negative, a language, review bombs left out (may use the network).",
             Safety::Reads,
-            |cx, g: LaunchInput| {
+            |cx, g: ReviewsInput| {
                 let info = with_game(&g.game, queries::info)?;
+                let query = ludrift_core::ReviewQuery {
+                    positive: g.positive,
+                    language: g.language,
+                    newest: g.newest,
+                    with_bombs: g.with_bombs,
+                    min_hours: g.min_hours,
+                    cursor: g.cursor,
+                };
                 // the first store copy that has reviews
                 let mut last_error = None;
                 for copy in info
@@ -331,8 +362,8 @@ impl Module for LibraryModule {
                     .filter(|c| g.store.as_deref().is_none_or(|s| s == c.store))
                 {
                     if let Some(store) = cx.engine().store(&copy.store) {
-                        match store.reviews(&copy.store_id) {
-                            Ok(list) if !list.is_empty() => return Ok(list),
+                        match store.reviews(&copy.store_id, &query) {
+                            Ok(page) if !page.reviews.is_empty() => return Ok(page),
                             Ok(_) => {}
                             Err(e) => last_error = Some(e),
                         }
@@ -340,7 +371,7 @@ impl Module for LibraryModule {
                 }
                 match last_error {
                     Some(e) => Err(failed(e)),
-                    None => Ok(Vec::new()),
+                    None => Ok(ludrift_core::ReviewPage::default()),
                 }
             },
         ));

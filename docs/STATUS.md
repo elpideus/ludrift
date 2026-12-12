@@ -33,7 +33,10 @@
   is fetched once into `~/.cache/ludrift/art`.
 - **Game pages.** Store description, requirements, developer, publisher, genres, release date;
   **screenshots**; the **players' rating** on Ludrift's half-star scale; the **ProtonDB** tier;
-  players' **reviews** when the store gives them; **news** (Steam's feed: announcements and press,
+  players' **reviews** when the store gives them, with filters (positive or negative, most helpful
+  or newest, played 10+ h, review bombs in or out, only your language) and "More reviews". Steam's
+  review address redirected to its home page from this network during testing, so filtered reviews
+  were checked with a stored answer only; **news** (Steam's feed: announcements and press,
   each opens in the browser); **links** (Steam, PCGamingWiki, ProtonDB, the game's website);
   **Install** for games not installed yet.
 - **"Will it run here?"** (`game verdict`): Runs great here / Should run / Might struggle / Won't
@@ -82,7 +85,7 @@
 
 ## Checks
 
-165 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+166 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -95,4 +98,4 @@
 - aria2 for Ludrift's own downloads, torrents
 - IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
 - moving games in from your own Twintail
-- trailers (streamed through GStreamer); review filters
+- trailers (streamed through GStreamer)

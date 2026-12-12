@@ -2,7 +2,7 @@
 //! disk for a week. When the network fails, an older cached copy is used.
 
 use ludrift_core::text::plain_from_html;
-use ludrift_core::{GameDetails, News, Rating, Review, Trailer};
+use ludrift_core::{GameDetails, News, Rating, Review, ReviewPage, ReviewQuery, Trailer};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -97,6 +97,72 @@ pub fn reviews(id: &str, cache_dir: &Path) -> Result<(Option<Rating>, Vec<Review
         DAY,
     )?;
     Ok(parse_reviews(&v))
+}
+
+/// A page of reviews as the query asks (kept a day per query and page).
+pub fn review_page(id: &str, q: &ReviewQuery, cache_dir: &Path) -> Result<ReviewPage, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("“{id}” isn't a Steam app id"));
+    }
+    let url = review_url(id, q);
+    // one cache file per query and page
+    let query = url.split_once('?').map_or("", |(_, query)| query);
+    let v = cached_json(
+        &url,
+        &cache_dir.join(format!("reviews-{id}-{:016x}.json", fnv(query))),
+        DAY,
+    )?;
+    let (_, mut reviews) = parse_reviews(&v);
+    if let Some(h) = q.min_hours {
+        reviews.retain(|r| r.playtime_minutes >= u64::from(h) * 60);
+    }
+    let cursor = v["cursor"]
+        .as_str()
+        .filter(|c| !c.is_empty() && Some(*c) != q.cursor.as_deref())
+        .filter(|_| v["reviews"].as_array().is_some_and(|a| !a.is_empty()))
+        .map(str::to_string);
+    Ok(ReviewPage { reviews, cursor })
+}
+
+/// Steam's review address for a query.
+fn review_url(id: &str, q: &ReviewQuery) -> String {
+    let encode = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    let language = q
+        .language
+        .as_deref()
+        .filter(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase()))
+        .unwrap_or("all");
+    let mut url = format!(
+        "https://store.steampowered.com/appreviews/{id}?json=1&purchase_type=all&num_per_page=20&filter={}&language={language}&review_type={}&filter_offtopic_activity={}&cursor={}",
+        if q.newest { "recent" } else { "all" },
+        match q.positive {
+            Some(true) => "positive",
+            Some(false) => "negative",
+            None => "all",
+        },
+        if q.with_bombs { 0 } else { 1 },
+        encode(q.cursor.as_deref().unwrap_or("*")),
+    );
+    if let Some(h) = q.min_hours {
+        url.push_str(&format!("&playtime_filter_min={h}"));
+    }
+    url
+}
+
+/// A short, stable hash for cache names (FNV-1a).
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn parse_reviews(v: &Value) -> (Option<Rating>, Vec<Review>) {
@@ -348,6 +414,36 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn review_queries_become_steam_addresses() {
+        let all = review_url("367520", &ReviewQuery::default());
+        assert!(
+            all.contains(
+                "filter=all&language=all&review_type=all&filter_offtopic_activity=1&cursor=%2A"
+            ),
+            "{all}"
+        );
+        let q = ReviewQuery {
+            positive: Some(false),
+            language: Some("italian".into()),
+            newest: true,
+            with_bombs: true,
+            min_hours: Some(10),
+            cursor: Some("AoJ4+abc=".into()),
+        };
+        let url = review_url("367520", &q);
+        assert!(
+            url.contains("filter=recent&language=italian&review_type=negative&filter_offtopic_activity=0&cursor=AoJ4%2Babc%3D&playtime_filter_min=10"),
+            "{url}"
+        );
+        // a language that isn't a plain word is ignored
+        let odd = ReviewQuery {
+            language: Some("en&x=1".into()),
+            ..Default::default()
+        };
+        assert!(review_url("1", &odd).contains("language=all"));
+    }
 
     #[test]
     fn news_posts_read() {

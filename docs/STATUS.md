@@ -84,11 +84,12 @@
   games.
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
   winetricks inside Ludrift's prefixes, delete one.
-- **Proton per game:** each game's settings start with Compatibility → "Proton / Wine". A Steam
-  game lists Steam's own tools (every Valve Proton from Steam's app cache, fetched by Steam when
-  first used, plus builds in compatibilitytools.d such as GE-Proton); Ludrift writes the choice to
-  Steam's `CompatToolMapping` before Play. Other Windows games list Ludrift's builds and get the
-  choice as umu's `PROTONPATH` (prefix tools too). Default: Ludrift's default build.
+- **Proton per game:** each game's settings start with Compatibility → "Proton / Wine": the builds
+  Ludrift offers, and for a Steam game also Steam's own tools it doesn't have (every Valve Proton,
+  fetched by Steam when first used), each build once (matched by name: "Proton - Experimental" is
+  Steam's "Proton Experimental"). Steam games leave out plain Wine. For Steam games Ludrift writes
+  Steam's name for the build to its `CompatToolMapping` before Play; other Windows games get it as
+  umu's `PROTONPATH` (prefix tools too). Default: Ludrift's default build.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:
   presets picked by hand (per game, or a global quick switch); **smart filtering** (settings the game
   or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change

@@ -7,11 +7,15 @@ the PC.
 |---|---|---|
 | Unit tests | `cargo test` | The engine, modules, the terminal's argument parsing, MCP |
 | Render tests | `cargo test -p ludrift-app` | Every page and panel renders; key pixels have the theme's colours |
-| Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings]` | A picture of the window, to look at |
+| Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings\|game\|none] [empty] [palette] [ai]` | A picture of the window, to look at |
 | Compositor check | `scripts/bench.sh` | The window really opens under a real Wayland compositor |
 | Style | `cargo clippy --workspace --all-targets` and `cargo fmt --all -- --check` | Lints and formatting |
 
 ## Render tests and screenshots
+
+The shot tool reads the real library; point `LUDRIFT_LIBRARY` at a scratch database and
+`LUDRIFT_CONFIG_DIR` at a scratch folder to keep your own files out of it. `game` opens the selected
+game's settings panel, `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
 
 They use gpui's headless app with its real GPU renderer (wgpu, drawing into memory) and the real
 Linux text system, so text and colours are exactly what the window shows. They draw at 2× scale. On a
@@ -28,6 +32,13 @@ The private session gets its own runtime folder and a D-Bus that can't start ser
 disturb the real desktop's portals. The script checks afterwards that `/run/user/1000/doc` is still
 mounted. KWin's screenshots of a virtual session come out black on this NVIDIA system, which is why
 pictures come from the headless renderer instead.
+
+`BENCH_THEN` runs a command while the window is open, inside the private session, so `ludrift`
+reaches the window's socket. For example:
+
+```
+BENCH_THEN="target/debug/ludrift ai access" scripts/bench.sh
+```
 
 ## Terminal and MCP by hand
 

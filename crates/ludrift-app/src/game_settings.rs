@@ -1,0 +1,622 @@
+//! A game's settings, in a floating panel over its page (never a page of its own: your round 1
+//! answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
+//! and every change goes through `settings set` and `settings reset` like theirs.
+
+use crate::data::{self, GameInfo};
+use crate::theme;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::{
+    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, FontWeight,
+    IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div,
+    prelude::*, px,
+};
+use ludrift_core::Engine;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+/// The width of the settings panel.
+const WIDTH: f32 = 560.;
+
+// What `settings view` returns: the fields the panel needs.
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SettingsPage {
+    pub name: String,
+    pub key: Option<String>,
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<GroupInfo>,
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct GroupInfo {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Source {
+    pub kind: String,
+    pub preset: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Choice {
+    pub value: Value,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Suggestion {
+    pub value: Value,
+    pub why: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Setting {
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub help: String,
+    pub group: String,
+    /// toggle, choice, number, text or resolution
+    pub kind: String,
+    pub value: Value,
+    pub source: Source,
+    pub own: Option<Value>,
+    pub applies: bool,
+    pub suggestion: Option<Suggestion>,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub mono: bool,
+    pub off: Option<String>,
+}
+
+impl Setting {
+    /// A value as the panel shows it: the choice's label, or the value itself.
+    fn show(&self, value: &Value) -> String {
+        if let Some(c) = self.choices.iter().find(|c| same(&c.value, value)) {
+            return c.label.clone();
+        }
+        match value {
+            Value::Bool(true) => "On".into(),
+            Value::Bool(false) => "Off".into(),
+            Value::String(s) if s.is_empty() => "(none)".into(),
+            Value::String(s) => s.clone(),
+            Value::Number(n) => match &self.unit {
+                Some(u) => format!("{n} {u}"),
+                None => n.to_string(),
+            },
+            other => other.to_string(),
+        }
+    }
+}
+
+/// Two values are the same setting value (1 and 1.0 are).
+fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => (x - y).abs() < 1e-9,
+        _ => a == b,
+    }
+}
+
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The settings panel of one game.
+pub struct GameSettings {
+    engine: Arc<Engine>,
+    /// Which game, as the settings actions take it.
+    which: Value,
+    name: String,
+    page: Option<SettingsPage>,
+    error: Option<String>,
+    /// A change is on its way.
+    saving: bool,
+    /// The text boxes, by setting, with the value last put in each.
+    texts: HashMap<String, (Entity<InputState>, String)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<DismissEvent> for GameSettings {}
+
+impl GameSettings {
+    /// Opens the settings of a game, as `game.info` describes it.
+    pub fn new(engine: Arc<Engine>, info: &GameInfo, cx: &mut Context<Self>) -> GameSettings {
+        let name = info.game.name.clone();
+        // a Steam game is found by its app id (its settings file is made on the first change);
+        // other games by name
+        let which = info
+            .copies
+            .iter()
+            .find(|c| c.store == "steam")
+            .and_then(|c| c.store_id.parse::<u64>().ok())
+            .map(|id| json!({ "steam_id": id, "name": name }))
+            .unwrap_or_else(|| json!({ "game": name }));
+        let panel = GameSettings {
+            engine,
+            which,
+            name,
+            page: None,
+            error: None,
+            saving: false,
+            texts: HashMap::new(),
+            _subscriptions: Vec::new(),
+        };
+        panel.load("settings.view", panel.which.clone(), cx);
+        panel
+    }
+
+    fn load(&self, action: &'static str, input: Value, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            action,
+            input,
+            cx,
+            |this: &mut GameSettings, result: Result<SettingsPage, String>, _| {
+                this.saving = false;
+                match result {
+                    Ok(page) => {
+                        this.page = Some(page);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+            },
+        );
+    }
+
+    fn input(&self, extra: Value) -> Value {
+        let mut input = self.which.clone();
+        if let (Some(map), Value::Object(more)) = (input.as_object_mut(), extra) {
+            map.extend(more);
+        }
+        input
+    }
+
+    /// Gives the game its own value for a setting.
+    fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        self.saving = true;
+        let mut values = BTreeMap::new();
+        values.insert(key.to_string(), value);
+        let input = self.input(json!({ "values": values }));
+        self.load("settings.set", input, cx);
+        cx.notify();
+    }
+
+    /// Takes away the game's own value: the setting goes back to the default.
+    fn reset(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.saving = true;
+        let input = self.input(json!({ "keys": [key] }));
+        self.load("settings.reset", input, cx);
+        cx.notify();
+    }
+
+    /// The text box of a text setting, made the first time it's shown, and kept in step with the
+    /// value when it changes elsewhere.
+    fn text_box(
+        &mut self,
+        setting: &Setting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let value = text_of(&setting.value);
+        if let Some((state, shown)) = self.texts.get_mut(&setting.key) {
+            if *shown != value && !state.read(cx).focus_handle(cx).is_focused(window) {
+                state.update(cx, |s, cx| s.set_value(value.clone(), window, cx));
+                *shown = value;
+            }
+            return state.clone();
+        }
+        let placeholder = setting.placeholder.clone().unwrap_or_default();
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .default_value(value.clone())
+        });
+        let key = setting.key.clone();
+        let sub = cx.subscribe_in(
+            &state,
+            window,
+            move |this, state, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let text = state.read(cx).value().to_string();
+                    let Some((_, shown)) = this.texts.get_mut(&key) else {
+                        return;
+                    };
+                    if *shown != text {
+                        *shown = text.clone();
+                        let key = key.clone();
+                        this.set(&key, Value::String(text), cx);
+                    }
+                }
+            },
+        );
+        self._subscriptions.push(sub);
+        self.texts
+            .insert(setting.key.clone(), (state.clone(), value));
+        state
+    }
+
+    fn control(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = |part: &str| ElementId::from(SharedString::from(format!("{part}-{}", s.key)));
+        let key = s.key.clone();
+        match s.kind.as_str() {
+            "toggle" => {
+                let on = s.value.as_bool().unwrap_or(false);
+                Switch::new(id("switch"))
+                    .checked(on)
+                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.set(&key, Value::Bool(*checked), cx);
+                    }))
+                    .into_any_element()
+            }
+            "choice" => {
+                let entity = cx.entity().downgrade();
+                let choices = s.choices.clone();
+                let current = s.value.clone();
+                Button::new(id("choice"))
+                    .outline()
+                    .small()
+                    .label(s.show(&s.value))
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for c in &choices {
+                            menu =
+                                menu.item(choice_item(&entity, &key, c, same(&c.value, &current)));
+                        }
+                        menu
+                    })
+                    .into_any_element()
+            }
+            "number" => {
+                let value = s.value.as_f64().unwrap_or(0.);
+                let step = s.step.unwrap_or(1.);
+                let whole = s.value.is_i64() && step.fract() == 0.;
+                let clamp = {
+                    let (min, max) = (s.min, s.max);
+                    move |v: f64| {
+                        let v = min.map_or(v, |m| v.max(m));
+                        max.map_or(v, |m| v.min(m))
+                    }
+                };
+                let to_value = move |v: f64| {
+                    if whole {
+                        json!(v.round() as i64)
+                    } else {
+                        json!((v * 1000.).round() / 1000.)
+                    }
+                };
+                let down = {
+                    let key = key.clone();
+                    cx.listener(move |this, _, _, cx| {
+                        this.set(&key, to_value(clamp(value - step)), cx)
+                    })
+                };
+                let up = cx.listener(move |this, _, _, cx| {
+                    this.set(&key, to_value(clamp(value + step)), cx)
+                });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new(id("less"))
+                            .ghost()
+                            .small()
+                            .label("−")
+                            .on_click(down),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(64.))
+                            .text_center()
+                            .text_sm()
+                            .child(s.show(&s.value)),
+                    )
+                    .child(
+                        Button::new(id("more"))
+                            .ghost()
+                            .small()
+                            .label("+")
+                            .on_click(up),
+                    )
+                    .into_any_element()
+            }
+            // text and resolution: a text box, saved on Enter or when it loses focus
+            _ => {
+                let state = self.text_box(s, window, cx);
+                div()
+                    .w(px(200.))
+                    .when(s.mono, |d| d.font_family(theme::mono_font()))
+                    .child(Input::new(&state).small())
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn row(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let badge = match s.source.kind.as_str() {
+            "game" => Some("This game".to_string()),
+            "all_games" => Some("All games".to_string()),
+            "preset" | "game_preset" => s.source.preset.clone().map(|p| format!("Preset: {p}")),
+            _ => None,
+        };
+        let own = s.own.is_some();
+        let key = s.key.clone();
+        let suggestion = s.suggestion.clone().map(|sg| {
+            let key = s.key.clone();
+            let value = sg.value.clone();
+            div()
+                .mt_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(theme::accent())
+                        .child(format!("Suggested: {}. {}", s.show(&sg.value), sg.why)),
+                )
+                .child(
+                    Button::new(ElementId::from(SharedString::from(format!(
+                        "use-{}",
+                        s.key
+                    ))))
+                    .ghost()
+                    .small()
+                    .label("Use")
+                    .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),
+                )
+        });
+        let control = self.control(s, window, cx);
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .py_2()
+            .border_b_1()
+            .border_color(theme::edge())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .when(!s.applies, |d| d.opacity(0.55))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_sm().child(s.label.clone()))
+                            .children(badge.map(|b| {
+                                div()
+                                    .px_1p5()
+                                    .rounded_md()
+                                    .bg(theme::control())
+                                    .text_xs()
+                                    .text_color(if own {
+                                        theme::accent()
+                                    } else {
+                                        theme::text_dim()
+                                    })
+                                    .child(b)
+                            })),
+                    )
+                    // a setting that doesn't apply shows only why, to keep the list short
+                    .when(s.applies && !s.help.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_dim())
+                                .child(s.help.clone()),
+                        )
+                    })
+                    .when(!s.applies, |d| {
+                        d.children(s.off.clone().map(|why| {
+                            div()
+                                .text_xs()
+                                .italic()
+                                .text_color(theme::text_dim())
+                                .child(why)
+                        }))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_none()
+                    .child(control)
+                    .when(own, |d| {
+                        d.child(
+                            Button::new(ElementId::from(SharedString::from(format!(
+                                "reset-{}",
+                                s.key
+                            ))))
+                            .ghost()
+                            .small()
+                            .icon(IconName::Undo2)
+                            .tooltip("Reset")
+                            .on_click(cx.listener(move |this, _, _, cx| this.reset(&key, cx))),
+                        )
+                    }),
+            )
+            .children(suggestion)
+            .flex_wrap()
+            .into_any_element()
+    }
+}
+
+/// A choice in a setting's menu.
+fn choice_item(
+    panel: &WeakEntity<GameSettings>,
+    key: &str,
+    choice: &Choice,
+    checked: bool,
+) -> PopupMenuItem {
+    let panel = panel.clone();
+    let key = key.to_string();
+    let value = choice.value.clone();
+    PopupMenuItem::new(choice.label.clone())
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            panel
+                .update(cx, |p, cx| p.set(&key, value.clone(), cx))
+                .ok();
+        })
+}
+
+impl Render for GameSettings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header =
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::BOLD)
+                                .truncate()
+                                .child(self.name.clone()),
+                        )
+                        .child(div().text_xs().text_color(theme::text_dim()).child(
+                            match &self.page {
+                                Some(p) if p.key.is_none() => {
+                                    "Defaults. Saved on first change.".to_string()
+                                }
+                                Some(p) => match &p.profile {
+                                    Some(profile) => format!("Community profile: {profile}"),
+                                    None => "No community profile.".into(),
+                                },
+                                None => "Loading…".into(),
+                            },
+                        )),
+                )
+                .when(self.saving, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child("Saving…"),
+                    )
+                })
+                .child(
+                    Button::new("game-settings-close")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .tooltip("Close")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                );
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        if let Some(e) = &self.error {
+            body.push(
+                div()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(theme::card())
+                    .text_sm()
+                    .child(e.clone())
+                    .into_any_element(),
+            );
+        }
+        if let Some(page) = self.page.clone() {
+            for note in &page.notes {
+                body.push(
+                    div()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(theme::card())
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(note.clone())
+                        .into_any_element(),
+                );
+            }
+            for group in &page.groups {
+                let settings: Vec<&Setting> = page
+                    .settings
+                    .iter()
+                    .filter(|s| s.group == group.id)
+                    .collect();
+                if settings.is_empty() {
+                    continue;
+                }
+                body.push(
+                    div()
+                        .pt_3()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::accent())
+                        .child(group.title.clone())
+                        .into_any_element(),
+                );
+                for s in settings {
+                    body.push(self.row(s, window, cx));
+                }
+            }
+        }
+
+        div()
+            .absolute()
+            .top(px(16.))
+            .right(px(16.))
+            .bottom(px(16.))
+            .w(px(WIDTH))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .rounded_2xl()
+            .bg(theme::flyout())
+            .border_1()
+            .border_color(theme::edge())
+            .shadow_lg()
+            .occlude()
+            .child(header)
+            .child(
+                div()
+                    .id("game-settings-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(div().flex().flex_col().pr_2().children(body)),
+            )
+    }
+}

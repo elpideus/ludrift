@@ -8,14 +8,22 @@
 //! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
 //! - [`pages`]: what each page shows (Library, Store, Clips).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
+//! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
+//! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
+//! - [`palette`]: the command palette (Ctrl+K).
+//! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
 //!
 //! The views live in this library so that tools can use them without a screen: the `shot` example
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
 
+pub mod approvals;
 pub mod assets;
 pub mod data;
+pub mod game_settings;
 pub mod pages;
+pub mod palette;
 pub mod panels;
+pub mod prefs_panel;
 pub mod shell;
 pub mod theme;
 

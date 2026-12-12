@@ -10,18 +10,16 @@ fn title(panel: Panel) -> &'static str {
         Panel::Stats => "Stats",
         Panel::Downloads => "Downloads",
         Panel::Settings => "Settings",
+        Panel::Game => "Game settings",
     }
 }
 
 fn body(panel: Panel) -> &'static str {
     match panel {
-        Panel::Stats => "Playtime charts and achievements. Arrives later.",
-        Panel::Downloads => {
-            "Every download in one place, Steam's included. Arrives in step 4 of the plan."
-        }
-        Panel::Settings => {
-            "Ludrift's settings: theme, AI access, compatibility (Proton/Wine). Arrives with milestone 1."
-        }
+        Panel::Stats => "Playtime charts, achievements. Not built yet.",
+        Panel::Downloads => "All downloads, Steam's included. Not built yet (milestone 4).",
+        Panel::Settings => "",
+        Panel::Game => "",
     }
 }
 

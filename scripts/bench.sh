@@ -10,6 +10,8 @@
 #   BENCH_WAIT   seconds to wait for the window (default 4)
 #   GUI          the program to run (default target/debug/ludrift-gui)
 #   BENCH_ENV    extra VAR=value words for the program
+#   BENCH_THEN   a shell command to run while the window is open, in the bench's session (so
+#                `ludrift` reaches the window's socket); its output is printed at the end
 #
 # For pictures of the window use the headless renderer instead (no compositor at all):
 #   cargo run -p ludrift-app --example shot -- out.png [page] [panel]
@@ -36,6 +38,9 @@ if [[ "${1:-}" == "--inner" ]]; then
     env ${BENCH_ENV:-} "$GUI" "$@" >"$BENCH/gui.log" 2>&1 &
     gui=$!
     sleep "${BENCH_WAIT:-4}"
+    if [[ -n "${BENCH_THEN:-}" ]]; then
+        bash -c "$BENCH_THEN" >"$BENCH/then.log" 2>&1 || echo "(exit $?)" >>"$BENCH/then.log"
+    fi
     printf '%s\n' 'for (const w of workspace.windowList()) print("WINDOW " + w.caption + " | " + w.resourceClass + " | " + w.frameGeometry.width + "x" + w.frameGeometry.height);' >"$BENCH/list.js"
     id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$BENCH/list.js" bench-list)
     qdbus6 org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null
@@ -84,6 +89,11 @@ dbus-run-session --config-file="$BENCH/bus.conf" -- "$0" --inner "$@"
 if ! portal_mounted; then
     echo "WARNING: this bench run unmounted /run/user/1000/doc. Fix: systemctl --user stop xdg-document-portal; (wait for fusermount3 to exit); systemctl --user start xdg-document-portal" >&2
     exit 3
+fi
+if [[ -s "$BENCH/then.log" ]]; then
+    echo "--- BENCH_THEN output:"
+    cat "$BENCH/then.log"
+    echo "---"
 fi
 if window=$(grep -o 'WINDOW Ludrift | ludrift .*' "$BENCH/kwin.log" | head -1) && [[ -n "$window" ]]; then
     echo "ok: ${window#WINDOW }"

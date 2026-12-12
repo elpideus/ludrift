@@ -41,19 +41,13 @@ fn library_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let total = library.games.len();
     let filtered = library.installed_only || library.favorites_only;
     let body: AnyElement = if library.loading {
-        message("Reading your library…", "Looking at your stores.")
+        message("Reading library…", "")
     } else if let Some(error) = &library.error {
-        message("Couldn't read the library", error)
+        message("Library unreadable", error)
     } else if total == 0 {
-        message(
-            "No games yet",
-            "Install a game in Steam, or add one with: ludrift game add",
-        )
+        message("No games", "Install one in Steam, or run: ludrift game add")
     } else if count == 0 {
-        message(
-            "Nothing matches",
-            "Try another search, or clear the filters.",
-        )
+        message("No matches", "")
     } else {
         cover_grid(count, cx).into_any_element()
     };
@@ -323,11 +317,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         .bg(theme::island());
     let library = shell.library.read(cx);
     let Some(game) = library.selected_game().cloned() else {
-        let text = if library.loading {
-            "Loading…"
-        } else {
-            "Pick a game on the left to see it here."
-        };
+        let text = if library.loading { "Loading…" } else { "" };
         return area.child(message("No game selected", text));
     };
     let info = library.info.clone().filter(|i| i.game.id == game.id);
@@ -468,14 +458,20 @@ fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> imp
                 } else {
                     IconName::Star
                 })
-                .tooltip(if favorite {
-                    "Remove from favourites"
-                } else {
-                    "Add to favourites"
-                })
+                .tooltip(if favorite { "Unfavourite" } else { "Favourite" })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.library
                         .update(cx, |l, cx| l.set_favorite(id, !favorite, cx));
+                })),
+        )
+        .child(
+            Button::new("game-settings")
+                .ghost()
+                .icon(IconName::Settings)
+                .tooltip("Game settings")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_game_settings();
+                    cx.notify();
                 })),
         )
         .child(
@@ -501,7 +497,7 @@ fn play_bar(game: &Game, notice: Option<String>, cx: &mut Context<Shell>) -> imp
 fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
     let text = match store {
         // still asking the store
-        None => "Loading the store's description…".to_string(),
+        None => "Loading description…".to_string(),
         Some(None) => return None,
         Some(Some(d)) => d.description.clone()?,
     };
@@ -640,7 +636,7 @@ fn store_name(id: &str) -> String {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
-        "custom" => "Added by you".into(),
+        "custom" => "Custom".into(),
         other => other.to_string(),
     }
 }

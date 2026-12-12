@@ -45,6 +45,9 @@ pub struct Game {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Copy {
     pub store: String,
+    /// The store's own id for it (a Steam app id…).
+    #[serde(default)]
+    pub store_id: String,
     #[serde(default)]
     pub installed: bool,
     pub install_dir: Option<String>,
@@ -130,7 +133,39 @@ impl Library {
             show_names: true,
         };
         library.reload(true, cx);
+        library.follow_changes(cx);
         library
+    }
+
+    /// Lists the games again whenever the library changes from elsewhere: an AI assistant or the
+    /// terminal through this window's engine, or a play session ending in another process (those
+    /// pass their events on, see `ludrift_ipc::forward_events`).
+    fn follow_changes(&self, cx: &mut Context<Self>) {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        for topic in ["library.", "game."] {
+            let tx = tx.clone();
+            self.engine.subscribe(topic, move |_| {
+                tx.send(()).ok();
+            });
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                // many events in a row make one reload
+                if rx.try_iter().count() == 0 {
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                if this.update(cx, |l, cx| l.reload(false, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A library that loads nothing (for tests and pictures of an empty library).
@@ -160,24 +195,12 @@ impl Library {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Library, Result<T, String>, &mut Context<Self>) + 'static,
     ) {
-        let engine = self.engine.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    engine
-                        .call(Caller::Window, action, input)
-                        .map_err(|e| e.to_string())
-                        .and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                done(this, result, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        call(&self.engine, action, input, cx, done);
+    }
+
+    /// The engine the window talks to.
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
     }
 
     /// Lists the games again; with `refresh`, reads the stores first.
@@ -326,6 +349,35 @@ impl Library {
             },
         );
     }
+}
+
+/// Runs an action off the UI thread for any view or model, then hands its typed result to `done`
+/// on the UI thread (and redraws the view).
+pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
+    engine: &Arc<Engine>,
+    action: &'static str,
+    input: Value,
+    cx: &mut Context<V>,
+    done: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+) {
+    let engine = engine.clone();
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                engine
+                    .call(Caller::Window, action, input)
+                    .map_err(|e| e.to_string())
+                    .and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()))
+            })
+            .await;
+        this.update(cx, |this, cx| {
+            done(this, result, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// Minutes as people say them: "41 min", "12 h", "345 h".

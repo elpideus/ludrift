@@ -9,18 +9,28 @@ use std::sync::OnceLock;
 /// Linux: text then falls back to a font without its bold weights.
 pub fn ui_font() -> SharedString {
     static FONT: OnceLock<SharedString> = OnceLock::new();
-    FONT.get_or_init(|| {
-        std::process::Command::new("fc-match")
-            .args(["-f", "%{family[0]}", "sans-serif"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Noto Sans".to_string())
-            .into()
-    })
-    .clone()
+    FONT.get_or_init(|| font_for("sans-serif", "Noto Sans"))
+        .clone()
+}
+
+/// The desktop's monospaced font (commands, action names, values): fontconfig's `monospace`.
+pub fn mono_font() -> SharedString {
+    static FONT: OnceLock<SharedString> = OnceLock::new();
+    FONT.get_or_init(|| font_for("monospace", "Noto Sans Mono"))
+        .clone()
+}
+
+/// The font family fontconfig picks for a generic name.
+fn font_for(generic: &str, fallback: &str) -> SharedString {
+    std::process::Command::new("fc-match")
+        .args(["-f", "%{family[0]}", generic])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+        .into()
 }
 
 // Colours: neutral, Fluent-style dark greys (Windows 11 layering: ground, then islands, then cards,
@@ -137,6 +147,7 @@ pub fn apply(cx: &mut gpui_kit::App) {
         t.selection = c(rgb(0x2f4a39));
         t.caret = c(accent());
         t.font_family = ui_font();
+        t.mono_font_family = mono_font();
     });
 }
 

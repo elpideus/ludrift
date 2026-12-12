@@ -1,5 +1,5 @@
 //! Single-program tools Ludrift fetches and keeps itself (users install only Ludrift): legendary
-//! for Epic Games. Each lives in `<Runtimes>/tools/<name>`, with its version beside it, fetched from
+//! for Epic Games, gogdl for GOG downloads. Each lives in `<Runtimes>/tools/<name>`, with its version beside it, fetched from
 //! the tool's GitHub releases the first time it's needed.
 
 use std::io::Read as _;
@@ -19,6 +19,13 @@ pub const LEGENDARY: Tool = Tool {
     name: "legendary",
     repo: "legendary-gl/legendary",
     asset: "legendary_linux_x64",
+};
+
+/// gogdl: downloads and updates GOG games, without GOG Galaxy.
+pub const GOGDL: Tool = Tool {
+    name: "gogdl",
+    repo: "Heroic-Games-Launcher/heroic-gogdl",
+    asset: "gogdl_linux_x86_64",
 };
 
 /// Where a tool is kept.

@@ -418,6 +418,30 @@ impl Library {
         }
     }
 
+    /// Installs a game from its store; progress shows in Downloads.
+    pub fn install(&mut self, id: i64, cx: &mut Context<Self>) {
+        let name = self
+            .games
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
+        self.notice = Some(format!("Installing {name}. Progress: Downloads."));
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.install",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
+                this.notice = Some(match result {
+                    Ok(_) => format!("Installed {name}."),
+                    Err(e) => e,
+                });
+                this.reload(false, cx);
+            },
+        );
+    }
+
     /// Opens the game's Wine prefix folder, when it has one.
     pub fn open_prefix(&mut self, id: i64, cx: &mut Context<Self>) {
         #[derive(Deserialize)]

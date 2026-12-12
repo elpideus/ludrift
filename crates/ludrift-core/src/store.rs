@@ -132,6 +132,15 @@ pub trait Store: Send + Sync {
     fn reviews(&self, _id: &str) -> Result<Vec<Review>, String> {
         Ok(Vec::new())
     }
+    /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as
+    /// it goes: `progress(done, total)` in bytes (total 0 while it isn't known). Blocks until it's
+    /// done. The default: this store can't install from Ludrift yet.
+    fn install(&self, _id: &str, _progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be installed from Ludrift yet.",
+            self.name()
+        ))
+    }
     /// The command that uninstalls one of its games (the store may ask the user to confirm).
     /// `Ok(None)`: this store can't uninstall from Ludrift.
     fn uninstall(&self, _id: &str) -> Result<Option<LaunchCommand>, String> {

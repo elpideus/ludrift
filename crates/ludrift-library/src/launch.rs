@@ -129,6 +129,64 @@ pub struct Uninstalling {
     pub next: String,
 }
 
+#[derive(Serialize)]
+pub struct Installed {
+    pub game: String,
+    pub store: String,
+}
+
+/// Installs a game from one of its stores into Ludrift's folders, announcing progress
+/// (`downloads.progress`: name, done, total bytes), then reads the store again.
+pub fn install(cx: &Context, game: i64, store: Option<&str>) -> Result<Installed, String> {
+    let (name, copy) = {
+        let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+        let info = queries::info(&conn, game)?;
+        let name = info.summary.name.clone();
+        let copy = match store {
+            Some(s) => info.copies.iter().find(|c| c.store == s),
+            None => info
+                .preferred_store
+                .as_deref()
+                .and_then(|p| info.copies.iter().find(|c| c.store == p))
+                .or_else(|| {
+                    info.copies
+                        .iter()
+                        .find(|c| !c.installed && c.store != "custom")
+                }),
+        }
+        .cloned()
+        .ok_or_else(|| format!("{name}: no store to install it from"))?;
+        (name, copy)
+    };
+    if copy.installed {
+        return Err(format!("{name} is already installed."));
+    }
+    let s = cx
+        .engine()
+        .store(&copy.store)
+        .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
+    let progress = |done: u64, total: u64| {
+        cx.emit(Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": name, "done": done, "total": total }),
+        ));
+    };
+    progress(0, 0);
+    let result = s.install(&copy.store_id, &progress);
+    // finished either way: the download leaves the list
+    progress(1, 1);
+    result?;
+    let _ = cx.call("library.refresh", serde_json::Value::Null);
+    cx.emit(Event::new(
+        "library.changed",
+        serde_json::json!({ "installed": name }),
+    ));
+    Ok(Installed {
+        game: name,
+        store: copy.store,
+    })
+}
+
 /// Asks the game's store to uninstall it. The store may ask the user to confirm; the library
 /// notices the change at its next refresh.
 pub fn uninstall(cx: &Context, game: i64, store: Option<&str>) -> Result<Uninstalling, String> {

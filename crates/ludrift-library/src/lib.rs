@@ -354,6 +354,15 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "game.install",
+            "Installs a game from one of its stores into Ludrift's folders (it may take long; progress shows in Downloads).",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                launch::install(cx, id, g.store.as_deref()).map_err(failed)
+            },
+        ));
+        r.action(action(
             "game.uninstall",
             "Asks the game's store to uninstall it (the store asks you to confirm).",
             Safety::NeverForAi,

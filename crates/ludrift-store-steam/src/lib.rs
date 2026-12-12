@@ -73,6 +73,24 @@ impl Module for SteamModule {
             },
         ));
         r.action(action(
+            "steam.open",
+            "Opens Ludrift's own Steam window (to browse and install games there).",
+            Safety::NeverForAi,
+            |_, _: NoInput| {
+                let steam = Instance::ludrift();
+                if !steam.installed() {
+                    return Err(ActionError::failed(
+                        "Ludrift's Steam isn't installed. Run: ludrift steam install",
+                    ));
+                }
+                steam
+                    .command()
+                    .spawn()
+                    .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
+                Ok(serde_json::json!({ "opened": true }))
+            },
+        ));
+        r.action(action(
             "steam.play",
             "Plays a game of Ludrift's Steam: starts that Steam silently when it isn't running, waits for the game to end, then closes it.",
             Safety::NeverForAi,
@@ -272,6 +290,50 @@ impl Store for SteamStore {
             .arg(format!("app_id={id}")))
     }
 
+    /// Ludrift's Steam installs it (Steam shows its install dialog to confirm), its progress read
+    /// from the game's manifest. A Steam Ludrift started for it closes afterwards.
+    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        use std::time::{Duration, Instant};
+        let app: u64 = id
+            .parse()
+            .map_err(|_| format!("“{id}” isn't a Steam app id"))?;
+        let steam = Instance::ludrift();
+        if !steam.installed() || steam.account().is_none() {
+            return Err("Ludrift's Steam isn't set up: install it and sign in (setup)".into());
+        }
+        let was_running = steam.running();
+        if !was_running {
+            let games = ludrift_core::prefs::Prefs::load()
+                .folder()
+                .join("PC_Games/Steam");
+            let _ = steam.ensure_library(&games);
+        }
+        let mut c = steam.command();
+        if !was_running {
+            c.args(["-nofriendsui", "-nochatui"]);
+        }
+        c.arg(format!("steam://install/{app}"));
+        c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
+        // the dialog waits for you; then the download: follow its manifest
+        let started = Instant::now();
+        let result = loop {
+            std::thread::sleep(Duration::from_secs(2));
+            match download_state(&steam.root(), app) {
+                Some(d) if d.done => break Ok(()),
+                Some(d) => progress(d.downloaded, d.to_download),
+                None if started.elapsed() > Duration::from_secs(15 * 60) => {
+                    break Err("Steam didn't start installing it (was the dialog closed?)".into());
+                }
+                None => {}
+            }
+        };
+        if !was_running {
+            std::thread::sleep(Duration::from_secs(5));
+            let _ = steam.command().arg("-shutdown").status();
+        }
+        result
+    }
+
     /// Ludrift's Steam asks to confirm, then removes the game.
     fn uninstall(&self, id: &str) -> Result<Option<LaunchCommand>, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
@@ -281,6 +343,44 @@ impl Store for SteamStore {
         let mut cmd = LaunchCommand::new(steam.steam_sh()).arg(format!("steam://uninstall/{id}"));
         cmd.env = steam.env();
         Ok(Some(cmd))
+    }
+}
+
+/// Where a game's download stands, from its manifest.
+#[derive(Debug, PartialEq)]
+struct Download {
+    downloaded: u64,
+    to_download: u64,
+    /// Fully installed.
+    done: bool,
+}
+
+/// A game's download state in a Steam: `None` until its manifest exists.
+fn download_state(root: &std::path::Path, app: u64) -> Option<Download> {
+    ludrift_steam::libraries(root).into_iter().find_map(|lib| {
+        let text =
+            std::fs::read_to_string(lib.join("steamapps").join(format!("appmanifest_{app}.acf")))
+                .ok()?;
+        Some(parse_download(&text))
+    })
+}
+
+fn parse_download(text: &str) -> Download {
+    let v = ludrift_steam::Vdf::parse(text);
+    let num = |k: &str| {
+        v.path(&["AppState", k])
+            .and_then(ludrift_steam::Vdf::str)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let flags = num("StateFlags");
+    Download {
+        downloaded: num("BytesDownloaded"),
+        to_download: num("BytesToDownload"),
+        // 4: fully installed, with no update or download pending (1024: updating)
+        done: flags & 4 != 0
+            && flags & 1024 == 0
+            && num("BytesToDownload") == num("BytesDownloaded"),
     }
 }
 
@@ -383,6 +483,21 @@ mod tests {
             "a ludrift-run from elsewhere is replaced, not doubled"
         );
         assert_eq!(wrapper_before_command("A=1 %command%", |n| n == "x"), None);
+    }
+
+    #[test]
+    fn reads_a_downloads_progress() {
+        let downloading = "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"1026\"\n\t\"BytesToDownload\"\t\t\"1000\"\n\t\"BytesDownloaded\"\t\t\"250\"\n}\n";
+        assert_eq!(
+            parse_download(downloading),
+            Download {
+                downloaded: 250,
+                to_download: 1000,
+                done: false
+            }
+        );
+        let done = "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n\t\"BytesToDownload\"\t\t\"1000\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n}\n";
+        assert!(parse_download(done).done);
     }
 
     #[test]

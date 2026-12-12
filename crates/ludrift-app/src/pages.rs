@@ -11,7 +11,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
     SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -689,6 +689,7 @@ fn play_bar(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
+    let installed = game.installed;
     let favorite = game.favorite;
     let played = match game.last_played {
         Some(t) => format!(
@@ -714,15 +715,21 @@ fn play_bar(
             Button::new("play")
                 .primary()
                 .large()
-                .icon(IconName::Play)
-                .label(if game.installed {
-                    "Play"
-                } else {
-                    "Not installed"
+                .map(|b| {
+                    if installed {
+                        b.icon(IconName::Play).label("Play")
+                    } else {
+                        b.icon(Icon::new(Lucide::Download)).label("Install")
+                    }
                 })
-                .disabled(!game.installed)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.library.update(cx, |l, cx| l.launch(id, cx));
+                    this.library.update(cx, |l, cx| {
+                        if installed {
+                            l.launch(id, cx)
+                        } else {
+                            l.install(id, cx)
+                        }
+                    });
                 })),
         )
         .child(

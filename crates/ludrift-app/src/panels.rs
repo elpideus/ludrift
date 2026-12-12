@@ -1,9 +1,12 @@
-//! Floating panels: they open over the page instead of replacing it (your round 1 answer). Dragging
-//! and resizing come with milestone 1; for now a panel sits at the top right.
+//! The simple floating panels (Stats, Downloads): they open over the page instead of replacing it
+//! (your round 1 answer). Downloads lists what's downloading, from the jobs model.
 
+use crate::jobs::Jobs;
 use crate::shell::Panel;
 use crate::theme;
-use gpui_kit::{App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::{AnyElement, App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 fn title(panel: Panel) -> &'static str {
     match panel {
@@ -14,18 +17,78 @@ fn title(panel: Panel) -> &'static str {
     }
 }
 
-fn body(panel: Panel) -> &'static str {
+fn body(panel: Panel, jobs: &Jobs) -> AnyElement {
     match panel {
-        Panel::Stats => "Playtime charts, achievements. Not built yet.",
-        Panel::Downloads => "All downloads, Steam's included. Not built yet (milestone 4).",
-        Panel::Settings => "",
-        Panel::Game => "",
+        Panel::Downloads => downloads(jobs),
+        Panel::Stats => note("Playtime charts, achievements. Not built yet."),
+        Panel::Settings | Panel::Game => note(""),
     }
+}
+
+fn note(text: &'static str) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(theme::text_dim())
+        .child(text)
+        .into_any_element()
+}
+
+/// What's downloading (games, Proton builds), each with its progress, then what finished.
+fn downloads(jobs: &Jobs) -> AnyElement {
+    if jobs.running.is_empty() && jobs.finished.is_empty() {
+        return note("Nothing downloading.");
+    }
+    let running = jobs.running.iter().map(|j| {
+        let pct = (j.fraction() * 100.0).round();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .text_sm()
+                    .child(div().flex_1().min_w_0().truncate().child(j.name.clone()))
+                    .child(div().text_color(theme::text_dim()).child(if j.total == 0 {
+                        "Starting…".to_string()
+                    } else {
+                        format!("{pct}%")
+                    })),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme::control())
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(theme::accent())
+                            .w(gpui_kit::relative(j.fraction())),
+                    ),
+            )
+    });
+    let finished = jobs.finished.iter().map(|n| {
+        div()
+            .text_xs()
+            .text_color(theme::text_dim())
+            .child(format!("Done: {n}"))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(running)
+        .children(finished)
+        .into_any_element()
 }
 
 /// A floating panel. `on_close` runs when its close button is clicked.
 pub fn floating(
     panel: Panel,
+    jobs: &Jobs,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -55,21 +118,13 @@ pub fn floating(
                         .child(title(panel)),
                 )
                 .child(
-                    div()
-                        .id("panel-close")
-                        .px_2()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_color(theme::text_dim())
-                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                        .child("Close")
+                    Button::new("panel-close")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .tooltip("Close")
                         .on_click(on_close),
                 ),
         )
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme::text_dim())
-                .child(body(panel)),
-        )
+        .child(body(panel, jobs))
 }

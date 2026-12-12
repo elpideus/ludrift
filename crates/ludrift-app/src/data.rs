@@ -5,7 +5,7 @@
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
 use gpui_kit::Context;
-use ludrift_core::{Caller, Engine, GameDetails, Prices, Review};
+use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -117,6 +117,8 @@ pub struct Library {
     pub reviews: HashMap<i64, Vec<Review>>,
     /// What each game costs in every store; `None` inside: still asking.
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
+    /// News posts per game (empty: none, or the store didn't answer).
+    pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
     pub verdicts: HashMap<i64, Option<Verdict>>,
     /// The verdict's details are open.
@@ -157,6 +159,7 @@ impl Library {
             reviews: HashMap::new(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
+            news: HashMap::new(),
             verdict_open: false,
             screenshot: 0,
             search: String::new(),
@@ -219,6 +222,7 @@ impl Library {
             reviews: HashMap::new(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
+            news: HashMap::new(),
             verdict_open: false,
             screenshot: 0,
             search: String::new(),
@@ -347,6 +351,17 @@ impl Library {
                 cx,
                 move |this, result: Result<Vec<Review>, String>, _| {
                     this.reviews.insert(id, result.unwrap_or_default());
+                },
+            );
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
+            e.insert(Vec::new());
+            self.call(
+                "game.news",
+                game.clone(),
+                cx,
+                move |this, result: Result<Vec<News>, String>, _| {
+                    this.news.insert(id, result.unwrap_or_default());
                 },
             );
         }

@@ -345,6 +345,32 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "game.news",
+            "Shows news posts about a game from its stores, newest first (may use the network).",
+            Safety::Reads,
+            |cx, g: LaunchInput| {
+                let info = with_game(&g.game, queries::info)?;
+                let mut last_error = None;
+                for copy in info
+                    .copies
+                    .iter()
+                    .filter(|c| g.store.as_deref().is_none_or(|s| s == c.store))
+                {
+                    if let Some(store) = cx.engine().store(&copy.store) {
+                        match store.news(&copy.store_id) {
+                            Ok(list) if !list.is_empty() => return Ok(list),
+                            Ok(_) => {}
+                            Err(e) => last_error = Some(e),
+                        }
+                    }
+                }
+                match last_error {
+                    Some(e) => Err(failed(e)),
+                    None => Ok(Vec::new()),
+                }
+            },
+        ));
+        r.action(action(
             "game.launch",
             "Starts a game.",
             Safety::Changes,

@@ -36,11 +36,23 @@ pub fn plain_from_html(html: &str) -> String {
     let mut text = String::new();
     let mut blank = 0;
     let mut last_was_bullet = false;
+    // a bullet whose text the HTML put in a paragraph of its own (<li><p>…</p></li>)
+    let mut lone_bullet = false;
     for line in decoded.lines() {
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut line = line.split_whitespace().collect::<Vec<_>>().join(" ");
         if line.is_empty() {
             blank += 1;
             continue;
+        }
+        if line == "•" {
+            lone_bullet = true;
+            continue;
+        }
+        if std::mem::take(&mut lone_bullet) {
+            line = format!("• {line}");
+            if last_was_bullet {
+                blank = 0;
+            }
         }
         let bullet = line.starts_with('•');
         if !text.is_empty() {
@@ -115,6 +127,11 @@ mod tests {
 
     #[test]
     fn list_items_with_breaks_stay_together() {
+        let html = "<p>Features</p><ul class=\"bb_ul\"><li><p class=\"bb_paragraph\">Classic action.</p></li><li><p>Tight controls.</p></li></ul><p>After.</p>";
+        assert_eq!(
+            plain_from_html(html),
+            "Features\n\n• Classic action.\n• Tight controls.\n\nAfter."
+        );
         let html = "<ul><li><strong>OS:</strong> Windows XP<br></li><li><strong>Memory:</strong> 512 MB<br></li></ul>";
         assert_eq!(plain_from_html(html), "• OS: Windows XP\n• Memory: 512 MB");
     }

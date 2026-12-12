@@ -271,6 +271,10 @@ impl Store for SteamStore {
         details::reviews(id, &dirs::cache().join("steam/appdetails")).map(|(_, list)| list)
     }
 
+    fn news(&self, id: &str) -> Result<Vec<ludrift_core::News>, String> {
+        details::news(id, &dirs::cache().join("steam/appdetails"))
+    }
+
     /// Through `ludrift steam play`, which starts Ludrift's Steam silently only for the game and
     /// closes it afterwards. Steam records the playtime.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {

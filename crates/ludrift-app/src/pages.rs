@@ -566,6 +566,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
     let prices = library.prices.get(&game.id).cloned();
     let verdict = library.verdicts.get(&game.id).cloned();
+    let news = library.news.get(&game.id).cloned().unwrap_or_default();
     let verdict_open = library.verdict_open;
     let shot = library.screenshot;
     let shots: Vec<String> = store
@@ -619,6 +620,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 ))
                                 .children(about(store.as_ref()))
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
+                                .children(news_card(&news))
                                 .children(reviews_card(&reviews)),
                         )
                         .child(
@@ -709,6 +711,8 @@ fn play_bar(
     let installed = game.installed;
     let favorite = game.favorite;
     let played = match game.last_played {
+        // opened, but not for a minute yet
+        Some(t) if game.playtime_minutes == 0 => format!("Last played {}", data::date(t)),
         Some(t) => format!(
             "{} · last played {}",
             data::playtime(game.playtime_minutes),
@@ -943,6 +947,54 @@ fn media(
     )
 }
 
+/// News: the newest posts about the game (shown only when there are some). A post opens in the
+/// browser.
+fn news_card(news: &[ludrift_core::News]) -> Option<gpui_kit::Div> {
+    if news.is_empty() {
+        return None;
+    }
+    let items: Vec<_> = news
+        .iter()
+        .take(5)
+        .enumerate()
+        .map(|(i, n)| {
+            let url = n.url.clone();
+            let meta = match n.date {
+                Some(d) => format!("{} · {}", data::date(d), n.source),
+                None => n.source.clone(),
+            };
+            div()
+                .id(("news", i))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .mx(px(-8.))
+                .px_2()
+                .py_2()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(move |_, _, _| open(&url))
+                .child(div().text_xs().text_color(theme::text_dim()).child(meta))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(n.title.clone()),
+                )
+                .when(!n.summary.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(n.summary.clone()),
+                    )
+                })
+        })
+        .collect();
+    Some(card("News").gap_1().children(items))
+}
+
 /// Reviews: what players wrote, most helpful first.
 fn reviews_card(reviews: &[ludrift_core::Review]) -> Option<gpui_kit::Div> {
     if reviews.is_empty() {
@@ -1149,6 +1201,88 @@ fn info_card(
                 )
                 .child(div().flex_1().min_w_0().text_xs().child(value))
         }))
+        .children(links_row(game, info, store))
+}
+
+/// The game elsewhere: its store page, PCGamingWiki, ProtonDB, its website.
+fn links_row(
+    game: &Game,
+    info: Option<&data::GameInfo>,
+    store: Option<&GameDetails>,
+) -> Option<gpui_kit::Div> {
+    let steam = info
+        .and_then(|i| i.copies.iter().find(|c| c.store == "steam"))
+        .map(|c| c.store_id.clone())
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
+    let mut links: Vec<(&'static str, String)> = Vec::new();
+    match &steam {
+        Some(id) => {
+            links.push(("Steam", format!("https://store.steampowered.com/app/{id}/")));
+            links.push((
+                "PCGamingWiki",
+                format!("https://www.pcgamingwiki.com/api/appid.php?appid={id}"),
+            ));
+            links.push(("ProtonDB", format!("https://www.protondb.com/app/{id}")));
+        }
+        None if game.stores.iter().any(|s| s != "custom") => links.push((
+            "PCGamingWiki",
+            format!(
+                "https://www.pcgamingwiki.com/w/index.php?search={}",
+                query(&game.name)
+            ),
+        )),
+        None => {}
+    }
+    if let Some(site) = store.and_then(|d| d.website.clone()) {
+        links.push(("Website", site));
+    }
+    if links.is_empty() {
+        return None;
+    }
+    Some(
+        div()
+            .flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(96.))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child("Links"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .children(links.into_iter().map(|(label, url)| {
+                        div()
+                            .id(SharedString::from(format!("link-{label}")))
+                            .text_xs()
+                            .text_color(theme::accent())
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .on_click(move |_, _, _| open(&url))
+                            .child(label)
+                    })),
+            ),
+    )
+}
+
+/// Percent-encoding for a query value.
+fn query(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// "Will it run here?": the verdict, why, and (opened) this PC next to the requirements.

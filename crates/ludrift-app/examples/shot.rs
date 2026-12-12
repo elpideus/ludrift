@@ -5,6 +5,7 @@
 //!
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
+//! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -52,6 +53,10 @@ fn main() {
         compare: std::env::var("SHOT_COMPARE")
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
+        scroll: std::env::var("SHOT_SCROLL").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 3).then(|| ((n[0], n[1]), n[2]))
+        }),
         drag: std::env::var("SHOT_DRAG").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))

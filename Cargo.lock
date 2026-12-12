@@ -4535,6 +4535,7 @@ name = "ludrift-store-heroic"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
+ "ludrift-runtimes",
  "schemars",
  "serde",
  "serde_json",

@@ -1,12 +1,13 @@
 [package]
 name = "ludrift-store-heroic"
-description = "Ludrift's Epic Games and GOG stores, read from an existing Heroic Games Launcher"
+description = "Ludrift's Epic Games and GOG stores: libraries read from Heroic, games started directly (legendary for Epic)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 ludrift-core.workspace = true
+ludrift-runtimes.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

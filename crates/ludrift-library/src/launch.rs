@@ -71,14 +71,36 @@ fn command_for(
         }
         return Ok(cmd);
     }
-    cx.engine()
+    let cmd = cx
+        .engine()
         .store(&copy.store)
         .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?
-        .launch(&copy.store_id)
+        .launch(&copy.store_id)?;
+    // a store's Windows program (an Epic or GOG game started directly) goes through umu too
+    if crate::umu::is_windows_program(&cmd.program) {
+        let name: String = conn
+            .query_row(
+                "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
+                 WHERE e.store = ?1 AND e.store_id = ?2",
+                [&copy.store, &copy.store_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        return crate::umu::wrap(cx, &name, cmd);
+    }
+    Ok(cmd)
 }
 
 pub(crate) fn build(cmd: &LaunchCommand) -> Command {
-    let mut c = Command::new(&cmd.program);
+    let mut c = match cmd.wrapper.split_first() {
+        // a wrapper runs everything else: wrapper [its args] program [args]
+        Some((first, rest)) => {
+            let mut c = Command::new(first);
+            c.args(rest).arg(&cmd.program);
+            c
+        }
+        None => Command::new(&cmd.program),
+    };
     c.args(&cmd.args).envs(&cmd.env);
     if let Some(dir) = &cmd.working_dir {
         c.current_dir(dir);

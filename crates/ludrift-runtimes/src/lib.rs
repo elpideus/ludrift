@@ -17,6 +17,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+pub mod tools;
 pub mod umu;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

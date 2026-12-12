@@ -79,8 +79,11 @@ pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchComman
     if let Some(parent) = prefix.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
+    // what the store set stays (a game's own prefix and Proton, from Heroic for example)
     let mut env = cmd.env;
-    env.extend(env_for(cx, name));
+    for (k, v) in env_for(cx, name) {
+        env.entry(k).or_insert(v);
+    }
     let working_dir = cmd
         .working_dir
         .or_else(|| cmd.program.parent().map(Path::to_path_buf));
@@ -92,6 +95,7 @@ pub fn wrap(cx: &Context, name: &str, cmd: LaunchCommand) -> Result<LaunchComman
         env,
         working_dir,
         is_game_process: true,
+        wrapper: cmd.wrapper,
     })
 }
 

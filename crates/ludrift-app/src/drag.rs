@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     AppContext as _, Context, DragMoveEvent, EntityId, InteractiveElement, IntoElement, Pixels,
-    Point, Render, StatefulInteractiveElement, Window, div, point, px,
+    Point, Render, StatefulInteractiveElement, Styled as _, Window, div, point, px,
 };
 
 /// Where a panel sits: `None` until it's first moved (then it sits at its default place).
@@ -83,4 +83,20 @@ pub fn place(position: &Position, width: f32, window: &Window) -> Point<Pixels> 
         let size = window.viewport_size();
         point(size.width - px(width) - px(16.), px(16.))
     })
+}
+
+/// The value a library column resize carries.
+#[derive(Clone, Copy, Debug)]
+pub struct ResizeColumn;
+
+/// The strip at the library column's edge: drag it to make the column wider or narrower. The page
+/// that holds the column listens for `ResizeColumn` moves.
+pub fn column_handle<V: 'static>(id: &'static str, _cx: &mut Context<V>) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(8.))
+        .h_full()
+        .flex_none()
+        .cursor_col_resize()
+        .on_drag(ResizeColumn, |_, _, _, cx| cx.new(|_| NoPreview))
 }

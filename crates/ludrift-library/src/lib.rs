@@ -234,6 +234,15 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "game.uninstall",
+            "Asks the game's store to uninstall it (the store asks you to confirm).",
+            Safety::NeverForAi,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                launch::uninstall(cx, id, g.store.as_deref()).map_err(failed)
+            },
+        ));
+        r.action(action(
             "game.track",
             "Starts a game and stays until it quits, recording the play session (for games Ludrift starts directly).",
             Safety::NeverForAi,

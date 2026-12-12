@@ -339,6 +339,10 @@ impl Shell {
                 l.favorites_only = !l.favorites_only;
                 cx.notify();
             }),
+            Cmd::ToggleColumn => self.library.update(cx, |l, cx| {
+                l.folded = !l.folded;
+                cx.notify();
+            }),
         }
         self.close_palette(window, cx);
     }

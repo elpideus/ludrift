@@ -96,6 +96,8 @@ pub enum Layout {
     Covers,
     /// One line per game: icon, name, playtime.
     List,
+    /// Covers only, the whole width; clicking one shows its details (back to Covers).
+    Grid,
 }
 
 /// The library as the window sees it.
@@ -120,9 +122,13 @@ pub struct Library {
     pub installed_only: bool,
     /// Only favourites.
     pub favorites_only: bool,
-    /// Names under the covers (on by default; off: only on the selected game).
+    /// Names under the covers (on by default; off: only on hover and on the selected game).
     pub show_names: bool,
     pub layout: Layout,
+    /// The library column's width, in logical pixels (dragged by its edge).
+    pub column_width: f32,
+    /// The library column is folded away.
+    pub folded: bool,
 }
 
 impl Library {
@@ -143,6 +149,8 @@ impl Library {
             favorites_only: false,
             show_names: true,
             layout: Layout::Covers,
+            column_width: crate::theme::LIBRARY_WIDTH,
+            folded: false,
         };
         library.reload(true, cx);
         library.follow_changes(cx);
@@ -197,6 +205,8 @@ impl Library {
             favorites_only: false,
             show_names: true,
             layout: Layout::Covers,
+            column_width: crate::theme::LIBRARY_WIDTH,
+            folded: false,
         }
     }
 
@@ -331,6 +341,26 @@ impl Library {
             move |this, result: Result<Value, String>, _| {
                 this.notice = Some(match result {
                     Ok(_) => format!("Started {name}"),
+                    Err(e) => e,
+                });
+            },
+        );
+    }
+
+    /// Asks the game's store to uninstall it (the store asks to confirm).
+    pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Uninstalling {
+            next: String,
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.uninstall",
+            game,
+            cx,
+            move |this, result: Result<Uninstalling, String>, _| {
+                this.notice = Some(match result {
+                    Ok(u) => u.next,
                     Err(e) => e,
                 });
             },

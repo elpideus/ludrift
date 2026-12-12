@@ -15,6 +15,8 @@ pub enum Cmd {
     Settings,
     InstalledOnly,
     FavoritesOnly,
+    /// Fold the library column away, or bring it back.
+    ToggleColumn,
     /// Select a game.
     Game(i64),
 }
@@ -64,6 +66,20 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
     favorites.checked = library.favorites_only;
     favorites.keywords = vec!["filter".into()];
     commands.push(favorites);
+    let column = entry(
+        Cmd::ToggleColumn,
+        if library.folded {
+            "Show library"
+        } else {
+            "Hide library"
+        },
+        if library.folded {
+            IconName::PanelLeftOpen
+        } else {
+            IconName::PanelLeftClose
+        },
+    );
+    commands.push(column);
     let mut settings = entry(Cmd::Settings, "Settings", IconName::Settings);
     settings.keywords = vec!["ai".into(), "preferences".into()];
     commands.push(settings);

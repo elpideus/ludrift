@@ -89,6 +89,26 @@ fn a_panel_moves_by_its_header() {
 }
 
 #[test]
+fn the_library_column_resizes_by_its_edge() {
+    // the column starts 340 wide after the rail (84) and the paddings (16); its edge strip follows
+    let left = theme::RAIL_WIDTH + 16.;
+    let edge = left + theme::LIBRARY_WIDTH + 4.;
+    let Ok(image) = support::headless::render(View {
+        empty: true,
+        drag: Some(((edge, 400.), (edge + 180., 400.))),
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    let px = |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale);
+    // the old edge is inside the column now; the gap moved with the pointer
+    assert_eq!(px(edge, 600.), DARK_ISLAND);
+    assert_eq!(px(edge + 180., 600.), DARK_GROUND);
+}
+
+#[test]
 fn the_palette_opens() {
     if let Err(e) = support::headless::render(View {
         empty: true,

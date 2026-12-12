@@ -1,7 +1,9 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid]
+//!
+//! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -36,8 +38,17 @@ fn main() {
         palette: has("palette"),
         ai_request: has("ai"),
         light: has("light"),
-        list: has("list"),
-        drag: None,
+        layout: if has("list") {
+            ludrift_app::data::Layout::List
+        } else if has("grid") {
+            ludrift_app::data::Layout::Grid
+        } else {
+            ludrift_app::data::Layout::Covers
+        },
+        drag: std::env::var("SHOT_DRAG").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))
+        }),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

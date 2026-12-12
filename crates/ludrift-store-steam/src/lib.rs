@@ -246,6 +246,18 @@ impl Store for SteamStore {
             .ok_or("Steam isn't installed (no `steam` program found)".to_string())?;
         Ok(LaunchCommand::new(steam).arg(format!("steam://rungameid/{id}")))
     }
+
+    /// `steam steam://uninstall/<id>`: Steam asks to confirm, then removes the game.
+    fn uninstall(&self, id: &str) -> Result<Option<LaunchCommand>, String> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("“{id}” isn't a Steam app id"));
+        }
+        let steam = find_in_path("steam")
+            .ok_or("Steam isn't installed (no `steam` program found)".to_string())?;
+        Ok(Some(
+            LaunchCommand::new(steam).arg(format!("steam://uninstall/{id}")),
+        ))
+    }
 }
 
 fn find_in_path(program: &str) -> Option<PathBuf> {

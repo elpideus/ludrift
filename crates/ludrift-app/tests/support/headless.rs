@@ -23,8 +23,8 @@ pub struct View {
     pub ai_request: bool,
     /// The light colours (else dark, whatever the desktop says).
     pub light: bool,
-    /// The library as a list (else covers).
-    pub list: bool,
+    /// How the library shows games.
+    pub layout: ludrift_app::data::Layout,
     /// Drags the left mouse button from one point to another (logical pixels) before the picture.
     pub drag: Option<((f32, f32), (f32, f32))>,
 }
@@ -48,9 +48,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         shell::init(cx);
     });
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
-    if view.list {
-        cx.update(|cx| library.update(cx, |l, _| l.layout = ludrift_app::data::Layout::List));
-    }
+    cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
             let shell =

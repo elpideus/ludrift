@@ -1,17 +1,20 @@
 # Ludrift
 
-The one place for gaming on Linux: one launcher for your stores, runners and games, with
+All your games, one calm place. One launcher for your stores, runners and games on Linux, with
 per-game settings (Gamescope, MangoHud, Proton options and more) and community profiles, so games
 work well without manual setup.
 
-> **Status:** early development, step 0 of the plan (the skeleton). Nothing to play with yet.
+> **Status:** early development, milestone 1 of the plan. Your Steam library, game pages, per-game
+> settings, playtime and the window work; other stores come next.
 > The full plan is in [SPEC.md](SPEC.md); where development stands is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Use it from anywhere
 
 Everything Ludrift can do works from three places:
 
-- **The window** (`ludrift`, or `ludrift-gui`).
+- **The window** (`ludrift-gui`). Ctrl+K searches commands and games. While it's open, the
+  terminal and AI assistants act on the same live library, and AI changes wait for your approval
+  there.
 - **The terminal**, locally or over SSH: every feature is a command.
   ```
   ludrift actions              every command there is
@@ -44,6 +47,15 @@ cargo test
 
 A plain `cargo build` leaves the window out, so the terminal parts also build on machines without a
 screen.
+
+To put Ludrift in your application menu (icons and a desktop entry, in your own folders only):
+
+```
+cargo build --release -p ludrift-app
+scripts/install-desktop.sh            # --remove takes it out again
+```
+
+The logo, icons, colours and voice are in [branding/kit](branding/kit) (`guidelines.html`).
 
 ## How it's put together
 

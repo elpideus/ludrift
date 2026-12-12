@@ -65,8 +65,12 @@
   reach a game inside.
 - **Steam's notifications are Ludrift's.** From the moment Ludrift reaches the hidden Steam's
   interface, Steam shows none of its own (no desktop toast, nothing inside a game, no sound, not the
-  overlay's "Shift+Tab" welcome): its notification store hands each one to Ludrift instead, only the
-  ones Steam would have shown (its notification preferences still apply). Ludrift tells them in its
+  overlay's "Shift+Tab" welcome): its notification store hands each one to Ludrift instead: the
+  toasts Steam would show, and the new entries of its notification list (Steam lists a friend's
+  message but makes no toast of it while it thinks a chat or the game has your attention). Its
+  notification settings still apply. Each one's fate (kind and time only) goes to
+  `~/.local/state/ludrift/steam-notifications.log`. Ludrift's Steam runs only while one of its games
+  plays or installs, so messages sent at other times wait in Steam until then. Ludrift tells them in its
   own words (a friend's message, an achievement, a finished download, a cloud-sync problem, what's
   waiting on Steam's servers) and leaves out Steam's messages about itself (its updates, overlay,
   controllers, Deck, recordings). The window shows each as a desktop notification from Ludrift;
@@ -121,7 +125,7 @@
 
 ## Checks
 
-180 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+181 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

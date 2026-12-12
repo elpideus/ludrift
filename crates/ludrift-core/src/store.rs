@@ -108,6 +108,20 @@ pub struct Review {
     pub language: Option<String>,
 }
 
+/// A news post about a game (`game.news`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct News {
+    pub title: String,
+    /// Opens the post in the browser.
+    pub url: String,
+    /// When it was posted (Unix seconds).
+    pub date: Option<i64>,
+    /// Who posted it: "Community Announcements", "PC Gamer"…
+    pub source: String,
+    /// The start of the post, plain text.
+    pub summary: String,
+}
+
 /// What a game costs in every store (`prices.compare`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Prices {
@@ -161,6 +175,10 @@ pub trait Store: Send + Sync {
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;
     /// Some players' reviews of a game, most helpful first. Empty when the store has none.
     fn reviews(&self, _id: &str) -> Result<Vec<Review>, String> {
+        Ok(Vec::new())
+    }
+    /// News posts about a game, newest first. Empty when the store has none.
+    fn news(&self, _id: &str) -> Result<Vec<News>, String> {
         Ok(Vec::new())
     }
     /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as

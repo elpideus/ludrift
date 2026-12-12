@@ -2,7 +2,7 @@
 //! disk for a week. When the network fails, an older cached copy is used.
 
 use ludrift_core::text::plain_from_html;
-use ludrift_core::{GameDetails, Rating, Review, Trailer};
+use ludrift_core::{GameDetails, News, Rating, Review, Trailer};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -132,6 +132,64 @@ fn parse_reviews(v: &Value) -> (Option<Rating>, Vec<Review>) {
         })
         .unwrap_or_default();
     (rating, list)
+}
+
+/// Steam's news for a game (announcements and press), newest first. Kept six hours.
+pub fn news(id: &str, cache_dir: &Path) -> Result<Vec<News>, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("“{id}” isn't a Steam app id"));
+    }
+    let v = cached_json(
+        &format!(
+            "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={id}&count=8&format=json"
+        ),
+        &cache_dir.join(format!("news-full-{id}.json")),
+        Duration::from_secs(6 * 60 * 60),
+    )?;
+    Ok(parse_news(&v))
+}
+
+fn parse_news(v: &Value) -> Vec<News> {
+    v["appnews"]["newsitems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            let title = n["title"].as_str()?.trim().to_string();
+            let app = n["appid"].as_u64().unwrap_or(0);
+            let gid = n["gid"].as_str().unwrap_or("");
+            // the developers' own posts open on Steam's news page
+            let url = if n["feed_type"].as_u64() == Some(1) && app > 0 && !gid.is_empty() {
+                format!("https://store.steampowered.com/news/app/{app}/view/{gid}")
+            } else {
+                n["url"].as_str()?.replace(' ', "%20")
+            };
+            if !url.starts_with("https://") {
+                return None;
+            }
+            // tags become spaces, so list items don't run together ("Patch Notes Added …")
+            let contents = n["contents"].as_str().unwrap_or("").replace('[', " [");
+            let summary = plain_from_bbcode(&plain_from_html(&contents))
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            // the start of the post: about 300 characters, cut at a word
+            let summary = if summary.chars().count() > 300 {
+                let cut: String = summary.chars().take(300).collect();
+                let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a);
+                format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
+            } else {
+                summary
+            };
+            Some(News {
+                title,
+                url,
+                date: n["date"].as_i64(),
+                source: n["feedlabel"].as_str().unwrap_or("").to_string(),
+                summary,
+            })
+        })
+        .collect()
 }
 
 /// Steam reviews use BBCode ([b], [url=…]): the tags go, the words stay.
@@ -290,6 +348,27 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn news_posts_read() {
+        let v = serde_json::json!({"appnews": {"newsitems": [
+            {"gid": "18", "title": "Patch 1.5 Now Live", "url": "https://x/a", "contents": "[b]Patch[/b] notes <a href=\"https://y\">here</a>", "feedlabel": "Community Announcements", "date": 1774585536, "feed_type": 1, "appid": 367520},
+            {"gid": "19", "title": "Press piece", "url": "https://steamstore-a.akamaihd.net/news/externalpost/PC Gamer/19", "contents": "Words", "feedlabel": "PC Gamer", "date": 1770586182, "feed_type": 0, "appid": 367520},
+            {"gid": "20", "title": "Bad link", "url": "javascript:x", "contents": "", "feed_type": 0, "appid": 367520}
+        ]}});
+        let news = parse_news(&v);
+        assert_eq!(news.len(), 2);
+        assert_eq!(
+            news[0].url,
+            "https://store.steampowered.com/news/app/367520/view/18"
+        );
+        assert_eq!(news[0].summary, "Patch notes here");
+        assert_eq!(
+            news[1].url,
+            "https://steamstore-a.akamaihd.net/news/externalpost/PC%20Gamer/19"
+        );
+        assert_eq!(news[1].source, "PC Gamer");
+    }
     use super::*;
     use serde_json::json;
 

@@ -33,6 +33,8 @@ pub struct View {
     pub downloading: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
+    /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
+    pub scroll: Option<((f32, f32), f32)>,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -142,6 +144,23 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             click_count: 1,
             ..Default::default()
         }));
+    }
+    if let Some(((x, y), down)) = view.scroll {
+        use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
+        let event = PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .ok();
+        for _ in 0..4 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
     }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {

@@ -89,6 +89,9 @@ impl Instance {
 
     /// A command running its `steam.sh` in its environment, detached from whoever starts it.
     pub fn command(&self) -> std::process::Command {
+        // a normal start never opens the interface's debugging port (only an install's private
+        // network does)
+        crate::cdp::disable(&self.root());
         let mut c = std::process::Command::new(self.steam_sh());
         // what a game started from another Steam would leak into this one
         for var in [

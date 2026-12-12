@@ -5,7 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "ludrift-steam-bridge"
+path = "src/bin/ludrift-steam-bridge.rs"
+
 [dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ludrift-core.workspace = true
 ludrift-steam.workspace = true
 schemars.workspace = true

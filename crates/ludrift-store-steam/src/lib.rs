@@ -6,8 +6,10 @@
 //! Reading Steam's files is `ludrift-steam`'s job; this crate turns them into a
 //! [`ludrift_core::Store`] and registers it, with the actions that install, sign in to and play it.
 
+pub mod cdp;
 mod details;
 pub mod instance;
+pub mod private_net;
 
 use instance::Instance;
 
@@ -154,6 +156,41 @@ fn ludrift_run_path() -> Option<PathBuf> {
         .and_then(|e| e.parent().map(|d| d.join("ludrift-run")))
         .filter(|p| p.is_file())
         .or_else(|| find_in_path("ludrift-run"))
+}
+
+/// Ludrift's bridge to its Steam's interface (`ludrift-steam-bridge`), beside this program.
+fn bridge_path() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift-steam-bridge")))
+        .filter(|p| p.is_file())
+        .or_else(|| find_in_path("ludrift-steam-bridge"))
+}
+
+/// Installs a game with no dialog: Ludrift's Steam starts hidden in its private network with its
+/// interface's debugging port open (only there, only for this start), and Ludrift's bridge
+/// drives its install wizard into `games`. Err: Steam's own dialog has to do it.
+fn install_silently(steam: &Instance, app: u64, games: &std::path::Path) -> Result<(), String> {
+    let bridge = bridge_path().ok_or("ludrift-steam-bridge is missing")?;
+    if !private_net::available() {
+        return Err("no private network for Steam (unshare, nsenter or pasta missing)".into());
+    }
+    cdp::enable(&steam.root())?;
+    let started = private_net::start(steam, &["-silent", "-nofriendsui", "-nochatui"]);
+    let result = started.and_then(|private| {
+        let games = games.to_string_lossy();
+        let out =
+            private_net::run_inside(&private, &bridge, &["install", &app.to_string(), &games])
+                .map_err(|e| format!("the bridge didn't run: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    });
+    // later starts (playing) never open the port
+    cdp::disable(&steam.root());
+    result
 }
 
 #[derive(Serialize)]
@@ -339,19 +376,28 @@ impl Store for SteamStore {
             return Err("Ludrift's Steam isn't set up: install it and sign in (setup)".into());
         }
         let was_running = steam.running();
+        let games = ludrift_core::prefs::Prefs::load()
+            .folder()
+            .join("PC_Games/Steam");
+        // no dialog when Steam is closed and can get its private network; Steam's own dialog
+        // otherwise (and when the silent way fails)
+        let mut silent = false;
         if !was_running {
-            let games = ludrift_core::prefs::Prefs::load()
-                .folder()
-                .join("PC_Games/Steam");
             let _ = steam.ensure_library(&games);
+            match install_silently(&steam, app, &games) {
+                Ok(()) => silent = true,
+                Err(e) => eprintln!("ludrift: installing {app} without Steam's dialog: {e}"),
+            }
         }
-        let mut c = steam.command();
-        if !was_running {
-            c.args(["-nofriendsui", "-nochatui"]);
+        if !silent {
+            let mut c = steam.command();
+            if !was_running && !steam.running() {
+                c.args(["-nofriendsui", "-nochatui"]);
+            }
+            c.arg(format!("steam://install/{app}"));
+            c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
         }
-        c.arg(format!("steam://install/{app}"));
-        c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
-        // the dialog waits for you; then the download: follow its manifest
+        // then the download: follow its manifest
         let started = Instant::now();
         let result = loop {
             std::thread::sleep(Duration::from_secs(2));
@@ -445,6 +491,8 @@ fn play(app_id: u64) -> Result<Played, String> {
     }
     let was_running = steam.running();
     if !was_running {
+        // a debugging port is never opened outside an install's private network
+        cdp::disable(&steam.root());
         // closed: the moment its files can be written. The game starts through ludrift-run (so its
         // Ludrift settings reach it), and Ludrift's PC_Games/Steam is one of its libraries.
         if let Some(wrapper) = ludrift_run_path() {

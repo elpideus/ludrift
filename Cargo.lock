@@ -4501,6 +4501,7 @@ version = "0.1.0"
 dependencies = [
  "ludrift-core",
  "ludrift-steam",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

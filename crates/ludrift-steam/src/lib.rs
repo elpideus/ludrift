@@ -8,7 +8,12 @@
 use std::path::{Path, PathBuf};
 
 mod apps;
+mod launch_options;
 pub use apps::{Art, InstalledApp, UserApp, active_user, art, installed_apps, is_tool, user_apps};
+pub use launch_options::{
+    launch_options, localconfig_path, set_launch_options, steam_running, with_wrapper,
+    without_wrapper,
+};
 
 /// Where the game's id came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

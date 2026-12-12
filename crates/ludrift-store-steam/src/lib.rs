@@ -7,10 +7,11 @@
 mod details;
 
 use ludrift_core::{
-    GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store, StoreGame,
-    action, dirs,
+    ActionError, GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
+    StoreGame, action, dirs,
 };
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The Steam module.
@@ -28,6 +29,50 @@ impl Module for SteamModule {
     fn register(&self, r: &mut Registrar) {
         let root = steam_root();
         r.store(SteamStore { root: root.clone() });
+        let wrapper_root = root.clone();
+        r.action(action(
+            "steam.wrapper",
+            "Sets a Steam game to start through ludrift-run, so its Ludrift settings reach it (on=false takes it out). Steam must be closed.",
+            Safety::Changes,
+            move |_, i: WrapperInput| {
+                let wrapper = ludrift_run_path().ok_or_else(|| {
+                    ActionError::failed("ludrift-run isn't installed (it should sit next to ludrift)")
+                })?;
+                let wrapper = wrapper.display().to_string();
+                // a game set up with GSet: GSet's settings stop reaching it once ludrift-run
+                // replaces it, so only on request
+                let current = ludrift_steam::launch_options(&wrapper_root, i.app_id).unwrap_or_default();
+                let gset = gset_wrapper(&current);
+                if i.on && gset.is_some() && !i.replace_gset {
+                    return Err(ActionError::failed(format!(
+                        "this game starts through GSet ({current}). Ludrift leaves it alone unless you ask: replace_gset=true (its GSet settings then stop applying)"
+                    )));
+                }
+                let options = ludrift_steam::set_launch_options(&wrapper_root, i.app_id, |old| {
+                    if i.on {
+                        let old = match &gset {
+                            Some(g) => old.replacen(&format!("{g} %command%"), "%command%", 1),
+                            None => old.to_string(),
+                        };
+                        ludrift_steam::with_wrapper(&old, &wrapper)
+                    } else {
+                        ludrift_steam::without_wrapper(old, &wrapper)
+                    }
+                })
+                .map_err(ActionError::Failed)?;
+                Ok(LaunchOptions { app_id: i.app_id, wrapped: options.contains("ludrift-run"), launch_options: options })
+            },
+        ));
+        let options_root = root.clone();
+        r.action(action(
+            "steam.launch-options",
+            "Shows a Steam game's launch options, and whether its Ludrift settings reach it (ludrift-run is in them).",
+            Safety::Reads,
+            move |_, i: AppInput| {
+                let options = ludrift_steam::launch_options(&options_root, i.app_id).unwrap_or_default();
+                Ok(LaunchOptions { app_id: i.app_id, wrapped: options.contains("ludrift-run"), launch_options: options })
+            },
+        ));
         r.action(action(
             "steam.status",
             "Shows where Steam is, which account is signed in, its library folders and how many games are installed.",
@@ -35,6 +80,55 @@ impl Module for SteamModule {
             move |_, _: NoInput| Ok(status(&root)),
         ));
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WrapperInput {
+    /// The Steam app id.
+    app_id: u64,
+    /// true puts ludrift-run in, false takes it out (default true).
+    #[serde(default = "yes")]
+    on: bool,
+    /// For a game that starts through GSet: replace GSet with ludrift-run (its GSet settings then
+    /// stop applying). Default false: such games are left alone.
+    #[serde(default)]
+    replace_gset: bool,
+}
+
+/// GSet's wrapper in launch options (`/home/you/.local/bin/gset %command%`), if it's there.
+fn gset_wrapper(options: &str) -> Option<String> {
+    let before = options.split("%command%").next()?;
+    let last = before.split_whitespace().last()?;
+    (last == "gset" || last.ends_with("/gset")).then(|| last.to_string())
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AppInput {
+    /// The Steam app id.
+    app_id: u64,
+}
+
+#[derive(Serialize)]
+struct LaunchOptions {
+    app_id: u64,
+    launch_options: String,
+    /// Whether Ludrift's settings reach the game (ludrift-run is in its launch options).
+    wrapped: bool,
+}
+
+/// `ludrift-run`: next to this program, else on the PATH.
+fn ludrift_run_path() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift-run")))
+        .filter(|p| p.is_file())
+        .or_else(|| find_in_path("ludrift-run"))
 }
 
 fn steam_root() -> PathBuf {
@@ -171,6 +265,20 @@ mod tests {
         let s = SteamStore::at("/nonexistent");
         assert!(s.launch("../etc").is_err());
         assert!(s.launch("").is_err());
+    }
+
+    #[test]
+    fn spots_gset() {
+        assert_eq!(
+            gset_wrapper("/home/me/.local/bin/gset %command%").as_deref(),
+            Some("/home/me/.local/bin/gset")
+        );
+        assert_eq!(
+            gset_wrapper("A=1 gset %command% -x").as_deref(),
+            Some("gset")
+        );
+        assert_eq!(gset_wrapper("A=1 %command%"), None);
+        assert_eq!(gset_wrapper(""), None);
     }
 
     #[test]

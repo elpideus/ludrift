@@ -98,7 +98,7 @@ pub fn command(
 ) -> Result<LaunchCommand, String> {
     let p = locate(info);
     own(&p)?;
-    let umu = umu::umu_program()?;
+    let umu = umu::umu_program(cx)?;
     if let Some(parent) = p.path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }

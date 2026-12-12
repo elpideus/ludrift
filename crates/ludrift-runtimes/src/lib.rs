@@ -17,6 +17,8 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+pub mod umu;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -604,6 +606,47 @@ impl Module for RuntimesModule {
                 prefs.runtime = (!name.is_empty()).then(|| name.to_string());
                 prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
                 Ok(serde_json::json!({ "runtime": prefs.runtime }))
+            },
+        ));
+        r.action(action(
+            "runtimes.umu-status",
+            "Shows the umu-launcher Ludrift uses (its own copy, else the system's) and its version.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let dir = runtimes_dir();
+                Ok(serde_json::json!({
+                    "path": umu::find(&dir),
+                    "own": umu::managed(&dir).is_file(),
+                    "version": umu::version(&dir),
+                }))
+            },
+        ));
+        r.action(action(
+            "runtimes.umu",
+            "Gives the umu-launcher to start Windows games with, fetching Ludrift's own copy when there is none.",
+            Safety::Changes,
+            |cx, _: NoInput| {
+                let dir = runtimes_dir();
+                if let Some(path) = umu::find(&dir) {
+                    return Ok(serde_json::json!({ "path": path }));
+                }
+                let cache = ludrift_core::dirs::cache().join("runtimes");
+                let (path, version) = umu::update(&dir, &cache).map_err(failed)?;
+                cx.emit(Event::new(
+                    "runtimes.changed",
+                    serde_json::json!({ "installed": format!("umu-launcher {version}") }),
+                ));
+                Ok(serde_json::json!({ "path": path, "version": version }))
+            },
+        ));
+        r.action(action(
+            "runtimes.update-umu",
+            "Fetches the newest umu-launcher into Ludrift's Runtimes folder.",
+            Safety::Changes,
+            |_, _: NoInput| {
+                let cache = ludrift_core::dirs::cache().join("runtimes");
+                let (path, version) = umu::update(&runtimes_dir(), &cache).map_err(failed)?;
+                Ok(serde_json::json!({ "path": path, "version": version }))
             },
         ));
         r.action(action(

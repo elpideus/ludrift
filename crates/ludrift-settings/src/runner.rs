@@ -1,12 +1,12 @@
-//! Games that GSet starts itself, instead of wrapping the command Steam (or a launcher) passes: a
-//! runner builds the game's command, and decides which of GSet's settings reach the game.
+//! Games that Ludrift starts itself, instead of wrapping the command Steam (or a launcher) passes: a
+//! runner builds the game's command, and decides which of Ludrift's settings reach the game.
 //!
 //! - `sober`: Roblox through Sober, the Flatpak org.vinegarhq.Sober. MangoHud and the OBS hook
 //!   are Vulkan layers inside its sandbox, switched on with flatpak's --env.
 //! - `umu`: a Windows game outside Steam, through umu-run with a Proton and a Wine prefix.
 //! - `twintail`: a game installed with TwintailLauncher, which starts the game with its own
-//!   per-install settings. GSet checks for updates first, waits for the game, and quits Twintail
-//!   after it (gset-cli's twintail.rs).
+//!   per-install settings. Ludrift checks for updates first, waits for the game, and quits Twintail
+//!   after it (ludrift-run's twintail.rs).
 
 use crate::config::GameInfo;
 use crate::schema;
@@ -23,7 +23,7 @@ pub enum Runner {
 pub const SOBER_APP: &str = "org.vinegarhq.Sober";
 pub const TWINTAIL: &str = "/usr/bin/twintaillauncher";
 
-/// GSet's settings that a game started by Twintail still has: the rest is Twintail's, per install.
+/// Ludrift's settings that a game started by Twintail still has: the rest is Twintail's, per install.
 const TWINTAIL_KEEPS: &[&str] = &["gpu_check", "vram_warn", "mouse", "mouse_dpi"];
 
 /// What Sober can't use: Gamescope (not offered by the old roblox-launch), and what only Proton
@@ -50,7 +50,7 @@ const SOBER_EXCLUDES: &[&str] = &[
     "strip_wrappers",
 ];
 
-/// umu-run runs any Windows program: GSet can't tell its engine, and there's no launcher's wrapper.
+/// umu-run runs any Windows program: Ludrift can't tell its engine, and there's no launcher's wrapper.
 const UMU_EXCLUDES: &[&str] = &["graphics_api", "game_resolution", "strip_wrappers"];
 
 impl Runner {
@@ -89,7 +89,7 @@ impl Runner {
         }
     }
 
-    /// GSet's own settings that don't reach a game started this way.
+    /// Ludrift's own settings that don't reach a game started this way.
     pub fn excluded(self) -> Vec<String> {
         let list: &[&str] = match self {
             Runner::Command => &[],
@@ -111,7 +111,7 @@ impl Runner {
         matches!(self, Runner::Command | Runner::Umu)
     }
 
-    /// What Steam passed, for a game whose command GSet builds: a leftover command (Steam's own
+    /// What Steam passed, for a game whose command Ludrift builds: a leftover command (Steam's own
     /// chain, or a script the shortcut used to start) is dropped, and the rest are arguments for
     /// the game (a roblox:// link, Twintail's --install=…).
     pub fn game_args(self, incoming: &[String]) -> Vec<String> {

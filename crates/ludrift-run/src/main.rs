@@ -1,17 +1,17 @@
-//! gset: the launcher Steam runs. In a game's Steam launch options:
+//! ludrift-run: the launcher Steam runs. In a game's Steam launch options:
 //!
-//!     /home/you/.local/bin/gset %command%
+//!     /home/you/.local/bin/ludrift-run %command%
 //!
 //! It finds the game, picks the preset for the screen that's on, builds the command from the game's
-//! settings and replaces itself with it: nothing of GSet keeps running while you play.
+//! settings and replaces itself with it: nothing of Ludrift keeps running while you play.
 
-use gset_core::config::{self, AppConfig, GameConfig};
-use gset_core::fixes::{self, FixContext};
-use gset_core::plan::{self, Host, Plan};
-use gset_core::resolve::{self, PresetWhy};
-use gset_core::runner::Runner;
-use gset_core::schema::Schema;
-use gset_core::{Paths, Profiles, import, profile, screen};
+use ludrift_settings::config::{self, AppConfig, GameConfig};
+use ludrift_settings::fixes::{self, FixContext};
+use ludrift_settings::plan::{self, Host, Plan};
+use ludrift_settings::resolve::{self, PresetWhy};
+use ludrift_settings::runner::Runner;
+use ludrift_settings::schema::Schema;
+use ludrift_settings::{Paths, Profiles, import, profile, screen};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -21,23 +21,23 @@ use std::time::{Duration, Instant};
 mod twintail;
 
 const HELP: &str = "\
-gset: game launch settings
+ludrift-run: game launch settings
 
-  gset [options] COMMAND…    start a game; in Steam's launch options: gset %command%
-      --game=NAME            use the game file NAME (for what Steam doesn't start, like Heroic)
-      --preset=NAME          use this preset whatever the screen (--preset=none: no preset)
-      --dry-run              print what would run, and change nothing
+  ludrift-run [options] COMMAND…           start a game; in Steam's launch options: ludrift-run %command%
+      --game=NAME                   use the game file NAME (for what Steam doesn't start, like Heroic)
+      --preset=NAME                 use this preset whatever the screen (--preset=none: no preset)
+      --dry-run                     print what would run, and change nothing
 
-  gset --import[=DIR]        bring games over from ~/.config/launch-options (the old scripts)
-      --force                replace games GSet already has
-      --dry-run              print what would be written
-  gset --list                the games GSet knows
-  gset --screens             the screens that are on, and the preset each game would use
-  gset --check-profiles=DIR  check a folder of game profiles as the profiles repository does
-  gset --bundle-profiles=DIR print the bundle of a folder of profiles (JSON), as GSet downloads it
-  gset --version
+  ludrift-run --import[=DIR]               bring games over from ~/.config/launch-options (the old scripts)
+      --force                       replace games Ludrift already has
+      --dry-run                     print what would be written
+  ludrift-run --list                       the games Ludrift knows
+  ludrift-run --screens                    the screens that are on, and the preset each game would use
+  ludrift-run --check-profiles=DIR         check a folder of game profiles as the profiles repository does
+  ludrift-run --bundle-profiles=DIR        print the bundle of a folder of profiles (JSON), as Ludrift downloads it
+  ludrift-run --version
 
-Settings: ~/.config/gset/ (gset.toml, games/*.toml). Log: ~/.local/state/gset/launch.log
+Settings: ~/.config/ludrift/ (settings.toml, games/*.toml). Log: ~/.local/state/ludrift/launch.log
 ";
 
 #[derive(Default)]
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if o.version {
-        println!("gset {}", env!("CARGO_PKG_VERSION"));
+        println!("ludrift-run {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     if let Some(dir) = o.import {
@@ -108,7 +108,7 @@ fn main() -> ExitCode {
         return screens(&paths);
     }
     if let Some(dir) = &o.check_profiles {
-        let (ok, problems) = gset_core::profile::check_dir(&paths.expand(dir));
+        let (ok, problems) = ludrift_settings::profile::check_dir(&paths.expand(dir));
         for p in &problems {
             eprintln!("{p}");
         }
@@ -125,7 +125,7 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     if let Some(dir) = &o.bundle_profiles {
-        return match gset_core::profile::make_bundle(&paths.expand(dir)) {
+        return match ludrift_settings::profile::make_bundle(&paths.expand(dir)) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS
@@ -148,7 +148,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     // in (it does only in Launch Options). Dropped: a game with a script of its own still starts.
     let pasted = args.iter().any(|a| a == "%command%");
     args.retain(|a| a != "%command%");
-    // a shortcut whose Target is gset itself passes nothing: Steam's ids say which game it is
+    // a shortcut whose Target is ludrift-run itself passes nothing: Steam's ids say which game it is
     let from_steam = ["SteamAppId", "SteamGameId"]
         .iter()
         .any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0"));
@@ -163,12 +163,12 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
                 paths,
                 o,
                 &args,
-                &format!("GSet's settings can't be read ({e}): starting the game without them."),
+                &format!("Ludrift's settings can't be read ({e}): starting the game without them."),
             );
         }
     };
     let profiles = Profiles::load(&profile::dirs(paths));
-    let found = match gset_core::find_or_create(
+    let found = match ludrift_settings::find_or_create(
         paths,
         &app,
         &profiles,
@@ -196,10 +196,10 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         }
     };
     for w in &found.warnings {
-        warn(paths, o.dry_run, "GSet", w);
+        warn(paths, o.dry_run, "Ludrift", w);
     }
     let game = found.game;
-    let wrong_field = "“gset %command%” is in the shortcut’s Target. Put the game’s program there, and “gset %command%” in its Launch Options.";
+    let wrong_field = "“ludrift-run %command%” is in the shortcut’s Target. Put the game’s program there, and “ludrift-run %command%” in its Launch Options.";
 
     // a game that a script of yours starts: the script runs instead, as before
     if let Some(script) = &game.info.script {
@@ -216,7 +216,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
                 ),
             );
         }
-        // Steam may start the script already (it's the shortcut's Target, with gset in the Launch
+        // Steam may start the script already (it's the shortcut's Target, with ludrift-run in the Launch
         // Options): then the command runs as it came. Otherwise the script runs, in front of it.
         let argv = if args.iter().any(|a| same_file(a, &script)) {
             args.clone()
@@ -241,7 +241,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             format!("Nothing to start for {}: {wrong_field}", game.info.name)
         } else {
             format!(
-                "Nothing to start for {}. Steam's launch option is: gset %command%",
+                "Nothing to start for {}. Steam's launch option is: ludrift-run %command%",
                 game.info.name
             )
         };
@@ -339,12 +339,12 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         notify(
             "normal",
             "dialog-information",
-            &format!("GSet set up {}", game.info.name),
-            &format!("Its settings are in GSet now ({}).", game.path.display()),
+            &format!("Ludrift set up {}", game.info.name),
+            &format!("Its settings are in Ludrift now ({}).", game.path.display()),
         );
     }
     for n in &p.notes {
-        eprintln!("gset: {}: {n}", game.info.name);
+        eprintln!("ludrift-run: {}: {n}", game.info.name);
     }
     // before the game: the fixes, the mouse, the GPU
     let compat = std::env::var_os("STEAM_COMPAT_DATA_PATH").map(PathBuf::from);
@@ -371,7 +371,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             paths,
             &format!(
                 "{} {}: not started, the NVIDIA GPU check failed",
-                gset_core::clock::now_text(),
+                ludrift_settings::clock::now_text(),
                 game.info.name
             ),
         );
@@ -396,7 +396,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         let log = |m: &str| {
             append_log(
                 paths,
-                &format!("{} {name}: {m}", gset_core::clock::now_text()),
+                &format!("{} {name}: {m}", ludrift_settings::clock::now_text()),
             )
         };
         return twintail::run(
@@ -466,7 +466,7 @@ fn same_file(word: &str, file: &Path) -> bool {
 
 /// Starts the command as it came, after telling why.
 fn start_as_is(paths: &Paths, o: &Opts, args: &[String], why: &str) -> ExitCode {
-    warn(paths, o.dry_run, "GSet", why);
+    warn(paths, o.dry_run, "Ludrift", why);
     if args.is_empty() {
         return ExitCode::from(1);
     }
@@ -497,7 +497,7 @@ fn run(p: &Plan, dry_run: bool) -> ExitCode {
     }
     let err = cmd.envs(p.env.iter().map(|(k, v)| (k, v))).exec();
     // exec only returns when it failed
-    eprintln!("gset: can't start {prog}: {err}");
+    eprintln!("ludrift-run: can't start {prog}: {err}");
     notify(
         "critical",
         "dialog-error",
@@ -524,12 +524,12 @@ fn game_mouse(paths: &Paths, m: &plan::MouseAction) {
     } else {
         format!("{}\n", lines.join("\n"))
     };
-    let tmp = file.with_extension("gset-tmp");
+    let tmp = file.with_extension("ludrift-tmp");
     if std::fs::write(&tmp, text)
         .and_then(|()| std::fs::rename(&tmp, &file))
         .is_err()
     {
-        eprintln!("gset: can't write {}", file.display());
+        eprintln!("ludrift-run: can't write {}", file.display());
     }
     if m.start_service {
         let _ = Command::new("systemctl")
@@ -625,19 +625,22 @@ fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
 
 fn notify(urgency: &str, icon: &str, title: &str, text: &str) {
     let _ = Command::new("notify-send")
-        .args(["-a", "GSet", "-i", icon, "-u", urgency, title, text])
+        .args(["-a", "Ludrift", "-i", icon, "-u", urgency, title, text])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
 }
 
 fn warn(paths: &Paths, dry_run: bool, title: &str, text: &str) {
-    eprintln!("gset: {text}");
+    eprintln!("ludrift-run: {text}");
     if dry_run {
         return;
     }
     notify("normal", "dialog-warning", title, text);
-    append_log(paths, &format!("{} {text}", gset_core::clock::now_text()));
+    append_log(
+        paths,
+        &format!("{} {text}", ludrift_settings::clock::now_text()),
+    );
 }
 
 fn log_launch(paths: &Paths, dry_run: bool, game: &GameConfig, how: &str, preset: &str, p: &Plan) {
@@ -646,7 +649,7 @@ fn log_launch(paths: &Paths, dry_run: bool, game: &GameConfig, how: &str, preset
     }
     let mut s = format!(
         "{} {} ({}.toml): {how}, {preset}\n",
-        gset_core::clock::now_text(),
+        ludrift_settings::clock::now_text(),
         game.info.name,
         game.key
     );
@@ -697,14 +700,14 @@ fn run_import(paths: &Paths, dir: Option<String>, dry_run: bool, force: bool) ->
     let mut app = match AppConfig::load(paths) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("gset: {e}");
+            eprintln!("ludrift-run: {e}");
             return ExitCode::from(1);
         }
     };
     import::defaults_from_universal(&mut app);
     let results = import::import_dir(&dir, paths, &profiles);
     if results.is_empty() {
-        eprintln!("gset: no .conf files in {}", dir.display());
+        eprintln!("ludrift-run: no .conf files in {}", dir.display());
         return ExitCode::from(1);
     }
     let mut failed = false;
@@ -712,11 +715,11 @@ fn run_import(paths: &Paths, dir: Option<String>, dry_run: bool, force: bool) ->
         let kind = if r.script_mode {
             "its own script"
         } else {
-            "GSet"
+            "Ludrift"
         };
         if r.exists && !force {
             println!(
-                "{:<16} skipped: GSet already has {} (--force replaces it)",
+                "{:<16} skipped: Ludrift already has {} (--force replaces it)",
                 r.key,
                 r.game.path.display()
             );
@@ -748,7 +751,7 @@ fn run_import(paths: &Paths, dir: Option<String>, dry_run: bool, force: bool) ->
         }
     }
     if !dry_run && let Err(e) = app.save() {
-        eprintln!("gset: {}: {e}", app.path.display());
+        eprintln!("ludrift-run: {}: {e}", app.path.display());
         failed = true;
     }
     if dry_run {
@@ -772,12 +775,12 @@ fn list(paths: &Paths) -> ExitCode {
         let how = if g.info.script.is_some() {
             "own script"
         } else {
-            "GSet"
+            "Ludrift"
         };
         println!("{:<16} {:<12} {:<10} {}", g.key, id, how, g.info.name);
     }
     for p in problems {
-        eprintln!("gset: {p}");
+        eprintln!("ludrift-run: {p}");
     }
     ExitCode::SUCCESS
 }

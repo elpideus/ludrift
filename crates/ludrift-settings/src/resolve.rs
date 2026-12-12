@@ -1,12 +1,12 @@
 //! A game's values, from the layers that make them, each overriding the one before:
 //!
-//! 1. GSet's defaults (they change nothing about how a game starts)
-//! 2. your defaults for every game (gset.toml's [defaults])
+//! 1. Ludrift's defaults (they change nothing about how a game starts)
+//! 2. your defaults for every game (settings.toml's [defaults])
 //! 3. the game's own values
-//! 4. the preset in use: its values (gset.toml), then this game's changes to it
+//! 4. the preset in use: its values (settings.toml), then this game's changes to it
 //!
 //! Profiles are not a layer: they only suggest. A suggestion becomes a value when you use it, or when
-//! GSet meets a game for the first time (see `start_values`).
+//! Ludrift meets a game for the first time (see `start_values`).
 
 use crate::config::{AppConfig, GameConfig, NewGames};
 use crate::profile::Profile;
@@ -102,7 +102,7 @@ pub fn resolve(
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PresetWhy {
-    /// `gset --preset=…`
+    /// `ludrift-run --preset=…`
     Asked,
     /// pinned on the game's page
     Pinned,
@@ -143,7 +143,7 @@ pub fn pick_preset(
     (None, PresetWhy::None)
 }
 
-/// The values a game starts with the first time GSet meets it.
+/// The values a game starts with the first time Ludrift meets it.
 pub fn start_values(profile: Option<&Profile>, new_games: NewGames) -> BTreeMap<String, Value> {
     match (profile, new_games) {
         (Some(p), NewGames::Suggested) => p

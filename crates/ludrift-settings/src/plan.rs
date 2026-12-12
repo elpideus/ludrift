@@ -13,7 +13,7 @@ use crate::value::Value;
 use serde::Serialize;
 use std::path::PathBuf;
 
-/// Arguments that pick a graphics API, dropped when GSet picks one.
+/// Arguments that pick a graphics API, dropped when Ludrift picks one.
 const API_ARGS: &[&str] = &[
     "-force-d3d11",
     "-force-d3d12",
@@ -61,7 +61,7 @@ pub struct Host {
     /// your home folder, for ~ in paths you typed
     pub home: PathBuf,
     pub wayland_display: Option<String>,
-    /// MANGOHUD_CONFIG as GSet was started with it
+    /// MANGOHUD_CONFIG as Ludrift was started with it
     pub mangohud_config: Option<String>,
     /// gamescope-clipboard, when installed
     pub clipboard_helper: Option<PathBuf>,
@@ -150,7 +150,7 @@ pub fn build(
 ) -> Plan {
     let mut plan = Plan::default();
     let runner = Runner::of(info);
-    // a game GSet starts itself gets only what's meant for it from Steam's command
+    // a game Ludrift starts itself gets only what's meant for it from Steam's command
     let mut args: Vec<String> = runner.game_args(incoming);
     let engine = r.text("engine");
     let gamescope = r.on("gamescope");
@@ -188,7 +188,7 @@ pub fn build(
                 args.push(a);
             }
             None => plan.notes.push(format!(
-                "graphics API {api}: GSet doesn't know how to pass it to this game (engine: {})",
+                "graphics API {api}: Ludrift doesn't know how to pass it to this game (engine: {})",
                 or_unknown(&engine)
             )),
         }
@@ -488,12 +488,17 @@ pub fn build(
         } else {
             parse_size(&out)
         };
+        // a game with one fixed size (an old 800x600 one) is rendered at that size and upscaled
+        let fixed_render = parse_size(&r.text("gamescope_render"));
+        let scale = r.num("render_scale");
+        let scaled = scale > 0.0 && scale < 100.0;
         match size {
             Some((w, h)) => {
                 g.extend(["-W".into(), w.to_string(), "-H".into(), h.to_string()]);
-                let scale = r.num("render_scale");
-                if scale > 0.0 && scale < 100.0 {
-                    let (rw, rh) = render_size(w, h, scale);
+                if let Some((rw, rh)) = fixed_render {
+                    g.extend(["-w".into(), rw.to_string(), "-h".into(), rh.to_string()]);
+                } else if scaled {
+                    let (rw, rh) = render_size(w, h, r.num("render_scale"));
                     g.extend(["-w".into(), rw.to_string(), "-h".into(), rh.to_string()]);
                 }
             }
@@ -513,7 +518,7 @@ pub fn build(
         if r.on("fullscreen") {
             g.push("-f".into());
         }
-        if size.is_some() && r.num("render_scale") > 0.0 && r.num("render_scale") < 100.0 {
+        if size.is_some() && (fixed_render.is_some() || scaled) {
             match r.text("upscaler").as_str() {
                 "integer" => g.extend(["-S".into(), "integer".into()]),
                 "" => {}
@@ -808,6 +813,44 @@ mod tests {
     }
 
     #[test]
+    fn fixed_render_size_is_upscaled() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: d.path().join("c"),
+            data: d.path().join("d"),
+            state: d.path().join("s"),
+            home: d.path().into(),
+        };
+        let app = AppConfig::load(&paths).unwrap();
+        let info = GameInfo::default();
+        let mut game = GameConfig::new(&paths, "x", info.clone());
+        game.set("gamescope", Some(true.into()));
+        game.set("gamescope_render", Some("800x600".into()));
+        let schema = Schema::for_game(None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let screens = [Screen {
+            name: "DP-2".into(),
+            description: String::new(),
+            width: 3440,
+            height: 1440,
+            refresh: 165,
+        }];
+        let p = build(
+            &schema,
+            &r,
+            &info,
+            &["/game".to_string()],
+            &screens,
+            &Host::default(),
+        );
+        let line = p.argv.join(" ");
+        assert!(
+            line.starts_with("gamescope -W 3440 -H 1440 -w 800 -h 600 -r 165 -f -F fsr"),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn heroic_wrappers_and_run_before_variables() {
         let p = {
             let d = tempfile::tempdir().unwrap();
@@ -868,7 +911,7 @@ mod tests {
         // your defaults for every game: what a runner can't use must not reach it
         std::fs::create_dir_all(&paths.config).unwrap();
         std::fs::write(
-            paths.config.join("gset.toml"),
+            paths.config.join("settings.toml"),
             "[defaults]\ngamescope = true\nnvidia_only = true\nrun_before = \"gamemoderun\"\nmangohud = true\n",
         )
         .unwrap();
@@ -964,7 +1007,7 @@ mod tests {
         assert!(p.desktop_env && p.drop_steam_ids);
     }
 
-    /// Genshin through TwintailLauncher: only the mouse and the GPU check are GSet's.
+    /// Genshin through TwintailLauncher: only the mouse and the GPU check are Ludrift's.
     #[test]
     fn twintail_takes_the_install_and_nothing_else() {
         let p = runner_plan(

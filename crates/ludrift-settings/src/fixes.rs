@@ -1,4 +1,4 @@
-//! Fixes built into GSet for problems of single games. Profiles can only switch these on by name,
+//! Fixes built into Ludrift for problems of single games. Profiles can only switch these on by name,
 //! so a profile never carries code. Each one runs right before the game starts.
 
 use std::path::Path;
@@ -54,7 +54,7 @@ fn nte_launcher_windows(ctx: &FixContext) -> Result<Option<String>, String> {
         return Ok(None);
     }
     if !ctx.dry_run {
-        let tmp = reg.with_extension("reg.gset-tmp");
+        let tmp = reg.with_extension("reg.ludrift-tmp");
         std::fs::write(&tmp, out)
             .and_then(|()| std::fs::rename(&tmp, &reg))
             .map_err(|e| format!("{}: {e}", reg.display()))?;

@@ -1,7 +1,7 @@
 //! Your settings, in TOML files you can also edit by hand:
 //!
-//! - `~/.config/gset/gset.toml`: GSet's own options, your defaults for every game, and the presets
-//! - `~/.config/gset/games/<game>.toml`: one file per game, with its values and its preset changes
+//! - `~/.config/ludrift/settings.toml`: Ludrift's own options, your defaults for every game, and the presets
+//! - `~/.config/ludrift/games/<game>.toml`: one file per game, with its values and its preset changes
 //!
 //! Saving changes only what was edited: comments, order and formatting stay as they are. The file
 //! before each save is kept in a `.backup` folder beside it (the last 20 per file).
@@ -19,7 +19,7 @@ const KEEP_BACKUPS: usize = 20;
 pub enum NewGames {
     /// its profile's suggested values
     Suggested,
-    /// GSet's defaults and yours only
+    /// Ludrift's defaults and yours only
     Defaults,
 }
 
@@ -69,10 +69,13 @@ pub struct AppConfig {
     /// your values for every game; a game's own value wins
     pub defaults: BTreeMap<String, Value>,
     pub presets: Vec<Preset>,
+    /// the mouse buttons Ludrift remaps through Input Remapper ([remap]): the mouse, and per button
+    /// the key it presses and whether that's on
+    pub remap: BTreeMap<String, Value>,
 }
 
 const APP_HEADER: &str = "\
-# GSet's settings. Edit them in GSet, or here: GSet keeps your comments when it saves.
+# Ludrift's settings. Edit them in Ludrift, or here: Ludrift keeps your comments when it saves.
 ";
 
 impl AppConfig {
@@ -125,6 +128,7 @@ impl AppConfig {
             new_games,
             defaults: values_of(doc.get("defaults")),
             presets,
+            remap: values_of(doc.get("remap")),
             path,
             doc,
         })
@@ -155,6 +159,14 @@ impl AppConfig {
         match v {
             Some(v) => self.defaults.insert(key.into(), v),
             None => self.defaults.remove(key),
+        };
+    }
+
+    pub fn set_remap(&mut self, key: &str, v: Option<Value>) {
+        set_in(&mut self.doc, &["remap"], key, v.clone());
+        match v {
+            Some(v) => self.remap.insert(key.into(), v),
+            None => self.remap.remove(key),
         };
     }
 
@@ -197,7 +209,7 @@ impl AppConfig {
     }
 }
 
-/// How GSet starts a game.
+/// How Ludrift starts a game.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GameInfo {
     pub name: String,
@@ -211,9 +223,9 @@ pub struct GameInfo {
     pub via: Option<String>,
     /// the game's section in game-mouse.conf, for the mouse DPI switch
     pub mouse_section: Option<String>,
-    /// a script of yours that starts the game instead of GSet's own launch (the settings then don't apply)
+    /// a script of yours that starts the game instead of Ludrift's own launch (the settings then don't apply)
     pub script: Option<String>,
-    /// how GSet starts a game outside Steam (sober, umu, twintail; see runner.rs). None: Steam's
+    /// how Ludrift starts a game outside Steam (sober, umu, twintail; see runner.rs). None: Steam's
     /// (or a launcher's) own command, wrapped
     pub runner: Option<String>,
 }
@@ -241,7 +253,7 @@ impl GameConfig {
     /// A game file that isn't on disk yet.
     pub fn new(paths: &Paths, key: &str, info: GameInfo) -> GameConfig {
         let header = format!(
-            "# GSet settings for {}.\n# Edit them in GSet, or here: GSet keeps your comments when it saves.\n\n[game]\n",
+            "# Ludrift settings for {}.\n# Edit them in Ludrift, or here: Ludrift keeps your comments when it saves.\n\n[game]\n",
             if info.name.is_empty() {
                 key
             } else {

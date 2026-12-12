@@ -1,0 +1,41 @@
+//! The one list of modules built into Ludrift.
+//!
+//! Every front end (the window, the `ludrift` terminal program, the MCP server) builds its engine
+//! here, so they all have exactly the same features.
+//!
+//! - **Add a module:** add its crate to `Cargo.toml` (as an optional dependency with a feature of
+//!   the same name), and one line to [`modules`].
+//! - **Remove a module:** delete its line here and its entry in `Cargo.toml`. Nothing else in
+//!   Ludrift refers to it, because everything else only uses actions.
+
+use ludrift_core::{BuildError, Engine, Module};
+
+/// Every module this Ludrift is built with, in the order they register.
+#[allow(clippy::vec_init_then_push)]
+pub fn modules() -> Vec<Box<dyn Module>> {
+    // one push per module, each behind its feature, so a module can be left out of the build
+    #[allow(unused_mut)]
+    let mut list: Vec<Box<dyn Module>> = Vec::new();
+    #[cfg(feature = "settings")]
+    list.push(Box::new(ludrift_settings::module::SettingsModule));
+    #[cfg(feature = "system")]
+    list.push(Box::new(ludrift_detect::DetectModule));
+    list
+}
+
+/// Builds the engine with every module.
+pub fn engine() -> Result<Engine, BuildError> {
+    modules()
+        .into_iter()
+        .fold(Engine::builder(), |b, m| b.boxed(m))
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_module_registers_cleanly() {
+        let engine = super::engine().expect("modules register without clashes");
+        assert!(engine.action("actions.list").is_some());
+    }
+}

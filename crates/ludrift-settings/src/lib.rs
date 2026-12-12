@@ -1,10 +1,12 @@
-//! GSet's core: settings, presets, game profiles, and the command that starts a game.
-//! The `gset` launcher and the GSet window are both built on it.
+//! Ludrift's settings engine, moved in from GSet: settings, presets, game profiles, and the command
+//! that starts a game. The `ludrift-run` launch wrapper is built on it, and [`module`] makes it a
+//! Ludrift module, so its actions reach the window, the terminal and AI assistants.
 
 pub mod clock;
 pub mod config;
 pub mod fixes;
 pub mod import;
+pub mod module;
 pub mod paths;
 pub mod plan;
 pub mod profile;
@@ -24,15 +26,15 @@ pub use value::Value;
 /// The game a launch is for.
 pub struct Found {
     pub game: GameConfig,
-    /// how GSet knew which game it is
+    /// how Ludrift knew which game it is
     pub how: String,
-    /// GSet met the game for the first time and made its file
+    /// Ludrift met the game for the first time and made its file
     pub created: bool,
     pub warnings: Vec<String>,
 }
 
 /// Finds the game Steam is starting (or the one named with --game), and makes its file the first
-/// time GSet meets it: from its profile's suggestions and what its files say about it.
+/// time Ludrift meets it: from its profile's suggestions and what its files say about it.
 /// Ok(None): there's no way to tell which game it is.
 pub fn find_or_create(
     paths: &Paths,
@@ -73,7 +75,7 @@ pub fn find_or_create(
         }));
     }
 
-    // a game GSet hasn't seen: its profile, else what its files say
+    // a game Ludrift hasn't seen: its profile, else what its files say
     let profile = profiles.for_steam(id);
     let seen = steam::inspect(args, Some(id), &steam::steam_root(&paths.home));
     let name = profile

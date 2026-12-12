@@ -1,6 +1,6 @@
 //! The screens that are on and their current modes, asked from the Wayland compositor (KDE, GNOME,
 //! Hyprland, Sway, … all answer the same way). It takes a few milliseconds, and nothing keeps running.
-//! GSET_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying presets out).
+//! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying presets out).
 
 use serde::Serialize;
 use std::time::Duration;
@@ -25,7 +25,7 @@ impl Screen {
 
 /// The screens, or none when no compositor answers within half a second.
 pub fn screens() -> Vec<Screen> {
-    if let Ok(fake) = std::env::var("GSET_SCREENS") {
+    if let Ok(fake) = std::env::var("LUDRIFT_SCREENS") {
         return parse_fake(&fake);
     }
     let (tx, rx) = std::sync::mpsc::channel();

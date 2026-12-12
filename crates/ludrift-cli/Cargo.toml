@@ -1,0 +1,21 @@
+[package]
+name = "ludrift-cli"
+description = "The `ludrift` terminal program: every action is a command, locally or over SSH"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ludrift"
+path = "src/main.rs"
+
+[features]
+# every module; build with --no-default-features --features ludrift-modules/<module> for fewer
+default = ["all-modules"]
+all-modules = ["ludrift-modules/default"]
+
+[dependencies]
+ludrift-core.workspace = true
+ludrift-modules.workspace = true
+ludrift-mcp.workspace = true
+serde_json.workspace = true

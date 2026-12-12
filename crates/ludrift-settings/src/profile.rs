@@ -1,10 +1,10 @@
 //! Game profiles: what the community knows about a game. A profile describes the game (names, Steam
-//! ids, engine, notes), says which of GSet's settings apply, adds settings and choices of its own, and
+//! ids, engine, notes), says which of Ludrift's settings apply, adds settings and choices of its own, and
 //! suggests values with a reason. It never holds anyone's values: updating a profile cannot change
 //! how a game is set up, it can only change what the window shows and suggests.
 //!
 //! Profiles are data. They can't run commands: a game-specific setting may add environment variables
-//! from an allowed set, game arguments, or switch on one of GSet's built-in fixes, nothing else.
+//! from an allowed set, game arguments, or switch on one of Ludrift's built-in fixes, nothing else.
 
 use crate::fixes;
 use crate::schema::{self, Kind};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The profile format this GSet reads. A profile with a higher number needs a newer GSet.
+/// The profile format this Ludrift reads. A profile with a higher number needs a newer Ludrift.
 pub const SCHEMA: u32 = 1;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -31,7 +31,7 @@ pub struct Profile {
     pub engine: Option<String>,
     #[serde(default)]
     pub notes: Vec<String>,
-    /// GSet settings that don't apply to this game
+    /// Ludrift settings that don't apply to this game
     #[serde(default)]
     pub hide: Vec<String>,
     /// why settings were taken out (shown next to a value you still have for one)
@@ -39,7 +39,7 @@ pub struct Profile {
     pub removed: BTreeMap<String, String>,
     #[serde(default)]
     pub suggest: BTreeMap<String, Suggestion>,
-    /// extra choices for GSet's settings
+    /// extra choices for Ludrift's settings
     #[serde(default)]
     pub options: BTreeMap<String, Vec<ChoiceDef>>,
     /// settings of this game's own
@@ -92,11 +92,11 @@ impl Profile {
         self.suggest.get(key)
     }
 
-    /// Everything a profile must get right before GSet uses it.
+    /// Everything a profile must get right before Ludrift uses it.
     pub fn check(&self) -> Result<(), String> {
         if self.schema > SCHEMA {
             return Err(format!(
-                "written for a newer GSet (profile format {}, this GSet reads {SCHEMA})",
+                "written for a newer Ludrift (profile format {}, this Ludrift reads {SCHEMA})",
                 self.schema
             ));
         }
@@ -114,7 +114,7 @@ impl Profile {
         let builtin = schema::builtin();
         for k in &self.hide {
             if !builtin.iter().any(|d| d.key == *k) {
-                return Err(format!("hide: “{k}” isn't one of GSet's settings"));
+                return Err(format!("hide: “{k}” isn't one of Ludrift's settings"));
             }
         }
         for (key, s) in &self.settings {
@@ -129,7 +129,7 @@ impl Profile {
             }
             if builtin.iter().any(|d| d.key == *key) {
                 return Err(format!(
-                    "settings.{key}: GSet already has a setting by that name"
+                    "settings.{key}: Ludrift already has a setting by that name"
                 ));
             }
             if s.label.trim().is_empty() {
@@ -146,7 +146,9 @@ impl Profile {
             if let Some(f) = &s.fix
                 && !fixes::known(f)
             {
-                return Err(format!("settings.{key}.fix: GSet has no fix called “{f}”"));
+                return Err(format!(
+                    "settings.{key}.fix: Ludrift has no fix called “{f}”"
+                ));
             }
             if let Some(w) = &s.when {
                 crate::when::When::parse(w).map_err(|e| format!("settings.{key}.when: {e}"))?;
@@ -224,7 +226,7 @@ fn fits(def: &crate::schema::SettingDef, v: &Value) -> Result<(), String> {
 pub fn env_allowed(name: &str) -> Result<(), String> {
     const PREFIXES: &[&str] = &[
         "DXVK_", "VKD3D_", "PROTON_", "WINE", "MANGOHUD", "__GL_", "__NV_", "RADV_", "MESA_",
-        "SDL_", "PULSE_", "NV_", "ENABLE_", "DISABLE_",
+        "SDL_", "PULSE_", "NV_", "ENABLE_", "DISABLE_", "LARP_",
     ];
     const NEVER: &[&str] = &[
         "PATH", "FILE", "PRELOAD", "LIBRARY", "LOADER", "SERVER", "PREFIX", "DIR", "LAYER",
@@ -244,7 +246,11 @@ pub fn env_allowed(name: &str) -> Result<(), String> {
             "“{name}” isn't one of the variables profiles may set"
         ));
     }
-    if NEVER.iter().any(|w| name.contains(w)) {
+    // larp's own LARP_PRELOAD* are shader preloading, not LD_PRELOAD
+    if NEVER
+        .iter()
+        .any(|w| name.contains(w) && !(name.starts_with("LARP_PRELOAD") && *w == "PRELOAD"))
+    {
         return Err(format!(
             "“{name}”: profiles may not set paths or anything that loads code"
         ));
@@ -252,7 +258,7 @@ pub fn env_allowed(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// All the profiles GSet can see, by id and by Steam id.
+/// All the profiles Ludrift can see, by id and by Steam id.
 #[derive(Default, Debug)]
 pub struct Profiles {
     pub by_id: BTreeMap<String, Profile>,
@@ -299,10 +305,10 @@ impl Profiles {
 }
 
 /// Where profiles come from, lowest priority first: the downloaded set, a folder named by
-/// GSET_PROFILES_DIR (for writing profiles), and your own in ~/.config/gset/profiles.
+/// LUDRIFT_PROFILES_DIR (for writing profiles), and your own in ~/.config/ludrift/profiles.
 pub fn dirs(paths: &crate::paths::Paths) -> Vec<PathBuf> {
     let mut v = vec![paths.data.join("profiles")];
-    if let Some(d) = std::env::var_os("GSET_PROFILES_DIR") {
+    if let Some(d) = std::env::var_os("LUDRIFT_PROFILES_DIR") {
         v.push(PathBuf::from(d));
     }
     v.push(paths.config.join("profiles"));
@@ -493,8 +499,8 @@ pub fn undo_apply(paths: &crate::paths::Paths, id: &str) -> Result<(), String> {
 
 // ------------------------------------------------------------------------------------------ the shared set
 
-/// Every profile of the community repository in one file, which GSet downloads (signed).
-/// The profiles stay as their TOML text, so GSet checks them exactly as it checks local ones.
+/// Every profile of the community repository in one file, which Ludrift downloads (signed).
+/// The profiles stay as their TOML text, so Ludrift checks them exactly as it checks local ones.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Bundle {
     /// the bundle format (not the profiles')
@@ -506,7 +512,7 @@ pub struct Bundle {
 pub const BUNDLE_SCHEMA: u32 = 1;
 
 /// Checks every *.toml in a folder the way the repository's CI does: each profile reads and passes
-/// GSet's checks, its file is named after its id, and no two share an id or a Steam id.
+/// Ludrift's checks, its file is named after its id, and no two share an id or a Steam id.
 pub fn check_dir(dir: &Path) -> (BTreeMap<String, (Profile, String)>, Vec<String>) {
     let mut ok: BTreeMap<String, (Profile, String)> = BTreeMap::new();
     let mut problems = Vec::new();
@@ -580,7 +586,7 @@ pub fn read_bundle(text: &str) -> Result<Bundle, String> {
         serde_json::from_str(text).map_err(|e| format!("the profile bundle doesn't read: {e}"))?;
     if b.schema > BUNDLE_SCHEMA {
         return Err(format!(
-            "the profile bundle needs a newer GSet (format {})",
+            "the profile bundle needs a newer Ludrift (format {})",
             b.schema
         ));
     }
@@ -865,7 +871,7 @@ fix = "nte-launcher-windows"
         assert!(
             Profile::parse("schema = 9\nid = \"x\"\nversion = 1\nname = \"X\"")
                 .unwrap_err()
-                .contains("newer GSet")
+                .contains("newer Ludrift")
         );
     }
 }

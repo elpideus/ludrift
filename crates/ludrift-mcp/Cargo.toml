@@ -1,0 +1,15 @@
+[package]
+name = "ludrift-mcp"
+description = "Ludrift's MCP server: offers every action to AI assistants as a tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+rmcp.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+ludrift-modules = { workspace = true, features = ["default"] }

@@ -1,0 +1,18 @@
+[package]
+name = "ludrift-modules"
+description = "The one list of modules built into Ludrift: switch features on and off here"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Each optional module is a feature, on by default. `cargo build --no-default-features --features …`
+# builds a Ludrift with only some of them.
+default = ["settings", "system"]
+settings = ["dep:ludrift-settings"]
+system = ["dep:ludrift-detect"]
+
+[dependencies]
+ludrift-core.workspace = true
+ludrift-settings = { workspace = true, optional = true }
+ludrift-detect = { workspace = true, optional = true }

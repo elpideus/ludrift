@@ -1,13 +1,14 @@
 [package]
-name = "gset-core"
-description = "Game launch settings for Linux: settings, presets, profiles and the launch command"
+name = "ludrift-settings"
+description = "Ludrift's settings engine: per-game settings, layers, presets, community profiles and the launch plan (from GSet)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository.workspace = true
 
 [dependencies]
+ludrift-core.workspace = true
 libc.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 shell-words.workspace = true

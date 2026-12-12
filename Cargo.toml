@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# A plain `cargo build` leaves out the window (GPUI): the engine, the `ludrift` terminal program and the
+# launch wrapper then build quickly, also on machines without a screen. Build the window with
+# `cargo build -p ludrift-app`, or everything with `cargo build --workspace`.
+default-members = [
+    "crates/ludrift-core",
+    "crates/ludrift-settings",
+    "crates/ludrift-run",
+    "crates/ludrift-detect",
+    "crates/ludrift-modules",
+    "crates/ludrift-mcp",
+    "crates/ludrift-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+# Ludrift's own crates
+ludrift-core = { path = "crates/ludrift-core" }
+ludrift-settings = { path = "crates/ludrift-settings" }
+ludrift-detect = { path = "crates/ludrift-detect" }
+# default-features off: each program chooses its modules (see its "all-modules" feature)
+ludrift-modules = { path = "crates/ludrift-modules", default-features = false }
+ludrift-mcp = { path = "crates/ludrift-mcp" }
+
+# Libraries (latest stable versions, checked on crates.io in December 2026)
+gpui = "0.3"
+gpui_platform = "0.3"
+libc = "0.2"
+rmcp = { version = "3.13", features = ["transport-io"] }
+schemars = "1.2"
+serde = { version = "1.0.230", features = ["derive"] }
+# preserve_order: output (terminal, MCP) keeps fields in the order the code gives them
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+shell-words = "1.1"
+tempfile = "3.27"
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std"] }
+toml = "1.2"
+toml_edit = "0.25"
+wayland-client = "0.31"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4

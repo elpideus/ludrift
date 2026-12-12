@@ -1,0 +1,22 @@
+[package]
+name = "ludrift-app"
+description = "Ludrift's window (GPUI): one of the front ends over the engine's actions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ludrift-gui"
+path = "src/main.rs"
+
+[features]
+# every module; build with --no-default-features --features ludrift-modules/<module> for fewer
+default = ["all-modules"]
+all-modules = ["ludrift-modules/default"]
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+ludrift-core.workspace = true
+ludrift-modules.workspace = true
+serde_json.workspace = true

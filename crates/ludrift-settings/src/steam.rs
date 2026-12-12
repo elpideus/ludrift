@@ -594,7 +594,7 @@ mod vdf_tests {
         map(&mut b, "0");
         int(&mut b, "appid", 2293937255);
         text(&mut b, "AppName", "Roblox");
-        text(&mut b, "Exe", "/home/u/.local/bin/gset %command%");
+        text(&mut b, "Exe", "/home/u/.local/bin/ludrift-run %command%");
         text(&mut b, "LaunchOptions", "");
         map(&mut b, "tags");
         text(&mut b, "0", "Favorites");
@@ -604,21 +604,28 @@ mod vdf_tests {
         int(&mut b, "appid", 4245226616);
         text(&mut b, "appname", "Fishao");
         text(&mut b, "exe", "\"/games/Fishao/FishaoGame.exe\"");
-        text(&mut b, "LaunchOptions", "/home/u/.local/bin/gset %command%");
+        text(
+            &mut b,
+            "LaunchOptions",
+            "/home/u/.local/bin/ludrift-run %command%",
+        );
         int(&mut b, "LastPlayTime", 1);
         b.push(8);
         b.push(8);
         b.push(8);
         let s = parse_shortcuts(&b);
         assert_eq!(s.len(), 2);
-        assert_eq!(s[&2293937255].target, "/home/u/.local/bin/gset %command%");
+        assert_eq!(
+            s[&2293937255].target,
+            "/home/u/.local/bin/ludrift-run %command%"
+        );
         assert_eq!(
             s[&4245226616].target, "/games/Fishao/FishaoGame.exe",
             "quotes go"
         );
         assert_eq!(
             s[&4245226616].launch_options,
-            "/home/u/.local/bin/gset %command%"
+            "/home/u/.local/bin/ludrift-run %command%"
         );
         assert!(
             parse_shortcuts(&b[..b.len() / 2]).len() <= 1,

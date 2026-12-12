@@ -1,0 +1,12 @@
+[package]
+name = "ludrift-core"
+description = "Ludrift's engine: the module system, actions, events, and the traits every feature plugs into"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

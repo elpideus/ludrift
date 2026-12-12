@@ -1,4 +1,4 @@
-//! Every setting GSet knows: its name, how it is shown and edited, its default and when it applies.
+//! Every setting Ludrift knows: its name, how it is shown and edited, its default and when it applies.
 //! The window builds its pages from this; profiles add choices and game-specific settings to it.
 
 use crate::profile::Profile;
@@ -185,7 +185,7 @@ impl B {
     }
 }
 
-/// GSet's own settings. Their defaults change nothing about how a game starts.
+/// Ludrift's own settings. Their defaults change nothing about how a game starts.
 pub fn builtin() -> Vec<SettingDef> {
     use Kind::*;
     let gs = "Needs Gamescope";
@@ -200,9 +200,12 @@ pub fn builtin() -> Vec<SettingDef> {
             .number_choices(&[(100, "100%"), (85, "85%"), (75, "75%"), (67, "67%"), (50, "50%")])
             .editable()
             .when("gamescope", gs),
+        B::new("gamescope_render", "screen", "Render size", Resolution, "")
+            .help("A fixed size the game renders at, upscaled to the output, for a game with one resolution (an old 800x600 one). Empty: the render scale decides.")
+            .when("gamescope", gs),
         B::new("upscaler", "screen", "Upscaler", Choice, "fsr")
             .choices(&[("fsr", "AMD FSR 1"), ("nis", "NVIDIA NIS"), ("linear", "Linear"), ("integer", "Integer")])
-            .when("gamescope, render_scale<100", "Only below 100%"),
+            .when("gamescope", gs),
         B::new("refresh_rate", "screen", "Refresh rate", Choice, 0)
             .number_choices(&[(0, "The screen’s"), (240, "240 Hz"), (165, "165 Hz"), (160, "160 Hz"), (144, "144 Hz"), (120, "120 Hz"), (60, "60 Hz")])
             .editable()
@@ -284,7 +287,7 @@ pub fn builtin() -> Vec<SettingDef> {
     .collect()
 }
 
-/// The settings of a runner of its own (see runner.rs): what GSet needs to start the game itself.
+/// The settings of a runner of its own (see runner.rs): what Ludrift needs to start the game itself.
 pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
     use Kind::*;
     let list = match runner {
@@ -332,7 +335,7 @@ pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
     list.into_iter().map(|b| b.0).collect()
 }
 
-/// The settings of one game: GSet's own, with what its profile hides and adds.
+/// The settings of one game: Ludrift's own, with what its profile hides and adds.
 #[derive(Clone, Debug, Serialize)]
 pub struct Schema {
     pub settings: Vec<SettingDef>,
@@ -344,7 +347,7 @@ impl Schema {
         Schema::of(profile, Runner::Command)
     }
 
-    /// A game's settings: its runner's own first, then GSet's that reach it, then its profile's.
+    /// A game's settings: its runner's own first, then Ludrift's that reach it, then its profile's.
     pub fn of(profile: Option<&Profile>, runner: Runner) -> Schema {
         let excluded = runner.excluded();
         let mut settings = runner_settings(runner);

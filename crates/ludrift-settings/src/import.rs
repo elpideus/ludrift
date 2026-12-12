@@ -1,6 +1,6 @@
 //! Moves games from the shell-script setup (~/.config/launch-options/*.conf, read by
-//! ~/.local/bin/*-launch and game-wrapper) to GSet's own files, so that each game starts exactly as
-//! before. Values the old scripts didn't have keep GSet's neutral defaults, written out, so that
+//! ~/.local/bin/*-launch and game-wrapper) to Ludrift's own files, so that each game starts exactly as
+//! before. Values the old scripts didn't have keep Ludrift's neutral defaults, written out, so that
 //! your defaults for new games never change an imported game.
 
 use crate::config::{AppConfig, GameConfig, GameInfo};
@@ -93,13 +93,13 @@ pub struct Imported {
     pub game: GameConfig,
     /// started by its own script, as before (Twintail, umu-run, Sober…)
     pub script_mode: bool,
-    /// old options GSet doesn't have yet, which the game had switched on
+    /// old options Ludrift doesn't have yet, which the game had switched on
     pub unsupported: Vec<String>,
     pub notes: Vec<String>,
     pub exists: bool,
 }
 
-/// The scripts GSet takes over: the per-game ones built on the same options.
+/// The scripts Ludrift takes over: the per-game ones built on the same options.
 fn known_script_engine(name: &str) -> Option<Option<&'static str>> {
     match name {
         "nte-launch" => Some(Some("unreal")),
@@ -109,7 +109,7 @@ fn known_script_engine(name: &str) -> Option<Option<&'static str>> {
     }
 }
 
-/// The scripts whose games GSet now starts itself, with a runner (runner.rs).
+/// The scripts whose games Ludrift now starts itself, with a runner (runner.rs).
 fn runner_for_script(name: &str) -> Option<Runner> {
     match name {
         "roblox-launch" => Some(Runner::Sober),
@@ -331,7 +331,7 @@ pub fn import_one(
             ("unreal", "-vulkan") | ("unity", "-force-vulkan") => Some("vulkan"),
             _ => None,
         };
-        // only the last argument: GSet adds the API argument at the end, where it was
+        // only the last argument: Ludrift adds the API argument at the end, where it was
         if let Some(found) = game_args.last().and_then(|a| as_api(a)) {
             api = found.into();
             game_args.pop();
@@ -355,7 +355,8 @@ pub fn import_one(
             set.insert("launcher_windows".into(), true.into());
         } else {
             imported.unsupported.push(
-                "nte-launch's launcher-crash fix needs NTE's profile, which GSet can't find".into(),
+                "nte-launch's launcher-crash fix needs NTE's profile, which Ludrift can't find"
+                    .into(),
             );
         }
     }
@@ -364,7 +365,7 @@ pub fn import_one(
         Value::str(shell_words::join(&game_args)),
     );
 
-    // the variables: the ones GSet has settings for become settings
+    // the variables: the ones Ludrift has settings for become settings
     let mut env: Vec<(String, String)> = Vec::new();
     for w in words(v.get("ENV").map(String::as_str).unwrap_or("")).unwrap_or_default() {
         if let Some((k, val)) = w.split_once('=') {
@@ -404,7 +405,7 @@ pub fn import_one(
             env.retain(|(k, _)| k != "DXVK_FRAME_RATE" && k != "VKD3D_FRAME_RATE");
             set.insert("frame_cap".into(), Value::Int(n));
             if vcap.is_none() {
-                imported.notes.push(format!("frame cap {n}: GSet also sets VKD3D_FRAME_RATE, which only DirectX 12 games read"));
+                imported.notes.push(format!("frame cap {n}: Ludrift also sets VKD3D_FRAME_RATE, which only DirectX 12 games read"));
             }
         }
         _ => {
@@ -418,7 +419,7 @@ pub fn import_one(
         )),
     );
     if v.get("FORCE_NVIDIA").is_some_and(|x| x == "1") && script_name == "rocketleague-launch" {
-        imported.notes.push("NVIDIA only: GSet also sets VKD3D_FILTER_DEVICE_NAME, which only DirectX 12 games read".into());
+        imported.notes.push("NVIDIA only: Ludrift also sets VKD3D_FILTER_DEVICE_NAME, which only DirectX 12 games read".into());
     }
     set.insert("vsync".into(), Value::str("game"));
 
@@ -428,7 +429,7 @@ pub fn import_one(
     ] {
         if v.get(opt).is_some_and(|x| !x.is_empty() && x != "0") {
             imported.unsupported.push(format!(
-                "{what} is on in the old file: GSet doesn't have it yet"
+                "{what} is on in the old file: Ludrift doesn't have it yet"
             ));
         }
     }
@@ -443,7 +444,7 @@ pub fn import_one(
         &mut imported.notes,
     );
 
-    // in the order GSet shows them, so the file reads like the window
+    // in the order Ludrift shows them, so the file reads like the window
     for def in &schema.settings {
         if let Some(val) = set.remove(&def.key) {
             imported.game.set(&def.key, Some(val));
@@ -553,7 +554,7 @@ fn full_var(script: &str, short: &str) -> String {
         .to_string()
 }
 
-/// Gamescope's options, split into GSet's settings; the rest stays as "More Gamescope options".
+/// Gamescope's options, split into Ludrift's settings; the rest stays as "More Gamescope options".
 fn gamescope_args(text: &str, set: &mut BTreeMap<String, Value>, notes: &mut Vec<String>) {
     let ws = words(text).unwrap_or_default();
     let mut out: Option<(u32, u32)> = None;
@@ -628,7 +629,7 @@ fn gamescope_args(text: &str, set: &mut BTreeMap<String, Value>, notes: &mut Vec
     if scale == 100
         && let Some(f) = filter.take()
     {
-        // a filter without a smaller render size does nothing in GSet; keep it as it was
+        // a filter without a smaller render size does nothing in Ludrift; keep it as it was
         extra.extend(if f == "integer" {
             ["-S".to_string(), f]
         } else {
@@ -669,7 +670,7 @@ fn tilde(p: &Path, home: &Path) -> String {
     }
 }
 
-/// Your defaults for games GSet meets for the first time, from what universal-launch gave new games.
+/// Your defaults for games Ludrift meets for the first time, from what universal-launch gave new games.
 pub fn defaults_from_universal(app: &mut AppConfig) {
     if !app.defaults.is_empty() {
         return;
@@ -692,7 +693,7 @@ pub fn defaults_from_universal(app: &mut AppConfig) {
     }
 }
 
-/// Writes your defaults' settings into a game that doesn't have them, with GSet's own default,
+/// Writes your defaults' settings into a game that doesn't have them, with Ludrift's own default,
 /// so that your defaults (meant for new games) don't change it.
 pub fn pin_against_defaults(game: &mut GameConfig, app: &AppConfig, schema: &Schema) {
     for k in app.defaults.keys() {

@@ -1,0 +1,147 @@
+# How Ludrift is put together
+
+Ludrift will keep changing while it's built: features get added, reshaped and removed. The design
+below exists to keep that cheap. If a change seems to need edits in many places, something here is
+being bypassed.
+
+## The three rules
+
+1. **A feature is a module.** One crate, one type implementing `ludrift_core::Module`.
+2. **Everything a user can do is an action.** A name (`settings.show`), a one-sentence summary, a typed
+   input, and a safety level.
+3. **Front ends only call actions.** The window, the Ctrl+K palette, the `ludrift` terminal command and
+   the MCP server all go through `Engine::call`. None of them know any module's code.
+
+So a new action appears in the window's palette, as a terminal command and as an AI tool, with no
+change to any of them.
+
+```
+          window        terminal (ludrift)     AI (ludrift mcp)
+             \                 |                    /
+              \                |                   /
+               +------- Engine::call(caller, name, input) -------+
+               |      AI rules · input checks · events           |
+               +----------+-------------+-------------+-----------+
+                          |             |             |
+                      settings       system         (next
+                      module         module         modules)
+```
+
+## Actions
+
+An action is made from a plain function:
+
+```rust
+use ludrift_core::{ActionError, Safety, action};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+#[derive(Deserialize, JsonSchema)]
+struct GameRef {
+    /// The game: its key or its name.   <- becomes the help text in the terminal and for AI
+    game: String,
+}
+
+r.action(action(
+    "settings.show",                       // group.verb
+    "Shows the values set for one game.",  // one plain sentence
+    Safety::Reads,                         // see below
+    |cx, input: GameRef| {
+        // … do the work, return anything Serialize …
+        Ok(values)
+    },
+));
+```
+
+- **Names:** `group.verb`, lowercase letters, digits and `-`, joined by dots. No underscores: MCP shows
+  the dots as underscores (`settings_show`), so they must map back. The terminal shows the dots as
+  spaces (`ludrift settings show`).
+- **Input:** a struct with `Deserialize` and `JsonSchema`. Doc comments on its fields become the help
+  text (`ludrift settings show --help`) and the descriptions an AI sees. Use `NoInput` when there is
+  none.
+- **Output:** anything `Serialize`. The terminal prints it as readable text (or JSON with `--json`);
+  MCP gives it to the AI.
+- **Errors:** `ActionError::failed("what went wrong, in plain words")`.
+- **Blocking is fine:** actions are plain functions. Front ends run them off their UI or async
+  threads. Long jobs (downloads, installs) will become background tasks with progress events.
+
+### Safety levels
+
+| Level | Meaning | AI assistants |
+|---|---|---|
+| `Reads` | Only looks | Allowed when AI access is on |
+| `Changes` | Changes something: settings, installs, launching | Only with the user's approval |
+| `NeverForAi` | Logins, tokens, payments, deleting games or prefixes | Never offered |
+
+The engine enforces this, not the front ends. The user's AI access setting is Off / Read only /
+**Ask before changes** (default) / Allow. Approvals go through an `Approver` that the window (a
+dialog) or the terminal (a question) provides; without one, AI changes are refused.
+
+## Events
+
+Modules react to each other through events, never through each other's code:
+
+```rust
+cx.emit(Event::new("game.started", json!({ "game": key })));   // in an action
+r.on("game.started", |event| { /* … */ });                     // in another module's register()
+r.on("game.", |event| { /* every game.* event */ });
+```
+
+A module can also call another module's action by name with `cx.call("settings.show", input)`. If that
+module is removed, the call fails cleanly instead of breaking the build.
+
+## Recipes
+
+### Add a module
+
+1. `cargo new --lib crates/ludrift-<name>` and add it to `[workspace.dependencies]` in `Cargo.toml`.
+2. Depend on `ludrift-core`, `serde` and `schemars` (all `.workspace = true`).
+3. Write a type implementing `Module`: `info()` (id, name, summary) and `register()` (its actions and
+   listeners). See `crates/ludrift-detect/src/lib.rs` for a small, complete example.
+4. In `crates/ludrift-modules`: add the crate as an optional dependency with a feature of the same
+   name (on by default), and one line in `modules()`.
+5. `cargo test`: `ludrift-modules` checks that every module registers without name clashes.
+
+### Change a module
+
+Change its crate. As long as action names and inputs stay the same, nothing else is affected. When
+renaming an action, search the code for its name: other modules may call it with `cx.call`.
+
+### Swap a module's implementation
+
+For example, Epic through legendary today, Epic in Rust later: write the new crate with the same
+action names, then switch the line in `ludrift-modules`. Front ends never notice.
+
+### Remove a module
+
+Delete its line in `ludrift-modules/src/lib.rs`, its feature and dependency in
+`ludrift-modules/Cargo.toml`, and its crate. Nothing else refers to it.
+
+### Build without some modules
+
+```
+cargo build -p ludrift-cli --no-default-features --features ludrift-modules/system
+```
+
+## The crates
+
+| Crate | Depends on | What it is |
+|---|---|---|
+| `ludrift-core` | (only serde, schemars) | Modules, actions, events, AI rules, the Store/Runner/Game drafts |
+| `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
+| `ludrift-settings` | core | GSet's engine; `module.rs` is its Ludrift module |
+| `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |
+| `ludrift-detect` | core | `system.info`; later, game file scanning |
+| `ludrift-cli` | modules, mcp | The `ludrift` command. Commands come from the action list |
+| `ludrift-mcp` | core | MCP server (rmcp). Tools come from the action list |
+| `ludrift-app` | modules, gpui | The window (`ludrift-gui`) |
+
+Nothing in the engine depends on the window, so everything works headless and over SSH.
+
+## Still to build in the foundation
+
+- **One engine, many front ends:** a local socket (`$XDG_RUNTIME_DIR/ludrift.sock`), so the window,
+  the terminal and an AI share one live engine. Today each program runs its own.
+- **Background tasks** with progress, for long actions.
+- **Approvers** in the window and the terminal, so AI changes can be approved.
+- **Shell completion** (fish, zsh, bash) generated from the action list.

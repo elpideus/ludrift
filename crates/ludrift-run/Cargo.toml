@@ -1,17 +1,15 @@
 [package]
-name = "gset-cli"
-description = "The gset launcher: put `gset %command%` in a game's Steam launch options"
+name = "ludrift-run"
+description = "The launch wrapper: put `ludrift-run %command%` in a game's Steam launch options (from GSet's launcher)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository.workspace = true
 
 [[bin]]
-name = "gset"
+name = "ludrift-run"
 path = "src/main.rs"
 
 [dependencies]
-gset-core.workspace = true
+ludrift-settings.workspace = true
 libc.workspace = true
 serde_json.workspace = true
-

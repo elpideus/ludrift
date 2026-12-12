@@ -1,7 +1,7 @@
 //! Starting a game installed with TwintailLauncher, and seeing it through.
 //!
 //! `twintaillauncher --install=<id>` starts the game, hides itself in the tray and never quits, so
-//! Steam would keep showing the game as running. So gset stays, instead of becoming the game:
+//! Steam would keep showing the game as running. So ludrift-run stays, instead of becoming the game:
 //!  - it checks Twintail's game manifest for a newer version first; if there is one, it opens
 //!    Twintail's window instead, so you update and press Play there;
 //!  - it installs a new Steam Runtime 4 before Twintail starts: Twintail would otherwise empty
@@ -14,7 +14,7 @@
 //! Twintail's database and manifests are read with sqlite3, and the network with curl, as the
 //! twintail-steam script this replaces did: the launcher stays free of libraries of its own.
 
-use gset_core::runner::{TWINTAIL, TwintailRun, newer};
+use ludrift_settings::runner::{TWINTAIL, TwintailRun, newer};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -23,12 +23,12 @@ use std::time::{Duration, Instant};
 const RT_IMAGES: &str = "https://repo.steampowered.com/steamrt4/images";
 /// the Steam Runtime 4 branch Twintail follows
 const RT_BRANCH: &str = "latest-public-beta";
-/// the MangoHud setting GSet keeps in the install's variables while "start hidden" is on
+/// the MangoHud setting Ludrift keeps in the install's variables while "start hidden" is on
 const HIDE: &str = "MANGOHUD_CONFIG=read_cfg,no_display";
 
 pub struct Ctx<'a> {
     pub home: &'a Path,
-    /// gset's state folder: the runtime download and its lock go here
+    /// ludrift-run's state folder: the runtime download and its lock go here
     pub state: &'a Path,
     pub game: &'a str,
     pub log: &'a dyn Fn(&str),
@@ -134,9 +134,9 @@ fn alive(c: &mut Child) -> bool {
     matches!(c.try_wait(), Ok(None))
 }
 
-/// Twintail's program (GSET_TWINTAIL: another one, to test with).
+/// Twintail's program (LUDRIFT_TWINTAIL: another one, to test with).
 fn ttl_path() -> String {
-    std::env::var("GSET_TWINTAIL").unwrap_or_else(|_| TWINTAIL.to_string())
+    std::env::var("LUDRIFT_TWINTAIL").unwrap_or_else(|_| TWINTAIL.to_string())
 }
 
 /// Twintail is single-instance: starting it again only shows the open window.
@@ -328,7 +328,7 @@ fn update_runtime(c: &Ctx, broken_only: bool) -> bool {
     }
     notify(
         "Steam Runtime 4 couldn't be installed",
-        "See GSet's log: ~/.local/state/gset/launch.log",
+        "See Ludrift's log: ~/.local/state/ludrift/launch.log",
     );
     false
 }

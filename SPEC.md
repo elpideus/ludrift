@@ -26,12 +26,16 @@ Tags: **v1** = first version. **later** = planned, not in v1. **no** = decided a
    user can see and understand (section 6).
 3. **Simple on the surface, everything one click deeper.** No Simple/Advanced switch. Advanced options
    live in menus, dropdowns and panels, always easy to reach.
-4. **Modular but well integrated.** Every feature sits behind a clear interface, so switching, removing or
-   replacing one is easy. Example: Epic moves from legendary to Rust code without touching the rest.
+4. **Modular, so anything can change.** The spec will keep changing during development, so changing,
+   removing or adding a feature must stay cheap. Every feature is a **module** behind a clear interface,
+   and every thing a user can do is an **action** in one shared list (section 4). Example: Epic moves
+   from legendary to Rust code without touching the rest.
 5. **Documented code.** Every crate and public item has rustdoc. `docs/` explains how the pieces fit.
 6. **Explain, don't hide.** An option that can't work says why, in plain words.
 7. **Never fetch what the user must own.** No games, BIOS, firmware or keys, ever.
 8. **Local first.** No telemetry in v1.
+9. **Usable from anywhere.** The window, the terminal (also over SSH) and AI assistants through MCP can all
+   do everything (sections 18 and 19). The user stays in control of every change an AI makes.
 
 ## 3. Words
 
@@ -46,12 +50,39 @@ Ludrift uses GSet's words everywhere: code, docs and interface.
 
 ## 4. Architecture
 
+### Modules and actions
+
+The rule that keeps everything changeable:
+
+- **A feature is a module.** Each module is its own crate. It implements one `Module` trait and tells
+  Ludrift what it brings: its actions, its settings, its panels, and which events it listens to.
+- **Every user-facing operation is an action** with a name, a description, typed input and output, and
+  a safety level ("reads", "changes", "never for AI"). Examples: `library.list`, `game.launch`,
+  `settings.set`, `logs.read`.
+- **Everything calls actions, never module internals.** The window, the Ctrl+K palette, the command
+  line and the MCP server (for AI) are just different front ends over the same action list. A new action
+  automatically shows up in all four.
+- **Nothing depends on the window.** The engine (core plus modules) has no GPUI in it, so everything works
+  in a terminal on a machine with no screen.
+- **One engine, many front ends.** The first Ludrift program to start runs the engine and opens a local
+  socket (`$XDG_RUNTIME_DIR/ludrift.sock`). Others connect to it, so the window, the terminal and an AI
+  all see the same live state. When nothing is running, a terminal command runs the engine itself.
+- **Modules don't depend on each other.** They talk through traits and events in `ludrift-core`. Swapping
+  one (for example Epic through legendary → Epic in Rust) never touches another.
+- **Modules are switched on in one place:** one list in the app, plus a Cargo feature per optional
+  module. Removing a feature means deleting it from that list and from the workspace.
+- `docs/architecture.md` explains, step by step, how to add, change or remove a module.
+
+### Crates
+
 A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 
 | Crate | Job |
 |---|---|
-| `ludrift-app` | The GPUI interface |
-| `ludrift-core` | Library database, game model, events between modules |
+| `ludrift-core` | The module system, actions, events, the game model, the Store and Runner traits |
+| `ludrift-cli` | The `ludrift` terminal program: every action as a command. `ludrift mcp` starts the MCP server. With no arguments and a screen available, it opens the window |
+| `ludrift-mcp` | The MCP server: turns actions into tools for AI assistants |
+| `ludrift-app` | The GPUI window (`ludrift-gui`) |
 | `ludrift-settings` | gset-core, moved in: settings, layers, presets, profiles, the launch plan |
 | `ludrift-run` | The launch wrapper (`ludrift-run %command%`), from GSet's launcher |
 | `ludrift-store-*` | One per store: `steam`, `epic`, `gog`, `twintail`. Trait `Store` |
@@ -72,11 +103,15 @@ A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 
 Each step ends with something that works and can be released. Order confirmed in round 2.
 
+0. **Skeleton:** the module system and actions, GSet's engine moved in, the `ludrift` terminal program and
+   the MCP server listing the actions, and an empty GPUI window with the frame.
 1. **Library and launch:** Steam (existing install), Details/Grid/List views, floating panels, playtime,
-   statuses, collections, filters. Launch through `ludrift-run` with the GSet engine.
+   statuses, collections, filters. Launch through `ludrift-run` with the GSet engine. All of it usable
+   from the terminal, and readable by AI through MCP.
 2. **Own launchers:** Ludrift-managed Steam, Epic and GOG (through legendary and gogdl), umu-launcher, the
    Proton/Wine manager, Wine prefix tools, the setup wizard, moving existing games in.
-3. **Community profiles:** download and apply, smart filtering, the Submit button.
+3. **Community profiles:** download and apply, smart filtering, the Submit button. AI can propose
+   changes, which the user approves.
 4. **Downloads:** the aria2 engine, the downloads panel, torrents.
 5. **Store comparison:** comparison card, AllKeyShop, IsThereAnyDeal fallback.
 6. **Twintail games and polish.**
@@ -277,7 +312,8 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **Smart filtering:** scan the game folder (DLSS/XeSS/FSR files, DirectX version, engine, anti-cheat) and
   the hardware (GPU brand and model, driver, GPU count, HDR/VRR). Unavailable options are greyed out
   and say why. **v1**
-- **later:** settings history and A/B benchmarks with MangoHud logs.
+- **Undo:** every settings change (yours or an AI's) is logged and can be undone. **v1**
+- **later:** browsing the full settings history, and A/B benchmarks with MangoHud logs.
 
 ## 12. Community profiles
 
@@ -362,7 +398,59 @@ Built on GSet's profiles, moved over from gset-profiles.
 - **Update all media:** a background task with a short notice. Progress, pause/cancel, resume after
   restart, slows down for rate limits, fetches only missing images by default.
 
-## 18. Emulators and recomps (later, not designed yet)
+## 18. Command line
+
+Everything Ludrift can do works from a terminal, locally or over SSH. **v1**
+
+- **Every action is a command:** `ludrift <group> <action> [arguments]`. The commands come straight from
+  the action list, so a new feature is usable from the terminal the moment it exists. Examples:
+  - `ludrift library list --installed`
+  - `ludrift game info "Elden Ring"`
+  - `ludrift game launch "Elden Ring"`
+  - `ludrift settings set "Elden Ring" gamescope=on render_scale=75`
+  - `ludrift settings changed "Elden Ring"` (only what differs from the defaults)
+  - `ludrift logs show "Elden Ring" --last`
+  - `ludrift runtimes install GE-Proton10-25`
+  - `ludrift actions` (every command there is)
+- **Games by name:** a game is found by its name (forgiving about case and small typos) or its id. When
+  several match, Ludrift lists them and asks.
+- **Readable by default, scriptable on request:** plain text for people, `--json` for scripts, proper exit
+  codes. `--yes` answers questions in advance for scripts.
+- **Shell completion** for fish, zsh and bash, generated from the action list (game names included).
+- **Over SSH:** commands talk to the Ludrift running in your desktop session (through the local socket),
+  so `ludrift game launch` over SSH starts the game on the PC's screen. When no desktop session is
+  running, everything that doesn't need a screen still works, and launching says clearly why it can't.
+- **Long tasks** (downloads, installs) show progress in the terminal. `--detach` leaves them running in the
+  background, and `ludrift downloads watch` shows them again.
+- `ludrift` with no arguments opens the window when a screen is available, and shows help otherwise.
+- **later (maybe):** a full-screen terminal interface (TUI) for browsing the library over SSH.
+
+## 19. AI assistants (MCP)
+
+AI assistants (Claude, and anything else that speaks MCP) can help users debug and configure their games.
+**v1**
+
+- **`ludrift mcp`** starts an MCP server. AI apps run it themselves (Claude Desktop, Claude Code and other
+  MCP clients). Over SSH, an AI on another computer can use `ssh my-pc ludrift mcp`. The Settings panel
+  has a "Connect an AI assistant" section with a snippet to copy.
+- **Tools come from the action list automatically.** Each action's safety level decides what an AI gets:
+  - **Reads** are always available (when AI access is on).
+  - **Changes** need the user's approval.
+  - **Never for AI:** login tokens, passwords, the keyring, payments, deleting games or prefixes.
+- **What an AI can see:** the library, game details, the exact launch command (a dry run), settings and
+  their layers, launch logs and debug reports, hardware and drivers, Proton/Wine versions, community
+  profiles and their suggestions, ProtonDB and anti-cheat status.
+- **What an AI can do, with approval:** change settings, apply a profile's suggestions, switch the Proton
+  version, install runtimes, launch a game to test it, collect a fresh log.
+- **Approval:** Ludrift shows the exact change (before → after) and asks. In the window it's a dialog; when
+  only the terminal is in use, it's a terminal prompt. Every change an AI makes goes into the settings
+  history, so it can be undone.
+- **AI access setting:** Off / Read only / **Ask before changes** (default) / Allow changes without asking
+  (for the current session only).
+- **Ready-made prompts** the AI app can offer: "Debug this game" and "Optimize this game for my PC". Logs
+  and debug reports are also offered as MCP resources.
+
+## 20. Emulators and recomps (later, not designed yet)
 
 Nothing here gets built until it's designed. Decisions so far:
 - Ludrift will download and manage the official emulator builds.
@@ -371,7 +459,7 @@ Nothing here gets built until it's designed. Decisions so far:
 - Auto-optimize through community presets per hardware tier.
 - Later still: RetroAchievements, one controller setup for every emulator.
 
-## 19. Packaging and system
+## 21. Packaging and system
 
 - **Native packages first:** AppImage, AUR, .deb, .rpm. Flatpak later.
 - **Dependencies:** 32-bit Vulkan/GL drivers, controller udev rules, aria2, GStreamer (with its common
@@ -380,7 +468,7 @@ Nothing here gets built until it's designed. Decisions so far:
   when there's no keyring.
 - **Telemetry:** none in v1. Opt-in usage stats later, only if cheap to run.
 
-## 20. Known risks we accept
+## 22. Known risks we accept
 
 - **AllKeyShop has no official API.** Ludrift reads its site, which breaks when the site changes. The price
   module is isolated, and IsThereAnyDeal takes over when AllKeyShop fails.
@@ -392,6 +480,6 @@ Nothing here gets built until it's designed. Decisions so far:
 - **legendary and gogdl are Python,** so there's a Python dependency until the Rust swap.
 - **HoYoverse/Kuro games** may need anti-cheat workarounds. Show a clear warning, as Twintail does.
 
-## 21. Open questions
+## 23. Open questions
 
 None for v1. Emulators, recomps and recording get their own design rounds when their turn comes.

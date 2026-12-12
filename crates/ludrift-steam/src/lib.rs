@@ -501,6 +501,8 @@ fn localconfig(steam_root: &Path) -> Option<Vdf> {
 /// A non-Steam game added to Steam: what its Properties say.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
+    /// The name it shows in Steam
+    pub name: String,
     /// Target, without the quotes Steam puts around it
     pub target: String,
     pub launch_options: String,
@@ -538,6 +540,7 @@ pub fn parse_shortcuts(b: &[u8]) -> std::collections::HashMap<u64, Shortcut> {
                 };
                 if depth == 2 {
                     match k.to_ascii_lowercase().as_str() {
+                        "appname" => cur.name = v,
                         "exe" => cur.target = v.trim().trim_matches('"').to_string(),
                         "launchoptions" => cur.launch_options = v,
                         _ => {}

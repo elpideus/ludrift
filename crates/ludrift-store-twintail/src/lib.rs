@@ -1,6 +1,6 @@
-//! Games installed with TwintailLauncher (SPEC.md section 9): Genshin Impact, Honkai, Zenless Zone
-//! Zero and the others it installs. Read from Twintail's database (read only, so Twintail can keep
-//! running).
+//! Games installed with Ludrift's own TwintailLauncher (SPEC.md section 9): Genshin Impact, Honkai,
+//! Zenless Zone Zero and the others it installs. Its data lives in Ludrift's folder
+//! (`Launchers/Twintail/data`), apart from a Twintail the user may have; its database is read read-only.
 //!
 //! A game starts **without Twintail** when nothing is lost (SPEC.md section 2): in the prefix Twintail
 //! made for it (the game's login and data are there), through umu, with Ludrift's own per-game
@@ -14,21 +14,20 @@ use std::path::{Path, PathBuf};
 /// Twintail's program.
 pub const PROGRAM: &str = "/usr/bin/twintaillauncher";
 
-/// Twintail's database: `$LUDRIFT_TWINTAIL_DB`, else `~/.local/share/twintaillauncher/storage.db`.
+/// Ludrift's own Twintail data: `<main folder>/Launchers/Twintail/data` (its XDG data folder), apart
+/// from a Twintail the user may have (SPEC.md section 2).
+pub fn data_home() -> PathBuf {
+    ludrift_core::prefs::Prefs::load()
+        .folder()
+        .join("Launchers/Twintail/data")
+}
+
+/// Its database: `$LUDRIFT_TWINTAIL_DB`, else `<data_home>/twintaillauncher/storage.db`.
 pub fn database() -> PathBuf {
     if let Some(p) = std::env::var_os("LUDRIFT_TWINTAIL_DB") {
         return PathBuf::from(p);
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/"))
-                .join(".local/share")
-        });
-    data.join("twintaillauncher/storage.db")
+    data_home().join("twintaillauncher/storage.db")
 }
 
 /// "GenshinImpact (Global)" → "Genshin Impact"; other regions stay ("Genshin Impact (China)").
@@ -120,7 +119,11 @@ impl Store for TwintailStore {
                 if !Path::new(PROGRAM).is_file() {
                     return Err("TwintailLauncher not installed.".into());
                 }
-                Ok(LaunchCommand::new(PROGRAM).arg(format!("--install={id}")))
+                // Ludrift's own Twintail: its data folder, never the user's
+                let mut cmd = LaunchCommand::new(PROGRAM).arg(format!("--install={id}"));
+                cmd.env
+                    .insert("XDG_DATA_HOME".into(), data_home().display().to_string());
+                Ok(cmd)
             }
         }
     }

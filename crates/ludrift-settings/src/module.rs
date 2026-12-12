@@ -105,6 +105,45 @@ struct ChangesInput {
 }
 
 /// Who asked, for the change log.
+/// Fills the "Proton / Wine" choices of a page: Steam's compatibility tools for a Steam game (its
+/// app cache and compatibilitytools.d; Steam fetches a Valve Proton it doesn't have yet), the
+/// builds Ludrift can use for the others. "Default" first.
+fn with_runtimes(
+    cx: &ludrift_core::Context,
+    which: &crate::page::Which,
+    mut page: crate::page::Page,
+) -> crate::page::Page {
+    use crate::schema::Choice;
+    let steam = which.steam_id.is_some() || which.store.as_deref() == Some("steam");
+    let mut choices = vec![Choice {
+        value: Value::str(""),
+        label: "Default".into(),
+    }];
+    if steam {
+        for (name, shown) in ludrift_steam::compat_tools(&crate::ludrift_steam_root()) {
+            choices.push(Choice {
+                value: Value::str(&name),
+                label: shown,
+            });
+        }
+    } else if let Ok(list) = cx.call("runtimes.list", serde_json::Value::Null) {
+        for r in list.as_array().into_iter().flatten() {
+            if let Some(name) = r["name"].as_str() {
+                choices.push(Choice {
+                    value: Value::str(name),
+                    label: name.to_string(),
+                });
+            }
+        }
+    }
+    for item in &mut page.settings {
+        if item.def.key == "runtime" {
+            item.def.choices = choices.clone();
+        }
+    }
+    page
+}
+
 fn caller(cx: &ludrift_core::Context) -> &'static str {
     match cx.caller {
         ludrift_core::Caller::Window => "window",
@@ -193,7 +232,10 @@ impl Module for SettingsModule {
             "settings.view",
             "Shows a game's settings page: every setting with its value, where the value comes from, whether it applies, and the community profile's suggestions.",
             Safety::Reads,
-            |_, which: crate::page::Which| crate::page::view(&Paths::new(), &which).map_err(ActionError::Failed),
+            |cx, which: crate::page::Which| {
+                let page = crate::page::view(&Paths::new(), &which).map_err(ActionError::Failed)?;
+                Ok(with_runtimes(cx, &which, page))
+            },
         ));
         r.action(action(
             "settings.set",
@@ -210,6 +252,7 @@ impl Module for SettingsModule {
                 };
                 let paths = Paths::new();
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
+                let page = with_runtimes(cx, &which, page);
                 let keys: Vec<String> = i.values.keys().cloned().collect();
                 crate::page::log_change(&paths, caller(cx), "set", &page.name, &keys);
                 Ok(page)
@@ -232,7 +275,7 @@ impl Module for SettingsModule {
                 let page =
                     crate::page::reset(&paths, &which, &i.keys).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "reset", &page.name, &i.keys);
-                Ok(page)
+                Ok(with_runtimes(cx, &which, page))
             },
         ));
         r.action(action(
@@ -261,7 +304,7 @@ impl Module for SettingsModule {
                 let paths = Paths::new();
                 let page = crate::page::undo(&paths, &which).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "undo", &page.name, &[]);
-                Ok(page)
+                Ok(with_runtimes(cx, &which, page))
             },
         ));
         r.action(action(

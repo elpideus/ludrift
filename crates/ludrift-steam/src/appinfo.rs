@@ -22,6 +22,8 @@ pub struct AppInfo {
     pub has_eula: bool,
     /// Its licenses: what Steam asks to accept before installing it.
     pub eulas: Vec<Eula>,
+    /// The compatibility tools it lists (Steam Play's manifest app): (name, display name).
+    pub compat_tools: Vec<(String, String)>,
 }
 
 /// One license (EULA) of an app, as appinfo lists it.
@@ -158,6 +160,14 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
                             _ => {}
                         }
                     }
+                }
+                // appinfo/extended/compat_tools/<name>/display_name (Steam Play's manifest)
+                if path.len() == 4
+                    && path[1] == "extended"
+                    && path[2] == "compat_tools"
+                    && key == "display_name"
+                {
+                    info.compat_tools.push((path[3].clone(), value.to_string()));
                 }
                 let in_common = path.len() == 2 && path[1] == "common";
                 if in_common && key.eq_ignore_ascii_case("name") {
@@ -315,6 +325,7 @@ mod tests {
                 kind: "game".into(),
                 has_eula: false,
                 eulas: Vec::new(),
+                compat_tools: Vec::new(),
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
@@ -364,6 +375,7 @@ mod real {
         if let Some(a) = all.get(&268910) {
             println!("Cuphead: kind {}, licenses {:?}", a.kind, a.eulas);
         }
+        println!("compat tools: {:?}", crate::compat_tools(&root));
         for (id, a) in with.iter().take(4) {
             println!("  {id} {}: {:?}", a.name, a.eulas);
         }

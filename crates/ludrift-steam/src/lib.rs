@@ -445,6 +445,162 @@ impl Vdf {
             Vdf::Str(_) => &[],
         }
     }
+
+    /// The map at this path, made where missing (keys compare without case).
+    pub fn map_at(&mut self, keys: &[&str]) -> &mut Vec<(String, Vdf)> {
+        let mut node = self;
+        for k in keys {
+            if !matches!(node, Vdf::Map(_)) {
+                *node = Vdf::Map(Vec::new());
+            }
+            let Vdf::Map(m) = node else { unreachable!() };
+            let i = match m.iter().position(|(key, _)| key.eq_ignore_ascii_case(k)) {
+                Some(i) => i,
+                None => {
+                    m.push(((*k).to_string(), Vdf::Map(Vec::new())));
+                    m.len() - 1
+                }
+            };
+            node = &mut m[i].1;
+        }
+        if !matches!(node, Vdf::Map(_)) {
+            *node = Vdf::Map(Vec::new());
+        }
+        let Vdf::Map(m) = node else { unreachable!() };
+        m
+    }
+
+    /// Steam's text format: tabs, quoted keys and values, escaped quotes and backslashes.
+    pub fn to_text(&self) -> String {
+        fn quote(s: &str) -> String {
+            format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+        fn write(entries: &[(String, Vdf)], depth: usize, out: &mut String) {
+            let tabs = "\t".repeat(depth);
+            for (k, v) in entries {
+                match v {
+                    Vdf::Str(s) => out.push_str(&format!("{tabs}{}\t\t{}\n", quote(k), quote(s))),
+                    Vdf::Map(m) => {
+                        out.push_str(&format!("{tabs}{}\n{tabs}{{\n", quote(k)));
+                        write(m, depth + 1, out);
+                        out.push_str(&format!("{tabs}}}\n"));
+                    }
+                }
+            }
+        }
+        let mut out = String::new();
+        write(self.entries(), 0, &mut out);
+        out
+    }
+}
+
+/// Sets the compatibility tool (a Proton build, by Steam's name for it) a game starts with, in
+/// Steam's `config/config.vdf`, with Steam closed. None: Steam's own choice.
+pub fn set_compat_tool(steam_root: &Path, app_id: u64, tool: Option<&str>) -> Result<(), String> {
+    if steam_running(steam_root) {
+        return Err(
+            "Steam is running: close it first (Steam rewrites its settings when it quits)".into(),
+        );
+    }
+    let path = steam_root.join("config/config.vdf");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v = Vdf::parse(&text);
+    let map = v.map_at(&[
+        "InstallConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "CompatToolMapping",
+    ]);
+    let id = app_id.to_string();
+    map.retain(|(k, _)| k != &id);
+    if let Some(tool) = tool.filter(|t| !t.is_empty()) {
+        map.push((
+            id,
+            Vdf::Map(vec![
+                ("name".into(), Vdf::Str(tool.to_string())),
+                ("config".into(), Vdf::Str(String::new())),
+                ("priority".into(), Vdf::Str("250".into())),
+            ]),
+        ));
+    }
+    let new = v.to_text();
+    if new != text {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let tmp = path.with_extension("vdf.ludrift-tmp");
+        std::fs::write(&tmp, &new).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The compatibility tools Steam offers: (its name for it, the name people see). Valve's Protons
+/// come from Steam's app cache (Steam Play, app 891390; Steam fetches one when a game needs it);
+/// builds such as GE-Proton from `compatibilitytools.d` (Steam's own and the system's).
+pub fn compat_tools(steam_root: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = crate::appinfo::app_info(steam_root, 891390)
+        .map(|a| a.compat_tools)
+        .unwrap_or_default();
+    for dir in [
+        steam_root.join("compatibilitytools.d"),
+        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+    ] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(text) = std::fs::read_to_string(e.path().join("compatibilitytool.vdf")) else {
+                continue;
+            };
+            let v = Vdf::parse(&text);
+            if let Some(tools) = v.path(&["compatibilitytools", "compat_tools"]) {
+                for (name, tool) in tools.entries() {
+                    let shown = tool.get("display_name").and_then(Vdf::str).unwrap_or(name);
+                    out.push((name.clone(), shown.to_string()));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        tool_order(a)
+            .partial_cmp(&tool_order(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// Where a tool goes in the list: Valve's Experimental and Hotfix, its numbered Protons newest first,
+/// other builds by name, the legacy runtime last.
+fn tool_order((name, shown): &(String, String)) -> (u8, f64, String) {
+    let lower = shown.to_lowercase();
+    if name == "proton_experimental" {
+        return (0, 0.0, lower);
+    }
+    if name == "proton_hotfix" {
+        return (1, 0.0, lower);
+    }
+    if name.starts_with("proton_") {
+        // "Proton 9.0-4" → 9.0, "Proton 3.16-9" → 3.16 (minor parts count as written)
+        let version = shown
+            .split_whitespace()
+            .nth(1)
+            .and_then(|v| v.split('-').next())
+            .map(|v| {
+                let mut parts = v.split('.');
+                let major: f64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0.0);
+                let minor: f64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0.0);
+                major + minor / 1000.0
+            })
+            .unwrap_or(0.0);
+        return (2, -version, lower);
+    }
+    if name.contains("legacy") || name.contains("steamlinuxruntime") {
+        return (4, 0.0, lower);
+    }
+    (3, 0.0, lower)
 }
 
 fn parse_map(chars: &mut std::iter::Peekable<std::str::Chars>) -> Vec<(String, Vdf)> {
@@ -654,6 +810,51 @@ pub fn run_id(id: u64) -> u64 {
 
 #[cfg(test)]
 mod vdf_tests {
+
+    #[test]
+    fn a_game_gets_its_compatibility_tool() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(
+            root.join("config/config.vdf"),
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"SourceModInstallPath\"\t\t\"C:\\\\x\"\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+        set_compat_tool(root, 268910, Some("proton_experimental")).unwrap();
+        let read = |root: &Path| {
+            let text = std::fs::read_to_string(root.join("config/config.vdf")).unwrap();
+            let v = Vdf::parse(&text);
+            (
+                v.path(&[
+                    "InstallConfigStore",
+                    "Software",
+                    "Valve",
+                    "Steam",
+                    "CompatToolMapping",
+                    "268910",
+                    "name",
+                ])
+                .and_then(Vdf::str)
+                .map(str::to_string),
+                v.path(&[
+                    "InstallConfigStore",
+                    "Software",
+                    "Valve",
+                    "Steam",
+                    "SourceModInstallPath",
+                ])
+                .and_then(Vdf::str)
+                .map(str::to_string),
+            )
+        };
+        assert_eq!(
+            read(root),
+            (Some("proton_experimental".into()), Some("C:\\x".into()))
+        );
+        set_compat_tool(root, 268910, None).unwrap();
+        assert_eq!(read(root).0, None);
+    }
     use super::*;
 
     #[test]

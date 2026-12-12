@@ -75,6 +75,10 @@ pub const GROUPS: &[Group] = &[
         title: "How it starts",
     },
     Group {
+        id: "compat",
+        title: "Compatibility",
+    },
+    Group {
         id: "screen",
         title: "Screen",
     },
@@ -190,6 +194,11 @@ pub fn builtin() -> Vec<SettingDef> {
     use Kind::*;
     let gs = "Needs Gamescope";
     vec![
+        // compatibility: its choices are filled when a page is shown (the builds on this PC)
+        B::new("runtime", "compat", "Proton / Wine", Choice, "")
+            .choices(&[("", "Default")])
+            .help("The build a Windows game runs with. Default: the one in Ludrift's Settings → Compatibility.")
+            .local_only(),
         // screen
         B::new("gamescope", "screen", "Gamescope", Toggle, false)
             .help("Runs the game in its own compositor, to render below the screen’s resolution and upscale."),

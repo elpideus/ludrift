@@ -155,7 +155,7 @@ impl Module for SteamModule {
             "steam.play",
             "Plays a game of Ludrift's Steam: starts that Steam silently when it isn't running, waits for the game to end, then closes it.",
             Safety::NeverForAi,
-            |_, input: PlayInput| play(input.app_id).map_err(ActionError::Failed),
+            |cx, input: PlayInput| play(cx, input.app_id).map_err(ActionError::Failed),
         ));
         r.action(action(
             "steam.status",
@@ -658,7 +658,38 @@ struct Played {
 
 /// Starts a game of Ludrift's Steam and stays until it ends. When that Steam wasn't running, it's
 /// started silently for the game and closed a few seconds after it.
-fn play(app_id: u64) -> Result<Played, String> {
+/// The compatibility tool a Steam game starts with, as Steam names it: the game's "Proton / Wine"
+/// setting, else Ludrift's default build (matched to Steam's list by name). None: Steam chooses.
+fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> Option<String> {
+    let chosen = cx
+        .call("settings.view", serde_json::json!({ "steam_id": app }))
+        .ok()
+        .and_then(|page| {
+            page["settings"]
+                .as_array()?
+                .iter()
+                .find(|s| s["key"] == "runtime")
+                .and_then(|s| s["value"].as_str())
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        });
+    if chosen.is_some() {
+        return chosen;
+    }
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let default = norm(&ludrift_core::prefs::Prefs::load().runtime?);
+    ludrift_steam::compat_tools(root)
+        .into_iter()
+        .find(|(name, shown)| norm(name) == default || norm(shown) == default)
+        .map(|(name, _)| name)
+}
+
+fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
     use std::time::{Duration, Instant};
     let steam = Instance::ludrift();
     if !steam.installed() {
@@ -679,6 +710,9 @@ fn play(app_id: u64) -> Result<Played, String> {
         let _ =
             ludrift_steam::set_launch_options(&steam.root(), app_id, |old| wrapped(old, &wrapper));
     }
+    // its Proton build: Steam fetches a Valve one it doesn't have yet
+    let tool = steam_tool(cx, &steam.root(), app_id);
+    ludrift_steam::set_compat_tool(&steam.root(), app_id, tool.as_deref())?;
     let games = ludrift_core::prefs::Prefs::load()
         .folder()
         .join("PC_Games/Steam");

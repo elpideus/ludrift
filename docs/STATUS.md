@@ -85,7 +85,7 @@
   notification ("Ana (3 messages)", the newest text). Event `notification.new`; `ludrift
   notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
   and a friend's real messages were taken; the toast showed above a fullscreen window and left
-  after its time.
+  after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).

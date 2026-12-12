@@ -389,6 +389,26 @@ impl Library {
         }
     }
 
+    /// Opens the game's Wine prefix folder, when it has one.
+    pub fn open_prefix(&mut self, id: i64, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Prefix {
+            path: String,
+            exists: bool,
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "prefix.info",
+            game,
+            cx,
+            |this, result: Result<Prefix, String>, _| match result {
+                Ok(p) if p.exists => crate::pages::open(&p.path),
+                Ok(_) => this.notice = Some("No prefix yet.".into()),
+                Err(e) => this.notice = Some(e),
+            },
+        );
+    }
+
     /// Asks the game's store to uninstall it (the store asks to confirm).
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
         #[derive(Deserialize)]

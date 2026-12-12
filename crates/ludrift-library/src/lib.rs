@@ -13,7 +13,9 @@ pub mod art;
 pub mod db;
 pub mod launch;
 pub mod model;
+pub mod prefix;
 pub mod queries;
+pub mod umu;
 
 use ludrift_core::{
     ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
@@ -39,6 +41,27 @@ fn changed(cx: &Context, game: Option<i64>) {
         "library.changed",
         serde_json::json!({ "game": game }),
     ));
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrefixRun {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// The Windows program to run inside the game's prefix (a full path).
+    program: String,
+    /// Its arguments.
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Winetricks {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// What winetricks installs or sets: vcrun2022, d3dcompiler_47, corefonts…
+    verbs: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -202,6 +225,56 @@ impl Module for LibraryModule {
             "Lists games, filtered and sorted (installed, favourites, status, store, collection, search).",
             Safety::Reads,
             |_, filter: Filter| queries::list(&open()?, &filter).map_err(failed),
+        ));
+        r.action(action(
+            "prefix.info",
+            "Shows a game's Wine prefix: where it is, whose it is (Ludrift's or Steam's) and its size.",
+            Safety::Reads,
+            |_, g: GameRef| with_game(&g.game, |conn, id| Ok(prefix::locate(&queries::info(conn, id)?))),
+        ));
+        r.action(action(
+            "prefix.run",
+            "Runs a Windows program inside a game's prefix (an installer, a mod tool, a setup program).",
+            Safety::Changes,
+            |cx, input: PrefixRun| {
+                let info = with_game(&input.game, queries::info)?;
+                let cmd = prefix::command(cx, &info, &input.program, &input.args).map_err(failed)?;
+                launch::spawn_detached(launch::build(&cmd))
+                    .map_err(|e| failed(format!("can't start {}: {e}", input.program)))?;
+                Ok(serde_json::json!({ "started": input.program }))
+            },
+        ));
+        r.action(action(
+            "prefix.winetricks",
+            "Installs Windows components into a game's prefix with winetricks (through umu).",
+            Safety::Changes,
+            |cx, input: Winetricks| {
+                if input.verbs.is_empty()
+                    || input
+                        .verbs
+                        .iter()
+                        .any(|v| v.starts_with('-') || v.contains(char::is_whitespace))
+                {
+                    return Err(failed(
+                        "say which components: verbs=vcrun2022,corefonts".into(),
+                    ));
+                }
+                let info = with_game(&input.game, queries::info)?;
+                let cmd = prefix::command(cx, &info, "winetricks", &input.verbs).map_err(failed)?;
+                launch::spawn_detached(launch::build(&cmd))
+                    .map_err(|e| failed(format!("can't start winetricks: {e}")))?;
+                Ok(serde_json::json!({ "installing": input.verbs }))
+            },
+        ));
+        r.action(action(
+            "prefix.delete",
+            "Deletes a game's Wine prefix, and the saves kept in it (Ludrift's prefixes only).",
+            Safety::NeverForAi,
+            |_, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                let path = prefix::delete(&info).map_err(failed)?;
+                Ok(serde_json::json!({ "deleted": path }))
+            },
         ));
         r.action(action(
             "art.fetch",

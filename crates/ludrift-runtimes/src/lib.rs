@@ -141,6 +141,49 @@ pub fn installed(home: &Path, ludrift: &Path) -> Vec<Runtime> {
     all
 }
 
+/// The Proton build for Windows games that don't pick one: the one named in the preferences, else
+/// the newest GE-Proton (Ludrift's first, then Steam's), else Proton Experimental. `None`: umu picks
+/// (it fetches its own UMU-Proton).
+pub fn default_runtime(all: &[Runtime], preferred: Option<&str>) -> Option<Runtime> {
+    let protons: Vec<&Runtime> = all.iter().filter(|r| r.kind == Kind::Proton).collect();
+    if let Some(name) = preferred
+        && let Some(r) = protons.iter().find(|r| r.name == name)
+    {
+        return Some((*r).clone());
+    }
+    let ge = |r: &&&Runtime| {
+        let n = r.version.as_deref().unwrap_or(&r.name).to_ascii_lowercase();
+        n.contains("ge-proton") || r.name.to_ascii_lowercase().contains("proton-ge")
+    };
+    let newest = |list: Vec<&&Runtime>| -> Option<Runtime> {
+        list.into_iter()
+            .max_by_key(|r| version_key(r.version.as_deref().unwrap_or(&r.name)))
+            .map(|r| (*r).clone())
+    };
+    newest(
+        protons
+            .iter()
+            .filter(|r| r.source == "ludrift")
+            .filter(ge)
+            .collect(),
+    )
+    .or_else(|| newest(protons.iter().filter(ge).collect()))
+    .or_else(|| {
+        protons
+            .iter()
+            .find(|r| r.name.contains("Experimental"))
+            .map(|r| (*r).clone())
+    })
+}
+
+/// Sorts versions like GE-Proton10-9 < GE-Proton10-25 < GE-Proton11-1: by their numbers.
+fn version_key(v: &str) -> Vec<u64> {
+    v.split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect()
+}
+
 /// Where builds can be downloaded from: GitHub releases.
 pub struct Source {
     pub id: &'static str,
@@ -499,6 +542,13 @@ struct InstallInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DefaultInput {
+    /// The Proton build's name, as `runtimes list` shows it; empty: back to the newest GE-Proton.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RemoveInput {
     /// The build's name, as `runtimes list` shows it for a Ludrift build.
     name: String,
@@ -526,6 +576,35 @@ impl Module for RuntimesModule {
             "Lists the Proton and Wine builds on this PC: Ludrift's, Steam's, Heroic's and the system's.",
             Safety::Reads,
             |_, _: NoInput| Ok(installed(&home(), &runtimes_dir())),
+        ));
+        r.action(action(
+            "runtimes.default",
+            "Shows the Proton build Windows games use when they don't pick one.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let prefs = Prefs::load();
+                let all = installed(&home(), &runtimes_dir());
+                Ok(serde_json::json!({
+                    "runtime": default_runtime(&all, prefs.runtime.as_deref()),
+                    "chosen": prefs.runtime,
+                }))
+            },
+        ));
+        r.action(action(
+            "runtimes.set-default",
+            "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton).",
+            Safety::Changes,
+            |_, input: DefaultInput| {
+                let all = installed(&home(), &runtimes_dir());
+                let name = input.name.trim();
+                if !name.is_empty() && !all.iter().any(|r| r.kind == Kind::Proton && r.name == name) {
+                    return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)")));
+                }
+                let mut prefs = Prefs::load();
+                prefs.runtime = (!name.is_empty()).then(|| name.to_string());
+                prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
+                Ok(serde_json::json!({ "runtime": prefs.runtime }))
+            },
         ));
         r.action(action(
             "runtimes.sources",
@@ -625,6 +704,40 @@ mod tests {
         );
         assert_eq!(all[0].version.as_deref(), Some("GE-Proton10-25"));
         assert!(all[0].removable);
+    }
+
+    #[test]
+    fn the_default_is_the_newest_ge_proton() {
+        let r = |name: &str, source: &'static str, version: &str| Runtime {
+            name: name.into(),
+            kind: Kind::Proton,
+            source,
+            path: "/x".into(),
+            version: Some(version.into()),
+            removable: source == "ludrift",
+        };
+        let all = vec![
+            r("Proton - Experimental", "valve", "experimental-11.0"),
+            r("Proton-GE Latest", "steam", "GE-Proton11-17"),
+            r("GE-Proton10-25", "ludrift", "GE-Proton10-25"),
+            r("GE-Proton10-9", "ludrift", "GE-Proton10-9"),
+        ];
+        assert_eq!(default_runtime(&all, None).unwrap().name, "GE-Proton10-25");
+        assert_eq!(
+            default_runtime(&all, Some("Proton - Experimental"))
+                .unwrap()
+                .name,
+            "Proton - Experimental"
+        );
+        assert_eq!(
+            default_runtime(&all[..2], None).unwrap().name,
+            "Proton-GE Latest"
+        );
+        assert_eq!(
+            default_runtime(&all[..1], None).unwrap().name,
+            "Proton - Experimental"
+        );
+        assert!(default_runtime(&[], None).is_none());
     }
 
     #[test]

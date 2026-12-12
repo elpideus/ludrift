@@ -56,7 +56,20 @@ fn command_for(
     copy: &Copy,
 ) -> Result<LaunchCommand, String> {
     if copy.store == "custom" {
-        return queries::custom_command(conn, &copy.store_id);
+        let cmd = queries::custom_command(conn, &copy.store_id)?;
+        // a Windows program goes through umu, with its own prefix
+        if crate::umu::is_windows_program(&cmd.program) {
+            let name: String = conn
+                .query_row(
+                    "SELECT g.name FROM games g JOIN entries e ON e.game = g.id \
+                     WHERE e.store = 'custom' AND e.store_id = ?1",
+                    [&copy.store_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            return crate::umu::wrap(cx, &name, cmd);
+        }
+        return Ok(cmd);
     }
     cx.engine()
         .store(&copy.store)
@@ -64,7 +77,7 @@ fn command_for(
         .launch(&copy.store_id)
 }
 
-fn build(cmd: &LaunchCommand) -> Command {
+pub(crate) fn build(cmd: &LaunchCommand) -> Command {
     let mut c = Command::new(&cmd.program);
     c.args(&cmd.args).envs(&cmd.env);
     if let Some(dir) = &cmd.working_dir {
@@ -73,8 +86,6 @@ fn build(cmd: &LaunchCommand) -> Command {
     c
 }
 
-/// Starts a command in its own process group, with no terminal attached, so it outlives whoever
-/// started it and Ctrl+C in a terminal doesn't stop it.
 #[derive(Serialize)]
 pub struct Uninstalling {
     pub game: String,
@@ -105,7 +116,9 @@ pub fn uninstall(cx: &Context, game: i64, store: Option<&str>) -> Result<Uninsta
     })
 }
 
-fn spawn_detached(mut c: Command) -> std::io::Result<()> {
+/// Starts a command in its own process group, with no terminal attached, so it outlives whoever
+/// started it and Ctrl+C in a terminal doesn't stop it.
+pub(crate) fn spawn_detached(mut c: Command) -> std::io::Result<()> {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

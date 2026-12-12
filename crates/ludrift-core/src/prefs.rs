@@ -15,6 +15,9 @@ pub struct Prefs {
     /// The main Ludrift folder (launchers, games, prefixes, runtimes, clips: SPEC.md section 6).
     /// Unset: `~/Games/Ludrift`.
     pub folder: Option<String>,
+    /// The Proton build for Windows games that don't pick one (its name, as `runtimes list` shows
+    /// it). Unset: the newest GE-Proton found.
+    pub runtime: Option<String>,
 }
 
 /// Where the preferences file is.
@@ -89,12 +92,14 @@ mod tests {
         let p = Prefs {
             ai_access: AiAccess::ReadOnly,
             folder: Some("~/Play".into()),
+            runtime: Some("GE-Proton10-25".into()),
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);
         Prefs {
             ai_access: AiAccess::Allow,
             folder: None,
+            runtime: None,
         }
         .save_to(&file)
         .unwrap();

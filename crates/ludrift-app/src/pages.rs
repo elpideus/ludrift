@@ -782,6 +782,16 @@ fn more_menu(
                         .on_click(move |_, _, _| open(&dir)),
                 );
             }
+            {
+                let library = library.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Open prefix folder")
+                        .icon(IconName::FolderClosed)
+                        .on_click(move |_, _, cx| {
+                            library.update(cx, |l, cx| l.open_prefix(id, cx)).ok();
+                        }),
+                );
+            }
             if let Some(app) = steam.clone() {
                 menu = menu.item(
                     PopupMenuItem::new("Steam store page")
@@ -806,7 +816,7 @@ fn more_menu(
 }
 
 /// Opens a folder or a web page with the desktop's default program.
-fn open(target: &str) {
+pub fn open(target: &str) {
     std::process::Command::new("xdg-open")
         .arg(target)
         .stdin(std::process::Stdio::null())

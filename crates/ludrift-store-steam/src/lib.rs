@@ -257,10 +257,11 @@ fn license_text(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Starts Ludrift's closed Steam out of sight for an install. A game's licenses (from Steam's
-/// app cache) are put to the user first; once accepted they're recorded in Steam through its
-/// interface's debugging port, which exists only in Steam's private network. Then Steam installs
-/// it with no window: its only library is Ludrift's games folder, so it doesn't ask where.
+/// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
+/// through its interface's debugging port, which exists only in Steam's private network. A game's
+/// licenses (from Steam's app cache) are put to the user in Ludrift first, and the accepted ones
+/// recorded in Steam; then Steam's installer starts the install with no window: its only library is
+/// Ludrift's games folder, so it has nothing to ask.
 fn start_install(
     steam: &Instance,
     session: &hidden::Session,
@@ -268,18 +269,12 @@ fn start_install(
     name: &str,
     ask: &dyn Fn(&ludrift_core::Question) -> bool,
 ) -> Result<(), String> {
-    let install_url = format!("steam://install/{app}");
+    if !private_net::available() || bridge_path().is_none() {
+        return Err("Installing Steam games needs pasta (the passt package).".into());
+    }
     let licenses = ludrift_steam::app_info(&steam.root(), app)
         .map(|a| a.eulas)
         .unwrap_or_default();
-    if licenses.is_empty() {
-        steam
-            .hidden_command(session)
-            .arg(&install_url)
-            .spawn()
-            .map_err(|e| format!("can't start Steam: {e}"))?;
-        return Ok(());
-    }
     for l in &licenses {
         let what = if l.name.is_empty() {
             "License agreement"
@@ -295,11 +290,6 @@ fn start_install(
         if !ask(&question) {
             return Err(format!("{name} not installed: license declined."));
         }
-    }
-    if !private_net::available() || bridge_path().is_none() {
-        return Err(format!(
-            "{name}: recording the accepted license needs pasta (the passt package)."
-        ));
     }
     cdp::enable(&steam.root())?;
     let private = private_net::start(steam, session, &instance::HIDDEN);
@@ -317,13 +307,7 @@ fn start_install(
             &["accept-eula", &app.to_string(), &l.id, &l.version],
         )?;
     }
-    // to the running Steam, through its own pipe
-    steam
-        .command()
-        .arg(&install_url)
-        .spawn()
-        .map_err(|e| format!("can't reach Steam: {e}"))?;
-    Ok(())
+    bridge(&private, &["install", &app.to_string()]).map(|_| ())
 }
 
 /// Removes an installed game while Steam is closed: its folder and Steam's record of it. Saves in
@@ -451,7 +435,10 @@ impl Store for SteamStore {
                     id: app.id.to_string(),
                     name: app.name,
                     installed: app.fully_installed,
-                    install_dir: Some(app.install_dir),
+                    // the real place (PC_Games/Steam), not Steam's link to it
+                    install_dir: Some(
+                        std::fs::canonicalize(&app.install_dir).unwrap_or(app.install_dir),
+                    ),
                     size_bytes: Some(app.size_on_disk).filter(|s| *s > 0),
                     playtime_minutes: user.playtime_minutes,
                     last_played: user.last_played.or(app.last_played),
@@ -551,25 +538,31 @@ impl Store for SteamStore {
             .map(|a| a.name)
             .unwrap_or_else(|| format!("Steam game {app}"));
         let mut session = None;
+        // a download Steam already has (started earlier, paused): Steam resumes it by itself
+        let underway = download_state(&steam.root(), app).is_some();
         if steam.running() {
-            // Steam is busy (a game runs): it can install, but no license could be shown now
-            if ludrift_steam::app_info(&steam.root(), app).is_some_and(|a| a.has_eula) {
+            // Steam runs for a game: Ludrift can't drive its installer now, and never shows Steam
+            if !underway {
                 return Err(format!(
-                    "{name} has a license to accept: install it when no game runs."
+                    "A game is running: install {name} after it closes."
                 ));
             }
-            steam
-                .command()
-                .arg(format!("steam://install/{app}"))
-                .spawn()
-                .map_err(|e| format!("can't reach Steam: {e}"))?;
         } else {
             let games = ludrift_core::prefs::Prefs::load()
                 .folder()
                 .join("PC_Games/Steam");
             steam.ensure_games_folder(&games)?;
             let s = hidden::Session::new()?;
-            if let Err(e) = start_install(&steam, &s, app, &name, ask) {
+            let started = if underway {
+                steam
+                    .hidden_command(&s)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("can't start Steam: {e}"))
+            } else {
+                start_install(&steam, &s, app, &name, ask)
+            };
+            if let Err(e) = started {
                 steam.shutdown_and_wait();
                 return Err(e);
             }
@@ -730,6 +723,37 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
             .map(|d| d.join(program))
             .find(|p| p.is_file())
     })
+}
+
+/// For developing: Ludrift's Steam hidden in its private network with the port open, kept up for
+/// a few minutes; the namespace's process id is written to `$LUDRIFT_DEV_PID_FILE` for nsenter.
+///     LUDRIFT_DEV_PID_FILE=… cargo test -p ludrift-store-steam dev_hidden_steam -- --ignored
+#[cfg(test)]
+mod dev {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn dev_hidden_steam() {
+        let steam = Instance::ludrift();
+        let session = hidden::Session::new().unwrap();
+        cdp::enable(&steam.root()).unwrap();
+        let private = private_net::start(&steam, &session, &instance::HIDDEN).unwrap();
+        let ready = bridge(&private, &["probe"]);
+        cdp::disable(&steam.root());
+        ready.unwrap();
+        std::fs::write(
+            std::env::var("LUDRIFT_DEV_PID_FILE").unwrap(),
+            private.pid.to_string(),
+        )
+        .unwrap();
+        let minutes: u64 = std::env::var("LUDRIFT_DEV_MINUTES")
+            .ok()
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(5);
+        std::thread::sleep(std::time::Duration::from_secs(minutes * 60));
+        steam.shutdown_and_wait();
+    }
 }
 
 #[cfg(test)]

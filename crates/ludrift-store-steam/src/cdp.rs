@@ -107,6 +107,69 @@ pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), 
     .map(|_| ())
 }
 
+/// Installs a game the way Steam's own interface does when you press Install: through its
+/// install manager's `InstallApp`, so the interface knows the install was asked for and starts it
+/// without its dialog when there's nothing to ask (one library, enough space, licenses accepted).
+/// The manager is found in the interface's loaded modules by its method names (`InstallApp`,
+/// `OnShowInstallWizard`), as Decky Loader finds Steam's parts. When Steam would need to ask
+/// (where to install, a key, a password), that step is cancelled and the reason given: no dialog
+/// is left open.
+pub fn install(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    let js = format!(
+        r#"(async()=>{{
+const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
+let req; ch.push([[Math.random()],{{}},r=>{{req=r}}]);
+if(!req||!req.m) return 'no modules';
+// loaded modules come from Steam's own cache; the module cache itself isn't always exposed
+const exportsOf=id=>{{ try{{ return req.c&&req.c[id]?req.c[id].exports:req(id) }}catch(e){{ return null }} }};
+let mgr=null;
+for(const id of Object.keys(req.m)){{
+  const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
+  for(const k of Object.keys(ex)){{ let v; try{{v=ex[k]}}catch(e){{continue}}
+    if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){{mgr=v;break}} }}
+  if(mgr) break;
+}}
+if(!mgr) return 'no install manager';
+if(typeof mgr.BShowDiskSettingsForInstall!=='function') return 'Steam changed: no silent install';
+const I=SteamClient.Installs;
+// Desktop Steam always asks where to install; in its controller mode (a Steam Deck) it doesn't
+// when there's one library. For this one install the folder question answers no, as there; the
+// change lives in this Steam's memory only and is undone below.
+const ask=mgr.BShowDiskSettingsForInstall;
+mgr.BShowDiskSettingsForInstall=function(N){{
+  const ours=this.m_unAppIDExpectedInstall==={app}&&(N.rgApps||[]).some(a=>a.nAppID==={app});
+  const fits=N.nDiskSpaceRequired<N.nDiskSpaceAvailable&&N.iUnmountedFolder===-1;
+  return ours&&fits?false:ask.call(this,N);
+}};
+const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; }};
+// "0": this PC (Steam's local client id)
+try{{ mgr.InstallApp({app},"0"); }}catch(e){{ undo(); return 'InstallApp: '+e; }}
+let seen=false, inConfig=0;
+const asks={{4:'a product key',6:'a password',8:'a license',11:'another disc',12:'a product key',13:'a sign-up'}};
+const done=r=>{{ undo(); return r; }};
+for(let i=0;i<120;i++){{
+  await new Promise(r=>setTimeout(r,250));
+  const s=await I.GetInstallManagerInfo(); const st=s.eInstallState;
+  if(s.currentAppID==={app}||(s.rgApps||[]).some(a=>a.nAppID==={app})) seen=true;
+  if(st===14||(seen&&st===0)) return done('ok');
+  if(st===15) return done('failed: '+(s.errorDetail||('error '+s.eAppError)));
+  if(st===16) return done('cancelled');
+  if(asks[st]){{ await I.CancelInstall(); return done('asks for '+asks[st]); }}
+  if(st===7){{ inConfig++; if(inConfig>12){{ await I.CancelInstall();
+    return done(s.nDiskSpaceRequired>=s.nDiskSpaceAvailable?'not enough space':'asks where to install'); }} }}
+}}
+const s=await I.GetInstallManagerInfo();
+return done(seen?'ok':'no answer (state '+s.eInstallState+')');
+}})()"#
+    );
+    match eval(page, &js)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(format!("Steam's installer: {why}")),
+        None => Err("Steam's installer gave no answer.".into()),
+    }
+}
+
 fn check_app(app: u64) -> Result<(), String> {
     if app == 0 || app >= 0x8000_0000 {
         return Err("not a Steam app id".into());

@@ -2,6 +2,7 @@
 //! (`nsenter`), the only place where Steam's debugging port exists.
 //!
 //!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
+//!     ludrift-steam-bridge install <app id>                     installs it, no dialog
 //!     ludrift-steam-bridge probe                                Steam's interface answers
 //!     ludrift-steam-bridge eval <javascript>                    diagnostics
 //!
@@ -26,12 +27,13 @@ fn main() {
     {
         ["accept-eula", a, id, version] => app(a)
             .and_then(|a| cdp::accept_eula(&page()?, a, id, version).map(|_| "ok".to_string())),
+        ["install", a] => app(a).and_then(|a| cdp::install(&page()?, a).map(|_| "ok".to_string())),
         ["probe"] => page().map(|_| "ok".to_string()),
         ["eval", js] => page()
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | probe | eval <js>"
+            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | probe | eval <js>"
                 .to_string(),
         ),
     };

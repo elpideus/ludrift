@@ -62,6 +62,32 @@ struct GameValues {
     pinned_preset: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetInput {
+    /// The game's settings file: its key or its name.
+    game: Option<String>,
+    /// Or a Steam app id (the game gets its settings file now if it has none).
+    steam_id: Option<u64>,
+    /// The game's name, for a Steam game's new settings file.
+    name: Option<String>,
+    /// The settings to change, by key (see `settings view`): a switch, a number or text; null
+    /// removes the game's own value.
+    values: BTreeMap<String, Option<serde_json::Value>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ResetInput {
+    /// The game's settings file: its key or its name.
+    game: Option<String>,
+    /// Or a Steam app id.
+    steam_id: Option<u64>,
+    /// The settings to put back; empty puts back all of the game's own values.
+    #[serde(default)]
+    keys: Vec<String>,
+}
+
 impl Module for SettingsModule {
     fn info(&self) -> ModuleInfo {
         ModuleInfo {
@@ -120,6 +146,34 @@ impl Module for SettingsModule {
                     values: game.values,
                     pinned_preset: game.pinned,
                 })
+            },
+        ));
+        r.action(action(
+            "settings.view",
+            "Shows a game's settings page: every setting with its value, where the value comes from, whether it applies, and the community profile's suggestions.",
+            Safety::Reads,
+            |_, which: crate::page::Which| crate::page::view(&Paths::new(), &which).map_err(ActionError::Failed),
+        ));
+        r.action(action(
+            "settings.set",
+            "Changes some of a game's settings (null removes the game's own value, so it follows the defaults).",
+            Safety::Changes,
+            |_, i: SetInput| {
+                let which = crate::page::Which { game: i.game, steam_id: i.steam_id, name: i.name };
+                crate::page::set(&Paths::new(), &which, &i.values).map_err(ActionError::Failed)
+            },
+        ));
+        r.action(action(
+            "settings.reset",
+            "Puts some (or all) of a game's settings back to the defaults.",
+            Safety::Changes,
+            |_, i: ResetInput| {
+                let which = crate::page::Which {
+                    game: i.game,
+                    steam_id: i.steam_id,
+                    name: None,
+                };
+                crate::page::reset(&Paths::new(), &which, &i.keys).map_err(ActionError::Failed)
             },
         ));
         r.action(action(

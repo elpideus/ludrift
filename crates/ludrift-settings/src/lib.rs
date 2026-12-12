@@ -7,6 +7,7 @@ pub mod config;
 pub mod fixes;
 pub mod import;
 pub mod module;
+pub mod page;
 pub mod paths;
 pub mod plan;
 pub mod profile;

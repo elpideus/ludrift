@@ -4395,6 +4395,7 @@ dependencies = [
  "image",
  "ludrift-core",
  "ludrift-modules",
+ "serde",
  "serde_json",
 ]
 

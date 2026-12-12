@@ -19,6 +19,7 @@ env_logger.workspace = true
 gpui-kit.workspace = true
 ludrift-core.workspace = true
 ludrift-modules.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

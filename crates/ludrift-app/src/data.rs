@@ -1,0 +1,352 @@
+//! The window's data: what the library's actions return, loaded in the background so the window
+//! never waits on the disk or the network.
+//!
+//! The window only talks to actions, like every front end: these structs mirror the fields of the
+//! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
+
+use gpui_kit::Context;
+use ludrift_core::{Caller, Engine, GameDetails};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Art {
+    pub cover: Option<String>,
+    pub hero: Option<String>,
+    pub logo: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// A game in the library list (`library.list`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Game {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub stores: Vec<String>,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub playtime_minutes: u64,
+    pub last_played: Option<i64>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub favorite: bool,
+    pub rating: Option<u8>,
+    #[serde(default)]
+    pub art: Art,
+}
+
+/// One store copy (`game.info`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Copy {
+    pub store: String,
+    #[serde(default)]
+    pub installed: bool,
+    pub install_dir: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+/// Everything about the selected game (`game.info`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct GameInfo {
+    #[serde(flatten)]
+    pub game: Game,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub copies: Vec<Copy>,
+    #[serde(default)]
+    pub collections: Vec<String>,
+}
+
+/// The library as the window sees it.
+pub struct Library {
+    engine: Arc<Engine>,
+    /// Every game `library.list` returned, sorted by name.
+    pub games: Vec<Game>,
+    /// Still loading the first time.
+    pub loading: bool,
+    /// Why the library couldn't be read (no library module, a broken database…).
+    pub error: Option<String>,
+    pub selected: Option<i64>,
+    pub info: Option<GameInfo>,
+    /// Store details per game; `None` inside: asked, and the store has none.
+    pub details: HashMap<i64, Option<GameDetails>>,
+    /// The search box's text.
+    pub search: String,
+    /// The last thing that happened, for the status line ("Started Syberia").
+    pub notice: Option<String>,
+}
+
+impl Library {
+    /// Starts loading: refreshes the stores, then lists the games.
+    pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> Library {
+        let library = Library {
+            engine,
+            games: Vec::new(),
+            loading: true,
+            error: None,
+            selected: None,
+            info: None,
+            details: HashMap::new(),
+            search: String::new(),
+            notice: None,
+        };
+        library.reload(true, cx);
+        library
+    }
+
+    /// A library that loads nothing (for tests and pictures of an empty library).
+    pub fn empty(engine: Arc<Engine>) -> Library {
+        Library {
+            engine,
+            games: Vec::new(),
+            loading: false,
+            error: None,
+            selected: None,
+            info: None,
+            details: HashMap::new(),
+            search: String::new(),
+            notice: None,
+        }
+    }
+
+    /// Runs an action off the UI thread, then hands its typed result to `done` on it.
+    fn call<T: DeserializeOwned + Send + 'static>(
+        &self,
+        action: &'static str,
+        input: Value,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Library, Result<T, String>, &mut Context<Self>) + 'static,
+    ) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    engine
+                        .call(Caller::Window, action, input)
+                        .map_err(|e| e.to_string())
+                        .and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Lists the games again; with `refresh`, reads the stores first.
+    pub fn reload(&self, refresh: bool, cx: &mut Context<Self>) {
+        if refresh {
+            self.call::<Value>("library.refresh", Value::Null, cx, |this, _, cx| {
+                this.reload(false, cx)
+            });
+            return;
+        }
+        self.call(
+            "library.list",
+            Value::Null,
+            cx,
+            |this, result: Result<Vec<Game>, String>, cx| {
+                this.loading = false;
+                match result {
+                    Ok(games) => {
+                        this.games = games;
+                        this.error = None;
+                        // keep the selection when the game is still there, else pick the most recently played
+                        let keep = this
+                            .selected
+                            .filter(|id| this.games.iter().any(|g| g.id == *id));
+                        let pick = keep.or_else(|| {
+                            this.games
+                                .iter()
+                                .max_by_key(|g| g.last_played.unwrap_or(0))
+                                .map(|g| g.id)
+                        });
+                        if let Some(id) = pick {
+                            this.select(id, cx);
+                        }
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+            },
+        );
+    }
+
+    /// The games the search box lets through.
+    pub fn visible(&self) -> Vec<&Game> {
+        let words: Vec<String> = self
+            .search
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        self.games
+            .iter()
+            .filter(|g| {
+                let name = g.name.to_lowercase();
+                words.iter().all(|w| name.contains(w))
+            })
+            .collect()
+    }
+
+    pub fn selected_game(&self) -> Option<&Game> {
+        self.selected
+            .and_then(|id| self.games.iter().find(|g| g.id == id))
+    }
+
+    /// Selects a game and loads its info, then its store details (once per game).
+    pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        if self.info.as_ref().is_none_or(|i| i.game.id != id) {
+            self.info = None;
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.info",
+            game.clone(),
+            cx,
+            move |this, result: Result<GameInfo, String>, _| {
+                if this.selected == Some(id) {
+                    this.info = result.ok();
+                }
+            },
+        );
+        if !self.details.contains_key(&id) {
+            self.call(
+                "game.details",
+                game,
+                cx,
+                move |this, result: Result<Option<GameDetails>, String>, _| {
+                    this.details.insert(id, result.ok().flatten());
+                },
+            );
+        }
+    }
+
+    /// Starts a game.
+    pub fn launch(&mut self, id: i64, cx: &mut Context<Self>) {
+        let name = self
+            .games
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
+        self.notice = Some(format!("Starting {name}…"));
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.launch",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, _| {
+                this.notice = Some(match result {
+                    Ok(_) => format!("Started {name}"),
+                    Err(e) => e,
+                });
+            },
+        );
+    }
+
+    /// Sets a game's status, then shows the change.
+    pub fn set_status(&mut self, id: i64, status: &str, cx: &mut Context<Self>) {
+        let input = serde_json::json!({ "game": format!("#{id}"), "status": status });
+        self.call(
+            "game.status",
+            input,
+            cx,
+            move |this, _: Result<Value, String>, cx| {
+                this.reload(false, cx);
+            },
+        );
+    }
+
+    /// Marks or unmarks a favourite.
+    pub fn set_favorite(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let input = serde_json::json!({ "game": format!("#{id}"), "on": on });
+        self.call(
+            "game.favorite",
+            input,
+            cx,
+            move |this, _: Result<Value, String>, cx| {
+                this.reload(false, cx);
+            },
+        );
+    }
+}
+
+/// Minutes as people say them: "41 min", "12 h", "345 h".
+pub fn playtime(minutes: u64) -> String {
+    match minutes {
+        0 => "Never played".into(),
+        m if m < 60 => format!("{m} min played"),
+        m if m < 600 => format!("{:.1} h played", m as f64 / 60.0),
+        m => format!("{} h played", m / 60),
+    }
+}
+
+/// Bytes as people say them: "1.4 GB".
+pub fn size(bytes: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else {
+        format!("{:.0} MB", b / (1024.0 * 1024.0))
+    }
+}
+
+/// A Unix time as a date: "13 Nov 2026".
+pub fn date(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readable_numbers() {
+        assert_eq!(playtime(0), "Never played");
+        assert_eq!(playtime(41), "41 min played");
+        assert_eq!(playtime(95), "1.6 h played");
+        assert_eq!(playtime(20_700), "345 h played");
+        assert_eq!(size(110_559_769), "105 MB");
+        assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
+        assert_eq!(date(0), "1 Jan 1970");
+        assert_eq!(date(1_796_938_342), "10 Dec 2026");
+    }
+
+    #[test]
+    fn library_json_parses() {
+        let g: Game = serde_json::from_value(serde_json::json!({
+            "id": 7, "name": "Syberia", "stores": ["steam"], "installed": true,
+            "playtime_minutes": 41, "last_played": 1796938342, "status": "not-played",
+            "favorite": false, "hidden": false, "rating": null, "added": 1, "art": {"cover": "/c.jpg"}
+        }))
+        .unwrap();
+        assert_eq!(g.art.cover.as_deref(), Some("/c.jpg"));
+    }
+}

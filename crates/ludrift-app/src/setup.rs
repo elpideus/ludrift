@@ -48,6 +48,15 @@ struct Moved {
     note: String,
 }
 
+/// Ludrift's own Twintail (`twintail status`).
+#[derive(Clone, Debug, Default, Deserialize)]
+struct TwintailStatus {
+    installed: bool,
+    /// System packages its window needs that are missing.
+    missing: Vec<String>,
+    games: usize,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 struct SignIn {
     signed_in: bool,
@@ -64,6 +73,7 @@ pub struct Setup {
     steam: SteamStatus,
     epic: SignIn,
     gog: SignIn,
+    twintail: TwintailStatus,
     epic_code: Entity<InputState>,
     gog_code: Entity<InputState>,
     /// What's being done (steam, epic, gog), so its button waits.
@@ -114,6 +124,7 @@ impl Setup {
             steam: SteamStatus::default(),
             epic: SignIn::default(),
             gog: SignIn::default(),
+            twintail: TwintailStatus::default(),
             epic_code,
             gog_code,
             busy: None,
@@ -146,6 +157,17 @@ impl Setup {
             |this: &mut Setup, r: Result<SteamStatus, String>, _| {
                 if let Ok(s) = r {
                     this.steam = s;
+                }
+            },
+        );
+        data::call(
+            &self.engine,
+            "twintail.status",
+            Value::Null,
+            cx,
+            |this: &mut Setup, r: Result<TwintailStatus, String>, _| {
+                if let Ok(s) = r {
+                    this.twintail = s;
                 }
             },
         );
@@ -450,6 +472,56 @@ impl Setup {
         self.launcher("Steam", "steam", state, controls)
     }
 
+    /// Twintail (Genshin Impact, Honkai, Zenless Zone Zero…): fetch it, then open it to install games.
+    fn twintail_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.busy == Some("twintail");
+        let t = &self.twintail;
+        let state = if !t.installed {
+            "For Genshin Impact, Honkai, Zenless Zone Zero. Not installed.".to_string()
+        } else if !t.missing.is_empty() {
+            format!("Needs system packages: {}.", t.missing.join(", "))
+        } else if t.games == 0 {
+            "Installed. Install games in it.".to_string()
+        } else {
+            format!("{} games.", t.games)
+        };
+        let button = if t.installed {
+            Button::new("setup-twintail")
+                .small()
+                .ghost()
+                .label("Open")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.act(
+                        "twintail",
+                        "twintail.open",
+                        Value::Null,
+                        "Install games in Twintail. They show here afterwards.",
+                        cx,
+                    )
+                }))
+        } else {
+            Button::new("setup-twintail")
+                .small()
+                .label(if busy { "Installing…" } else { "Install" })
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.act(
+                        "twintail",
+                        "twintail.install",
+                        Value::Null,
+                        "Installed.",
+                        cx,
+                    )
+                }))
+        };
+        self.launcher(
+            "Twintail",
+            "twintail",
+            &state,
+            vec![button.into_any_element()],
+        )
+    }
+
     /// Epic or GOG: open the sign-in page, paste what it gives back, sign in.
     fn sign_in_row(
         &self,
@@ -530,6 +602,7 @@ impl Render for Setup {
             cx,
         );
         let gog = self.sign_in_row("GOG", "gog", &self.gog.clone(), &self.gog_code.clone(), cx);
+        let twintail = self.twintail_row(cx);
         let move_in = self.move_in_step(cx);
         let check_rows: Vec<_> =
             self.checks
@@ -617,6 +690,7 @@ impl Render for Setup {
                     .child(steam)
                     .child(epic)
                     .child(gog)
+                    .child(twintail)
                     .children(move_in)
                     .child(heading("Main folder"))
                     .child(

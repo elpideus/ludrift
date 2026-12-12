@@ -6,7 +6,7 @@
 
 use crate::config::GameInfo;
 use crate::resolve::Resolved;
-use crate::runner::{Runner, SOBER_APP, TWINTAIL, TwintailRun};
+use crate::runner::{Runner, SOBER_APP, TwintailRun, twintail};
 use crate::schema::Schema;
 use crate::screen::Screen;
 use crate::value::Value;
@@ -448,7 +448,7 @@ pub fn build(
                 exit_grace: secs("tt_exit_grace"),
                 short_run: secs("tt_short_run"),
             });
-            let mut a = vec![TWINTAIL.to_string(), format!("--install={install}")];
+            let mut a = vec![twintail(), format!("--install={install}")];
             a.extend(rest);
             a
         }
@@ -1021,7 +1021,7 @@ mod tests {
         );
         assert_eq!(
             p.argv.join(" "),
-            "/usr/bin/twintaillauncher --install=01a1-ff"
+            format!("{} --install=01a1-ff", crate::runner::twintail())
         );
         assert!(p.env.is_empty(), "{:?}", p.env);
         let t = p.twintail.expect("Twintail runs it");

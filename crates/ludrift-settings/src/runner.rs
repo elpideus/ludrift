@@ -21,7 +21,20 @@ pub enum Runner {
 }
 
 pub const SOBER_APP: &str = "org.vinegarhq.Sober";
-pub const TWINTAIL: &str = "/usr/bin/twintaillauncher";
+/// The XDG data folder Ludrift's own Twintail runs with. Never the user's.
+pub fn twintail_data() -> std::path::PathBuf {
+    ludrift_core::prefs::Prefs::load().twintail_data()
+}
+
+/// Ludrift's own TwintailLauncher (`LUDRIFT_TWINTAIL`: another one, to test with). Never the user's.
+pub fn twintail() -> String {
+    std::env::var("LUDRIFT_TWINTAIL").unwrap_or_else(|_| {
+        ludrift_core::prefs::Prefs::load()
+            .twintail_program()
+            .display()
+            .to_string()
+    })
+}
 
 /// Ludrift's settings that a game started by Twintail still has: the rest is Twintail's, per install.
 const TWINTAIL_KEEPS: &[&str] = &["gpu_check", "vram_warn", "mouse", "mouse_dpi"];

@@ -15,9 +15,14 @@
     account's games come from legendary; legendary prepares each launch, Ludrift starts the game.
   - **GOG:** Ludrift's own sign-in, the account's games from GOG's API, games started from their own
     files.
-  - **Twintail:** Ludrift's own Twintail data folder; games start directly unless they need Twintail's
-    patch, mods, the FPS unlocker or an update. (Fetching Twintail itself: later.)
-  - **umu-launcher and legendary** are Ludrift's own copies in `Runtimes`, fetched when first needed.
+  - **Twintail:** Ludrift's own copy, fetched from Twintail's releases (its Debian package unpacked
+    into `Launchers/Twintail/app`, nothing installed system-wide) with its own data folder; Install
+    and Open in the setup. Games start directly unless they need Twintail's patch, mods, the FPS
+    unlocker or an update; then through Ludrift's Twintail, closed after the game. Its window needs
+    the system's webkit2gtk-4.1 and gtk3 (the setup says when they're missing). Moving games in from
+    a Twintail you have: later.
+  - **umu-launcher, legendary and gogdl** are Ludrift's own copies in `Runtimes`, fetched when first
+    needed.
   - **Moving games in:** the setup lists the games your own launchers installed and moves them in only
     when you press "Move them in" (on their own drive: instant, nothing downloaded), then lists each
     to check with Play, then: "Ludrift will take it from here." Nothing has been moved here.
@@ -68,7 +73,7 @@
 
 ## Checks
 
-149 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+151 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -80,5 +85,5 @@
 
 - aria2 for Ludrift's own downloads, torrents
 - IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
-- fetching Twintail itself into `Launchers`; a Stores section in Settings to sign in again
+- a Stores section in Settings to sign in again; moving games in from your own Twintail
 - trailers (streamed through GStreamer), news, the "will it run here?" verdict

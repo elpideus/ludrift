@@ -53,6 +53,24 @@ impl Prefs {
         self.folder().join("Launchers").join("Steam").join("home")
     }
 
+    /// Ludrift's own TwintailLauncher: `<main folder>/Launchers/Twintail`, apart from any Twintail
+    /// the user has.
+    pub fn twintail_dir(&self) -> PathBuf {
+        self.folder().join("Launchers").join("Twintail")
+    }
+
+    /// Its program, inside the package Ludrift unpacked there (Twintail finds its resources in
+    /// `../lib/twintaillauncher`).
+    pub fn twintail_program(&self) -> PathBuf {
+        self.twintail_dir().join("app/usr/bin/twintaillauncher")
+    }
+
+    /// Its data: the XDG data folder it runs with (`<Twintail>/data`). Its own files are in
+    /// `twintaillauncher` under it.
+    pub fn twintail_data(&self) -> PathBuf {
+        self.twintail_dir().join("data")
+    }
+
     /// Reads the preferences. A missing or broken file gives the defaults (and a broken one is
     /// reported on stderr, not fatal).
     pub fn load() -> Prefs {

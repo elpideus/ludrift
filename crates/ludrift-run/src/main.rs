@@ -53,7 +53,27 @@ struct Opts {
     version: bool,
 }
 
+/// Started by Ludrift's own Steam (which lives in a private home): the game gets the real home and
+/// XDG folders back, so native games keep their saves where they always are. Ludrift's own folders
+/// come through LUDRIFT_CONFIG_DIR and the others, which Paths reads.
+fn real_home_back() {
+    let Ok(home) = std::env::var("LUDRIFT_REAL_HOME") else {
+        return;
+    };
+    // SAFETY: at the very start of main, before any thread exists
+    unsafe {
+        std::env::set_var("HOME", &home);
+        for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
+            match std::env::var(format!("LUDRIFT_REAL_{var}")) {
+                Ok(v) if !v.is_empty() => std::env::set_var(var, v),
+                _ => std::env::remove_var(var),
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    real_home_back();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut o = Opts::default();
     // our options come first; the game's command starts at the first word that isn't one

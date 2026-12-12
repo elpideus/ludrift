@@ -1,10 +1,15 @@
-//! The Steam store module: the games installed from Steam, the signed-in user's playtime, Steam's
-//! cached artwork, details from Steam's public store API (cached), and launching through Steam.
+//! The Steam store module, over **Ludrift's own Steam** ([`instance`]): a Steam client of its own,
+//! apart from any Steam the user has (SPEC.md section 2). Its installed games, the signed-in user's
+//! playtime, its cached artwork, details from Steam's public store API (cached), and playing: the
+//! Steam starts silently only for the game, and closes afterwards.
 //!
 //! Reading Steam's files is `ludrift-steam`'s job; this crate turns them into a
-//! [`ludrift_core::Store`] and registers it, plus a `steam.status` action.
+//! [`ludrift_core::Store`] and registers it, with the actions that install, sign in to and play it.
 
 mod details;
+pub mod instance;
+
+use instance::Instance;
 
 use ludrift_core::{
     ActionError, GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
@@ -12,7 +17,7 @@ use ludrift_core::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The Steam module.
 pub struct SteamModule;
@@ -22,51 +27,45 @@ impl Module for SteamModule {
         ModuleInfo {
             id: "steam",
             name: "Steam",
-            summary: "Games from Steam: what's installed, your playtime, artwork, and launching them through Steam.",
+            summary: "Ludrift's own Steam: installing it, signing in, its games, playtime and artwork, and playing them.",
         }
     }
 
     fn register(&self, r: &mut Registrar) {
-        let root = steam_root();
-        r.store(SteamStore { root: root.clone() });
-        let wrapper_root = root.clone();
+        let steam = Instance::ludrift();
+        r.store(SteamStore { root: steam.root() });
         r.action(action(
-            "steam.wrapper",
-            "Sets a Steam game to start through ludrift-run, so its Ludrift settings reach it (on=false takes it out). Steam must be closed.",
+            "steam.install",
+            "Installs Ludrift's own Steam (Valve's bootstrap) in Ludrift's folder. Then sign in once: steam sign-in.",
             Safety::Changes,
-            move |_, i: WrapperInput| {
-                let wrapper = ludrift_run_path().ok_or_else(|| {
-                    ActionError::failed("ludrift-run isn't installed (it should sit next to ludrift)")
-                })?;
-                let wrapper = wrapper.display().to_string();
-                // a game set up with GSet: GSet's settings stop reaching it once ludrift-run
-                // replaces it, so only on request
-                let current = ludrift_steam::launch_options(&wrapper_root, i.app_id).unwrap_or_default();
-                let gset = gset_wrapper(&current);
-                if i.on && gset.is_some() && !i.replace_gset {
-                    return Err(ActionError::failed(format!(
-                        "this game starts through GSet ({current}). Ludrift leaves it alone unless you ask: replace_gset=true (its GSet settings then stop applying)"
-                    )));
-                }
-                let options = ludrift_steam::set_launch_options(&wrapper_root, i.app_id, |old| {
-                    if i.on {
-                        let old = match &gset {
-                            Some(g) => old.replacen(&format!("{g} %command%"), "%command%", 1),
-                            None => old.to_string(),
-                        };
-                        ludrift_steam::with_wrapper(&old, &wrapper)
-                    } else {
-                        ludrift_steam::without_wrapper(old, &wrapper)
-                    }
-                })
-                .map_err(ActionError::Failed)?;
-                Ok(LaunchOptions { app_id: i.app_id, wrapped: options.contains("ludrift-run"), launch_options: options })
+            |_, _: NoInput| {
+                let steam = Instance::ludrift();
+                let root = steam
+                    .install(&dirs::cache().join("steam"))
+                    .map_err(ActionError::Failed)?;
+                Ok(serde_json::json!({ "installed": root }))
             },
         ));
-        let options_root = root.clone();
+        r.action(action(
+            "steam.sign-in",
+            "Opens Ludrift's own Steam so you can sign in (its first start also updates Steam). Close it when done.",
+            Safety::NeverForAi,
+            |_, _: NoInput| {
+                let steam = Instance::ludrift();
+                if !steam.installed() {
+                    return Err(ActionError::failed("Ludrift's Steam isn't installed. Run: ludrift steam install"));
+                }
+                steam
+                    .command()
+                    .spawn()
+                    .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
+                Ok(serde_json::json!({ "next": "Sign in in Steam's window, then close it." }))
+            },
+        ));
+        let options_root = steam.root();
         r.action(action(
             "steam.launch-options",
-            "Shows a Steam game's launch options, and whether its Ludrift settings reach it (ludrift-run is in them).",
+            "Shows a game's launch options in Ludrift's Steam, and whether Ludrift's settings reach it (ludrift-run is in them).",
             Safety::Reads,
             move |_, i: AppInput| {
                 let options = ludrift_steam::launch_options(&options_root, i.app_id).unwrap_or_default();
@@ -75,42 +74,44 @@ impl Module for SteamModule {
         ));
         r.action(action(
             "steam.play",
-            "Plays a Steam game: starts Steam in the background when it isn't running, waits for the game to end, then closes the Steam it started.",
+            "Plays a game of Ludrift's Steam: starts that Steam silently when it isn't running, waits for the game to end, then closes it.",
             Safety::NeverForAi,
             |_, input: PlayInput| play(input.app_id).map_err(ActionError::Failed),
         ));
         r.action(action(
             "steam.status",
-            "Shows where Steam is, which account is signed in, its library folders and how many games are installed.",
+            "Shows Ludrift's own Steam: installed, signed in, running, its library folders and how many games are installed.",
             Safety::Reads,
-            move |_, _: NoInput| Ok(status(&root)),
+            move |_, _: NoInput| Ok(status(&Instance::ludrift())),
         ));
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct WrapperInput {
-    /// The Steam app id.
-    app_id: u64,
-    /// true puts ludrift-run in, false takes it out (default true).
-    #[serde(default = "yes")]
-    on: bool,
-    /// For a game that starts through GSet: replace GSet with ludrift-run (its GSet settings then
-    /// stop applying). Default false: such games are left alone.
-    #[serde(default)]
-    replace_gset: bool,
+/// Launch options with this ludrift-run in them (a ludrift-run from another place goes), so
+/// Ludrift's settings reach the game. Ludrift owns its Steam: nothing else is in its way.
+fn wrapped(old: &str, wrapper: &str) -> String {
+    let mut old = old.to_string();
+    while let Some(w) =
+        wrapper_before_command(&old, |n| n == "ludrift-run" || n.ends_with("/ludrift-run"))
+    {
+        old = old.replacen(&format!("{w} %command%"), "%command%", 1);
+    }
+    let old = if old.trim() == "%command%" {
+        String::new()
+    } else {
+        old
+    };
+    ludrift_steam::with_wrapper(&old, wrapper)
 }
 
-/// GSet's wrapper in launch options (`/home/you/.local/bin/gset %command%`), if it's there.
-fn gset_wrapper(options: &str) -> Option<String> {
+/// The program right before `%command%`, when `is` picks it.
+fn wrapper_before_command(options: &str, is: impl Fn(&str) -> bool) -> Option<String> {
     let before = options.split("%command%").next()?;
+    if before.len() == options.len() {
+        return None;
+    }
     let last = before.split_whitespace().last()?;
-    (last == "gset" || last.ends_with("/gset")).then(|| last.to_string())
-}
-
-fn yes() -> bool {
-    true
+    is(last.trim_matches('\'')).then(|| last.to_string())
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -137,19 +138,13 @@ fn ludrift_run_path() -> Option<PathBuf> {
         .or_else(|| find_in_path("ludrift-run"))
 }
 
-fn steam_root() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"));
-    ludrift_steam::steam_root(&home)
-}
-
 #[derive(Serialize)]
 struct Status {
-    found: bool,
-    root: PathBuf,
-    /// the signed-in account (its userdata folder)
+    installed: bool,
+    /// the signed-in account (its userdata folder), once you signed in
     account: Option<u32>,
+    running: bool,
+    root: PathBuf,
     libraries: Vec<Library>,
     installed_games: usize,
     /// Steam's own tools (Proton, runtimes) and soundtracks
@@ -163,20 +158,22 @@ struct Library {
     available: bool,
 }
 
-fn status(root: &Path) -> Status {
-    let apps = ludrift_steam::installed_apps(root);
+fn status(steam: &Instance) -> Status {
+    let root = steam.root();
+    let apps = ludrift_steam::installed_apps(&root);
     let tools = apps.iter().filter(|a| !a.is_game()).count();
     Status {
-        found: root.join("steamapps").is_dir(),
-        root: root.to_path_buf(),
-        account: ludrift_steam::active_user(root),
-        libraries: ludrift_steam::libraries(root)
+        installed: steam.installed(),
+        account: steam.account(),
+        running: steam.running(),
+        libraries: ludrift_steam::libraries(&root)
             .into_iter()
             .map(|path| Library {
                 available: path.join("steamapps").is_dir(),
                 path,
             })
             .collect(),
+        root,
         installed_games: apps.len() - tools,
         installed_other: tools,
     }
@@ -256,36 +253,34 @@ impl Store for SteamStore {
         details::reviews(id, &dirs::cache().join("steam/appdetails")).map(|(_, list)| list)
     }
 
-    /// Through `ludrift steam play`, which starts Steam in the background only for the game and
-    /// closes it afterwards (most Steam games need Steam running: SPEC.md section 2). Steam records
-    /// the playtime.
+    /// Through `ludrift steam play`, which starts Ludrift's Steam silently only for the game and
+    /// closes it afterwards. Steam records the playtime.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("“{id}” isn't a Steam app id"));
         }
-        let steam = find_in_path("steam")
-            .ok_or("Steam isn't installed (no `steam` program found)".to_string())?;
-        Ok(match ludrift_core::runner::ludrift_cli() {
-            Some(cli) => LaunchCommand::new(cli)
-                .arg("--local")
-                .arg("steam")
-                .arg("play")
-                .arg(format!("app_id={id}")),
-            // without the helper: Steam starts the game, and stays
-            None => LaunchCommand::new(steam).arg(format!("steam://rungameid/{id}")),
-        })
+        let steam = Instance::ludrift();
+        if !steam.installed() {
+            return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
+        }
+        let cli = ludrift_core::runner::ludrift_cli()
+            .ok_or("the ludrift program isn't next to Ludrift (it plays Steam games)")?;
+        Ok(LaunchCommand::new(cli)
+            .arg("--local")
+            .arg("steam")
+            .arg("play")
+            .arg(format!("app_id={id}")))
     }
 
-    /// `steam steam://uninstall/<id>`: Steam asks to confirm, then removes the game.
+    /// Ludrift's Steam asks to confirm, then removes the game.
     fn uninstall(&self, id: &str) -> Result<Option<LaunchCommand>, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("“{id}” isn't a Steam app id"));
         }
-        let steam = find_in_path("steam")
-            .ok_or("Steam isn't installed (no `steam` program found)".to_string())?;
-        Ok(Some(
-            LaunchCommand::new(steam).arg(format!("steam://uninstall/{id}")),
-        ))
+        let steam = Instance::ludrift();
+        let mut cmd = LaunchCommand::new(steam.steam_sh()).arg(format!("steam://uninstall/{id}"));
+        cmd.env = steam.env();
+        Ok(Some(cmd))
     }
 }
 
@@ -303,44 +298,45 @@ struct Played {
     started_steam: bool,
 }
 
-/// Starts a Steam game and stays until it ends; a Steam that Ludrift started for it is closed a few
-/// seconds later. A Steam you started stays.
+/// Starts a game of Ludrift's Steam and stays until it ends. When that Steam wasn't running, it's
+/// started silently for the game and closed a few seconds after it.
 fn play(app_id: u64) -> Result<Played, String> {
     use std::time::{Duration, Instant};
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or("no home folder")?;
-    let root = ludrift_steam::steam_root(&home);
-    let steam = find_in_path("steam").ok_or("Steam isn't installed")?;
-    let was_running = ludrift_steam::steam_running(&root);
-    let mut c = std::process::Command::new(&steam);
+    let steam = Instance::ludrift();
+    if !steam.installed() {
+        return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
+    }
+    let was_running = steam.running();
+    if !was_running {
+        // closed: the moment its files can be written. The game starts through ludrift-run (so its
+        // Ludrift settings reach it), and Ludrift's PC_Games/Steam is one of its libraries.
+        if let Some(wrapper) = ludrift_run_path() {
+            let wrapper = wrapper.display().to_string();
+            let _ = ludrift_steam::set_launch_options(&steam.root(), app_id, |old| {
+                wrapped(old, &wrapper)
+            });
+        }
+        let games = ludrift_core::prefs::Prefs::load()
+            .folder()
+            .join("PC_Games/Steam");
+        let _ = steam.ensure_library(&games);
+    }
+    let mut c = steam.command();
     if !was_running {
         // no window, no friends list or chat: only what the game needs
         c.args(["-silent", "-nofriendsui", "-nochatui"]);
     }
-    c.arg(format!("steam://rungameid/{app_id}"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    {
-        use std::os::unix::process::CommandExt as _;
-        c.process_group(0);
-    }
+    c.arg(format!("steam://rungameid/{app_id}"));
     c.spawn().map_err(|e| format!("can't start Steam: {e}"))?;
     let shutdown = || {
         if !was_running {
             std::thread::sleep(Duration::from_secs(5));
-            let _ = std::process::Command::new(&steam)
-                .arg("-shutdown")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            let _ = steam.command().arg("-shutdown").status();
         }
     };
     // Steam may update itself or build shaders first: up to ten minutes for the game to start
     let started = Instant::now();
-    while ludrift_steam::running_app(&home) != Some(app_id) {
+    while steam.running_app() != Some(app_id) {
         if started.elapsed() > Duration::from_secs(600) {
             shutdown();
             return Err(format!(
@@ -349,7 +345,7 @@ fn play(app_id: u64) -> Result<Played, String> {
         }
         std::thread::sleep(Duration::from_secs(2));
     }
-    while ludrift_steam::running_app(&home) == Some(app_id) {
+    while steam.running_app() == Some(app_id) {
         std::thread::sleep(Duration::from_secs(3));
     }
     shutdown();
@@ -379,23 +375,23 @@ mod tests {
     }
 
     #[test]
-    fn spots_gset() {
+    fn ludrift_run_goes_into_its_own_steams_options() {
+        assert_eq!(wrapped("", "/x/ludrift-run"), "/x/ludrift-run %command%");
         assert_eq!(
-            gset_wrapper("/home/me/.local/bin/gset %command%").as_deref(),
-            Some("/home/me/.local/bin/gset")
+            wrapped("/old/ludrift-run %command% -novid", "/x/ludrift-run"),
+            "/x/ludrift-run %command% -novid",
+            "a ludrift-run from elsewhere is replaced, not doubled"
         );
-        assert_eq!(
-            gset_wrapper("A=1 gset %command% -x").as_deref(),
-            Some("gset")
-        );
-        assert_eq!(gset_wrapper("A=1 %command%"), None);
-        assert_eq!(gset_wrapper(""), None);
+        assert_eq!(wrapper_before_command("A=1 %command%", |n| n == "x"), None);
     }
 
     #[test]
     fn a_missing_steam_has_no_games() {
         let s = SteamStore::at("/nonexistent/steam");
         assert_eq!(s.games().unwrap(), vec![]);
-        assert!(!status(Path::new("/nonexistent/steam")).found);
+        let st = status(&Instance {
+            home: PathBuf::from("/nonexistent/home"),
+        });
+        assert!(!st.installed && st.account.is_none());
     }
 }

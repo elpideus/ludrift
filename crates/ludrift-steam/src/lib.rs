@@ -166,6 +166,15 @@ fn is_too_wide(p: &Path) -> bool {
             .any(|w| p.starts_with(w))
 }
 
+/// The home folder a Steam belongs to (`<home>/.local/share/Steam` → `<home>`), so each Steam's own
+/// `~/.steam` is read: the user's, or Ludrift's own in its private home.
+pub fn home_of(steam_root: &Path) -> Option<PathBuf> {
+    steam_root
+        .ends_with(".local/share/Steam")
+        .then(|| steam_root.ancestors().nth(3).map(Path::to_path_buf))
+        .flatten()
+}
+
 /// Every Steam library folder (libraryfolders.vdf's "path" lines).
 pub fn libraries(steam_root: &Path) -> Vec<PathBuf> {
     let mut out = vec![steam_root.to_path_buf()];

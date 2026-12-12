@@ -46,6 +46,13 @@ impl Prefs {
         }
     }
 
+    /// Ludrift's own Steam: its private home folder (`<main folder>/Launchers/Steam/home`). Its data
+    /// is in `.local/share/Steam` under it. Being its own home keeps it apart from any Steam the user
+    /// has: the two never see each other (SPEC.md section 2).
+    pub fn steam_home(&self) -> PathBuf {
+        self.folder().join("Launchers").join("Steam").join("home")
+    }
+
     /// Reads the preferences. A missing or broken file gives the defaults (and a broken one is
     /// reported on stderr, not fatal).
     pub fn load() -> Prefs {

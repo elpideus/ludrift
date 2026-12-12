@@ -39,6 +39,11 @@ pub struct Found {
 /// Finds the game Steam is starting (or the one named with --game), and makes its file the first
 /// time Ludrift meets it: from its profile's suggestions and what its files say about it.
 /// Ok(None): there's no way to tell which game it is.
+/// Ludrift's own Steam's data folder: the only Steam Ludrift reads (SPEC.md section 2).
+pub fn ludrift_steam_root() -> std::path::PathBuf {
+    ludrift_steam::steam_root(&ludrift_core::prefs::Prefs::load().steam_home())
+}
+
 pub fn find_or_create(
     paths: &Paths,
     app: &AppConfig,
@@ -80,7 +85,7 @@ pub fn find_or_create(
 
     // a game Ludrift hasn't seen: its profile, else what its files say
     let profile = profiles.for_steam(id);
-    let seen = steam::inspect(args, Some(id), &steam::steam_root(&paths.home));
+    let seen = steam::inspect(args, Some(id), &ludrift_steam_root());
     let name = profile
         .map(|p| p.name.clone())
         .or(seen.name.clone())

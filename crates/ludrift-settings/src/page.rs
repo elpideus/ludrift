@@ -98,7 +98,8 @@ fn new_steam_game(
     name: Option<&str>,
 ) -> GameConfig {
     let profile = profiles.for_steam(id);
-    let root = ludrift_steam::steam_root(&paths.home);
+    let _ = paths;
+    let root = crate::ludrift_steam_root();
     let installed = ludrift_steam::installed_apps(&root)
         .into_iter()
         .find(|a| a.id == id);
@@ -147,8 +148,7 @@ fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profi
 /// A Steam game's install folder, from Steam's manifests.
 fn install_dir(game: &GameConfig) -> Option<PathBuf> {
     let id = game.info.steam?;
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let root = ludrift_steam::steam_root(&home);
+    let root = crate::ludrift_steam_root();
     ludrift_steam::installed_apps(&root)
         .into_iter()
         .find(|a| a.id == id)

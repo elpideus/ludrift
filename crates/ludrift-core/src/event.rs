@@ -69,6 +69,10 @@ pub struct Notification {
     /// The game it's about, as a store's reference (`steam:268910`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// Notifications of one conversation (a friend's messages): a new one updates the one still
+    /// shown, with a count, instead of adding another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Notification {

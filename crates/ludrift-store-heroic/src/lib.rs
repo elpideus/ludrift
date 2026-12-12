@@ -6,9 +6,9 @@
 //!   parameters) and exits; Ludrift starts the game itself, through umu.
 //! - GOG: games are DRM-free; Ludrift reads the game's own `goggame-<id>.info` and starts it.
 //!
-//! A game Heroic installed keeps what Heroic set for it: its prefix (where the saves are), its Proton
-//! build, its wrapper script, its variables and arguments. Heroic's sign-in is reused. When a direct
-//! start isn't possible, the game starts through Heroic instead, so it always starts.
+//! A game Heroic installed keeps its prefix (where the saves are); everything else comes from
+//! Ludrift's own per-game settings. Heroic's sign-in is reused. When a direct start isn't possible,
+//! the game starts through Heroic instead, so it always starts.
 //!
 //! Heroic's files (native or Flatpak):
 //! - `store_cache/legendary_library.json`, `store_cache/gog_library.json`: every game of the account
@@ -367,7 +367,7 @@ impl Store for HeroicStore {
         match direct {
             Ok(mut cmd) => {
                 if let Some(d) = &dir {
-                    apply_heroic_settings(d, id, &mut cmd);
+                    apply_heroic_prefix(d, id, &mut cmd);
                 }
                 Ok(cmd)
             }
@@ -497,44 +497,14 @@ pub fn gog_command(dir: &Path, info: &Value) -> Result<LaunchCommand, String> {
     Ok(cmd)
 }
 
-/// What Heroic set for a game it installed: its prefix, its Proton build, its variables, its
-/// arguments and its wrapper scripts.
-fn apply_heroic_settings(heroic: &Path, id: &str, cmd: &mut LaunchCommand) {
-    let Some(file) = read_json(&heroic.join("GamesConfig").join(format!("{id}.json"))) else {
-        return;
-    };
-    let Some(g) = file.get(id) else { return };
-    if let Some(prefix) = text(g, "winePrefix") {
+/// The prefix Heroic made for a game it installed: the game's saves are in it, so the game keeps it.
+/// Nothing else of Heroic's is taken (its wrappers, variables, arguments, Proton choice): Ludrift's
+/// own per-game settings decide those.
+fn apply_heroic_prefix(heroic: &Path, id: &str, cmd: &mut LaunchCommand) {
+    let prefix = read_json(&heroic.join("GamesConfig").join(format!("{id}.json")))
+        .and_then(|f| f.get(id).and_then(|g| text(g, "winePrefix")));
+    if let Some(prefix) = prefix {
         cmd.env.insert("WINEPREFIX".into(), prefix);
-    }
-    let wine = g.get("wineVersion");
-    if wine.and_then(|w| text(w, "type")).as_deref() == Some("proton")
-        && let Some(bin) = wine.and_then(|w| text(w, "bin"))
-        && let Some(proton_dir) = Path::new(&bin).parent()
-    {
-        cmd.env
-            .insert("PROTONPATH".into(), proton_dir.display().to_string());
-    }
-    if let Some(list) = g.get("enviromentOptions").and_then(Value::as_array) {
-        for e in list {
-            if let (Some(k), Some(v)) = (text(e, "key"), text(e, "value")) {
-                cmd.env.insert(k, v);
-            }
-        }
-    }
-    if let Some(args) = text(g, "launcherArgs") {
-        cmd.args.extend(args.split_whitespace().map(str::to_string));
-    }
-    if let Some(list) = g.get("wrapperOptions").and_then(Value::as_array) {
-        for w in list {
-            if let Some(exe) = text(w, "exe") {
-                cmd.wrapper.push(exe);
-                if let Some(args) = text(w, "args") {
-                    cmd.wrapper
-                        .extend(args.split_whitespace().map(str::to_string));
-                }
-            }
-        }
     }
 }
 
@@ -700,7 +670,7 @@ mod tests {
         assert_eq!(cmd.args, ["-epicapp=Sugar", "-AUTH_PASSWORD=x"]);
         assert_eq!(cmd.env["SteamAppId"], "252950");
 
-        // what Heroic set for the game stays
+        // the prefix Heroic made stays; Heroic's wrappers, variables and Proton don't come along
         write(
             d.path(),
             "GamesConfig/Sugar.json",
@@ -708,11 +678,10 @@ mod tests {
                 "wrapperOptions": [{"exe": "/bin/rl-launch", "args": "--fast"}], "enviromentOptions": [{"key": "DXVK_HUD", "value": "fps"}]}}),
         );
         let mut cmd = launch_from_legendary(&v).unwrap();
-        apply_heroic_settings(d.path(), "Sugar", &mut cmd);
+        apply_heroic_prefix(d.path(), "Sugar", &mut cmd);
         assert_eq!(cmd.env["WINEPREFIX"], "/p/RL");
-        assert_eq!(cmd.env["PROTONPATH"], "/t/GE");
-        assert_eq!(cmd.env["DXVK_HUD"], "fps");
-        assert_eq!(cmd.wrapper, ["/bin/rl-launch", "--fast"]);
+        assert!(!cmd.env.contains_key("PROTONPATH") && !cmd.env.contains_key("DXVK_HUD"));
+        assert!(cmd.wrapper.is_empty());
         assert!(
             HeroicStore::at(Kind::Gog, d.path().into())
                 .launch("a b")

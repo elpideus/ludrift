@@ -74,20 +74,6 @@ pub fn set_launch_options(
     app_id: u64,
     change: impl FnOnce(&str) -> String,
 ) -> Result<String, String> {
-    let mut change = Some(change);
-    let mut out = set_many_launch_options(steam_root, &[app_id], |_, old| {
-        change.take().map_or_else(|| old.to_string(), |f| f(old))
-    })?;
-    Ok(out.pop().map(|(_, v)| v).unwrap_or_default())
-}
-
-/// Changes the launch options of several Steam games at once: one backup and one write for all of
-/// them. Gives each game's new options.
-pub fn set_many_launch_options(
-    steam_root: &Path,
-    app_ids: &[u64],
-    mut change: impl FnMut(u64, &str) -> String,
-) -> Result<Vec<(u64, String)>, String> {
     if steam_running(steam_root) {
         return Err(
             "Steam is running: close it first (Steam rewrites its settings when it quits)".into(),
@@ -96,30 +82,21 @@ pub fn set_many_launch_options(
     let path = localconfig_path(steam_root).ok_or("no signed-in Steam user found")?;
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("can't read {}: {e}", path.display()))?;
-    let mut new_text = text.clone();
-    let mut values = Vec::with_capacity(app_ids.len());
-    for &id in app_ids {
-        let (t, v) = edit(&new_text, id, |old| change(id, old))?;
-        new_text = t;
-        values.push((id, v));
-    }
+    let (new_text, new_value) = edit(&text, app_id, change)?;
     if new_text != text {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let backup = path.with_extension(format!("vdf.ludrift-{stamp}"));
-        // never over an earlier backup: it may hold what this file was before
-        if !backup.exists() {
-            std::fs::copy(&path, &backup)
-                .map_err(|e| format!("can't back up {}: {e}", path.display()))?;
-        }
+        std::fs::copy(&path, &backup)
+            .map_err(|e| format!("can't back up {}: {e}", path.display()))?;
         let tmp = path.with_extension("vdf.ludrift-tmp");
         std::fs::write(&tmp, &new_text)
             .map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &path)
             .map_err(|e| format!("can't replace {}: {e}", path.display()))?;
     }
-    Ok(values)
+    Ok(new_value)
 }
 
 /// One token of a text VDF: a quoted string (with its byte range, quotes included) or a brace.

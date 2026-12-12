@@ -39,33 +39,28 @@ impl Module for SteamModule {
                     ActionError::failed("ludrift-run isn't installed (it should sit next to ludrift)")
                 })?;
                 let wrapper = wrapper.display().to_string();
+                // a game set up with GSet: GSet's settings stop reaching it once ludrift-run
+                // replaces it, so only on request
+                let current = ludrift_steam::launch_options(&wrapper_root, i.app_id).unwrap_or_default();
+                let gset = gset_wrapper(&current);
+                if i.on && gset.is_some() && !i.replace_gset {
+                    return Err(ActionError::failed(format!(
+                        "this game starts through GSet ({current}). Ludrift leaves it alone unless you ask: replace_gset=true (its GSet settings then stop applying)"
+                    )));
+                }
                 let options = ludrift_steam::set_launch_options(&wrapper_root, i.app_id, |old| {
-                    wrapped(old, &wrapper, i.on)
+                    if i.on {
+                        let old = match &gset {
+                            Some(g) => old.replacen(&format!("{g} %command%"), "%command%", 1),
+                            None => old.to_string(),
+                        };
+                        ludrift_steam::with_wrapper(&old, &wrapper)
+                    } else {
+                        ludrift_steam::without_wrapper(old, &wrapper)
+                    }
                 })
                 .map_err(ActionError::Failed)?;
                 Ok(LaunchOptions { app_id: i.app_id, wrapped: options.contains("ludrift-run"), launch_options: options })
-            },
-        ));
-        let all_root = root.clone();
-        r.action(action(
-            "steam.wrap-all",
-            "Sets every installed Steam game to start through ludrift-run, so Ludrift's settings reach them all (an old GSet wrapper is replaced). Steam must be closed.",
-            Safety::Changes,
-            move |_, _: NoInput| {
-                let wrapper = ludrift_run_path().ok_or_else(|| {
-                    ActionError::failed("ludrift-run isn't installed (it should sit next to ludrift)")
-                })?;
-                let wrapper = wrapper.display().to_string();
-                let ids: Vec<u64> = ludrift_steam::installed_apps(&all_root)
-                    .into_iter()
-                    .filter(|a| a.is_game())
-                    .map(|a| a.id)
-                    .collect();
-                let done = ludrift_steam::set_many_launch_options(&all_root, &ids, |_, old| {
-                    wrapped(old, &wrapper, true)
-                })
-                .map_err(ActionError::Failed)?;
-                Ok(serde_json::json!({ "games": done.len() }))
             },
         ));
         let options_root = root.clone();
@@ -101,37 +96,17 @@ struct WrapperInput {
     /// true puts ludrift-run in, false takes it out (default true).
     #[serde(default = "yes")]
     on: bool,
+    /// For a game that starts through GSet: replace GSet with ludrift-run (its GSet settings then
+    /// stop applying). Default false: such games are left alone.
+    #[serde(default)]
+    replace_gset: bool,
 }
 
-/// Launch options with ludrift-run in them (or out): an old GSet wrapper and a ludrift-run from
-/// another place go, the rest stays.
-fn wrapped(old: &str, wrapper: &str, on: bool) -> String {
-    let mut old = old.to_string();
-    while let Some(w) = wrapper_before_command(&old, |n| {
-        n == "gset" || n.ends_with("/gset") || n == "ludrift-run" || n.ends_with("/ludrift-run")
-    }) {
-        old = old.replacen(&format!("{w} %command%"), "%command%", 1);
-    }
-    let old = if old.trim() == "%command%" {
-        String::new()
-    } else {
-        old
-    };
-    if on {
-        ludrift_steam::with_wrapper(&old, wrapper)
-    } else {
-        old.trim().to_string()
-    }
-}
-
-/// The program right before `%command%`, when `is` picks it.
-fn wrapper_before_command(options: &str, is: impl Fn(&str) -> bool) -> Option<String> {
+/// GSet's wrapper in launch options (`/home/you/.local/bin/gset %command%`), if it's there.
+fn gset_wrapper(options: &str) -> Option<String> {
     let before = options.split("%command%").next()?;
-    if before.len() == options.len() {
-        return None;
-    }
     let last = before.split_whitespace().last()?;
-    is(last.trim_matches('\'')).then(|| last.to_string())
+    (last == "gset" || last.ends_with("/gset")).then(|| last.to_string())
 }
 
 fn yes() -> bool {
@@ -338,13 +313,6 @@ fn play(app_id: u64) -> Result<Played, String> {
     let root = ludrift_steam::steam_root(&home);
     let steam = find_in_path("steam").ok_or("Steam isn't installed")?;
     let was_running = ludrift_steam::steam_running(&root);
-    // Steam is closed, the one moment its launch options can be written: the game starts through
-    // ludrift-run, so its Ludrift settings reach it
-    if !was_running && let Some(wrapper) = ludrift_run_path() {
-        let wrapper = wrapper.display().to_string();
-        let _ =
-            ludrift_steam::set_launch_options(&root, app_id, |old| wrapped(old, &wrapper, true));
-    }
     let mut c = std::process::Command::new(&steam);
     if !was_running {
         // no window, no friends list or chat: only what the game needs
@@ -413,45 +381,15 @@ mod tests {
     #[test]
     fn spots_gset() {
         assert_eq!(
-            wrapper_before_command("/home/me/.local/bin/gset %command%", |n| n
-                .ends_with("gset"))
-            .as_deref(),
+            gset_wrapper("/home/me/.local/bin/gset %command%").as_deref(),
             Some("/home/me/.local/bin/gset")
         );
         assert_eq!(
-            wrapper_before_command("A=1 gset %command% -x", |n| n.ends_with("gset")).as_deref(),
+            gset_wrapper("A=1 gset %command% -x").as_deref(),
             Some("gset")
         );
-        assert_eq!(
-            wrapper_before_command("A=1 %command%", |n| n.ends_with("gset")),
-            None
-        );
-        assert_eq!(wrapper_before_command("", |n| n.ends_with("gset")), None);
-        assert_eq!(
-            wrapped(
-                "/home/me/.local/bin/gset %command% -novid",
-                "/x/ludrift-run",
-                true
-            ),
-            "/x/ludrift-run %command% -novid"
-        );
-        assert_eq!(
-            wrapped("", "/x/ludrift-run", true),
-            "/x/ludrift-run %command%"
-        );
-        assert_eq!(
-            wrapped(
-                "/old/build/ludrift-run %command% -x",
-                "/x/ludrift-run",
-                true
-            ),
-            "/x/ludrift-run %command% -x",
-            "a ludrift-run from elsewhere is replaced, not doubled"
-        );
-        assert_eq!(
-            wrapped("/x/ludrift-run %command%", "/x/ludrift-run", false),
-            ""
-        );
+        assert_eq!(gset_wrapper("A=1 %command%"), None);
+        assert_eq!(gset_wrapper(""), None);
     }
 
     #[test]

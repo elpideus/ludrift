@@ -4,6 +4,7 @@
 
 pub mod clock;
 pub mod config;
+pub mod facts;
 pub mod fixes;
 pub mod import;
 pub mod module;

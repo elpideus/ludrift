@@ -243,16 +243,19 @@ pub fn builtin() -> Vec<SettingDef> {
             .when("engine=unity|unreal", "This game picks its own"),
         B::new("dlss_preset", "graphics", "DLSS preset", Choice, "game")
             .choices(&[("game", "Game decides"), ("K", "K"), ("J", "J"), ("E", "E")])
-            .help("Only does something while DLSS is on in the game."),
+            .help("Only does something while DLSS is on in the game.")
+            .when("dlss, gpu_nvidia", "Needs DLSS in the game and an NVIDIA card"),
         B::new("low_latency", "graphics", "Low latency", Toggle, false).help("A shorter frame queue (DXVK low-latency builds)."),
         B::new("nvidia_only", "graphics", "NVIDIA card only", Toggle, false)
-            .help("DXVK and vkd3d-proton never fall back to another GPU."),
+            .help("DXVK and vkd3d-proton never fall back to another GPU.")
+            .when("gpu_nvidia, gpus>1", "Only with an NVIDIA card and another one"),
         B::new("vkd3d_config", "graphics", "vkd3d-proton options", Choice, "")
             .choices(&[("", "Default"), ("descriptor_heap", "Descriptor heap")])
             .editable()
             .mono(),
         B::new("gpu_check", "graphics", "Check the GPU first", Toggle, false)
-            .help("A quick Vulkan test on the NVIDIA card: if the driver refuses it, you get a notification instead of a crash."),
+            .help("A quick Vulkan test on the NVIDIA card: if the driver refuses it, you get a notification instead of a crash.")
+            .when("gpu_nvidia", "Needs an NVIDIA card"),
         B::new("vram_warn", "graphics", "Warn below this much free video memory", Number, 3000)
             .range(0.0, 49152.0, 250.0, "MiB")
             .when("gpu_check", "Needs the GPU check"),
@@ -431,7 +434,9 @@ mod tests {
                 let parsed = When::parse(w).unwrap_or_else(|e| panic!("{}: {e}", d.key));
                 for k in parsed.keys() {
                     assert!(
-                        k == "engine" || all.iter().any(|o| o.key == k),
+                        k == "engine"
+                            || crate::facts::KEYS.contains(&k)
+                            || all.iter().any(|o| o.key == k),
                         "{} depends on unknown {k}",
                         d.key
                     );

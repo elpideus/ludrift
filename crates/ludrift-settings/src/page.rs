@@ -144,6 +144,17 @@ fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profi
         .or_else(|| game.info.steam.and_then(|s| profiles.for_steam(s)))
 }
 
+/// A Steam game's install folder, from Steam's manifests.
+fn install_dir(game: &GameConfig) -> Option<PathBuf> {
+    let id = game.info.steam?;
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let root = ludrift_steam::steam_root(&home);
+    ludrift_steam::installed_apps(&root)
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| a.install_dir)
+}
+
 fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool) -> Page {
     let profile = profile_of(profiles, game);
     let schema = Schema::of(profile, Runner::of(&game.info));
@@ -151,6 +162,12 @@ fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool)
     let preset = game.pinned.as_deref().or(app.preset.as_deref());
     let resolved = resolve::resolve(&schema, app, game, preset);
     let open = resolve::open_suggestions(&schema, profile, game, &resolved);
+    // what the game's folder and the PC allow (smart filtering): for the page only
+    let mut known = resolved.values.clone();
+    known.extend(crate::facts::facts(
+        install_dir(game).as_deref(),
+        &crate::facts::gpus(std::path::Path::new("/")),
+    ));
     let settings = schema
         .settings
         .iter()
@@ -163,7 +180,7 @@ fn page_of(app: &AppConfig, profiles: &Profiles, game: &GameConfig, saved: bool)
                 .cloned()
                 .unwrap_or(Source::Default),
             own: game.values.get(&d.key).cloned(),
-            applies: schema.applies(&d.key, &resolved.values),
+            applies: schema.applies(&d.key, &known),
             suggestion: profile
                 .filter(|_| open.contains(&d.key))
                 .and_then(|p| p.suggest.get(&d.key))

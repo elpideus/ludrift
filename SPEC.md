@@ -29,7 +29,7 @@ Tags: **v1** = first version. **later** = planned, not in v1. **no** = decided a
      lost: Epic and GOG through Ludrift's own legendary and gogdl (never Heroic or Galaxy), Twintail games
      directly with their runner and prefix (Twintail opens only for an update). **Steam** is the
      exception: most Steam games need its client running, so Ludrift starts Steam in the background only
-     while a Steam game runs and closes it afterwards (docs/QUESTIONS.md item 8).
+     while a Steam game runs and closes it afterwards (confirmed 12 Dec 2026).
    - **No extra tray icons, as few processes as possible.**
 2. **Everything in one place.** Launchers, games, prefixes and runtimes live in one Ludrift folder that the
    user can see and understand (section 6).

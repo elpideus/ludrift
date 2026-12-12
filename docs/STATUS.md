@@ -22,8 +22,8 @@
   - **GOG:** the game's own `goggame-<id>.info`; no launcher at all.
   - **Twintail:** started directly with Twintail's Proton, prefix and variables; through Twintail only
     for its patch (jadeite), mods, the FPS unlocker, Gamescope, or a waiting update.
-  - **Steam:** Steam starts in the background only for the game and closes after (question 8); a Steam
-    you started stays.
+  - **Steam:** Steam starts in the background only for the game and closes after (your answer to
+    question 8); a Steam you started stays.
   - **Your Windows games:** through umu with their own prefix in `~/Games/Ludrift/Prefixes/<Game>`.
   - **umu-launcher** is Ludrift's own copy (`Runtimes/umu`), fetched the first time it's needed.
   - Not tried end to end here (they need downloads and starting games on your screen): the first
@@ -59,7 +59,6 @@
 
 - moving existing games into the Ludrift folder (4), Ludrift-managed launchers and sign-in (5)
 - where community profiles live (6), an IsThereAnyDeal key (7)
-- Steam: closed after each game, or kept running (8)
 
 ## Next
 

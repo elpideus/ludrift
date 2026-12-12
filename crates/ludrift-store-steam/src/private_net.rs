@@ -3,8 +3,10 @@
 //!
 //! - `unshare --user --map-current-user --net --mount` makes a network namespace (the user stays
 //!   itself inside: Steam refuses to run as root) with its own view of the files.
-//! - `pasta` (from the passt project, no root) connects it to the internet. No port goes in or
-//!   out of it: `-t none -u none -T none -U none`. Name lookups go to a private resolver address
+//! - `pasta` (from the passt project, no root) connects it to the internet. Installs forward no
+//!   port in (`-t none -u none`); while a game plays, the ports the game opens are forwarded in, as
+//!   if it ran on the desktop (`-t ~8080,auto -u auto`): never Steam's debugging port. Nothing goes
+//!   from inside to the desktop's own ports (`-T none -U none`). Name lookups go to a private resolver address
 //!   that pasta forwards to the desktop's own (often systemd-resolved on 127.0.0.53, which doesn't
 //!   exist inside); only the namespace sees that `resolv.conf`.
 //! - Before Steam starts, the namespace's own powers are dropped (`setpriv`): Steam runs as the
@@ -83,6 +85,7 @@ pub fn start(
     steam: &crate::Instance,
     session: &crate::hidden::Session,
     args: &[&str],
+    games: bool,
 ) -> Result<Private, String> {
     let resolv = resolv_conf()?;
     let mut c = Command::new("unshare");
@@ -124,21 +127,15 @@ pub fn start(
     let pid = child.id();
     // the namespace exists once unshare has run; then pasta joins it
     std::thread::sleep(Duration::from_millis(300));
+    // games: the ports they open come in (hosting, voice), Steam's debugging port never does
+    let (tcp, udp) = if games {
+        (format!("~{},auto", crate::cdp::PORT), "auto".to_string())
+    } else {
+        ("none".to_string(), "none".to_string())
+    };
     let attached = Command::new("pasta")
-        .args([
-            "--config-net",
-            "--quiet",
-            "-t",
-            "none",
-            "-u",
-            "none",
-            "-T",
-            "none",
-            "-U",
-            "none",
-            "--dns-forward",
-            RESOLVER,
-        ])
+        .args(["--config-net", "--quiet", "-t", &tcp, "-u", &udp])
+        .args(["-T", "none", "-U", "none", "--dns-forward", RESOLVER])
         .arg(pid.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

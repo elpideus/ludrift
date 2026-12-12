@@ -301,3 +301,74 @@ def path_el(shape, fill="#0e0e0e", evenodd=False, ident=None):
     fr = ' fill-rule="evenodd"' if evenodd else ""
     i = f' id="{ident}"' if ident else ""
     return f'  <path{i} fill="{fill}"{fr} d="{shape.d}"/>\n'
+
+# ---------------------------------------------------------------- pen for custom outlines
+
+def ang(c, p):
+    """Maths angle (deg) of point p seen from centre c."""
+    return math.degrees(math.atan2(-(p[1] - c[1]), p[0] - c[0]))
+
+class Pen:
+    """Build one closed contour from lines and centre-defined arcs.
+    arc(c, r, to_angle, ccw) draws from the current point (assumed on the circle)."""
+    def __init__(self, p):
+        self.d = [f"M{f(p[0])} {f(p[1])}"]
+        self.cur = p
+        self.pts = [p]
+
+    def line(self, p):
+        self.d.append(f"L{f(p[0])} {f(p[1])}"); self.cur = p; self.pts.append(p); return self
+
+    def arc(self, c, r, a_to, ccw):
+        a_from = ang(c, self.cur)
+        if ccw:
+            span = (a_to - a_from) % 360
+        else:
+            span = (a_from - a_to) % 360
+        if span < 1e-6:
+            span = 360
+        # split arcs >= 180 for robustness
+        steps = 1 if span < 179 else 2
+        for k in range(1, steps + 1):
+            a = a_from + (span * k / steps) * (1 if ccw else -1)
+            p = pt(c[0], c[1], r, a)
+            self.d.append(f"A{f(r)} {f(r)} 0 0 {0 if ccw else 1} {f(p[0])} {f(p[1])}")
+        for k in range(1, 13):
+            a = a_from + (span * k / 12) * (1 if ccw else -1)
+            self.pts.append(pt(c[0], c[1], r, a))
+        self.cur = pt(c[0], c[1], r, a_to)
+        return self
+
+    def arc_to(self, c, p, ccw):
+        r = math.hypot(p[0] - c[0], p[1] - c[1])
+        return self.arc(c, r, ang(c, p), ccw)
+
+    def cubic(self, c1, c2, p):
+        self.d.append(f"C{f(c1[0])} {f(c1[1])} {f(c2[0])} {f(c2[1])} {f(p[0])} {f(p[1])}")
+        self.cur = p; self.pts += [c1, c2, p]; return self
+
+    def close(self):
+        self.d.append("Z")
+        return Shape(" ".join(self.d), bbox_pts(self.pts))
+
+def fit(shape, cx=128, cy=128, max_size=None, dy=0):
+    """Centre a shape's bbox on (cx, cy+dy); scale down if bigger than max_size."""
+    x0, y0, x1, y1 = shape.bbox
+    k = 1.0
+    if max_size:
+        k = min(1.0, max_size / max(x1 - x0, y1 - y0))
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    return tf(shape, k, tx=cx - mx * k, ty=cy + dy - my * k)
+
+def circle_fillet(c1, r1, c2, r2, rf, side=1):
+    """Fillet circle of radius rf externally tangent to circles (c1,r1) and (c2,r2).
+    Returns (centre, tangent point on circle 1, tangent point on circle 2)."""
+    a = r1 + rf; b = r2 + rf
+    dx, dy = c2[0] - c1[0], c2[1] - c1[1]; D = math.hypot(dx, dy)
+    x = (a * a - b * b + D * D) / (2 * D)
+    h = math.sqrt(max(0, a * a - x * x))
+    ux, uy = dx / D, dy / D
+    fc = (c1[0] + ux * x - uy * h * side, c1[1] + uy * x + ux * h * side)
+    t1 = (c1[0] + (fc[0] - c1[0]) * r1 / a, c1[1] + (fc[1] - c1[1]) * r1 / a)
+    t2 = (c2[0] + (fc[0] - c2[0]) * r2 / b, c2[1] + (fc[1] - c2[1]) * r2 / b)
+    return fc, t1, t2

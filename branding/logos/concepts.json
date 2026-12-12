@@ -1,0 +1,864 @@
+[
+  {
+    "id": "01",
+    "slug": "islands-l",
+    "name": "Two Islands L",
+    "type": "lettermark",
+    "idea": "An L built from two rounded panels with a gap between them, exactly like the floating islands of Ludrift's interface. Two separate pieces that clearly belong together: everything in one place.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/01-islands-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/01-islands-l/lockup.svg"
+      },
+      {
+        "label": "variation: bold, softer corners (symbol)",
+        "path": "concepts/01-islands-l/variations/a-bold-mark.svg"
+      },
+      {
+        "label": "variation: bold, softer corners (lockup)",
+        "path": "concepts/01-islands-l/variations/a-bold-lockup.svg"
+      },
+      {
+        "label": "variation: sharp corners (symbol)",
+        "path": "concepts/01-islands-l/variations/b-sharp-mark.svg"
+      },
+      {
+        "label": "variation: sharp corners (lockup)",
+        "path": "concepts/01-islands-l/variations/b-sharp-lockup.svg"
+      },
+      {
+        "label": "variation: split under (stem on a full-width foot) (symbol)",
+        "path": "concepts/01-islands-l/variations/c-split-under-mark.svg"
+      },
+      {
+        "label": "variation: split under (stem on a full-width foot) (lockup)",
+        "path": "concepts/01-islands-l/variations/c-split-under-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "02",
+    "slug": "lu-ligature",
+    "name": "Lu Ligature",
+    "type": "monogram",
+    "idea": "The square corner of an L flows into the round bowl of a u, so the first two letters become one stroke: play (ludus) that starts to drift.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/02-lu-ligature/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/02-lu-ligature/lockup.svg"
+      },
+      {
+        "label": "variation: soft corners (symbol)",
+        "path": "concepts/02-lu-ligature/variations/a-soft-mark.svg"
+      },
+      {
+        "label": "variation: soft corners (lockup)",
+        "path": "concepts/02-lu-ligature/variations/a-soft-lockup.svg"
+      },
+      {
+        "label": "variation: light weight (symbol)",
+        "path": "concepts/02-lu-ligature/variations/b-light-mark.svg"
+      },
+      {
+        "label": "variation: light weight (lockup)",
+        "path": "concepts/02-lu-ligature/variations/b-light-lockup.svg"
+      },
+      {
+        "label": "variation: with spur (square outer corner) (symbol)",
+        "path": "concepts/02-lu-ligature/variations/c-spur-mark.svg"
+      },
+      {
+        "label": "variation: with spur (square outer corner) (lockup)",
+        "path": "concepts/02-lu-ligature/variations/c-spur-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "03",
+    "slug": "folded-l",
+    "name": "Folded L",
+    "type": "lettermark (dimensional)",
+    "idea": "One band folds 90 degrees into an L, the crease shown by a clean diagonal gap: a single path that changes direction smoothly, the way Ludrift turns many sources into one flow.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/03-folded-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/03-folded-l/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "04",
+    "slug": "one-pass",
+    "name": "One Pass",
+    "type": "pictorial",
+    "idea": "A ticket stub with notches: one admission for every store and runner. Friendly, and it reads instantly at small sizes.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/04-one-pass/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/04-one-pass/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "05",
+    "slug": "carousel",
+    "name": "Carousel",
+    "type": "abstract (islands)",
+    "idea": "Three islands with the middle one in focus, like game covers being browsed: the moment of picking what to play next.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/05-carousel/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/05-carousel/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "06",
+    "slug": "pip-l",
+    "name": "Pip L",
+    "type": "lettermark / symbol",
+    "idea": "A die whose five pips are arranged as an L. Ludus is Latin for play, and dice were the Romans' favourite game.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/06-pip-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/06-pip-l/lockup.svg"
+      },
+      {
+        "label": "variation: three large pips (symbol)",
+        "path": "concepts/06-pip-l/variations/a-three-pips-mark.svg"
+      },
+      {
+        "label": "variation: three large pips (lockup)",
+        "path": "concepts/06-pip-l/variations/a-three-pips-lockup.svg"
+      },
+      {
+        "label": "variation: outlined die (symbol)",
+        "path": "concepts/06-pip-l/variations/b-outline-mark.svg"
+      },
+      {
+        "label": "variation: outlined die (lockup)",
+        "path": "concepts/06-pip-l/variations/b-outline-lockup.svg"
+      },
+      {
+        "label": "variation: square pips (islands) (symbol)",
+        "path": "concepts/06-pip-l/variations/c-square-pips-mark.svg"
+      },
+      {
+        "label": "variation: square pips (islands) (lockup)",
+        "path": "concepts/06-pip-l/variations/c-square-pips-lockup.svg"
+      },
+      {
+        "label": "variation: two-tone: accent corner pip (symbol)",
+        "path": "concepts/06-pip-l/variations/d-accent-pip-mark.svg"
+      },
+      {
+        "label": "variation: two-tone: accent corner pip (lockup)",
+        "path": "concepts/06-pip-l/variations/d-accent-pip-lockup.svg"
+      },
+      {
+        "label": "variation: island tile (#171717 tile, mint pips) (symbol)",
+        "path": "concepts/06-pip-l/variations/e-island-mark.svg"
+      },
+      {
+        "label": "variation: island tile (#171717 tile, mint pips) (lockup)",
+        "path": "concepts/06-pip-l/variations/e-island-lockup.svg"
+      },
+      {
+        "label": "variation: small-size cut (16-32 px) (symbol)",
+        "path": "concepts/06-pip-l/variations/f-small-cut-mark.svg"
+      },
+      {
+        "label": "variation: small-size cut (16-32 px) (lockup)",
+        "path": "concepts/06-pip-l/variations/f-small-cut-lockup.svg"
+      },
+      {
+        "label": "variation: tilted 15 degrees (mid-roll) (symbol)",
+        "path": "concepts/06-pip-l/variations/g-tilted-mark.svg"
+      },
+      {
+        "label": "variation: tilted 15 degrees (mid-roll) (lockup)",
+        "path": "concepts/06-pip-l/variations/g-tilted-lockup.svg"
+      },
+      {
+        "label": "variation: stencil cut (bridged L slot) (symbol)",
+        "path": "concepts/06-pip-l/variations/h-stencil-mark.svg"
+      },
+      {
+        "label": "variation: stencil cut (bridged L slot) (lockup)",
+        "path": "concepts/06-pip-l/variations/h-stencil-lockup.svg"
+      },
+      {
+        "label": "variation: pips only (die implied) (symbol)",
+        "path": "concepts/06-pip-l/variations/i-pips-only-mark.svg"
+      },
+      {
+        "label": "variation: pips only (die implied) (lockup)",
+        "path": "concepts/06-pip-l/variations/i-pips-only-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "07",
+    "slug": "ramp-l",
+    "name": "Ramp L",
+    "type": "lettermark (play)",
+    "idea": "A solid L whose inside corner is a smooth quarter-pipe with a ball rolling in it: play and effortless motion inside one letter.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/07-ramp-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/07-ramp-l/lockup.svg"
+      },
+      {
+        "label": "variation: no ball (symbol)",
+        "path": "concepts/07-ramp-l/variations/a-no-ball-mark.svg"
+      },
+      {
+        "label": "variation: no ball (lockup)",
+        "path": "concepts/07-ramp-l/variations/a-no-ball-lockup.svg"
+      },
+      {
+        "label": "variation: ball rolling out (symbol)",
+        "path": "concepts/07-ramp-l/variations/b-rolling-out-mark.svg"
+      },
+      {
+        "label": "variation: ball rolling out (lockup)",
+        "path": "concepts/07-ramp-l/variations/b-rolling-out-lockup.svg"
+      },
+      {
+        "label": "variation: slim L (symbol)",
+        "path": "concepts/07-ramp-l/variations/c-slim-mark.svg"
+      },
+      {
+        "label": "variation: slim L (lockup)",
+        "path": "concepts/07-ramp-l/variations/c-slim-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "08",
+    "slug": "brackets",
+    "name": "Brackets",
+    "type": "abstract / lettermark",
+    "idea": "Two L-shaped corners hold a tile between them: the L frames the game. A quiet 'everything in one place' gesture that also feels like a focus frame.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/08-brackets/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/08-brackets/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "09",
+    "slug": "tile-tittle",
+    "name": "Tile Tittle",
+    "type": "wordmark",
+    "idea": "A custom lowercase wordmark whose i-dot is a small rounded tile, the same shape as the app's islands (it can take the accent colour). The symbol pairs the L with that tile.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/09-tile-tittle/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/09-tile-tittle/lockup.svg"
+      },
+      {
+        "label": "wordmark only",
+        "path": "concepts/09-tile-tittle/wordmark.svg"
+      }
+    ]
+  },
+  {
+    "id": "10",
+    "slug": "caret-caps",
+    "name": "Caret Caps",
+    "type": "wordmark",
+    "idea": "Wide, calm capitals where the I is a text caret running past the cap line and baseline: Ludrift also lives in the keyboard and the terminal. The symbol is L plus caret.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/10-caret-caps/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/10-caret-caps/lockup.svg"
+      },
+      {
+        "label": "wordmark only",
+        "path": "concepts/10-caret-caps/wordmark.svg"
+      }
+    ]
+  },
+  {
+    "id": "11",
+    "slug": "two-weights",
+    "name": "Two Weights",
+    "type": "wordmark",
+    "idea": "'lu' is heavy and 'drift' is light, and the d carries both weights (heavy bowl, light stem) because ludus and drift share it: the name explains itself. The symbol is that d.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/11-two-weights/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/11-two-weights/lockup.svg"
+      },
+      {
+        "label": "wordmark only",
+        "path": "concepts/11-two-weights/wordmark.svg"
+      }
+    ]
+  },
+  {
+    "id": "12",
+    "slug": "bento-play",
+    "name": "Bento Play",
+    "type": "abstract (islands + play)",
+    "idea": "Three islands in a bento layout, one of them shaped as a play button: Ludrift's interface and its purpose in one symbol.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/12-bento-play/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/12-bento-play/lockup.svg"
+      },
+      {
+        "label": "variation: play knocked out of a tile (symbol)",
+        "path": "concepts/12-bento-play/variations/a-knockout-mark.svg"
+      },
+      {
+        "label": "variation: play knocked out of a tile (lockup)",
+        "path": "concepts/12-bento-play/variations/a-knockout-lockup.svg"
+      },
+      {
+        "label": "variation: wide top layout (symbol)",
+        "path": "concepts/12-bento-play/variations/b-wide-top-mark.svg"
+      },
+      {
+        "label": "variation: wide top layout (lockup)",
+        "path": "concepts/12-bento-play/variations/b-wide-top-lockup.svg"
+      },
+      {
+        "label": "variation: softer, tighter gaps (symbol)",
+        "path": "concepts/12-bento-play/variations/c-soft-mark.svg"
+      },
+      {
+        "label": "variation: softer, tighter gaps (lockup)",
+        "path": "concepts/12-bento-play/variations/c-soft-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "13",
+    "slug": "confluence",
+    "name": "Confluence",
+    "type": "abstract (many into one)",
+    "idea": "Three streams bend and flow into one pool: every store, runner and tool drifting into one place.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/13-confluence/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/13-confluence/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "14",
+    "slug": "drift-stack",
+    "name": "Drift Stack",
+    "type": "abstract (drift)",
+    "idea": "Three rounded rows stepping sideways, like layers settling into place or a list of games sliding in: calm, directional, modular.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/14-drift-stack/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/14-drift-stack/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "15",
+    "slug": "harbour",
+    "name": "Harbour",
+    "type": "abstract (many into one)",
+    "idea": "A ring with an opening and a dot safe inside: a harbour where everything drifts in and stays together.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/15-harbour/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/15-harbour/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "16",
+    "slug": "merge",
+    "name": "Merge",
+    "type": "abstract (flow)",
+    "idea": "A small drop merging into a large one, like two beads of liquid becoming one: things drift together and join smoothly.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/16-merge/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/16-merge/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "17",
+    "slug": "rolling-play",
+    "name": "Rolling Play",
+    "type": "geometric symbol (play)",
+    "idea": "A play button drawn as a Reuleaux triangle, a shape of constant width that rolls as smoothly as a wheel: play that drifts.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/17-rolling-play/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/17-rolling-play/lockup.svg"
+      },
+      {
+        "label": "variation: with rotor hole (symbol)",
+        "path": "concepts/17-rolling-play/variations/a-rotor-mark.svg"
+      },
+      {
+        "label": "variation: with rotor hole (lockup)",
+        "path": "concepts/17-rolling-play/variations/a-rotor-lockup.svg"
+      },
+      {
+        "label": "variation: true Reuleaux (sharp) (symbol)",
+        "path": "concepts/17-rolling-play/variations/b-sharp-mark.svg"
+      },
+      {
+        "label": "variation: true Reuleaux (sharp) (lockup)",
+        "path": "concepts/17-rolling-play/variations/b-sharp-lockup.svg"
+      },
+      {
+        "label": "variation: in a tile (knockout) (symbol)",
+        "path": "concepts/17-rolling-play/variations/c-tile-mark.svg"
+      },
+      {
+        "label": "variation: in a tile (knockout) (lockup)",
+        "path": "concepts/17-rolling-play/variations/c-tile-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "18",
+    "slug": "drift-seam",
+    "name": "Drift Seam",
+    "type": "abstract (islands + drift)",
+    "idea": "One island split by a gentle wave, like two continents that drifted apart and still fit together: calm, modular, quietly about drift.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/18-drift-seam/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/18-drift-seam/lockup.svg"
+      },
+      {
+        "label": "variation: steeper wave (symbol)",
+        "path": "concepts/18-drift-seam/variations/a-steeper-mark.svg"
+      },
+      {
+        "label": "variation: steeper wave (lockup)",
+        "path": "concepts/18-drift-seam/variations/a-steeper-lockup.svg"
+      },
+      {
+        "label": "variation: three plates (symbol)",
+        "path": "concepts/18-drift-seam/variations/b-three-plates-mark.svg"
+      },
+      {
+        "label": "variation: three plates (lockup)",
+        "path": "concepts/18-drift-seam/variations/b-three-plates-lockup.svg"
+      },
+      {
+        "label": "variation: pebble (rounder corners) (symbol)",
+        "path": "concepts/18-drift-seam/variations/c-pebble-mark.svg"
+      },
+      {
+        "label": "variation: pebble (rounder corners) (lockup)",
+        "path": "concepts/18-drift-seam/variations/c-pebble-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "19",
+    "slug": "echo",
+    "name": "Echo",
+    "type": "abstract (islands + drift)",
+    "idea": "An island arriving with two fading echoes behind it: something gliding smoothly into place.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/19-echo/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/19-echo/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "20",
+    "slug": "kite",
+    "name": "Kite",
+    "type": "pictorial",
+    "idea": "A kite on a curved string: a toy that plays with the wind and drifts on it.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/20-kite/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/20-kite/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "21",
+    "slug": "sail-l",
+    "name": "Sail L",
+    "type": "pictorial / lettermark",
+    "idea": "A quarter-circle sail on a small hull. Mast and boom form the L; the curve is the wind that makes it drift.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/21-sail-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/21-sail-l/lockup.svg"
+      },
+      {
+        "label": "variation: on a wave instead of a hull (symbol)",
+        "path": "concepts/21-sail-l/variations/a-wave-mark.svg"
+      },
+      {
+        "label": "variation: on a wave instead of a hull (lockup)",
+        "path": "concepts/21-sail-l/variations/a-wave-lockup.svg"
+      },
+      {
+        "label": "variation: soft corners (symbol)",
+        "path": "concepts/21-sail-l/variations/b-soft-mark.svg"
+      },
+      {
+        "label": "variation: soft corners (lockup)",
+        "path": "concepts/21-sail-l/variations/b-soft-lockup.svg"
+      },
+      {
+        "label": "variation: round badge (knockout) (symbol)",
+        "path": "concepts/21-sail-l/variations/c-badge-mark.svg"
+      },
+      {
+        "label": "variation: round badge (knockout) (lockup)",
+        "path": "concepts/21-sail-l/variations/c-badge-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "22",
+    "slug": "shelf",
+    "name": "Shelf",
+    "type": "pictorial",
+    "idea": "Game spines on a shelf, the last one leaning: your library, relaxed and all in one place.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/22-shelf/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/22-shelf/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "23",
+    "slug": "kit-of-parts",
+    "name": "Kit of Parts",
+    "type": "geometric symbol (modular)",
+    "idea": "Four different shapes (quarter, circle, square, quarter) snapped into one grid: different modules, interchangeable, living together in one place.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/23-kit-of-parts/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/23-kit-of-parts/lockup.svg"
+      },
+      {
+        "label": "variation: rearranged (symbol)",
+        "path": "concepts/23-kit-of-parts/variations/a-rearranged-mark.svg"
+      },
+      {
+        "label": "variation: rearranged (lockup)",
+        "path": "concepts/23-kit-of-parts/variations/a-rearranged-lockup.svg"
+      },
+      {
+        "label": "variation: in a tile (knockout) (symbol)",
+        "path": "concepts/23-kit-of-parts/variations/b-tile-mark.svg"
+      },
+      {
+        "label": "variation: in a tile (knockout) (lockup)",
+        "path": "concepts/23-kit-of-parts/variations/b-tile-lockup.svg"
+      },
+      {
+        "label": "variation: two-tone: accent module (symbol)",
+        "path": "concepts/23-kit-of-parts/variations/c-accent-mark.svg"
+      },
+      {
+        "label": "variation: two-tone: accent module (lockup)",
+        "path": "concepts/23-kit-of-parts/variations/c-accent-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "24",
+    "slug": "float",
+    "name": "Float",
+    "type": "abstract (islands)",
+    "idea": "An island tilting as it floats above its own shadow: the Islands interface as a mark, light and drifting.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/24-float/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/24-float/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "25",
+    "slug": "home",
+    "name": "Home ~",
+    "type": "symbol",
+    "idea": "A tilde on a tile. On Linux ~ means your home folder, and it is also a wave: Ludrift is the home everything drifts to.",
+    "top10": true,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/25-home/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/25-home/lockup.svg"
+      },
+      {
+        "label": "variation: tilde alone (symbol)",
+        "path": "concepts/25-home/variations/a-bare-mark.svg"
+      },
+      {
+        "label": "variation: tilde alone (lockup)",
+        "path": "concepts/25-home/variations/a-bare-lockup.svg"
+      },
+      {
+        "label": "variation: in a circle (symbol)",
+        "path": "concepts/25-home/variations/b-circle-mark.svg"
+      },
+      {
+        "label": "variation: in a circle (lockup)",
+        "path": "concepts/25-home/variations/b-circle-lockup.svg"
+      },
+      {
+        "label": "variation: outlined tile (symbol)",
+        "path": "concepts/25-home/variations/c-outline-mark.svg"
+      },
+      {
+        "label": "variation: outlined tile (lockup)",
+        "path": "concepts/25-home/variations/c-outline-lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "26",
+    "slug": "socket",
+    "name": "Socket",
+    "type": "abstract (modular)",
+    "idea": "An island with a round socket and a module docked in it: features are modules that click into place.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/26-socket/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/26-socket/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "27",
+    "slug": "slip",
+    "name": "Slip",
+    "type": "abstract (drift)",
+    "idea": "A disc cut into three bands with the middle one slipped sideways: motion and drift in their simplest geometric form.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/27-slip/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/27-slip/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "28",
+    "slug": "inward",
+    "name": "Inward",
+    "type": "abstract (many into one)",
+    "idea": "A rounded-square spiral that winds in to a single dot: from many places, inward to one.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/28-inward/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/28-inward/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "29",
+    "slug": "tumble",
+    "name": "Tumble",
+    "type": "abstract (play)",
+    "idea": "Three tiles turning as they rise, like dice in mid-throw: play in motion.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/29-tumble/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/29-tumble/lockup.svg"
+      }
+    ]
+  },
+  {
+    "id": "30",
+    "slug": "carrier-l",
+    "name": "Carrier L",
+    "type": "wordmark / combination",
+    "idea": "The L's foot runs under the whole word and carries 'udrift' on it: everything in one place, literally inside the L. The symbol nests a u in the L.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/30-carrier-l/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/30-carrier-l/lockup.svg"
+      },
+      {
+        "label": "wordmark only",
+        "path": "concepts/30-carrier-l/wordmark.svg"
+      }
+    ]
+  },
+  {
+    "id": "31",
+    "slug": "wake",
+    "name": "Wake",
+    "type": "abstract",
+    "idea": "A dot gliding forward with its wake opening behind it; the wake is also a forward arrow and a terminal prompt '>': drift, play and the command line in one gesture.",
+    "top10": false,
+    "files": [
+      {
+        "label": "symbol",
+        "path": "concepts/31-wake/mark.svg"
+      },
+      {
+        "label": "horizontal lockup",
+        "path": "concepts/31-wake/lockup.svg"
+      }
+    ]
+  }
+]

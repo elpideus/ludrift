@@ -32,7 +32,7 @@ def g_l(s, W=None):
 
 def g_u(s, W=None):
     W = W or s.W
-    wu = 59.0
+    wu = 59.0 + max(0.0, W - 15.5) * 1.6
     R = wu / 2
     cy = -R + s.OS
     return [rect(0, -s.X, W, s.X + cy), sector(R, cy, R, R - W, 180, 360), rect(wu - W, -s.X, W, s.X)], wu
@@ -110,7 +110,7 @@ def set_ludrift(s=None, capital=True, weights=None):
         g, w = g_t(s, wts.get("t"), bar_left=0); put(g, tx); x = tx + w
     else:
         g, w = g_f(s, wts.get("f")); fx = x; put(g, x)
-        x = fx + 37.5 + 3.0 + 15.0
+        x = fx + 37.5 + 6.0 + 15.0
         g, w = g_t(s, wts.get("t")); put(g, x); x += w
     sh = union(parts)
     return sh, x
@@ -166,3 +166,48 @@ def place(shape, height_cap, x, baseline, cap=100.0):
     """Scale a font-unit shape so cap height = height_cap, put baseline at (x, baseline)."""
     k = height_cap / cap
     return tf(shape, k, tx=x, ty=baseline)
+
+# ------------------------------------------------------------------ concept wordmarks
+
+def wm_default():
+    return set_ludrift(Spec(), capital=True)
+
+def wm_tile_tittle():
+    s = Spec(tittle="tile")
+    return set_ludrift(s, capital=False)
+
+def wm_two_weights(heavy=21.0, light=11.0):
+    s = Spec(H=13.0)
+    w = {"L": heavy, "u": heavy, "d": heavy, "dstem": light, "r": light, "i": light, "f": light, "t": light}
+    return set_ludrift(s, capital=False, weights=w)
+
+def wm_carrier(gap=10.0):
+    """Capital L whose foot runs under the rest of the word."""
+    s = Spec()
+    sh, x = set_ludrift(s, capital=True)
+    # rebuild: letters 'udrift' raised onto the foot
+    parts = []
+    lift = s.H + gap
+    W = s.W
+    body, end = set_ludrift(s, capital=True)
+    # take everything except the L (first two shapes) by re-setting without L
+    s2 = Spec()
+    letters = []
+    xx = 0.0
+    def put(g, at, dy):
+        for p in g:
+            letters.append(tf(p, 1, tx=at, ty=dy))
+    LW = W * 1.75; LH = s.H * 1.75
+    lift = LH + gap
+    stem_top = -(s.ASC + lift + 6)
+    L = [rect(0, stem_top, LW, -stem_top), None]
+    xx = LW + 11.0
+    dy = -lift
+    g, w = g_u(s); put(g, xx, dy); xx += w + 12.0
+    g, w = g_d(s); put(g, xx, dy); xx += w + 13.5
+    g, w = g_r(s); rx = xx; put(g, xx, dy); xx = rx + w + 4.5
+    g, w = g_i(s); put(g, xx, dy); xx += W + 20.0
+    g, w = g_f(s); fx = xx; put(g, xx, dy); xx = fx + 55.5
+    g, w = g_t(s); put(g, xx, dy); xx += w
+    foot = rect(0, -LH, xx + 4, LH)
+    return union([L[0], foot] + letters), xx + 4, -stem_top

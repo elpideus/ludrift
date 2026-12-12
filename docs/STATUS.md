@@ -61,7 +61,8 @@
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with AI access and Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
+  with Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
+  Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
@@ -85,5 +86,5 @@
 
 - aria2 for Ludrift's own downloads, torrents
 - IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
-- a Stores section in Settings to sign in again; moving games in from your own Twintail
+- moving games in from your own Twintail
 - trailers (streamed through GStreamer), news, the "will it run here?" verdict

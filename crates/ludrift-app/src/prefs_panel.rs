@@ -1,5 +1,6 @@
-//! Ludrift's own settings, in a floating panel (the rail's Settings): what AI assistants may do,
-//! the Proton and Wine builds (Compatibility), and what this Ludrift is. Reads and changes them
+//! Ludrift's own settings, in a floating panel (the rail's Settings): Ludrift's launchers (sign out,
+//! update, the setup again), what AI assistants may do, the Proton and Wine builds
+//! (Compatibility), and what this Ludrift is. Reads and changes them
 //! through actions, like every front end.
 
 use crate::data;
@@ -64,8 +65,23 @@ const LEVELS: [(&str, &str, &str); 4] = [
     ),
 ];
 
+/// Asks the window to show the launcher setup again (sign in, install, move games in).
+pub struct OpenSetup;
+
+/// What each launcher's status action said.
+#[derive(Default)]
+struct Launchers {
+    steam: Option<Value>,
+    epic: Option<Value>,
+    gog: Option<Value>,
+    twintail: Option<Value>,
+}
+
 pub struct PrefsPanel {
     engine: Arc<Engine>,
+    launchers: Launchers,
+    /// A launcher action running (its button waits).
+    launcher_busy: Option<&'static str>,
     access: Option<Access>,
     version: String,
     error: Option<String>,
@@ -86,12 +102,15 @@ impl drag::Movable for PrefsPanel {
 }
 
 impl EventEmitter<DismissEvent> for PrefsPanel {}
+impl EventEmitter<OpenSetup> for PrefsPanel {}
 
 impl PrefsPanel {
     pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> PrefsPanel {
         let subscriptions = vec![cx.observe(&jobs, |_, _, cx| cx.notify())];
         let panel = PrefsPanel {
             engine,
+            launchers: Launchers::default(),
+            launcher_busy: None,
             access: None,
             version: String::new(),
             error: None,
@@ -104,6 +123,7 @@ impl PrefsPanel {
         };
         panel.load(cx);
         panel.load_runtimes(cx);
+        panel.load_launchers(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -127,6 +147,137 @@ impl PrefsPanel {
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    fn load_launchers(&self, cx: &mut Context<Self>) {
+        for which in ["steam", "epic", "gog", "twintail"] {
+            let action = match which {
+                "steam" => "steam.status",
+                "epic" => "epic.status",
+                "gog" => "gog.status",
+                _ => "twintail.status",
+            };
+            data::call(
+                &self.engine,
+                action,
+                Value::Null,
+                cx,
+                move |this: &mut PrefsPanel, r: Result<Value, String>, _| {
+                    let v = r.ok();
+                    match which {
+                        "steam" => this.launchers.steam = v,
+                        "epic" => this.launchers.epic = v,
+                        "gog" => this.launchers.gog = v,
+                        _ => this.launchers.twintail = v,
+                    }
+                },
+            );
+        }
+    }
+
+    /// Runs a launcher action (sign out, update), then reads the launchers again.
+    fn launcher_action(
+        &mut self,
+        which: &'static str,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.launcher_busy = Some(which);
+        self.error = None;
+        data::call(
+            &self.engine,
+            action,
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
+                this.launcher_busy = None;
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load_launchers(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    /// The Launchers section: where each stands, sign out or update, and the setup again.
+    fn launchers(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let l = &self.launchers;
+        let signed = |v: &Option<Value>| v.as_ref().is_some_and(|v| v["signed_in"] == true);
+        let steam = match &l.steam {
+            None => "…".to_string(),
+            Some(v) if v["installed"] != true => "Not installed.".into(),
+            Some(v) if v["account"].is_null() => "Installed. Not signed in.".into(),
+            Some(_) => "Signed in.".into(),
+        };
+        let twintail = match &l.twintail {
+            None => "…".to_string(),
+            Some(v) if v["installed"] != true => "Not installed.".into(),
+            Some(v) => format!(
+                "{} · {} games",
+                v["version"].as_str().unwrap_or("Installed"),
+                v["games"].as_u64().unwrap_or(0)
+            ),
+        };
+        let mut rows = vec![launcher_line("Steam", steam, None)];
+        for (name, which, status, action) in [
+            ("Epic Games", "epic", &l.epic, "epic.sign-out"),
+            ("GOG", "gog", &l.gog, "gog.sign-out"),
+        ] {
+            let on = signed(status);
+            let text = match status {
+                None => "…",
+                Some(_) if on => "Signed in.",
+                Some(_) => "Not signed in.",
+            };
+            let button = on.then(|| {
+                Button::new(SharedString::from(format!("sign-out-{which}")))
+                    .ghost()
+                    .xsmall()
+                    .label(if self.launcher_busy == Some(which) {
+                        "Signing out…"
+                    } else {
+                        "Sign out"
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.launcher_action(which, action, cx)),
+                    )
+                    .into_any_element()
+            });
+            rows.push(launcher_line(name, text.to_string(), button));
+        }
+        let update = l
+            .twintail
+            .as_ref()
+            .is_some_and(|v| v["installed"] == true)
+            .then(|| {
+                Button::new("update-twintail")
+                    .ghost()
+                    .xsmall()
+                    .label(if self.launcher_busy == Some("twintail") {
+                        "Updating…"
+                    } else {
+                        "Update"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.launcher_action("twintail", "twintail.install", cx)
+                    }))
+                    .into_any_element()
+            });
+        rows.push(launcher_line("Twintail", twintail, update));
+        rows.push(
+            div()
+                .pt_1()
+                .child(
+                    Button::new("open-setup")
+                        .small()
+                        .label("Set up launchers…")
+                        .tooltip("Install, sign in, move games in")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSetup))),
+                )
+                .into_any_element(),
+        );
+        rows.into_iter().map(|r| r.into_any_element()).collect()
     }
 
     fn load_runtimes(&self, cx: &mut Context<Self>) {
@@ -307,6 +458,30 @@ fn section(title: &'static str) -> gpui_kit::Div {
         .child(title)
 }
 
+/// One launcher: its name, where it stands, and a button when there's something to do.
+fn launcher_line(
+    name: &'static str,
+    state: String,
+    button: Option<gpui_kit::AnyElement>,
+) -> gpui_kit::AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(24.))
+        .text_xs()
+        .child(
+            div()
+                .w(px(110.))
+                .flex_none()
+                .text_color(theme::text_dim())
+                .child(name),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(state))
+        .children(button)
+        .into_any_element()
+}
+
 fn line(label: &'static str, value: impl Into<SharedString>) -> gpui_kit::Div {
     div()
         .flex()
@@ -402,6 +577,7 @@ impl Render for PrefsPanel {
             cx,
         );
         let compatibility = self.compatibility(cx);
+        let launchers = self.launchers(cx);
         let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
             .absolute()
@@ -440,6 +616,8 @@ impl Render for PrefsPanel {
                             .flex_col()
                             .gap_2()
                             .pr_2()
+                            .child(section("Launchers"))
+                            .children(launchers)
                             .child(section("AI assistants"))
                             .children(levels)
                             .child(div().text_xs().text_color(theme::text_dim()).child(offered))

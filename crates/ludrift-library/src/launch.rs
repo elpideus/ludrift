@@ -154,23 +154,9 @@ pub(crate) fn spawn_detached(mut c: Command) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The `ludrift` program, which runs the tracker: `LUDRIFT_CLI`, else next to this program, else on
-/// the PATH.
+/// The `ludrift` program, which runs the tracker.
 fn ludrift_program() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("LUDRIFT_CLI").map(PathBuf::from) {
-        return p.is_file().then_some(p);
-    }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift")))
-        .filter(|p| p.is_file());
-    beside.or_else(|| {
-        std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|d| d.join("ludrift"))
-                .find(|p| p.is_file())
-        })
-    })
+    ludrift_core::runner::ludrift_cli()
 }
 
 /// Starts a game and returns at once.

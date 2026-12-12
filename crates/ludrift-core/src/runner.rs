@@ -37,3 +37,22 @@ impl LaunchCommand {
         self
     }
 }
+
+/// The `ludrift` terminal program, which runs Ludrift's helpers (the play-session tracker, the
+/// Steam session): `LUDRIFT_CLI`, else next to the running program, else on the PATH.
+pub fn ludrift_cli() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("LUDRIFT_CLI").map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("ludrift")))
+        .filter(|p| p.is_file());
+    beside.or_else(|| {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join("ludrift"))
+                .find(|p| p.is_file())
+        })
+    })
+}

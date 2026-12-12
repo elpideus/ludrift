@@ -1,6 +1,14 @@
-//! What Steam tells a launch option: which game it is starting, and what the game is.
+//! Steam's files, read without Steam running: libraries, installed games, the signed-in user's
+//! settings, playtime, cached artwork, and what Steam tells a launch option (which game it is
+//! starting, and what the game is).
+//!
+//! Moved here from GSet's engine (`ludrift-settings`) so the settings engine and the Steam store
+//! module share one reader. Only the standard library is used.
 
 use std::path::{Path, PathBuf};
+
+mod apps;
+pub use apps::{Art, InstalledApp, UserApp, active_user, art, installed_apps, is_tool, user_apps};
 
 /// Where the game's id came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

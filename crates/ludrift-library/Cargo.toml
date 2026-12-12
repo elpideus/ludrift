@@ -1,0 +1,16 @@
+[package]
+name = "ludrift-library"
+description = "Ludrift's library: every store's games in one list, with your statuses, ratings, notes, collections and playtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

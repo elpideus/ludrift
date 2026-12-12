@@ -1,0 +1,161 @@
+//! What the library's actions take and return. Everything here is plain data with a JSON Schema,
+//! so the window, the terminal and AI assistants all see the same shapes.
+
+use ludrift_core::Art;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// How far along you are with a game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    #[default]
+    NotPlayed,
+    PlanToPlay,
+    Playing,
+    OnHold,
+    Beaten,
+    Completed,
+    Abandoned,
+}
+
+impl Status {
+    pub const ALL: [Status; 7] = [
+        Status::NotPlayed,
+        Status::PlanToPlay,
+        Status::Playing,
+        Status::OnHold,
+        Status::Beaten,
+        Status::Completed,
+        Status::Abandoned,
+    ];
+
+    /// The word stored in the database (the same as the JSON form).
+    pub fn key(self) -> &'static str {
+        match self {
+            Status::NotPlayed => "not-played",
+            Status::PlanToPlay => "plan-to-play",
+            Status::Playing => "playing",
+            Status::OnHold => "on-hold",
+            Status::Beaten => "beaten",
+            Status::Completed => "completed",
+            Status::Abandoned => "abandoned",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Status {
+        Status::ALL
+            .into_iter()
+            .find(|s| s.key() == key)
+            .unwrap_or_default()
+    }
+
+    /// Shown to people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::NotPlayed => "Not played",
+            Status::PlanToPlay => "Plan to play",
+            Status::Playing => "Playing",
+            Status::OnHold => "On hold",
+            Status::Beaten => "Beaten",
+            Status::Completed => "Completed",
+            Status::Abandoned => "Abandoned",
+        }
+    }
+}
+
+/// How a list is sorted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sort {
+    #[default]
+    Name,
+    LastPlayed,
+    Playtime,
+    Added,
+}
+
+/// Which games a list shows. Also what a smart collection is made of.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Filter {
+    /// Words the game's name must contain (any order, case ignored).
+    pub search: Option<String>,
+    /// Only installed games (true) or only not installed ones (false).
+    pub installed: Option<bool>,
+    /// Only favourites.
+    pub favorite: Option<bool>,
+    /// Include hidden games (left out by default).
+    pub include_hidden: bool,
+    /// Only games with this status.
+    pub status: Option<Status>,
+    /// Only games from this store (`steam`, `custom`…).
+    pub store: Option<String>,
+    /// Only games in this collection.
+    pub collection: Option<String>,
+    pub sort: Sort,
+    /// At most this many games.
+    pub limit: Option<usize>,
+}
+
+/// One game in a list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GameSummary {
+    /// Ludrift's id for the game: `#12` in commands.
+    pub id: i64,
+    pub name: String,
+    /// The stores you have it on.
+    pub stores: Vec<String>,
+    pub installed: bool,
+    /// Total playtime in minutes: the stores' own, plus sessions Ludrift tracked.
+    pub playtime_minutes: u64,
+    /// Unix seconds.
+    pub last_played: Option<i64>,
+    pub status: Status,
+    pub favorite: bool,
+    pub hidden: bool,
+    /// Your rating, 0 to 10 (half stars).
+    pub rating: Option<u8>,
+    /// Unix seconds.
+    pub added: i64,
+    pub art: Art,
+}
+
+/// One store copy of a game.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Copy {
+    pub store: String,
+    pub store_id: String,
+    pub installed: bool,
+    pub install_dir: Option<PathBuf>,
+    pub size_bytes: Option<u64>,
+    pub playtime_minutes: u64,
+    pub last_played: Option<i64>,
+}
+
+/// Everything about one game, without anything that needs the network (see `game.details`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GameInfo {
+    #[serde(flatten)]
+    pub summary: GameSummary,
+    pub notes: String,
+    /// The store a game owned on several stores starts from, when you picked one.
+    pub preferred_store: Option<String>,
+    pub copies: Vec<Copy>,
+    pub collections: Vec<String>,
+    /// Play sessions Ludrift tracked.
+    pub sessions: u64,
+    /// Minutes of those sessions.
+    pub tracked_minutes: u64,
+}
+
+/// A collection.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CollectionInfo {
+    pub name: String,
+    /// A smart collection fills itself from its rules.
+    pub smart: bool,
+    pub rules: Option<Filter>,
+    pub games: usize,
+}

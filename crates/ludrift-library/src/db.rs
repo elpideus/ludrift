@@ -1,0 +1,185 @@
+//! The library database (SQLite, `~/.local/share/ludrift/library.db`).
+//!
+//! - `games`: one row per game, with what's yours about it (status, rating, notes, favourite…).
+//! - `entries`: one row per store copy of a game (a game owned on Steam and GOG has two).
+//! - `custom`: how your own games (store `custom`) start.
+//! - `sessions`: play sessions Ludrift tracked.
+//! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
+//!
+//! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::{Path, PathBuf};
+
+/// The newest schema. Add a step to [`MIGRATIONS`] to change it.
+const MIGRATIONS: &[&str] = &[
+    // 1: the first schema
+    "
+    CREATE TABLE games (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        favorite INTEGER NOT NULL DEFAULT 0,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'not-played',
+        rating INTEGER,
+        notes TEXT NOT NULL DEFAULT '',
+        added INTEGER NOT NULL,
+        preferred_store TEXT
+    );
+    CREATE TABLE entries (
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        store TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        installed INTEGER NOT NULL DEFAULT 0,
+        install_dir TEXT,
+        size_bytes INTEGER,
+        playtime_minutes INTEGER NOT NULL DEFAULT 0,
+        last_played INTEGER,
+        cover TEXT, hero TEXT, logo TEXT, icon TEXT,
+        PRIMARY KEY (store, store_id)
+    );
+    CREATE INDEX entries_game ON entries(game);
+    CREATE TABLE custom (
+        store_id TEXT PRIMARY KEY,
+        program TEXT NOT NULL,
+        args TEXT NOT NULL DEFAULT '[]',
+        working_dir TEXT
+    );
+    CREATE TABLE sessions (
+        id INTEGER PRIMARY KEY,
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        store TEXT NOT NULL,
+        started INTEGER NOT NULL,
+        ended INTEGER
+    );
+    CREATE INDEX sessions_game ON sessions(game);
+    CREATE TABLE collections (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        rules TEXT
+    );
+    CREATE TABLE collection_games (
+        collection INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        PRIMARY KEY (collection, game)
+    );
+    ",
+];
+
+/// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.
+pub fn path() -> PathBuf {
+    std::env::var_os("LUDRIFT_LIBRARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ludrift_core::dirs::data().join("library.db"))
+}
+
+/// Opens (and creates or upgrades) the library.
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let conn = Connection::open(path)?;
+    // WAL: the window, the terminal and play-session trackers use the library at the same time
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, step) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(step)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(conn)
+}
+
+/// Now, in Unix seconds.
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// A name reduced for matching the same game across stores: lowercase letters and digits only,
+/// trademark signs and editions' punctuation dropped.
+pub fn match_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The game a store copy belongs to, creating the game when it's new. A new copy joins an existing
+/// game with the same name (owned on two stores = one game).
+pub fn game_for_entry(
+    conn: &Connection,
+    store: &str,
+    store_id: &str,
+    name: &str,
+) -> rusqlite::Result<i64> {
+    if let Some(id) = conn
+        .query_row(
+            "SELECT game FROM entries WHERE store = ?1 AND store_id = ?2",
+            params![store, store_id],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    let key = match_key(name);
+    let mut stmt = conn.prepare("SELECT id, name FROM games")?;
+    let existing = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(Result::ok)
+        .find(|(_, n)| !key.is_empty() && match_key(n) == key)
+        .map(|(id, _)| id);
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO games (name, added) VALUES (?1, ?2)",
+        params![name, now()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_and_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("lib.db");
+        open(&p).unwrap();
+        let conn = open(&p).unwrap();
+        let v: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn the_same_game_on_two_stores_is_one_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("lib.db")).unwrap();
+        let a = game_for_entry(&conn, "steam", "46500", "Syberia™").unwrap();
+        conn.execute(
+            "INSERT INTO entries (game, store, store_id, name) VALUES (?1, 'steam', '46500', 'Syberia™')",
+            [a],
+        )
+        .unwrap();
+        let b = game_for_entry(&conn, "gog", "1207658675", "Syberia").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(
+            game_for_entry(&conn, "steam", "46500", "anything").unwrap(),
+            a
+        );
+        assert_ne!(
+            game_for_entry(&conn, "steam", "1", "Syberia II").unwrap(),
+            a
+        );
+    }
+}

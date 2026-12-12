@@ -4,6 +4,7 @@
 use crate::action::{self, Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety};
 use crate::event::{self, Event};
 use crate::module::{Listener, Module, ModuleInfo, Registrar};
+use crate::store::Store;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -53,6 +54,8 @@ pub enum BuildError {
     },
     #[error("two modules have the id “{0}”")]
     DuplicateModule(String),
+    #[error("two stores have the id “{0}”")]
+    DuplicateStore(String),
 }
 
 struct Registered {
@@ -65,6 +68,7 @@ pub struct Engine {
     modules: Vec<ModuleInfo>,
     actions: BTreeMap<String, Registered>,
     listeners: Vec<(String, Listener)>,
+    stores: Vec<Arc<dyn Store>>,
     ai_access: RwLock<AiAccess>,
     approver: RwLock<Option<Arc<dyn Approver>>>,
 }
@@ -94,6 +98,7 @@ impl EngineBuilder {
             modules: Vec::new(),
             actions: BTreeMap::new(),
             listeners: Vec::new(),
+            stores: Vec::new(),
             ai_access: RwLock::new(AiAccess::default()),
             approver: RwLock::new(None),
         };
@@ -126,6 +131,12 @@ impl EngineBuilder {
                     .insert(ai.name.clone(), Registered { info: ai, action });
             }
             engine.listeners.extend(r.listeners);
+            for store in r.stores {
+                if engine.stores.iter().any(|s| s.id() == store.id()) {
+                    return Err(BuildError::DuplicateStore(store.id().to_string()));
+                }
+                engine.stores.push(store);
+            }
             engine.modules.push(info);
         }
         Ok(engine)
@@ -145,6 +156,16 @@ impl Engine {
     /// Every action, sorted by name.
     pub fn actions(&self) -> impl Iterator<Item = &ActionInfo> {
         self.actions.values().map(|r| &r.info)
+    }
+
+    /// Every registered store, in the order their modules were added.
+    pub fn stores(&self) -> &[Arc<dyn Store>] {
+        &self.stores
+    }
+
+    /// The store with this id.
+    pub fn store(&self, id: &str) -> Option<&Arc<dyn Store>> {
+        self.stores.iter().find(|s| s.id() == id)
     }
 
     pub fn action(&self, name: &str) -> Option<&ActionInfo> {

@@ -17,14 +17,17 @@
 //! See `docs/architecture.md` for how to add, change or remove a module.
 
 pub mod action;
+pub mod dirs;
 pub mod engine;
 pub mod event;
-pub mod game;
 pub mod module;
 pub mod runner;
 pub mod store;
+pub mod text;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::Event;
 pub use module::{Module, ModuleInfo, Registrar};
+pub use runner::LaunchCommand;
+pub use store::{Art, GameDetails, Store, StoreGame, Trailer};

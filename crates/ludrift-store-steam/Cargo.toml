@@ -1,0 +1,16 @@
+[package]
+name = "ludrift-store-steam"
+description = "Ludrift's Steam store module: installed games, playtime, artwork, store details, launching"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+ludrift-steam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

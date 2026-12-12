@@ -146,6 +146,8 @@ fn command(engine: &Engine, flags: &Flags, words: &[String]) -> ExitCode {
     };
     // with a window open, its engine runs the command: one live engine for everything
     let result = if flags.local {
+        // what this engine changes, an open window still hears about (a play session ending…)
+        ludrift_ipc::forward_events(engine);
         engine.call(Caller::Terminal, &action.name, input)
     } else {
         ludrift_ipc::call(engine, Caller::Terminal, &action.name, input)

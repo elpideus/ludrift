@@ -74,8 +74,14 @@ r.action(action(
 | `NeverForAi` | Logins, tokens, payments, deleting games or prefixes | Never offered |
 
 The engine enforces this, not the front ends. The user's AI access setting is Off / Read only /
-**Ask before changes** (default) / Allow. Approvals go through an `Approver` that the window (a
-dialog) or the terminal (a question) provides; without one, AI changes are refused.
+**Ask** (default: each change needs approval) / Allow. `ai.access` shows it and `ai.set-access`
+(never for AI) changes it; Off, Read only and Ask are saved in `~/.config/ludrift/ludrift.toml`
+(`ludrift_core::prefs`), Allow lasts until Ludrift closes.
+
+Approvals go through an `Approver`. The window is the approver while it's open
+(`ludrift-app/src/approvals.rs`): an AI change arriving over the socket waits on the socket's thread
+while the window shows a dialog, for up to five minutes. Without the window there is no approver, and
+AI changes are refused with a message saying to open it.
 
 ## Events
 
@@ -89,6 +95,11 @@ r.on("game.", |event| { /* every game.* event */ });
 
 A module can also call another module's action by name with `cx.call("settings.show", input)`. If that
 module is removed, the call fails cleanly instead of breaking the build.
+
+Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again when
+they fire. A separate process with its own engine (`ludrift --local`, like the play-session tracker)
+passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the window's
+`events.emit` action, so the window hears about a session that another process recorded.
 
 ## Stores
 
@@ -134,7 +145,7 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `text` |
+| `ludrift-core` | (only serde, schemars, toml) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `text` |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
 | `ludrift-store-steam` | core, steam | Steam as a `Store`, store details from Steam's public API (cached) |
@@ -144,14 +155,15 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 | `ludrift-detect` | core | `system.info`; later, game file scanning |
 | `ludrift-cli` | modules, mcp | The `ludrift` command. Commands come from the action list |
 | `ludrift-mcp` | core | MCP server (rmcp). Tools come from the action list |
-| `ludrift-app` | modules, gpui | The window (`ludrift-gui`) |
+| `ludrift-ipc` | core | The local socket: the window serves its engine on it; the terminal and MCP use it when it's there |
+| `ludrift-app` | modules, ipc, gpui | The window (`ludrift-gui`) |
 
 Nothing in the engine depends on the window, so everything works headless and over SSH.
 
 ## Still to build in the foundation
 
-- **One engine, many front ends:** a local socket (`$XDG_RUNTIME_DIR/ludrift.sock`), so the window,
-  the terminal and an AI share one live engine. Today each program runs its own.
+- ~~One engine, many front ends~~: done (`$XDG_RUNTIME_DIR/ludrift.sock`, `ludrift-ipc`).
 - **Background tasks** with progress, for long actions.
-- **Approvers** in the window and the terminal, so AI changes can be approved.
+- ~~Approvers~~: done in the window. The terminal has none: `ludrift mcp` without a window refuses AI
+  changes, by design.
 - ~~Shell completion~~: done (`ludrift completions SHELL`, backed by `ludrift __complete`).

@@ -6,11 +6,25 @@ use gpui_kit::{AppContext, HeadlessAppContext, px, size};
 use image::RgbaImage;
 use ludrift_app::shell::{self, Page, Panel, Shell};
 use ludrift_app::{WINDOW_SIZE, assets, theme};
+use ludrift_core::{AiAccess, Caller};
 use std::sync::Arc;
+use std::time::Duration;
 
-/// Renders one view of the window. With `empty`, the library loads nothing; else it reads the
-/// real library (or the one `LUDRIFT_LIBRARY` points at). Err: no usable renderer here.
-pub fn render(page: Page, panel: Option<Panel>, empty: bool) -> Result<RgbaImage, String> {
+/// What to draw.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct View {
+    pub page: Page,
+    pub panel: Option<Panel>,
+    /// The library loads nothing; else it reads the real library (or `LUDRIFT_LIBRARY`'s).
+    pub empty: bool,
+    /// Ctrl+K's palette is open.
+    pub palette: bool,
+    /// An AI assistant asks to change something (the approval dialog shows).
+    pub ai_request: bool,
+}
+
+/// Renders one view of the window. Err: no usable renderer here.
+pub fn render(view: View) -> Result<RgbaImage, String> {
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -21,19 +35,46 @@ pub fn render(page: Page, panel: Option<Panel>, empty: bool) -> Result<RgbaImage
     cx.update(|cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
+        shell::init(cx);
     });
-    let library = cx.update(|cx| shell::library_model(engine, empty, cx));
+    let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
     let window = cx
         .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
-            let view = cx.new(|cx| Shell::new(library, window, cx).with_view(page, panel));
-            cx.new(|cx| Root::new(view, window, cx))
+            let shell =
+                cx.new(|cx| Shell::new(library, window, cx).with_view(view.page, view.panel));
+            cx.new(|cx| Root::new(shell, window, cx))
         })
         .map_err(|e| e.to_string())?;
-    // let the library load, then the images it names (both happen off the UI thread)
-    let rounds = if empty { 2 } else { 20 };
+    if view.ai_request {
+        engine.set_ai_access(AiAccess::Ask);
+        let e = engine.clone();
+        // waits for an answer that never comes; the program ends after the picture
+        std::thread::spawn(move || {
+            e.call(
+                Caller::Ai,
+                "game.favorite",
+                serde_json::json!({ "game": "Syberia", "on": true }),
+            )
+        });
+    }
+    // let the library load, then the images it names (both happen off the UI thread); the
+    // window's own timers (AI requests, library changes) run on the test clock
+    let rounds = if view.empty && !view.ai_request {
+        2
+    } else {
+        20
+    };
     for _ in 0..rounds {
         cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
+        cx.advance_clock(Duration::from_millis(250));
+    }
+    if view.palette {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_action(Box::new(ludrift_app::palette::TogglePalette), cx)
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())

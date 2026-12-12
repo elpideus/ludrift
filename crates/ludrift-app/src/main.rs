@@ -54,6 +54,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             theme::apply(cx);
+            shell::init(cx);
             cx.on_window_closed(|cx, _window| {
                 if cx.windows().is_empty() {
                     cx.quit();

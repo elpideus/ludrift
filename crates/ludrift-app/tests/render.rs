@@ -8,9 +8,15 @@ mod support {
 use image::RgbaImage;
 use ludrift_app::shell::{Page, Panel};
 use ludrift_app::{WINDOW_SIZE, theme};
+use support::headless::View;
 
 fn render(page: Page, panel: Option<Panel>) -> Option<RgbaImage> {
-    match support::headless::render(page, panel, true) {
+    match support::headless::render(View {
+        page,
+        panel,
+        empty: true,
+        ..View::default()
+    }) {
         Ok(image) => Some(image),
         Err(e) => {
             eprintln!("skipped: no headless renderer here ({e})");
@@ -47,6 +53,38 @@ fn library_page_uses_the_theme() {
 }
 
 #[test]
+fn the_palette_opens() {
+    if let Err(e) = support::headless::render(View {
+        empty: true,
+        palette: true,
+        ..View::default()
+    }) {
+        eprintln!("skipped: no headless renderer here ({e})");
+    }
+}
+
+#[test]
+fn an_ai_request_shows_the_approval_dialog() {
+    let image = match support::headless::render(View {
+        empty: true,
+        ai_request: true,
+        ..View::default()
+    }) {
+        Ok(image) => image,
+        Err(e) => {
+            eprintln!("skipped: no headless renderer here ({e})");
+            return;
+        }
+    };
+    // the dialog's dim backdrop darkens the rail
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    assert_ne!(
+        hex(&image, 40 * scale, 400 * scale),
+        rgb_of(theme::island())
+    );
+}
+
+#[test]
 fn every_page_and_panel_renders() {
     for page in [Page::Library, Page::Store, Page::Clips] {
         for panel in [
@@ -54,6 +92,7 @@ fn every_page_and_panel_renders() {
             Some(Panel::Stats),
             Some(Panel::Downloads),
             Some(Panel::Settings),
+            Some(Panel::Game),
         ] {
             if render(page, panel).is_none() {
                 return;

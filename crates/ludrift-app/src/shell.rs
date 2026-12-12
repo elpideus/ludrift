@@ -4,9 +4,14 @@
 //! **panels**, which float over it (Stats, Downloads, Settings). Only one panel of each kind is open
 //! at a time. See SPEC.md section 7.
 
+use crate::approvals::{self, Pending};
 use crate::data::Library;
+use crate::game_settings::GameSettings;
+use crate::palette::{self, Cmd, TogglePalette};
+use crate::prefs_panel::PrefsPanel;
 use crate::{pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Icon, IconName, IndexPath, Sizable as _};
@@ -14,7 +19,9 @@ use gpui_kit::{
     Context, Entity, FontWeight, IntoElement, SharedString, Subscription, Window, div, prelude::*,
     px,
 };
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Something in the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,8 +95,9 @@ pub enum Kind {
 }
 
 /// A page: fills the area right of the rail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
+    #[default]
     Library,
     Store,
     Clips,
@@ -101,6 +109,8 @@ pub enum Panel {
     Stats,
     Downloads,
     Settings,
+    /// The selected game's settings (opened from its Play bar, not from the rail).
+    Game,
 }
 
 /// The game statuses, in the order the status menu shows them: (library key, label).
@@ -123,11 +133,46 @@ pub struct Shell {
     status_shown: Option<(i64, String)>,
     page: Page,
     panel: Option<Panel>,
+    /// The game settings panel, while it's open.
+    game_settings: Option<(Entity<GameSettings>, Subscription)>,
+    /// Ludrift's settings panel, while it's open.
+    prefs: Option<(Entity<PrefsPanel>, Subscription)>,
+    /// AI changes waiting for your answer, oldest first.
+    approvals: VecDeque<Pending>,
+    /// The command palette, while it's open.
+    palette: Option<Entity<CommandState>>,
+    focus: gpui_kit::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
     pub fn new(library: Entity<Library>, window: &mut Window, cx: &mut Context<Self>) -> Shell {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        // AI changes wait here for an answer while the window is open
+        let requests = approvals::install(library.read(cx).engine());
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let new: Vec<Pending> = requests.try_iter().collect();
+                if new.is_empty() {
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                let shown = this.update(cx, |shell, cx| {
+                    shell.approvals.extend(new);
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search games…"));
         let labels: Vec<SharedString> = STATUSES
             .iter()
@@ -186,6 +231,11 @@ impl Shell {
             status_shown: None,
             page: Page::Library,
             panel: None,
+            game_settings: None,
+            prefs: None,
+            approvals: VecDeque::new(),
+            palette: None,
+            focus,
             _subscriptions: subscriptions,
         }
     }
@@ -197,11 +247,288 @@ impl Shell {
         self
     }
 
+    /// Opens the selected game's settings (or closes them, when they're open).
+    pub fn toggle_game_settings(&mut self) {
+        if self.panel == Some(Panel::Game) {
+            self.panel = None;
+        } else {
+            self.panel = Some(Panel::Game);
+        }
+        self.game_settings = None;
+    }
+
+    /// The game settings panel, made when it's first shown (for the game selected then).
+    fn game_settings(&mut self, cx: &mut Context<Self>) -> Option<Entity<GameSettings>> {
+        if let Some((panel, _)) = &self.game_settings {
+            return Some(panel.clone());
+        }
+        let library = self.library.read(cx);
+        let info = library.info.clone()?;
+        let engine = library.engine().clone();
+        let panel = cx.new(|cx| GameSettings::new(engine, &info, cx));
+        let sub = cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
+            this.panel = None;
+            this.game_settings = None;
+            cx.notify();
+        });
+        self.game_settings = Some((panel.clone(), sub));
+        Some(panel)
+    }
+
+    /// Ludrift's settings panel, made when it's first shown.
+    fn prefs(&mut self, cx: &mut Context<Self>) -> Entity<PrefsPanel> {
+        if let Some((panel, _)) = &self.prefs {
+            return panel.clone();
+        }
+        let engine = self.library.read(cx).engine().clone();
+        let panel = cx.new(|cx| PrefsPanel::new(engine, cx));
+        let sub = cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
+            this.panel = None;
+            this.prefs = None;
+            cx.notify();
+        });
+        self.prefs = Some((panel.clone(), sub));
+        panel
+    }
+
+    fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+            return;
+        }
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        state.update(cx, |s, cx| s.focus(window, cx));
+        self.palette = Some(state);
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Runs a palette command.
+    fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Refresh => self.library.update(cx, |l, cx| l.reload(true, cx)),
+            Cmd::Play(id) => self.library.update(cx, |l, cx| l.launch(id, cx)),
+            Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
+            Cmd::GameSettings => {
+                self.panel = Some(Panel::Game);
+                self.game_settings = None;
+            }
+            Cmd::Settings => {
+                self.panel = Some(Panel::Settings);
+                self.prefs = None;
+            }
+            Cmd::InstalledOnly => self.library.update(cx, |l, cx| {
+                l.installed_only = !l.installed_only;
+                cx.notify();
+            }),
+            Cmd::FavoritesOnly => self.library.update(cx, |l, cx| {
+                l.favorites_only = !l.favorites_only;
+                cx.notify();
+            }),
+        }
+        self.close_palette(window, cx);
+    }
+
+    /// The palette, over everything but AI requests.
+    fn palette_view(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let state = self.palette.as_ref()?;
+        let (commands, games) = palette::entries(self.library.read(cx));
+        let item = |e: &palette::Entry| {
+            CommandItem::new()
+                .label(e.label.clone())
+                .icon(e.icon.clone())
+                .checked(e.checked)
+                .keywords(e.keywords.clone())
+        };
+        let groups = std::rc::Rc::new(vec![
+            commands.iter().map(|e| e.cmd).collect::<Vec<_>>(),
+            games.iter().map(|e| e.cmd).collect::<Vec<_>>(),
+        ]);
+        let shell = cx.entity().downgrade();
+        let cancel = shell.clone();
+        let command = Command::new(state)
+            .placeholder("Command or game")
+            .max_h(px(420.))
+            .group(
+                CommandGroup::new()
+                    .label("Commands")
+                    .items(commands.iter().map(item)),
+            )
+            .group(
+                CommandGroup::new()
+                    .label("Games")
+                    .items(games.iter().map(item)),
+            )
+            .on_confirm(move |ix, window, cx| {
+                let Some(cmd) = groups.get(ix.section).and_then(|g| g.get(ix.row)).copied() else {
+                    return;
+                };
+                shell.update(cx, |s, cx| s.run(cmd, window, cx)).ok();
+            })
+            .on_cancel(move |window, cx| {
+                cancel.update(cx, |s, cx| s.close_palette(window, cx)).ok();
+            });
+        Some(
+            div()
+                .id("palette-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .pt(px(80.))
+                .bg(gpui_kit::rgba(0x00000080))
+                .occlude()
+                .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx)))
+                .child(
+                    div()
+                        .id("palette")
+                        .w(px(560.))
+                        .h_auto()
+                        .max_h(px(480.))
+                        .p_2()
+                        .rounded_2xl()
+                        .bg(theme::flyout())
+                        .border_1()
+                        .border_color(theme::edge())
+                        .shadow_lg()
+                        // clicks inside the palette don't close it
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(command),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Answers the oldest AI request.
+    fn answer(&mut self, allow: bool) {
+        if let Some(p) = self.approvals.pop_front() {
+            p.answer(allow);
+        }
+    }
+
+    /// The oldest AI request, as a dialog over everything.
+    fn approval(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        let p = self.approvals.front()?;
+        let info = &p.request.action;
+        let lines: Vec<String> = p
+            .request
+            .input
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| match v {
+                        serde_json::Value::String(s) => format!("{k}: {s}"),
+                        other => format!("{k}: {other}"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let waiting = self.approvals.len() - 1;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui_kit::rgba(0x000000aa))
+                .occlude()
+                .child(
+                    div()
+                        .w(px(460.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded_2xl()
+                        .bg(theme::flyout())
+                        .border_1()
+                        .border_color(theme::edge())
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::BOLD)
+                                .child("AI request"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_family(theme::mono_font())
+                                        .text_sm()
+                                        .text_color(theme::accent())
+                                        .child(info.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(theme::text_dim())
+                                        .child(info.summary.clone()),
+                                ),
+                        )
+                        .when(!lines.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .p_3()
+                                    .rounded_lg()
+                                    .bg(theme::control())
+                                    .font_family(theme::mono_font())
+                                    .text_xs()
+                                    .flex()
+                                    .flex_col()
+                                    .children(lines.into_iter().map(|l| div().child(l))),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_xs()
+                                        .text_color(theme::text_dim())
+                                        .when(waiting > 0, |d| {
+                                            d.child(format!("{waiting} more waiting."))
+                                        }),
+                                )
+                                .child(Button::new("ai-deny").ghost().label("Deny").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.answer(false);
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(Button::new("ai-allow").primary().label("Allow").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.answer(true);
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn click(&mut self, item: RailItem) {
         match item.kind() {
             Kind::Page(p) => self.page = p,
             // a second click on the same panel closes it
-            Kind::Panel(p) => self.panel = if self.panel == Some(p) { None } else { Some(p) },
+            Kind::Panel(p) => {
+                self.panel = if self.panel == Some(p) { None } else { Some(p) };
+                self.prefs = None;
+            }
             Kind::Unavailable => {}
         }
     }
@@ -283,27 +610,33 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
-            Page::Store => pages::later(
-                "Store",
-                "Compare prices across stores. Arrives in step 5 of the plan.",
-            )
-            .into_any_element(),
+            Page::Store => pages::later("Store", "Price comparison. Not built yet (milestone 5).")
+                .into_any_element(),
             Page::Clips => pages::later(
                 "Clips",
-                "Your screenshots and recordings, per game. Arrives with milestone 1.",
+                "Screenshots and recordings per game. Not built yet.",
             )
             .into_any_element(),
         };
-        let panel = self.panel.map(|p| {
-            panels::floating(
-                p,
-                cx.listener(move |this, _, _, cx| {
-                    this.panel = None;
-                    cx.notify();
-                }),
-            )
-        });
+        let panel = match self.panel {
+            Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
+            Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),
+            Some(p) => Some(
+                panels::floating(
+                    p,
+                    cx.listener(move |this, _, _, cx| {
+                        this.panel = None;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            ),
+            None => None,
+        };
         div()
+            .track_focus(&self.focus)
+            .key_context("Shell")
+            .on_action(cx.listener(Self::toggle_palette))
             .size_full()
             .relative()
             .flex()
@@ -315,7 +648,14 @@ impl Render for Shell {
             .child(self.rail(cx))
             .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
+            .children(self.palette_view(cx))
+            .children(self.approval(cx))
     }
+}
+
+/// Sets up the window's keys (Ctrl+K: the command palette). Call once, at startup.
+pub fn init(cx: &mut gpui_kit::App) {
+    cx.bind_keys([gpui_kit::KeyBinding::new("ctrl-k", TogglePalette, None)]);
 }
 
 /// The library's model, for a window: loads the real library, or nothing with `empty`.

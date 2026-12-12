@@ -23,14 +23,8 @@ Ludrift.
 
 **Your answer:**
 
-## 2. The logo and the brand
+## 2. The logo and the brand: answered (12 Dec 2026)
 
-You said you like **Pip L** (a die whose five pips form an L). It's refined now, with nine variations
-(sheets in `branding/logos/sheets/`, start with `pip-l-icon-sizes.png`).
-
-**Answer here:** https://claude.ai/artifact/Neh2CXKDcsVLtmQB4fg4dj (12 short questions: which version,
-the app icon, the colour, and what Ludrift stands for). Each has my pick; skip any you don't care about.
-
-**My defaults until you answer:** the refined master as the main logo, the dark "island tile" as the
-app icon, a special small cut for 16 to 32 px, and the logo following the system accent colour (mint
-outside the app). The brand kit waits for your answers on the philosophy questions.
+Your answers are in `docs/brand-review/answers.md`. Pip L's refined master is the logo, the solid die
+the app icon, the small cut for 16 to 32 px, and the logo follows the accent colour. The brand kit is
+being built in `branding/kit/`.

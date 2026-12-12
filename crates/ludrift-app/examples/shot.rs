@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|none] [empty]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai]
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -25,10 +25,18 @@ fn main() {
         Some("stats") => Some(Panel::Stats),
         Some("downloads") => Some(Panel::Downloads),
         Some("settings") => Some(Panel::Settings),
+        Some("game") => Some(Panel::Game),
         _ => None,
     };
-    let empty = args.iter().any(|a| a == "empty");
-    let image = headless::render(page, panel, empty).expect("the window renders");
+    let has = |word: &str| args.iter().any(|a| a == word);
+    let image = headless::render(headless::View {
+        page,
+        panel,
+        empty: has("empty"),
+        palette: has("palette"),
+        ai_request: has("ai"),
+    })
+    .expect("the window renders");
     image.save(&out).expect("the PNG is written");
     println!("{out}");
 }

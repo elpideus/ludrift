@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 # Each optional module is a feature, on by default. `cargo build --no-default-features --features …`
 # builds a Ludrift with only some of them.
-default = ["settings", "system", "steam", "epic", "gog", "twintail", "runtimes", "migrate", "library"]
+default = ["settings", "system", "steam", "epic", "gog", "twintail", "runtimes", "migrate", "prices", "library"]
 settings = ["dep:ludrift-settings"]
 system = ["dep:ludrift-detect"]
 steam = ["dep:ludrift-store-steam"]
@@ -17,6 +17,7 @@ gog = ["dep:ludrift-store-gog"]
 runtimes = ["dep:ludrift-runtimes"]
 twintail = ["dep:ludrift-store-twintail"]
 migrate = ["dep:ludrift-migrate"]
+prices = ["dep:ludrift-prices"]
 library = ["dep:ludrift-library"]
 
 [dependencies]
@@ -29,4 +30,5 @@ ludrift-store-gog = { workspace = true, optional = true }
 ludrift-runtimes = { workspace = true, optional = true }
 ludrift-store-twintail = { workspace = true, optional = true }
 ludrift-migrate = { workspace = true, optional = true }
+ludrift-prices = { workspace = true, optional = true }
 ludrift-library = { workspace = true, optional = true }

@@ -128,6 +128,58 @@ pub fn signed_in() -> bool {
     auth_file().is_file()
 }
 
+/// gogdl's sign-in file, written from Ludrift's tokens just before a download (gogdl keeps its
+/// credentials by client id).
+fn gogdl_auth() -> Result<PathBuf, String> {
+    token()?;
+    let t: Tokens = serde_json::from_str(
+        &std::fs::read_to_string(auth_file()).map_err(|_| "GOG sign-in needed")?,
+    )
+    .map_err(|_| "GOG sign-in needed")?;
+    let file = ludrift_core::dirs::config().join("gog/gogdl-auth.json");
+    let left = t.expires_at.saturating_sub(now());
+    let v = serde_json::json!({ CLIENT_ID: {
+        "access_token": t.access_token,
+        "refresh_token": t.refresh_token,
+        "user_id": t.user_id,
+        "token_type": "bearer",
+        "expires_in": left,
+        "loginTime": now(),
+    }});
+    std::fs::write(&file, v.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).ok();
+    Ok(file)
+}
+
+/// How far a gogdl download got, from one of its lines: the download size, or a percent.
+#[derive(Debug, PartialEq)]
+pub enum DownloadLine {
+    Size(u64),
+    Percent(f64),
+}
+
+pub fn download_line(line: &str) -> Option<DownloadLine> {
+    if let Some(rest) = line.split("Download size:").nth(1) {
+        let mut it = rest.split_whitespace();
+        let n: f64 = it.next()?.parse().ok()?;
+        let mult = match it.next()? {
+            "B" => 1.0,
+            "KiB" => 1024.0,
+            "MiB" => 1024.0 * 1024.0,
+            "GiB" => 1024.0 * 1024.0 * 1024.0,
+            _ => return None,
+        };
+        return Some(DownloadLine::Size((n * mult) as u64));
+    }
+    let first = line.split("Progress:").nth(1)?.split_whitespace().next()?;
+    first
+        .trim_end_matches('%')
+        .parse::<f64>()
+        .ok()
+        .map(DownloadLine::Percent)
+}
+
 /// A valid access token: refreshed when it expired.
 fn token() -> Result<String, String> {
     let text = std::fs::read_to_string(auth_file()).map_err(|_| "GOG sign-in needed")?;
@@ -358,6 +410,61 @@ impl Store for GogStore {
         Ok(product(id).map(|v| details_of(&v)))
     }
 
+    /// gogdl downloads it into `PC_Games/GOG`, telling its progress.
+    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        use std::io::BufRead as _;
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("“{id}” isn't a GOG id"));
+        }
+        let auth = gogdl_auth()?;
+        let gogdl = ludrift_runtimes::tools::ensure(
+            &ludrift_runtimes::runtimes_dir(),
+            &ludrift_runtimes::tools::GOGDL,
+        )?;
+        let dir = games_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut child = std::process::Command::new(gogdl)
+            .arg("--auth-config-path")
+            .arg(&auth)
+            .args([
+                "download",
+                id,
+                "--platform",
+                "windows",
+                "--lang",
+                "en-US",
+                "--path",
+            ])
+            .arg(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("can't run gogdl: {e}"))?;
+        let mut total = 0u64;
+        let mut last = String::new();
+        if let Some(err) = child.stderr.take() {
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                match download_line(&line) {
+                    Some(DownloadLine::Size(n)) => total = n,
+                    Some(DownloadLine::Percent(p)) => {
+                        let scale = if total > 0 { total } else { 100_000 };
+                        progress((scale as f64 * p / 100.0) as u64, scale);
+                    }
+                    None => {}
+                }
+                if !line.trim().is_empty() {
+                    last = line;
+                }
+            }
+        }
+        let status = child.wait().map_err(|e| format!("gogdl: {e}"))?;
+        if !status.success() {
+            return Err(format!("gogdl: {}", last.trim()));
+        }
+        Ok(())
+    }
+
     /// From the game's own files: no launcher.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         let gid: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
@@ -461,6 +568,23 @@ mod tests {
         assert_eq!(d.developers, ["CD PROJEKT RED"]);
         let dlc = json!({"_embedded": {"productType": "DLC", "product": {"title": "x"}}});
         assert!(game_of(1, &dlc, None).is_none());
+    }
+
+    #[test]
+    fn download_progress_lines() {
+        assert_eq!(
+            download_line("[DOWNLOAD] INFO: Download size: 2.50 GiB"),
+            Some(DownloadLine::Size((2.5 * 1024.0 * 1024.0 * 1024.0) as u64))
+        );
+        assert_eq!(
+            download_line("[PROGRESS] INFO: = Progress: 42.10 1024/2433, Running for 00:01:02"),
+            Some(DownloadLine::Percent(42.10))
+        );
+        assert_eq!(
+            download_line("= Progress: 7.5% (3/40)"),
+            Some(DownloadLine::Percent(7.5))
+        );
+        assert_eq!(download_line("starting"), None);
     }
 
     #[test]

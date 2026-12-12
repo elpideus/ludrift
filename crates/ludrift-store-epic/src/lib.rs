@@ -83,6 +83,38 @@ pub fn sign_in(code: &str) -> Result<(), String> {
     run(&["auth", "--code", code]).map(|_| ())
 }
 
+/// A size as legendary prints it ("41.23 GiB") in bytes.
+fn bytes_of(text: &str) -> Option<u64> {
+    let mut it = text.split_whitespace();
+    let n: f64 = it.next()?.parse().ok()?;
+    let mult = match it.next()? {
+        "B" => 1.0,
+        "KiB" => 1024.0,
+        "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((n * mult) as u64)
+}
+
+/// What one line of `legendary install` says about the download: its size, or how far it got
+/// (percent).
+#[derive(Debug, PartialEq)]
+pub enum InstallLine {
+    Size(u64),
+    Percent(f64),
+}
+
+pub fn install_line(line: &str) -> Option<InstallLine> {
+    if let Some(rest) = line.split("Download size:").nth(1) {
+        return bytes_of(rest.trim()).map(InstallLine::Size);
+    }
+    let rest = line.split("Progress:").nth(1)?;
+    let pct = rest.trim().split('%').next()?.trim().parse::<f64>().ok()?;
+    Some(InstallLine::Percent(pct))
+}
+
 /// A key image of a game's metadata, by type.
 fn image(meta: &Value, kind: &str) -> Option<String> {
     meta["keyImages"]
@@ -224,6 +256,48 @@ impl Store for EpicStore {
         Ok(details_from(&owned, id))
     }
 
+    /// legendary downloads it into `PC_Games/Epic`, telling its progress.
+    fn install(&self, id: &str, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        use std::io::BufRead as _;
+        if !signed_in() {
+            return Err("Epic Games sign-in needed".into());
+        }
+        let dir = games_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut child = std::process::Command::new(legendary()?)
+            .args(["install", id, "-y", "--skip-sdl", "--base-path"])
+            .arg(&dir)
+            .env("LEGENDARY_CONFIG_PATH", config_dir())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("can't run legendary: {e}"))?;
+        let mut total = 0u64;
+        let mut last = String::new();
+        if let Some(err) = child.stderr.take() {
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                match install_line(&line) {
+                    Some(InstallLine::Size(n)) => total = n,
+                    Some(InstallLine::Percent(p)) => {
+                        // the total isn't known yet: tell it in parts of 100 000
+                        let scale = if total > 0 { total } else { 100_000 };
+                        progress((scale as f64 * p / 100.0) as u64, scale);
+                    }
+                    None => {}
+                }
+                if !line.trim().is_empty() {
+                    last = line;
+                }
+            }
+        }
+        let status = child.wait().map_err(|e| format!("legendary: {e}"))?;
+        if !status.success() {
+            return Err(format!("legendary: {}", last.trim()));
+        }
+        Ok(())
+    }
+
     /// legendary prepares the launch (signed in, else offline) and exits; Ludrift starts the game.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         if id.is_empty()
@@ -332,6 +406,21 @@ mod tests {
         let d = details_from(&owned, "Sugar").unwrap();
         assert_eq!(d.description.as_deref(), Some("Cars."));
         assert_eq!(d.developers, ["Psyonix"]);
+    }
+
+    #[test]
+    fn install_progress_lines() {
+        assert_eq!(
+            install_line("[cli] INFO: Download size: 30.00 GiB (Compression savings: 25.0%)"),
+            Some(InstallLine::Size(30 * 1024 * 1024 * 1024))
+        );
+        assert_eq!(
+            install_line(
+                "[DLManager] INFO: = Progress: 9.57% (43/449), Running for 00:00:13, ETA: 00:02:02"
+            ),
+            Some(InstallLine::Percent(9.57))
+        );
+        assert_eq!(install_line("[cli] INFO: Preparing download..."), None);
     }
 
     #[test]

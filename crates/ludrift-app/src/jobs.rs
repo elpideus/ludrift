@@ -28,6 +28,8 @@ impl Job {
 #[derive(Default)]
 pub struct Jobs {
     pub running: Vec<Job>,
+    /// The latest finished jobs' names, newest first (this session).
+    pub finished: Vec<String>,
 }
 
 impl Jobs {
@@ -37,9 +39,14 @@ impl Jobs {
 
     fn update(&mut self, job: Job) {
         let finished = job.total > 0 && job.done >= job.total;
+        let was_running = self.running.iter().any(|j| j.name == job.name);
         self.running.retain(|j| j.name != job.name);
         if !finished {
             self.running.push(job);
+        } else if was_running {
+            self.finished.retain(|n| n != &job.name);
+            self.finished.insert(0, job.name);
+            self.finished.truncate(10);
         }
     }
 }
@@ -110,5 +117,6 @@ mod tests {
             total: 100,
         });
         assert!(j.running.is_empty());
+        assert_eq!(j.finished, ["GE-Proton10-26"]);
     }
 }

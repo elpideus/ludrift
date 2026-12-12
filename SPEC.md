@@ -101,7 +101,7 @@ A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 | `ludrift-runner-*` | How a game starts: `steam`, `umu`, `native`, `twintail`. Trait `Runner` |
 | `ludrift-downloads` | The download engine (aria2 over RPC, like adl) |
 | `ludrift-media` | Artwork, trailers (GStreamer), the image cache |
-| `ludrift-prices` | Price sources: AllKeyShop, IsThereAnyDeal |
+| `ludrift-prices` | Price sources: AllKeyShop, CheapShark as the fallback, IsThereAnyDeal later |
 | `ludrift-detect` | Hardware detection and game file scanning (smart filtering) |
 | `ludrift-clips` | Clips viewer now, recording later |
 
@@ -389,8 +389,8 @@ Built on GSet's profiles, moved over from gset-profiles.
 
 - **No embedded store pages.** A comparison card per game: price, discount, DRM and rating for every
   store. "Buy on X" opens that store.
-- **Prices:** AllKeyShop integrated (primary), one list sorted by price, no labels. IsThereAnyDeal as the
-  fallback.
+- **Prices:** AllKeyShop integrated (primary), one list sorted by price, no labels. CheapShark (official
+  stores, no key) when AllKeyShop has no page; IsThereAnyDeal once a key can be set.
 - **later:** one wishlist with price alerts, free game alerts, DRM and ownership badges.
 
 ## 16. Library

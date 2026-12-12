@@ -4493,12 +4493,25 @@ dependencies = [
  "ludrift-detect",
  "ludrift-library",
  "ludrift-migrate",
+ "ludrift-prices",
  "ludrift-runtimes",
  "ludrift-settings",
  "ludrift-store-epic",
  "ludrift-store-gog",
  "ludrift-store-steam",
  "ludrift-store-twintail",
+]
+
+[[package]]
+name = "ludrift-prices"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -4564,6 +4577,7 @@ name = "ludrift-store-gog"
 version = "0.1.0"
 dependencies = [
  "ludrift-core",
+ "ludrift-runtimes",
  "schemars",
  "serde",
  "serde_json",

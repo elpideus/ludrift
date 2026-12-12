@@ -11,7 +11,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
     SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -564,6 +564,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
+    let prices = library.prices.get(&game.id).cloned();
     let shot = library.screenshot;
     let shots: Vec<String> = store
         .as_ref()
@@ -618,12 +619,21 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
                                 .children(reviews_card(&reviews)),
                         )
-                        .child(info_card(
-                            shell,
-                            &game,
-                            info.as_ref(),
-                            store.as_ref().and_then(|d| d.as_ref()),
-                        )),
+                        .child(
+                            div()
+                                .w(px(300.))
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .child(info_card(
+                                    shell,
+                                    &game,
+                                    info.as_ref(),
+                                    store.as_ref().and_then(|d| d.as_ref()),
+                                ))
+                                .children(prices_card(prices.as_ref())),
+                        ),
                 ),
         )
 }
@@ -689,6 +699,7 @@ fn play_bar(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
+    let installed = game.installed;
     let favorite = game.favorite;
     let played = match game.last_played {
         Some(t) => format!(
@@ -714,15 +725,21 @@ fn play_bar(
             Button::new("play")
                 .primary()
                 .large()
-                .icon(IconName::Play)
-                .label(if game.installed {
-                    "Play"
-                } else {
-                    "Not installed"
+                .map(|b| {
+                    if installed {
+                        b.icon(IconName::Play).label("Play")
+                    } else {
+                        b.icon(Icon::new(Lucide::Download)).label("Install")
+                    }
                 })
-                .disabled(!game.installed)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.library.update(cx, |l, cx| l.launch(id, cx));
+                    this.library.update(cx, |l, cx| {
+                        if installed {
+                            l.launch(id, cx)
+                        } else {
+                            l.install(id, cx)
+                        }
+                    });
                 })),
         )
         .child(
@@ -1092,8 +1109,6 @@ fn info_card(
     rows.retain(|(_, v)| !v.is_empty());
 
     card("Info")
-        .w(px(300.))
-        .flex_none()
         .child(
             div()
                 .flex()
@@ -1127,6 +1142,88 @@ fn info_card(
                 )
                 .child(div().flex_1().min_w_0().text_xs().child(value))
         }))
+}
+
+/// How many offers the Prices card lists; the source's page has the rest.
+const MAX_OFFERS: usize = 8;
+
+/// Prices: what the game costs in every store, cheapest first. A row opens that offer.
+fn prices_card(
+    prices: Option<&Option<Result<ludrift_core::Prices, String>>>,
+) -> Option<gpui_kit::Div> {
+    let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
+    let p = match prices? {
+        None => return Some(card("Prices").child(note("Loading prices…".into()))),
+        Some(Err(e)) => return Some(card("Prices").child(note(e.clone()))),
+        Some(Ok(p)) => p,
+    };
+    if p.offers.is_empty() {
+        return Some(card("Prices").child(note("No offers found.".into())));
+    }
+    let rows = p.offers.iter().take(MAX_OFFERS).enumerate().map(|(i, o)| {
+        let url = o.url.clone();
+        let discount = o
+            .regular
+            .filter(|r| *r > 0.0)
+            .map(|r| format!("−{:.0}%", (1.0 - o.price / r) * 100.0));
+        div()
+            .id(("offer", i))
+            .flex()
+            .items_center()
+            .gap_2()
+            .mx(px(-8.))
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::hover()))
+            .on_click(move |_, _, _| open(&url))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .truncate()
+                    .child(o.seller.clone()),
+            )
+            .children(discount.map(|d| div().text_xs().text_color(theme::text_dim()).child(d)))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(i == 0, |d| d.text_color(theme::accent()))
+                    .child(data::money(o.price, &p.currency)),
+            )
+    });
+    let source = match p.source.as_str() {
+        "AllKeyShop" => format!("All {} sellers on AllKeyShop", p.offers.len()),
+        other => format!("Official stores, from {other}"),
+    };
+    let page = p.page.clone();
+    Some(
+        card("Prices")
+            .gap_1()
+            .children(rows)
+            .children(
+                p.lowest_ever
+                    .map(|l| note(format!("Lowest ever: {}", data::money(l, &p.currency)))),
+            )
+            .child(
+                div()
+                    .id("offers-source")
+                    .pt_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(theme::text()))
+                    .on_click(move |_, _, _| open(&page))
+                    .child(source)
+                    .child(Icon::new(IconName::ExternalLink).xsmall()),
+            ),
+    )
 }
 
 /// A store's id as people say it.

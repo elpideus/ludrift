@@ -29,6 +29,8 @@ pub struct View {
     pub drag: Option<((f32, f32), (f32, f32))>,
     /// Shows the first-start setup when it isn't done (else never).
     pub setup: bool,
+    /// A pretend download in progress (a progress event; nothing downloads).
+    pub downloading: bool,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -64,6 +66,12 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .map_err(|e| e.to_string())?;
+    if view.downloading {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Warframe", "done": 42, "total": 100 }),
+        ));
+    }
     if view.ai_request {
         engine.set_ai_access(AiAccess::Ask);
         let e = engine.clone();

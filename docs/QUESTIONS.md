@@ -66,8 +66,18 @@ check and bundle a folder of profiles.
 
 ## 7. Store prices: IsThereAnyDeal key
 
-Store comparison (milestone 5) reads prices from AllKeyShop and IsThereAnyDeal. IsThereAnyDeal needs a
-free API key tied to an account. Default: AllKeyShop only until you add a key in Settings.
+Store comparison works now without any key (12 Dec 2026):
+
+- **AllKeyShop** first: official stores and key resellers, in euros. It has no API; Ludrift reads the
+  schema.org data its game pages carry for search engines (sturdier than reading the page layout).
+- **CheapShark** when AllKeyShop has no page for a game: official stores only, in dollars, free, no key.
+
+IsThereAnyDeal would add regional prices and price history. Its key belongs to an application, not to
+each user: someone registers "Ludrift" on isthereanydeal.com and the key ships inside Ludrift.
+
+- **A. Leave it out for now** *(my default)*.
+- **B. You register Ludrift there** and put the key in `docs/QUESTIONS.md`; Ludrift adds it as a third
+  source.
 
 **Your answer:**
 

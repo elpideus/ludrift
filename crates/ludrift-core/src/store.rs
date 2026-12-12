@@ -105,6 +105,34 @@ pub struct Review {
     pub language: Option<String>,
 }
 
+/// What a game costs in every store (`prices.compare`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Prices {
+    /// The game's name at the source.
+    pub title: String,
+    /// Where the prices come from: AllKeyShop or CheapShark.
+    pub source: String,
+    /// The source's page for this game.
+    pub page: String,
+    /// ISO 4217 code: EUR, USD.
+    pub currency: String,
+    /// One offer per seller, cheapest first. Empty: nobody sells it.
+    pub offers: Vec<Offer>,
+    /// The lowest price the source has seen, when it says.
+    pub lowest_ever: Option<f64>,
+}
+
+/// One seller's price.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Offer {
+    pub seller: String,
+    pub price: f64,
+    /// The price without a discount, when the source says.
+    pub regular: Option<f64>,
+    /// Opens the offer, or the source's page when it has no link per offer.
+    pub url: String,
+}
+
 /// A trailer, streamed (never saved).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Trailer {
@@ -131,6 +159,15 @@ pub trait Store: Send + Sync {
     /// Some players' reviews of a game, most helpful first. Empty when the store has none.
     fn reviews(&self, _id: &str) -> Result<Vec<Review>, String> {
         Ok(Vec::new())
+    }
+    /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as
+    /// it goes: `progress(done, total)` in bytes (total 0 while it isn't known). Blocks until it's
+    /// done. The default: this store can't install from Ludrift yet.
+    fn install(&self, _id: &str, _progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be installed from Ludrift yet.",
+            self.name()
+        ))
     }
     /// The command that uninstalls one of its games (the store may ask the user to confirm).
     /// `Ok(None)`: this store can't uninstall from Ludrift.

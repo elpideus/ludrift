@@ -207,6 +207,7 @@ impl Shell {
             .collect();
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
+            cx.observe(&jobs, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if theme::follow_window(window.appearance()) {
                     theme::apply(cx);
@@ -616,6 +617,8 @@ impl Shell {
 
     fn rail_item(&self, item: RailItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let active = self.is_active(item);
+        // something downloading: a dot on Downloads
+        let busy = item == RailItem::Downloads && !self.jobs.read(cx).running.is_empty();
         let available = item.kind() != Kind::Unavailable;
         div()
             .id(item.label())
@@ -631,6 +634,18 @@ impl Shell {
                 d.cursor_pointer().hover(|s| s.bg(theme::hover()))
             })
             .when(!available, |d| d.opacity(0.4))
+            .relative()
+            .when(busy, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(18.))
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(theme::accent()),
+                )
+            })
             .child(item.icon().with_size(px(20.)).text_color(if active {
                 theme::accent()
             } else {
@@ -698,6 +713,7 @@ impl Render for Shell {
             Some(p) => Some(
                 panels::floating(
                     p,
+                    self.jobs.read(cx),
                     cx.listener(move |this, _, _, cx| {
                         this.panel = None;
                         cx.notify();

@@ -145,11 +145,15 @@ pub fn with<T>(f: impl FnOnce(&mut List) -> Result<T, String>) -> Result<T, Stri
         }
         return Ok(done);
     }
-    let held = lock();
+    // looking at a list that was never made writes nothing
+    let mut held = state_dir().is_dir().then(lock).flatten();
     let mut list = load();
     let before = list.clone();
     let done = f(&mut list)?;
     if list != before {
+        if held.is_none() && !file().exists() {
+            held = lock();
+        }
         if held.is_none() {
             return Err(
                 "Another Ludrift works on the downloads: use its window, or leave out --local."

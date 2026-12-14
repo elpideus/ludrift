@@ -10,6 +10,7 @@
 //! `window.show`). On a desktop with no tray, closing the window quits Ludrift unless a game plays.
 
 use crate::WINDOW_SIZE;
+use crate::asks::{Asked, Asks};
 use crate::notices::{NoticeEvent, Notices};
 use crate::shell::{self, Shell};
 use crate::tray::TrayAsk;
@@ -29,6 +30,8 @@ pub struct LudriftApp {
     engine: Arc<Engine>,
     /// Ludrift's notifications: its toasts and the Alerts panel's list.
     pub notices: Entity<Notices>,
+    /// What waits for the user's answer (AI changes, licenses to accept).
+    pub asks: Entity<Asks>,
     /// The main window, while it's open.
     main: Option<(AnyWindowHandle, WeakEntity<Shell>)>,
     started: Instant,
@@ -72,12 +75,14 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     let notices =
         cx.new(|_| Notices::new(Some(ludrift_core::dirs::state().join("notifications.json"))));
-    let (asked, asks) = std::sync::mpsc::channel::<TrayAsk>();
+    let (asked, tray_asks) = std::sync::mpsc::channel::<TrayAsk>();
     let tray = crate::tray::start(asked).map(|h| Box::new(h) as Box<dyn std::any::Any>);
     let stays = tray.is_some() && !background;
+    let asks = crate::asks::follow(&engine, cx);
     cx.set_global(LudriftApp {
         engine: engine.clone(),
         notices: notices.clone(),
+        asks: asks.clone(),
         main: None,
         started: Instant::now(),
         tray,
@@ -93,7 +98,7 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
                 .timer(Duration::from_millis(100))
                 .await;
             let new: Vec<Arrived> = arrived.try_iter().collect();
-            let clicked: Vec<TrayAsk> = asks.try_iter().collect();
+            let clicked: Vec<TrayAsk> = tray_asks.try_iter().collect();
             let quit = cx.update(|cx| {
                 for a in new {
                     match a {
@@ -118,6 +123,19 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
         }
     })
     .detach();
+    // a question while the user isn't looking at the window: a toast, whose click opens it there
+    let to_toast = notices.clone();
+    cx.subscribe(&asks, move |_, asked: &Asked, cx| {
+        if !looking(cx) {
+            let n = ludrift_core::Notification {
+                title: asked.title.clone(),
+                body: asked.body.clone(),
+                ..Default::default()
+            };
+            to_toast.update(cx, |list, cx| list.push(n, cx));
+        }
+    })
+    .detach();
     // a click on a notification: the window, at its game
     cx.subscribe(&notices, |_, event: &NoticeEvent, cx| {
         let NoticeEvent::Open(game) = event;
@@ -136,6 +154,20 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
     }
 }
 
+/// Whether the user has the main window in front of them.
+fn looking(cx: &mut App) -> bool {
+    let Some((window, _)) = cx
+        .try_global::<LudriftApp>()
+        .and_then(|a| a.main.clone())
+        .filter(|(_, shell)| shell.upgrade().is_some())
+    else {
+        return false;
+    };
+    window
+        .update(cx, |_, window, _| window.is_window_active())
+        .unwrap_or(false)
+}
+
 /// Nothing left to do: Ludrift doesn't stay in the tray, and has no window (a toast included), no
 /// game playing through it, and (started windowless) has had its time for a first notification.
 fn done(cx: &App) -> bool {
@@ -146,7 +178,10 @@ fn done(cx: &App) -> bool {
         return false;
     }
     let waited = app.main.is_some() || app.started.elapsed() >= FIRST_WAIT;
-    cx.windows().is_empty() && waited && !ludrift_core::playing::anyone()
+    cx.windows().is_empty()
+        && waited
+        && app.asks.read(cx).is_empty()
+        && !ludrift_core::playing::anyone()
 }
 
 /// Brings the main window forward (opening it when it's closed), at `game`'s page when given; with

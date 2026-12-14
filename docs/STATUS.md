@@ -100,6 +100,8 @@
   game plays. Checked live: the icon registered with Plasma's tray; with the window closed
   Ludrift stayed; a click on the icon opened the window; Quit ended it and took the icon away; a
   copy started for a notification showed its icon and left after 31 s.
+- **Questions reach you with the window closed** (or behind a game): an AI's change to allow, an
+  install's license to accept. The program holds them; a toast tells, its click opens the question.
 - **The Play button follows the game:** Play, Starting… (it can be called off: Steam may fetch an
   update first), Running with its time and **Stop** (asks first: unsaved progress is lost), Closing…
   while saves sync, Installing 43%. Every game starts through a small tracker (`game track`) that
@@ -158,7 +160,7 @@
 
 ## Checks
 
-200 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+201 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -172,13 +174,12 @@ What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. **Looking after installed games:** updates, verify and repair, size on disk, moving a game to
    another drive (Epic and GOG games don't update themselves; Steam's do when they start)
-2. a license question that comes while the window is closed (installs go on in the tray)
-3. a game outside Ludrift: a desktop entry per game, `ludrift://` links
-4. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
-5. the download engine (aria2): DRM-free installers, pasted links, torrents
-6. several ways to start a game; base prefixes shared between games
-7. community profiles (question 6)
-8. translations, full keyboard control, reduced motion, a sync folder
+2. a game outside Ludrift: a desktop entry per game, `ludrift://` links
+3. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
+4. the download engine (aria2): DRM-free installers, pasted links, torrents
+5. several ways to start a game; base prefixes shared between games
+6. community profiles (question 6)
+7. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

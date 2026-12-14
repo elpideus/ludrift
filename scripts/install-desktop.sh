@@ -40,6 +40,6 @@ done
 install -Dm644 "$kit/scalable/apps/ludrift.svg" "$icons/scalable/apps/ludrift.svg"
 install -Dm644 "$kit/symbolic/apps/ludrift-symbolic.svg" "$icons/symbolic/apps/ludrift-symbolic.svg"
 mkdir -p "$(dirname "$entry")"
-sed "s|^Exec=.*|Exec=$gui|" "$root/packaging/linux/ludrift.desktop" >"$entry"
+sed "s|^Exec=.*|Exec=\"$gui\" %u|" "$root/packaging/linux/ludrift.desktop" >"$entry"
 refresh
 echo "Installed: $entry (starts $gui)"

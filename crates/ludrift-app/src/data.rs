@@ -57,6 +57,24 @@ pub struct Copy {
     pub size_bytes: Option<u64>,
 }
 
+/// What is in the desktop's application menu (`shortcuts.list`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Menu {
+    /// Every installed game.
+    pub every: bool,
+    /// The games added one by one (`steam:268910`).
+    pub games: Vec<String>,
+}
+
+impl Menu {
+    pub fn has(&self, info: &GameInfo) -> bool {
+        info.copies
+            .iter()
+            .any(|c| self.games.contains(&format!("{}:{}", c.store, c.store_id)))
+    }
+}
+
 /// Everything about the selected game (`game.info`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct GameInfo {
@@ -130,6 +148,10 @@ pub struct Library {
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// A game waiting for "Uninstall?" to be answered.
     pub confirm_uninstall: Option<i64>,
+    /// A link asks to start this game: waiting for "Play?" to be answered.
+    pub confirm_start: Option<i64>,
+    /// The games in the desktop's application menu; none when this Ludrift can't put any there.
+    pub menu: Option<Menu>,
     /// Ludrift's libraries: the main folder and those on other drives.
     pub places: Vec<crate::libraries::Place>,
     /// "Which library?" waiting to be answered.
@@ -188,6 +210,8 @@ impl Library {
             confirm_uninstall: None,
             places: Vec::new(),
             choice: None,
+            confirm_start: None,
+            menu: None,
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -214,7 +238,7 @@ impl Library {
     /// pass their events on, see `ludrift_ipc::forward_events`).
     fn follow_changes(&self, cx: &mut Context<Self>) {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        for topic in ["library.", "game."] {
+        for topic in ["library.", "game.", "shortcuts."] {
             let tx = tx.clone();
             self.engine.subscribe(topic, move |_| {
                 tx.send(()).ok();
@@ -290,6 +314,8 @@ impl Library {
             confirm_uninstall: None,
             places: Vec::new(),
             choice: None,
+            confirm_start: None,
+            menu: None,
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -399,6 +425,12 @@ impl Library {
             |this, result: Result<Vec<crate::libraries::Place>, String>, _| {
                 this.places = result.unwrap_or_default();
             },
+        );
+        self.call(
+            "shortcuts.list",
+            Value::Null,
+            cx,
+            |this, result: Result<Menu, String>, _| this.menu = result.ok(),
         );
         self.call(
             "library.list",
@@ -738,6 +770,27 @@ impl Library {
                     });
                 }
                 this.reload(false, cx);
+            },
+        );
+    }
+
+    /// Puts a game in the desktop's application menu, or takes it out.
+    pub fn set_in_menu(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let (action, done) = if on {
+            ("shortcuts.add", "In the application menu.")
+        } else {
+            ("shortcuts.remove", "Out of the application menu.")
+        };
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            action,
+            game,
+            cx,
+            move |this, result: Result<Value, String>, _| {
+                this.notice = Some(match result {
+                    Ok(_) => done.into(),
+                    Err(e) => e,
+                });
             },
         );
     }

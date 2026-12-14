@@ -736,6 +736,14 @@ fn play_bar(
         && library
             .read_with(cx, |l, _| l.can_move())
             .unwrap_or_default();
+    let in_menu = info.and_then(|i| {
+        let of = |l: &Library| l.menu.as_ref().map(|m| (m.every, m.has(i)));
+        match library.read_with(cx, |l, _| of(l)).ok()?? {
+            // nothing to pick: every installed game is there
+            (true, _) => None,
+            (_, there) => Some(there),
+        }
+    });
     let installed = game.installed;
     let favorite = game.favorite;
     let now = std::time::SystemTime::now()
@@ -863,7 +871,7 @@ fn play_bar(
                     cx.notify();
                 })),
         )
-        .child(more_menu(game, info, can_move, library))
+        .child(more_menu(game, info, can_move, in_menu, library))
         .child(
             div()
                 .flex_1()
@@ -940,6 +948,7 @@ fn more_menu(
     game: &Game,
     info: Option<&data::GameInfo>,
     can_move: bool,
+    in_menu: Option<bool>,
     library: WeakEntity<Library>,
 ) -> impl IntoElement {
     let id = game.id;
@@ -1006,6 +1015,27 @@ fn more_menu(
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.repair(id, cx)).ok();
                         }),
+                );
+            }
+            // the desktop's application menu; none: every installed game is there anyway
+            if let Some(there) = in_menu.filter(|there| installed || *there) {
+                let library = library.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(if there {
+                        "Remove from application menu"
+                    } else {
+                        "Add to application menu"
+                    })
+                    .icon(Icon::new(if there {
+                        Lucide::CircleMinus
+                    } else {
+                        Lucide::CirclePlus
+                    }))
+                    .on_click(move |_, _, cx| {
+                        library
+                            .update(cx, |l, cx| l.set_in_menu(id, !there, cx))
+                            .ok();
+                    }),
                 );
             }
             if files && can_move {

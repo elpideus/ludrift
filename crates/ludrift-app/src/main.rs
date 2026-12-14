@@ -3,9 +3,11 @@
 //!
 //!     ludrift-gui                 the window (or, when Ludrift already runs, its window brought back)
 //!     ludrift-gui --background    no window: for a game's notifications (a play session starts it)
+//!     ludrift-gui --play GAME     starts a game, with no window (its entry in the application menu)
+//!     ludrift-gui LINK            a ludrift:// link: a game's page (see the `open` module)
 
 use gpui_kit::App;
-use ludrift_app::{app, shell, theme};
+use ludrift_app::{app, open::Open, shell, theme};
 use std::sync::Arc;
 
 fn main() {
@@ -13,7 +15,18 @@ fn main() {
     // them. Warnings and errors by default; RUST_LOG=info or debug shows more.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
-    let background = std::env::args().skip(1).any(|a| a == "--background");
+    // what the desktop gives a program it starts, to come forward with
+    let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok());
+    let open = match Open::from_args(std::env::args().skip(1), token) {
+        Ok(open) => open,
+        Err(e) => {
+            eprintln!("ludrift-gui: {e}");
+            std::process::exit(2);
+        }
+    };
+    let background = open.play.is_some() || std::env::args().skip(1).any(|a| a == "--background");
 
     // Without a display server gpui would run headless: no error, and no window. Say so instead.
     let has_screen = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
@@ -47,9 +60,12 @@ fn main() {
             Some(server)
         }
         Err(ludrift_ipc::ServeError::AlreadyRunning) => {
-            // Ludrift runs (perhaps windowless, for a game's notifications): its window comes back
-            if !background && let Some(mut running) = ludrift_ipc::Client::connect() {
-                let show = serde_json::json!({ "topic": "window.show", "data": null });
+            // Ludrift runs (perhaps windowless, for a game's notifications): its window comes back,
+            // or it starts the game
+            if (!background || open.play.is_some())
+                && let Some(mut running) = ludrift_ipc::Client::connect()
+            {
+                let show = serde_json::json!({ "topic": "window.show", "data": open });
                 let _ = running.call(ludrift_core::Caller::Window, "events.emit", show);
             }
             std::process::exit(0);
@@ -68,6 +84,6 @@ fn main() {
             theme::apply(cx);
             theme::follow_accent(cx);
             shell::init(cx);
-            app::start(engine.clone(), inbox, background, cx);
+            app::start(engine.clone(), inbox, background, open.clone(), cx);
         });
 }

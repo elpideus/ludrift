@@ -38,6 +38,8 @@ pub struct View {
     /// "Which library?" is asked for a game to install (or with `moving`, to move).
     pub choosing: bool,
     pub moving: bool,
+    /// A link asks to start the selected game.
+    pub linked: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
@@ -155,6 +157,15 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
                     places,
                     size: view.moving.then_some(4_044_947_883),
                 });
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if view.linked {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.confirm_start = Some(l.selected.unwrap_or(0));
                 cx.notify();
             })
         });

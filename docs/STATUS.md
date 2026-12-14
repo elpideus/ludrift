@@ -141,6 +141,18 @@
     installed on the second drive, moved to the first, damaged and repaired there, moved back,
     "unplugged" and plugged in again, uninstalled. Ludrift's Cuphead: a move stopped halfway left
     nothing behind; moved, it started from the second drive with its saves; moved back, unchanged.
+- **Games outside Ludrift.** Settings → Application menu puts every installed game in the desktop's
+  menu; or add one from its ⋯ menu. An entry starts its game through Ludrift with no window (a toast
+  says "Starting…", or why it can't), has the game's cover as its icon and "Open in Ludrift" on a
+  right click; on the taskbar a Proton game of Steam's shows that icon too. Entries go when a game is
+  uninstalled, come back with it, and follow Ludrift when its program moves; only files with
+  Ludrift's mark are touched.
+  - **Links:** `ludrift://game/steam:268910` opens a game's page, `ludrift://play/steam:268910` asks
+    there whether to start it: a link, which can come from any web page, never starts anything by
+    itself. `scripts/install-desktop.sh` registers them.
+  - Checked live with Cuphead in an invisible session: its entry valid and launched as the desktop
+    does, running 8 s later; launched again while it ran, told so; links opened its page and started
+    nothing.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
   **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
@@ -180,7 +192,7 @@
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with Libraries, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
+  with Libraries, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
@@ -193,7 +205,7 @@
 
 ## Checks
 
-225 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+234 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -205,12 +217,11 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. a game outside Ludrift: a desktop entry per game, `ludrift://` links
-2. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
-3. the download engine (aria2): DRM-free installers, pasted links, torrents
-4. several ways to start a game; base prefixes shared between games
-5. community profiles (question 6)
-6. translations, full keyboard control, reduced motion, a sync folder
+1. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
+2. the download engine (aria2): DRM-free installers, pasted links, torrents
+3. several ways to start a game; base prefixes shared between games
+4. community profiles (question 6)
+5. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

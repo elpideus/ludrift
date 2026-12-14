@@ -1,5 +1,5 @@
 //! Ludrift's own settings, in a floating panel (the rail's Settings): its libraries (the games folders
-//! on every drive), its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
+//! on every drive), the games in the desktop's application menu, its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
 //! (Compatibility), and what this Ludrift is. Reads and changes them
 //! through actions, like every front end.
 
@@ -10,6 +10,7 @@ use crate::libraries::Place;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
     Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
@@ -81,6 +82,8 @@ struct Launchers {
 pub struct PrefsPanel {
     engine: Arc<Engine>,
     places: Vec<Place>,
+    /// What is in the desktop's application menu; none when this Ludrift can't put games there.
+    menu: Option<data::Menu>,
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
@@ -114,6 +117,7 @@ impl PrefsPanel {
         let panel = PrefsPanel {
             engine,
             places: Vec::new(),
+            menu: None,
             places_busy: false,
             launchers: Launchers::default(),
             launcher_busy: None,
@@ -131,6 +135,7 @@ impl PrefsPanel {
         panel.load_runtimes(cx);
         panel.load_launchers(cx);
         panel.load_places(cx);
+        panel.load_menu(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -154,6 +159,70 @@ impl PrefsPanel {
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    fn load_menu(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "shortcuts.list",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<data::Menu, String>, _| this.menu = r.ok(),
+        );
+    }
+
+    /// Every installed game in the desktop's application menu, or only those added one by one.
+    fn set_menu_every(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.error = None;
+        if let Some(m) = &mut self.menu {
+            m.every = on;
+        }
+        data::call(
+            &self.engine,
+            "shortcuts.every",
+            json!({ "on": on }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<data::Menu, String>, cx| match r {
+                Ok(m) => this.menu = Some(m),
+                Err(e) => {
+                    this.error = Some(e);
+                    this.load_menu(cx);
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// The Application menu section: a switch.
+    fn application_menu(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let detail = match (menu.every, menu.games.len()) {
+            (true, _) => "Your desktop's menu starts them too.".to_string(),
+            (_, 0) => "Or add a game from its ⋯ menu.".into(),
+            (_, 1) => "1 game added from its ⋯ menu.".into(),
+            (_, n) => format!("{n} games added from their ⋯ menus."),
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_sm().child("Every installed game"))
+                        .child(div().text_xs().text_color(theme::text_dim()).child(detail)),
+                )
+                .child(
+                    Switch::new("menu-every").checked(menu.every).on_click(
+                        cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx)),
+                    ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn load_places(&self, cx: &mut Context<Self>) {
@@ -715,6 +784,7 @@ impl Render for PrefsPanel {
         let compatibility = self.compatibility(cx);
         let launchers = self.launchers(cx);
         let libraries = self.libraries(cx);
+        let menu = self.application_menu(cx);
         let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
             .absolute()
@@ -755,6 +825,9 @@ impl Render for PrefsPanel {
                             .pr_2()
                             .child(section("Libraries"))
                             .children(libraries)
+                            .when_some(menu, |d, menu| {
+                                d.child(section("Application menu")).child(menu)
+                            })
                             .child(section("Launchers"))
                             .children(launchers)
                             .child(section("AI assistants"))

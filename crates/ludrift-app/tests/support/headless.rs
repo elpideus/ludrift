@@ -95,6 +95,10 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             "downloads.progress",
             serde_json::json!({ "name": "Warframe", "what": "update", "done": 42, "total": 100 }),
         ));
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10 }),
+        ));
     }
     if view.ai_request {
         engine.set_ai_access(AiAccess::Ask);

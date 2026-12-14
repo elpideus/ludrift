@@ -51,6 +51,7 @@ impl Host {
                 in_path("gamescope-clipboard")
             },
             game_mouse: paths.home.join(".config/game-mouse.conf").is_file(),
+            cards: crate::facts::cards(std::path::Path::new("/")),
         }
     }
 }
@@ -67,6 +68,8 @@ pub struct Host {
     pub clipboard_helper: Option<PathBuf>,
     /// game-mouse is set up (its config exists)
     pub game_mouse: bool,
+    /// the graphics cards, as the "Graphics card" setting names them
+    pub cards: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -228,6 +231,23 @@ pub fn build(
     // variables
     let mut env: Vec<(String, String)> = Vec::new();
     let mut set = |k: &str, v: String| env.push((k.to_string(), v));
+    // the card chosen for the game: the only one Vulkan shows it (Mesa's device selection, which
+    // every driver goes through), and the one OpenGL uses
+    let card = r.text("gpu");
+    if !card.is_empty() && !host.cards.contains(&card) {
+        plan.notes
+            .push("the graphics card chosen for it isn't in this PC: the system's choice".into());
+    } else if let Some((vendor, _)) = card.split_once(':') {
+        set("MESA_VK_DEVICE_SELECT", format!("{card}!"));
+        if vendor == "10de" {
+            set("__NV_PRIME_RENDER_OFFLOAD", "1".into());
+            set("__VK_LAYER_NV_optimus", "NVIDIA_only".into());
+            set("__GLX_VENDOR_LIBRARY_NAME", "nvidia".into());
+        } else {
+            set("DRI_PRIME", card.clone());
+            set("__GLX_VENDOR_LIBRARY_NAME", "mesa".into());
+        }
+    }
     if r.on("nvidia_only") {
         set("DXVK_FILTER_DEVICE_NAME", "NVIDIA".into());
         set("VKD3D_FILTER_DEVICE_NAME", "NVIDIA".into());
@@ -930,6 +950,25 @@ mod tests {
         let r = crate::resolve::resolve(&schema, &app, &game, None);
         let incoming: Vec<String> = incoming.iter().map(|s| s.to_string()).collect();
         build(&schema, &r, &info, &incoming, &[], host)
+    }
+
+    #[test]
+    fn a_game_runs_on_the_card_chosen_for_it() {
+        let host = Host {
+            cards: vec!["10de:2504".into(), "8086:4680".into()],
+            ..Default::default()
+        };
+        let p = plan_for(&[("gpu", "8086:4680".into())], "", &host);
+        assert_eq!(p.env_value("MESA_VK_DEVICE_SELECT"), Some("8086:4680!"));
+        assert_eq!(p.env_value("DRI_PRIME"), Some("8086:4680"));
+        assert_eq!(p.env_value("__GLX_VENDOR_LIBRARY_NAME"), Some("mesa"));
+        let p = plan_for(&[("gpu", "10de:2504".into())], "", &host);
+        assert_eq!(p.env_value("__GLX_VENDOR_LIBRARY_NAME"), Some("nvidia"));
+        assert_eq!(p.env_value("DRI_PRIME"), None);
+        // not chosen, or taken out of the PC: nothing is set
+        assert!(plan_for(&[], "", &host).env.is_empty());
+        let p = plan_for(&[("gpu", "1002:73df".into())], "", &host);
+        assert!(p.env.is_empty() && p.notes.len() == 1);
     }
 
     /// Roblox as roblox-launch starts it.

@@ -13,6 +13,7 @@ pub mod art;
 pub mod care;
 pub mod db;
 pub mod folders;
+pub mod gaming;
 pub mod launch;
 pub mod model;
 pub mod prefix;
@@ -98,6 +99,19 @@ struct PlaceInput {
 struct FolderInput {
     /// The folder's full path.
     folder: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GamingInput {
+    /// Installs, updates and repairs wait until the game is closed.
+    pause_downloads: Option<bool>,
+    /// The performance power profile (not on battery).
+    performance: Option<bool>,
+    /// The desktop's other notifications are kept quiet (Ludrift's own still show).
+    quiet: Option<bool>,
+    /// Feral's GameMode, when it's installed.
+    gamemode: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -510,6 +524,27 @@ impl Module for LibraryModule {
                 folders::remove(&i.folder).map_err(failed)?;
                 let _ = cx.call("library.refresh", serde_json::Value::Null);
                 Ok(serde_json::json!({ "removed": i.folder }))
+            },
+        ));
+        r.action(action(
+            "gaming.show",
+            "Shows what Ludrift does while a game runs (downloads wait, performance power profile, quiet desktop notifications, GameMode) and what this PC has for it.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(gaming::show()),
+        ));
+        r.action(action(
+            "gaming.set",
+            "Changes what Ludrift does while a game runs; what's left out stays as it is. A game that runs already isn't affected.",
+            Safety::Changes,
+            |_, i: GamingInput| {
+                let mut prefs = ludrift_core::prefs::Prefs::load();
+                let w = &mut prefs.while_playing;
+                w.pause_downloads = i.pause_downloads.unwrap_or(w.pause_downloads);
+                w.performance = i.performance.unwrap_or(w.performance);
+                w.quiet = i.quiet.unwrap_or(w.quiet);
+                w.gamemode = i.gamemode.unwrap_or(w.gamemode);
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                Ok(gaming::show())
             },
         ));
         r.action(action(

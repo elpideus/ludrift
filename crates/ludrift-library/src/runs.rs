@@ -22,13 +22,23 @@ pub fn log_path(game: i64) -> PathBuf {
 pub fn new_log(path: &Path) -> Option<File> {
     std::fs::create_dir_all(path.parent()?).ok()?;
     let _ = std::fs::rename(path, path.with_extension("log.1"));
+    let _ = std::fs::remove_file(path);
+    // appended to: the game's two streams and Ludrift's own lines ([`note`]) never overwrite
+    // each other
     std::fs::OpenOptions::new()
         .create(true)
-        .write(true)
-        .truncate(true)
+        .append(true)
         .mode(0o600)
         .open(path)
         .ok()
+}
+
+/// A line of Ludrift's own in a game's log.
+pub fn note(path: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(f, "ludrift: {line}");
+    }
 }
 
 /// The end of a log, at most `bytes` (games can print megabytes).
@@ -100,6 +110,26 @@ fn processes(session: u32) -> Vec<i32> {
                 .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == wanted.as_bytes()))
         })
         .collect()
+}
+
+/// The game itself among a session's processes: the biggest one in memory. A Steam game's session
+/// holds its Steam too, so with its id only the processes Steam started for the game count.
+pub fn game_process(session: u32, steam: Option<&str>) -> Option<i32> {
+    let app = steam.map(|id| format!("SteamAppId={id}"));
+    processes(session)
+        .into_iter()
+        .filter(|pid| {
+            app.as_ref().is_none_or(|app| {
+                std::fs::read(format!("/proc/{pid}/environ"))
+                    .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == app.as_bytes()))
+            })
+        })
+        .max_by_key(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/statm"))
+                .ok()
+                .and_then(|s| s.split(' ').nth(1)?.parse::<u64>().ok())
+                .unwrap_or(0)
+        })
 }
 
 /// Asks a session's game to close, or with `force` ends it. Gives how many processes there were.

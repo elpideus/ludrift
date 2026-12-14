@@ -80,6 +80,14 @@ impl Playing {
         write(&self.dir, &self.session);
     }
 
+    /// The phase it's at now, as whoever plays the game for it told ([`tell`]).
+    pub fn told(&self) -> Phase {
+        std::fs::read(mark(&self.dir, self.session.pid))
+            .ok()
+            .and_then(|t| serde_json::from_slice::<Session>(&t).ok())
+            .map_or(self.session.phase, |s| s.phase)
+    }
+
     /// Whether someone asked this session to stop its game ([`stop`]).
     pub fn stop_asked(&self) -> bool {
         stop_file(&self.dir, self.session.pid).exists()
@@ -240,9 +248,10 @@ mod tests {
     #[test]
     fn a_helper_tells_the_phase() {
         let d = tempfile::tempdir().unwrap();
-        let _playing = start_in(d.path().into(), Some(1), "A", "steam");
+        let playing = start_in(d.path().into(), Some(1), "A", "steam");
         let session = sessions_in(d.path()).remove(0);
         write(d.path(), &session.now(Phase::Ending));
+        assert_eq!(playing.told(), Phase::Ending);
         let after = sessions_in(d.path()).remove(0);
         assert_eq!((after.phase, after.game), (Phase::Ending, Some(1)));
     }

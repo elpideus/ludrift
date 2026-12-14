@@ -13,6 +13,11 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
+# the performance profile, Do Not Disturb and GameMode while a game runs (the same zbus as the
+# window's)
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+# two ends of a socket as a message bus, for the tests
+zbus = { version = "5.19", default-features = false, features = ["p2p"] }

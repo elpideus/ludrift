@@ -26,6 +26,7 @@ impl Job {
             "move" => "Moving",
             "uninstall" => "Uninstalling",
             "wait" => "Waiting",
+            "paused" => "Paused",
             _ => "Downloading",
         }
     }
@@ -34,7 +35,7 @@ impl Job {
     pub fn can_stop(&self) -> bool {
         matches!(
             self.what.as_str(),
-            "install" | "update" | "repair" | "move" | "wait"
+            "install" | "update" | "repair" | "move" | "wait" | "paused"
         )
     }
 

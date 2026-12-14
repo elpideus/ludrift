@@ -1,5 +1,6 @@
 //! Ludrift's own settings, in a floating panel (the rail's Settings): its libraries (the games folders
-//! on every drive), the games in the desktop's application menu, its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
+//! on every drive), the games in the desktop's application menu, what happens
+//! while a game runs, its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
 //! (Compatibility), and what this Ludrift is. Reads and changes them
 //! through actions, like every front end.
 
@@ -49,6 +50,18 @@ fn source_name(source: &str) -> &str {
     }
 }
 
+/// What Ludrift does while a game runs (`gaming.show`), and what this PC has for it.
+#[derive(Clone, Debug, Deserialize)]
+struct Gaming {
+    pause_downloads: bool,
+    performance: bool,
+    quiet: bool,
+    gamemode: bool,
+    has_performance: bool,
+    has_quiet: bool,
+    has_gamemode: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 struct Access {
     access: String,
@@ -84,6 +97,7 @@ pub struct PrefsPanel {
     places: Vec<Place>,
     /// What is in the desktop's application menu; none when this Ludrift can't put games there.
     menu: Option<data::Menu>,
+    gaming: Option<Gaming>,
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
@@ -118,6 +132,7 @@ impl PrefsPanel {
             engine,
             places: Vec::new(),
             menu: None,
+            gaming: None,
             places_busy: false,
             launchers: Launchers::default(),
             launcher_busy: None,
@@ -136,6 +151,7 @@ impl PrefsPanel {
         panel.load_launchers(cx);
         panel.load_places(cx);
         panel.load_menu(cx);
+        panel.load_gaming(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -191,6 +207,97 @@ impl PrefsPanel {
             },
         );
         cx.notify();
+    }
+
+    fn load_gaming(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "gaming.show",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Gaming, String>, _| this.gaming = r.ok(),
+        );
+    }
+
+    fn set_gaming(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
+        self.error = None;
+        data::call(
+            &self.engine,
+            "gaming.set",
+            json!({ key: on }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Gaming, String>, _| match r {
+                Ok(g) => this.gaming = Some(g),
+                Err(e) => this.error = Some(e),
+            },
+        );
+    }
+
+    /// The While a game runs section: a switch each, greyed out when this PC doesn't have it.
+    fn while_playing(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let Some(g) = &self.gaming else {
+            return Vec::new();
+        };
+        [
+            (
+                "pause_downloads",
+                "Pause downloads",
+                g.pause_downloads,
+                true,
+                "Installs and updates go on when it's closed.",
+                "",
+            ),
+            (
+                "performance",
+                "Performance power profile",
+                g.performance,
+                g.has_performance,
+                "Not on battery.",
+                "This PC has no such profile.",
+            ),
+            (
+                "quiet",
+                "Do Not Disturb",
+                g.quiet,
+                g.has_quiet,
+                "Other programs stay quiet. Ludrift's notifications still show.",
+                "This desktop can't be kept quiet by a program.",
+            ),
+            (
+                "gamemode",
+                "GameMode",
+                g.gamemode,
+                g.has_gamemode,
+                "Puts the game before other programs.",
+                "It isn't installed (gamemode).",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, label, on, has, what, why_not)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .when(!has, |d| d.opacity(0.55))
+                        .child(div().text_sm().child(label))
+                        .child(div().text_xs().text_color(theme::text_dim()).child(if has {
+                            what
+                        } else {
+                            why_not
+                        })),
+                )
+                .child(Switch::new(key).checked(on && has).disabled(!has).on_click(
+                    cx.listener(move |this, on: &bool, _, cx| this.set_gaming(key, *on, cx)),
+                ))
+                .into_any_element()
+        })
+        .collect()
     }
 
     /// The Application menu section: a switch.
@@ -785,6 +892,7 @@ impl Render for PrefsPanel {
         let launchers = self.launchers(cx);
         let libraries = self.libraries(cx);
         let menu = self.application_menu(cx);
+        let while_playing = self.while_playing(cx);
         let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
             .absolute()
@@ -825,6 +933,10 @@ impl Render for PrefsPanel {
                             .pr_2()
                             .child(section("Libraries"))
                             .children(libraries)
+                            .when(!while_playing.is_empty(), |d| {
+                                d.child(section("While a game runs"))
+                                    .children(while_playing)
+                            })
                             .when_some(menu, |d, menu| {
                                 d.child(section("Application menu")).child(menu)
                             })

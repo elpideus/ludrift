@@ -6,6 +6,31 @@ use crate::engine::AiAccess;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// What Ludrift does while a game runs, undone after it. All on until the user says otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WhilePlaying {
+    /// Installs, updates and repairs wait until the game is closed.
+    pub pause_downloads: bool,
+    /// The performance power profile (not on battery).
+    pub performance: bool,
+    /// The desktop's other notifications are kept quiet. Ludrift's own still show.
+    pub quiet: bool,
+    /// Feral's GameMode hears of the game, when it's installed.
+    pub gamemode: bool,
+}
+
+impl Default for WhilePlaying {
+    fn default() -> Self {
+        WhilePlaying {
+            pause_downloads: true,
+            performance: true,
+            quiet: true,
+            gamemode: true,
+        }
+    }
+}
+
 /// The preferences file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +49,8 @@ pub struct Prefs {
     pub runtime: Option<String>,
     /// The first-start setup was finished (or skipped).
     pub setup_done: bool,
+    /// What Ludrift does while a game runs.
+    pub while_playing: WhilePlaying,
 }
 
 /// Where the preferences file is.
@@ -173,6 +200,10 @@ mod tests {
             install_to: None,
             runtime: Some("GE-Proton10-25".into()),
             setup_done: true,
+            while_playing: WhilePlaying {
+                quiet: false,
+                ..WhilePlaying::default()
+            },
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);

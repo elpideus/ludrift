@@ -264,6 +264,7 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
 fn run(
     cx: &Context,
     game: i64,
+    name: &str,
     copy: &Copy,
     cmd: &LaunchCommand,
     mark: &mut playing::Playing,
@@ -285,9 +286,20 @@ fn run(
         ));
     }
     let mut asked: Option<std::time::Instant> = None;
+    // from when the game runs until it closes (its saves may still sync then)
+    let mut gaming: Option<crate::gaming::Gaming> = None;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
+        }
+        match (mark.told() == playing::Phase::Running, &mut gaming) {
+            (true, None) => gaming = Some(crate::gaming::Gaming::start(name)),
+            (true, Some(g)) => {
+                if let Some(held) = g.tick(steam.then_some(copy.store_id.as_str())) {
+                    runs::note(log, &held);
+                }
+            }
+            (false, g) => *g = None,
         }
         if !steam && mark.stop_asked() {
             match asked {
@@ -336,7 +348,7 @@ pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, Str
     ));
     let started = std::time::Instant::now();
     let log = runs::log_path(game);
-    let ended = run(cx, game, &copy, &cmd, &mut session_mark, &log);
+    let ended = run(cx, game, &name, &copy, &cmd, &mut session_mark, &log);
     let ran = started.elapsed();
     let stopped = session_mark.stop_asked();
     drop(session_mark);

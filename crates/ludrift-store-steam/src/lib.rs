@@ -268,7 +268,7 @@ fn start_private(
         loop {
             match bridge(p, &["probe", "3"]) {
                 Ok(_) => return Ok(()),
-                _ if stop() => return Err("Stopped.".to_string()),
+                _ if stop() => return Err(ludrift_core::STOPPED.to_string()),
                 _ if !p.alive() => return Err("Steam closed while it was starting.".into()),
                 Err(e) if started.elapsed() > Duration::from_secs(300) => return Err(e),
                 Err(_) => std::thread::sleep(Duration::from_millis(300)),
@@ -287,14 +287,21 @@ fn start_private(
 }
 
 /// Tells Steam's notifications since the last look as Ludrift's (event `notification.new`): the
-/// window shows them, and clicking one opens Ludrift.
-fn forward_notifications(private: &private_net::Private, emit: &dyn Fn(ludrift_core::Event)) {
+/// window shows them, and clicking one opens Ludrift. `ours` is the game being installed or updated
+/// now: Ludrift tells its end itself, so Steam's message about it is left out (it comes only when
+/// Steam is still there to send it).
+fn forward_notifications(
+    private: &private_net::Private,
+    ours: Option<u64>,
+    emit: &dyn Fn(ludrift_core::Event),
+) {
     let Ok(out) = bridge(private, &["notes"]) else {
         return;
     };
     let list: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
     for steam in &list {
-        let told = notes::to_notification(steam);
+        let told = notes::to_notification(steam)
+            .filter(|_| ours.is_none() || notes::finished_download(steam) != ours);
         log_notification(steam, told.is_some());
         if let Some(n) = told {
             emit(n.event());
@@ -370,6 +377,7 @@ fn start_install(
     name: &str,
     folder: &std::path::Path,
     ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<private_net::Private, String> {
     if !private_net::available() || bridge_path().is_none() {
         return Err("Installing Steam games needs pasta (the passt package).".into());
@@ -393,7 +401,7 @@ fn start_install(
             return Err(format!("{name} not installed: license declined."));
         }
     }
-    let private = start_private(steam, session, false, &|| false)?;
+    let private = start_private(steam, session, false, stop)?;
     for l in &licenses {
         bridge(
             &private,
@@ -606,6 +614,7 @@ impl Store for SteamStore {
         let name = ludrift_steam::app_info(&steam.root(), app)
             .map(|a| a.name)
             .unwrap_or_else(|| format!("Steam game {app}"));
+        let stop = || progress.stopped();
         let mut session = None;
         let mut private = None;
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
@@ -622,9 +631,9 @@ impl Store for SteamStore {
             let s = hidden::Session::new()?;
             let started = if !underway {
                 let folder = libraries::folder_of(&steam, library);
-                start_install(&steam, &s, app, &name, &folder, ask).map(Some)
+                start_install(&steam, &s, app, &name, &folder, ask, &stop).map(Some)
             } else if private_net::available() && bridge_path().is_some() {
-                start_private(&steam, &s, false, &|| false).map(Some)
+                start_private(&steam, &s, false, &stop).map(Some)
             } else {
                 steam
                     .hidden_command(&s)
@@ -646,7 +655,7 @@ impl Store for SteamStore {
         let result = loop {
             std::thread::sleep(Duration::from_secs(2));
             if let Some(p) = &private {
-                forward_notifications(p, &emit);
+                forward_notifications(p, Some(app), &emit);
             }
             // Steam closes below and keeps what it has: installing again goes on from there
             if progress.stopped() {
@@ -674,7 +683,7 @@ impl Store for SteamStore {
     /// Steam fetches it by itself when the game starts; this is for fetching it ahead.
     fn update(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
         let app = app_id(id)?;
-        self.hidden(app, |steam, private| {
+        self.hidden(app, progress, |steam, private| {
             bridge(private, &["update", &app.to_string()])?;
             self.until_downloaded(steam, private, app, progress)
         })
@@ -685,7 +694,7 @@ impl Store for SteamStore {
     fn repair(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
         use std::time::Duration;
         let app = app_id(id)?;
-        self.hidden(app, |steam, private| {
+        self.hidden(app, progress, |steam, private| {
             bridge(private, &["verify", &app.to_string()])?;
             loop {
                 std::thread::sleep(Duration::from_secs(1));
@@ -695,7 +704,7 @@ impl Store for SteamStore {
                 if !private.alive() {
                     return Err("Steam closed while it was checking.".into());
                 }
-                forward_notifications(private, &|e| self.events.emit(&e));
+                forward_notifications(private, Some(app), &|e| self.events.emit(&e));
                 let state = bridge(private, &["verify-state"])?;
                 let state: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
                 let n = |k: &str| state[k].as_u64().unwrap_or(0);
@@ -754,6 +763,7 @@ impl SteamStore {
     fn hidden(
         &self,
         app: u64,
+        progress: &ludrift_core::Progress,
         work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
     ) -> Result<(), String> {
         let steam = Instance::ludrift();
@@ -770,7 +780,7 @@ impl SteamStore {
         }
         libraries::sync(&steam)?;
         let session = hidden::Session::new()?;
-        let private = start_private(&steam, &session, false, &|| false)?;
+        let private = start_private(&steam, &session, false, &|| progress.stopped())?;
         let result = work(&steam, &private);
         steam.shutdown_and_wait();
         private.end_rest(&steam.root());
@@ -795,7 +805,7 @@ impl SteamStore {
             if !private.alive() {
                 return Err("Steam closed before it was done.".into());
             }
-            forward_notifications(private, &|e| self.events.emit(&e));
+            forward_notifications(private, Some(app), &|e| self.events.emit(&e));
             match download_state(&steam.root(), app) {
                 Some(d) if d.done => {
                     if quiet.elapsed() > Duration::from_secs(8) {
@@ -910,10 +920,6 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
     if !steam.installed() {
         return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
     }
-    if steam.running() {
-        // an install (or another game) has it; it isn't driven from here
-        return Err("Steam is busy (an install or a game): try again when it's done.".into());
-    }
     if !private_net::available() || bridge_path().is_none() {
         return Err("Playing Steam games needs pasta (the passt package).".into());
     }
@@ -937,6 +943,27 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
         }
     };
     let stop_asked = || play_session.as_ref().is_some_and(playing::stop_asked);
+    // an install has it: it gives way to this game and closes Steam, which takes a moment
+    let gives_way = ludrift_core::prefs::Prefs::load()
+        .while_playing
+        .pause_downloads
+        && !playing::sessions()
+            .iter()
+            .any(|s| s.store == "steam" && Some(s.pid) != play_session.as_ref().map(|p| p.pid));
+    let asked = Instant::now();
+    while steam.running() {
+        if stop_asked() {
+            phase(Phase::Ending);
+            return Ok(Played {
+                app_id,
+                started_steam: false,
+            });
+        }
+        if !gives_way || asked.elapsed() > Duration::from_secs(120) {
+            return Err("Steam is busy (an install or a game): try again when it's done.".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
     // closed: the moment its files can be written. The game starts through ludrift-run (so its
     // Ludrift settings reach it, and it gets the desktop's own bus back), and Steam's libraries are
     // Ludrift's.
@@ -974,10 +1001,12 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
         shutdown();
         return Err(e);
     }
-    // Steam's registry, else its interface's list of running apps
+    // Steam's registry, else its interface's list of running apps. A Steam that died says nothing
+    // any more, and its registry would say the game runs for ever
     let runs = || {
-        steam.running_app() == Some(app_id)
-            || bridge(&private, &["running", &app_id.to_string()]).is_ok_and(|r| r == "yes")
+        private.alive()
+            && (steam.running_app() == Some(app_id)
+                || bridge(&private, &["running", &app_id.to_string()]).is_ok_and(|r| r == "yes"))
     };
     // Steam's notifications meanwhile (a friend's message, an achievement) are Ludrift's
     let emit = |e: ludrift_core::Event| cx.emit(e);
@@ -1017,11 +1046,15 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
             }
             _ => {}
         }
-        forward_notifications(&private, &emit);
+        forward_notifications(&private, None, &emit);
         let error = bridge(&private, &["launch-error"]).unwrap_or_default();
         if !error.is_empty() {
             shutdown();
             return Err(format!("Steam couldn't start it: {error}"));
+        }
+        if !private.alive() {
+            private.end_rest(&steam.root());
+            return Err("Steam closed while it was starting the game.".into());
         }
         if started.elapsed() > Duration::from_secs(600) {
             shutdown();
@@ -1042,13 +1075,13 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
             let _ = bridge(&private, &["stop", &app_id.to_string()]);
             stopped = Some(Instant::now());
         }
-        forward_notifications(&private, &emit);
+        forward_notifications(&private, None, &emit);
         std::thread::sleep(Duration::from_secs(1));
     }
     phase(Phase::Ending);
     // Steam's last steps (its cloud sync), and the notifications they bring, before it closes
     std::thread::sleep(Duration::from_secs(5));
-    forward_notifications(&private, &emit);
+    forward_notifications(&private, None, &emit);
     steam.shutdown_and_wait();
     private.end_rest(&steam.root());
     drop(session);
@@ -1108,7 +1141,7 @@ mod dev {
         let pid = std::env::var("LUDRIFT_DEV_PID").unwrap().parse().unwrap();
         let private = private_net::Private::of(pid);
         let shown = std::sync::Mutex::new(Vec::new());
-        forward_notifications(&private, &|e| {
+        forward_notifications(&private, None, &|e| {
             let n: ludrift_core::Notification = serde_json::from_value(e.data).unwrap();
             let mut c = std::process::Command::new("ludrift");
             c.args(["notification", "show"])

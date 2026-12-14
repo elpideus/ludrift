@@ -871,7 +871,14 @@ fn play_bar(
                     cx.notify();
                 })),
         )
-        .child(more_menu(game, info, can_move, in_menu, library))
+        .child(more_menu(
+            game,
+            info,
+            can_move,
+            in_menu,
+            library,
+            cx.entity().downgrade(),
+        ))
         .child(
             div()
                 .flex_1()
@@ -950,7 +957,14 @@ fn more_menu(
     can_move: bool,
     in_menu: Option<bool>,
     library: WeakEntity<Library>,
+    shell: WeakEntity<Shell>,
 ) -> impl IntoElement {
+    let name = game.name.clone();
+    // its GOG id: GOG lets its games' installers be kept
+    let gog = info.and_then(|i| {
+        let copy = i.copies.iter().find(|c| c.store == "gog")?;
+        Some(copy.store_id.clone())
+    });
     let id = game.id;
     let installed = game.installed;
     // Ludrift looks after the files of these stores' games
@@ -1014,6 +1028,17 @@ fn more_menu(
                         .icon(Icon::new(Lucide::Wrench))
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.repair(id, cx)).ok();
+                        }),
+                );
+            }
+            if let Some((gog, shell)) = gog.clone().zip(Some(shell.clone())) {
+                let name = name.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Download installers…")
+                        .icon(Icon::new(Lucide::Download))
+                        .on_click(move |_, _, cx| {
+                            let (name, gog) = (name.clone(), gog.clone());
+                            shell.update(cx, |s, cx| s.installers(name, gog, cx)).ok();
                         }),
                 );
             }

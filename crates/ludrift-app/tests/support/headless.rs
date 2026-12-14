@@ -33,6 +33,12 @@ pub struct View {
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
     pub downloading: bool,
+    /// A few pretend downloads (links and torrents) in the list.
+    pub links: bool,
+    /// The dialog that adds a download is open.
+    pub adding: bool,
+    /// The installers of this GOG game are offered (uses the network and the sign-in).
+    pub installers: Option<(&'static str, &'static str)>,
     /// The selected game's last start failed.
     pub failed: bool,
     /// The first few installed games have an update.
@@ -97,8 +103,22 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         ));
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10 }),
+            serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10,
+                "why": "It goes on when the game is closed." }),
         ));
+    }
+    if let Some(shell) = &shell_entity {
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                if view.adding {
+                    s.add_download(window, cx);
+                }
+                if let Some((name, id)) = view.installers {
+                    s.installers(name.into(), id.into(), cx);
+                }
+            })
+        })
+        .map_err(|e| e.to_string())?;
     }
     if view.ai_request {
         engine.set_ai_access(AiAccess::Ask);
@@ -114,15 +134,37 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     }
     // let the library load, then the images it names (both happen off the UI thread); the
     // window's own timers (AI requests, library changes) run on the test clock
-    let rounds = if view.empty && !view.ai_request && view.compare.is_none() {
-        2
-    } else {
-        20
-    };
+    let quick =
+        view.empty && !view.ai_request && view.compare.is_none() && view.installers.is_none();
+    let rounds = if quick { 2 } else { 20 };
     for _ in 0..rounds {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+    }
+    if view.links {
+        let link = |id: u64, name: &str, state: &str, done: u64, speed: u64| {
+            serde_json::json!({ "id": id, "name": name, "state": state, "done": done << 20,
+                "total": 795u64 << 20, "speed": speed << 20, "folder": "/home/you/Downloads",
+                "file": format!("/home/you/Downloads/{name}"),
+                "why": (state == "failed").then_some("The server doesn't have this file.") })
+        };
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.changed",
+            serde_json::json!({ "waits": null, "items": [
+                link(5, "debian-13.8.0-amd64-netinst.iso", "running", 340, 41),
+                link(4, "Big Buck Bunny", "paused", 120, 0),
+                link(3, "setup_alone_in_the_dark_3_1.0_cs_(28191).exe", "done", 795, 0),
+                link(2, "mod_pack.zip", "failed", 0, 0),
+                link(1, "A soundtrack.zip", "done", 795, 0),
+            ]}),
+        ));
+    }
+    if view.links {
+        // the window's own clock: it looks at the list now and then
+        cx.run_until_parked();
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.pretend {
         cx.update(|cx| {

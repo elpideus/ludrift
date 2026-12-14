@@ -98,6 +98,7 @@ pub struct PrefsPanel {
     /// What is in the desktop's application menu; none when this Ludrift can't put games there.
     menu: Option<data::Menu>,
     gaming: Option<Gaming>,
+    downloads: Entity<crate::downloads::DownloadSettings>,
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
@@ -128,8 +129,10 @@ impl EventEmitter<OpenSetup> for PrefsPanel {}
 impl PrefsPanel {
     pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> PrefsPanel {
         let subscriptions = vec![cx.observe(&jobs, |_, _, cx| cx.notify())];
+        let downloads = cx.new(|cx| crate::downloads::DownloadSettings::new(engine.clone(), cx));
         let panel = PrefsPanel {
             engine,
+            downloads,
             places: Vec::new(),
             menu: None,
             gaming: None,
@@ -937,6 +940,8 @@ impl Render for PrefsPanel {
                                 d.child(section("While a game runs"))
                                     .children(while_playing)
                             })
+                            .child(section("Downloads"))
+                            .child(self.downloads.clone())
                             .when_some(menu, |d, menu| {
                                 d.child(section("Application menu")).child(menu)
                             })

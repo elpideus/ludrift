@@ -58,6 +58,7 @@ pub struct Inbox(std::sync::mpsc::Receiver<Arrived>);
 /// a notification that started the program windowless isn't missed.
 pub fn listen(engine: &Engine) -> Inbox {
     crate::play::listen(engine);
+    crate::downloads::listen(engine);
     let (sent, arrived) = std::sync::mpsc::channel::<Arrived>();
     let to_notices = std::sync::Mutex::new(sent.clone());
     engine.subscribe(ludrift_core::Notification::TOPIC, move |e| {
@@ -188,6 +189,21 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
     })
     .detach();
     follow_library(&engine, cx);
+    // Ludrift's own downloads are worked on here for as long as it runs
+    let downloads = engine.clone();
+    std::thread::spawn(move || {
+        loop {
+            // another Ludrift (a command in the terminal) may be at it: after it
+            match downloads.call(
+                ludrift_core::Caller::Window,
+                "downloads.host",
+                serde_json::Value::Null,
+            ) {
+                Ok(v) if v["worked"] == false => std::thread::sleep(Duration::from_secs(3)),
+                _ => break,
+            }
+        }
+    });
     if !background || open.play.is_some() {
         take_up(open, cx);
     }
@@ -278,6 +294,16 @@ fn follow_library(engine: &Arc<Engine>, cx: &mut App) {
 /// Before quitting: what's being installed or updated stops, a few seconds at most, so no download
 /// goes on without Ludrift. What was downloaded stays.
 async fn end_work(engine: &Arc<Engine>, cx: &mut gpui_kit::AsyncApp) {
+    let downloads = engine.clone();
+    cx.background_executor()
+        .spawn(async move {
+            let _ = downloads.call(
+                ludrift_core::Caller::Window,
+                "downloads.leave",
+                serde_json::Value::Null,
+            );
+        })
+        .await;
     for game in crate::play::work() {
         let _ = engine.call(
             ludrift_core::Caller::Window,
@@ -323,6 +349,7 @@ fn done(cx: &App) -> bool {
         && waited
         && app.asks.read(cx).is_empty()
         && crate::play::work().is_empty()
+        && !crate::downloads::active()
         && !ludrift_core::playing::anyone()
 }
 

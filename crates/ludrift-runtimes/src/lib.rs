@@ -455,7 +455,23 @@ pub fn install(
             serde_json::json!({ "name": release.name, "done": done, "total": release.size_bytes }),
         ));
     };
-    {
+    // through Ludrift's download engine (many connections, resuming) when it's here; it tells the
+    // progress itself
+    let fetched = cx
+        .call(
+            "downloads.fetch",
+            serde_json::json!({ "url": release.url, "folder": downloads, "name": release.name }),
+        )
+        .ok()
+        .and_then(|v| v["path"].as_str().map(PathBuf::from))
+        .filter(|p| {
+            let size = std::fs::metadata(p).map_or(0, |m| m.len());
+            release.size_bytes == 0 || size == release.size_bytes
+        });
+    if let Some(file) = fetched {
+        std::fs::rename(&file, &part).map_err(|e| format!("{}: {e}", file.display()))?;
+        progress(release.size_bytes.max(1));
+    } else {
         let mut resp = agent(Duration::from_secs(3600))
             .get(&release.url)
             .call()

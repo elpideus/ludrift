@@ -1,0 +1,1178 @@
+//! Ludrift's own downloads in the window (links, torrents, installers: the `downloads` module): the
+//! list in the Downloads panel, the dialog that adds one, the installers of a game to keep, and the
+//! settings. The stores' installs are [`crate::jobs`].
+
+use crate::data;
+use crate::panels::modal;
+use crate::theme;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
+    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+};
+use ludrift_core::Engine;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether something downloads or will by itself: Ludrift doesn't quit under it.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// One download (`downloads.list`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Link {
+    pub id: u64,
+    pub name: String,
+    pub state: String,
+    pub done: u64,
+    pub total: u64,
+    pub speed: u64,
+    pub folder: String,
+    pub file: Option<String>,
+    pub why: Option<String>,
+}
+
+impl Link {
+    fn over(&self) -> bool {
+        matches!(self.state.as_str(), "done" | "failed")
+    }
+
+    fn fraction(&self) -> f32 {
+        match self.total {
+            0 => 0.,
+            t => (self.done as f64 / t as f64).min(1.) as f32,
+        }
+    }
+
+    /// `42% · 12 MB/s · 3 min`.
+    pub fn far(&self) -> String {
+        let percent = format!("{}%", (self.fraction() * 100.).floor());
+        match self.state.as_str() {
+            "running" if self.total == 0 => "Looking for it…".into(),
+            "running" if self.speed == 0 => percent,
+            "running" => format!(
+                "{percent} · {}/s · {}",
+                data::size(self.speed),
+                left((self.total - self.done.min(self.total)) / self.speed)
+            ),
+            "waiting" => "Waiting".into(),
+            "paused" => format!("Paused {percent}"),
+            "offline" => "No connection. Trying again.".into(),
+            "seeding" => "Complete. Sending.".into(),
+            "done" => data::size(self.total),
+            "failed" => "Failed".into(),
+            s => s.to_string(),
+        }
+    }
+}
+
+/// `3 min`.
+fn left(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{} s", secs.max(1)),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// The list, as the window shows it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Links {
+    pub items: Vec<Link>,
+    /// Why they all wait now.
+    pub waits: Option<String>,
+}
+
+impl Links {
+    /// Something goes on: a dot on the rail.
+    pub fn busy(&self) -> bool {
+        self.items
+            .iter()
+            .any(|i| matches!(i.state.as_str(), "waiting" | "running" | "offline"))
+    }
+
+    fn note(&self) {
+        ACTIVE.store(self.busy(), Ordering::Relaxed);
+    }
+}
+
+/// Keeps [`active`] right for the whole program, window open or not.
+pub fn listen(engine: &Engine) {
+    engine.subscribe("downloads.changed", |e| {
+        if let Ok(l) = serde_json::from_value::<Links>(e.data.clone()) {
+            l.note();
+        }
+    });
+}
+
+/// The list, following the engine.
+pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<Links> {
+    let links = cx.new(|_| Links::default());
+    let (tx, rx) = std::sync::mpsc::channel::<Links>();
+    let first = tx.clone();
+    engine.subscribe("downloads.changed", move |e| {
+        if let Ok(l) = serde_json::from_value(e.data.clone()) {
+            tx.send(l).ok();
+        }
+    });
+    let (model, engine) = (links.downgrade(), engine.clone());
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .spawn(async move {
+                let list = engine.call(ludrift_core::Caller::Window, "downloads.list", Value::Null);
+                if let Some(l) = list.ok().and_then(|v| serde_json::from_value(v).ok()) {
+                    first.send(l).ok();
+                }
+            })
+            .await;
+        loop {
+            // the newest is the whole list
+            let news = rx.try_iter().last();
+            let alive = match news {
+                Some(l) => model
+                    .update(cx, |links, cx| {
+                        *links = l;
+                        cx.notify();
+                    })
+                    .is_ok(),
+                None => model.upgrade().is_some(),
+            };
+            if !alive {
+                break;
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+        }
+    })
+    .detach();
+    links
+}
+
+/// Runs one of the downloads' actions for a button; what's wrong is told by the download itself.
+fn act(engine: &Arc<Engine>, action: &'static str, input: Value, cx: &mut App) {
+    let engine = engine.clone();
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(e) = engine.call(ludrift_core::Caller::Window, action, input) {
+                log::warn!("{action}: {e}");
+            }
+        })
+        .detach();
+}
+
+/// The downloads' rows in the Downloads panel.
+pub fn rows(links: &Links, engine: &Arc<Engine>) -> Option<AnyElement> {
+    if links.items.is_empty() {
+        return None;
+    }
+    let done = links.items.iter().filter(|i| i.state == "done").count();
+    let clear = engine.clone();
+    Some(
+        div()
+            .id("links")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .children(
+                links
+                    .waits
+                    .clone()
+                    .map(|w| div().text_xs().text_color(theme::text_dim()).child(w)),
+            )
+            .children(links.items.iter().map(|i| row(i, engine)))
+            .when(done > 1, |d| {
+                d.child(
+                    div().flex().justify_end().child(
+                        Button::new("links-clear")
+                            .ghost()
+                            .small()
+                            .label("Clear finished")
+                            .tooltip("The files stay")
+                            .on_click(move |_, _, cx| {
+                                act(&clear, "downloads.clear", Value::Null, cx)
+                            }),
+                    ),
+                )
+            })
+            .into_any_element(),
+    )
+}
+
+fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
+    let id = i.id;
+    let button = |what: &str, icon: Icon, tip: &'static str, action: &'static str| {
+        let engine = engine.clone();
+        Button::new(SharedString::from(format!("{what}-{id}")))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tip)
+            .on_click(move |_, _, cx| act(&engine, action, json!({ "id": id }), cx))
+    };
+    let first = match i.state.as_str() {
+        "running" | "waiting" | "offline" => Some(button(
+            "pause",
+            Icon::new(IconName::Pause),
+            "Pause",
+            "downloads.pause",
+        )),
+        "paused" => Some(button(
+            "resume",
+            Icon::new(IconName::Play),
+            "Go on",
+            "downloads.resume",
+        )),
+        "failed" => Some(button(
+            "retry",
+            Icon::new(gpui_kit::assets::IconName::RotateCw),
+            "Try again",
+            "downloads.resume",
+        )),
+        "seeding" => Some(button(
+            "stop",
+            Icon::new(IconName::Pause),
+            "Stop sending",
+            "downloads.pause",
+        )),
+        _ => None,
+    };
+    // a finished one's folder, at the file
+    let place = (i.state == "done" || i.state == "seeding")
+        .then(|| i.file.clone())
+        .flatten();
+    let remove = if i.over() || i.state == "seeding" {
+        "Remove from the list (the file stays)"
+    } else {
+        "Cancel (what was downloaded goes)"
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .child(div().flex_1().min_w_0().truncate().child(i.name.clone()))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(i.far()),
+                )
+                .children(place.map(|file| {
+                    Button::new(SharedString::from(format!("place-{id}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::FolderOpen)
+                        .tooltip("Open folder")
+                        .on_click(move |_, _, _| {
+                            let folder = Path::new(&file).parent().unwrap_or(Path::new("/"));
+                            crate::pages::open(&folder.display().to_string())
+                        })
+                }))
+                .children(first)
+                .child(button(
+                    "remove",
+                    Icon::new(IconName::Close),
+                    remove,
+                    "downloads.remove",
+                )),
+        )
+        .when(!i.over() && i.state != "seeding", |d| {
+            d.child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme::control())
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(if i.state == "running" {
+                                theme::accent()
+                            } else {
+                                theme::text_dim()
+                            })
+                            .w(gpui_kit::relative(i.fraction())),
+                    ),
+            )
+        })
+        .children(
+            i.why
+                .clone()
+                .filter(|_| i.state == "failed")
+                .map(|w| div().text_xs().text_color(theme::danger()).child(w)),
+        )
+}
+
+/// A folder as people write it.
+fn short(folder: &Path) -> String {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    match folder.strip_prefix(&home) {
+        Ok(rest) if home.components().count() > 1 => format!("~/{}", rest.display()),
+        _ => folder.display().to_string(),
+    }
+}
+
+/// Asks for one folder or file with the desktop's picker.
+fn pick<V: 'static>(
+    file: bool,
+    prompt: &'static str,
+    cx: &mut Context<V>,
+    done: impl FnOnce(&mut V, Result<PathBuf, String>, &mut Context<V>) + 'static,
+) {
+    let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+        files: file,
+        directories: !file,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+    cx.spawn(async move |this, cx| {
+        let answer = match picked.await {
+            Ok(Ok(Some(paths))) => paths.into_iter().next().map(Ok),
+            Ok(Err(e)) => Some(Err(format!("The picker didn't open: {e}"))),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            this.update(cx, |this, cx| {
+                done(this, answer, cx);
+                cx.notify();
+            })
+            .ok();
+        }
+    })
+    .detach();
+}
+
+/// The settings, as `downloads.settings` gives them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct Chosen {
+    folder: PathBuf,
+    connections: u8,
+    limit: u64,
+    at_once: u8,
+    seed: bool,
+    hours: Option<String>,
+    has_aria2: bool,
+}
+
+// ---- adding one ----
+
+/// The dialog that adds a link, a magnet link or a torrent's file.
+pub struct Add {
+    engine: Arc<Engine>,
+    link: Entity<InputState>,
+    folder: Option<PathBuf>,
+    error: Option<String>,
+    busy: bool,
+    _typed: Subscription,
+}
+
+impl EventEmitter<DismissEvent> for Add {}
+
+/// Something on the clipboard that is a link to download, not just any text.
+fn is_link(text: &str) -> bool {
+    let t = text.trim().to_ascii_lowercase();
+    t.len() < 8192
+        && !t.contains(char::is_whitespace)
+        && ["http://", "https://", "ftp://", "magnet:?"]
+            .iter()
+            .any(|s| t.starts_with(s))
+}
+
+impl Add {
+    pub fn new(engine: Arc<Engine>, window: &mut Window, cx: &mut Context<Self>) -> Add {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .filter(|t| is_link(t));
+        let link = cx.new(|cx| {
+            let state = InputState::new(window, cx).placeholder("https://…  or  magnet:?…");
+            match copied {
+                Some(t) => state.default_value(t.trim().to_string()),
+                None => state,
+            }
+        });
+        link.update(cx, |l, cx| l.focus(window, cx));
+        let typed = cx.subscribe(&link, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = e {
+                this.start(cx);
+            }
+        });
+        data::call(
+            &engine,
+            "downloads.settings",
+            Value::Null,
+            cx,
+            |this: &mut Add, r: Result<Chosen, String>, _| match r {
+                Ok(c) if !c.has_aria2 => {
+                    this.error = Some("Downloads need aria2: install it with your system.".into())
+                }
+                Ok(c) => {
+                    this.folder.get_or_insert(c.folder);
+                }
+                Err(e) => this.error = Some(e),
+            },
+        );
+        Add {
+            engine,
+            link,
+            folder: None,
+            error: None,
+            busy: false,
+            _typed: typed,
+        }
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        let link = self.link.read(cx).value().trim().to_string();
+        self.add(link, cx);
+    }
+
+    fn add(&mut self, link: String, cx: &mut Context<Self>) {
+        if self.busy || link.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        data::call(
+            &self.engine,
+            "downloads.add",
+            json!({ "link": link, "folder": self.folder }),
+            cx,
+            |this: &mut Add, r: Result<Value, String>, cx| {
+                this.busy = false;
+                match r {
+                    Ok(_) => cx.emit(DismissEvent),
+                    Err(e) => this.error = Some(e),
+                }
+            },
+        );
+        cx.notify();
+    }
+}
+
+/// The folder a download goes in, with a button to change it.
+fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme::text_dim())
+                .child("Folder"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(folder.map(short).unwrap_or_else(|| "…".into())),
+        )
+        .child(change.ghost().small().label("Change…"))
+}
+
+fn error_line(error: Option<&String>) -> Option<AnyElement> {
+    error.map(|e| {
+        div()
+            .text_sm()
+            .text_color(theme::danger())
+            .child(e.clone())
+            .into_any_element()
+    })
+}
+
+impl Render for Add {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = self.link.read(cx).value().trim().is_empty();
+        modal(
+            520.,
+            "Add download",
+            vec![
+                Input::new(&self.link).into_any_element(),
+                folder_line(
+                    self.folder.as_deref(),
+                    Button::new("add-folder").on_click(cx.listener(|_, _, _, cx| {
+                        pick(false, "Download here", cx, |this: &mut Add, r, _| match r {
+                            Ok(p) => this.folder = Some(p),
+                            Err(e) => this.error = Some(e),
+                        })
+                    })),
+                )
+                .into_any_element(),
+            ]
+            .into_iter()
+            .chain(error_line(self.error.as_ref()))
+            .collect(),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("add-torrent")
+                        .ghost()
+                        .label("Torrent file…")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            pick(true, "Open torrent", cx, |this: &mut Add, r, cx| match r {
+                                Ok(p) => this.add(p.display().to_string(), cx),
+                                Err(e) => this.error = Some(e),
+                            })
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("add-cancel")
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                )
+                .child(
+                    Button::new("add-ok")
+                        .primary()
+                        .label("Download")
+                        .loading(self.busy)
+                        .disabled(empty || self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+// ---- a game's installers ----
+
+/// One installer or extra (`gog.installers`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct Installer {
+    name: String,
+    kind: String,
+    os: Option<String>,
+    language: Option<String>,
+    version: Option<String>,
+    size_bytes: u64,
+    links: Vec<String>,
+}
+
+impl Installer {
+    fn extra(&self) -> bool {
+        self.os.is_none()
+    }
+
+    /// `Windows · English · 1.0`.
+    fn line(&self) -> String {
+        if self.extra() {
+            return self.name.clone();
+        }
+        let os = match self.os.as_deref() {
+            Some("windows") => "Windows",
+            Some("linux") => "Linux",
+            Some("mac") => "Mac",
+            other => other.unwrap_or_default(),
+        };
+        let patch = (self.kind != "installer").then(|| self.kind.clone());
+        [
+            Some(os.to_string()),
+            self.language.clone(),
+            patch,
+            self.version.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
+/// The ones worth showing: not the Mac's, and of many languages the user's, English, and any that
+/// has nothing else. The installers first.
+fn offered(all: Vec<Installer>, language: Option<&str>) -> Vec<Installer> {
+    let mine = |i: &Installer| {
+        i.language.as_deref().is_none_or(|l| {
+            l == "English" || Some(l.to_lowercase()) == language.map(str::to_lowercase)
+        })
+    };
+    let some = all.iter().any(|i| !i.extra() && mine(i));
+    all.into_iter()
+        .filter(|i| i.os.as_deref() != Some("mac") && (i.extra() || !some || mine(i)))
+        .collect()
+}
+
+/// The language of the desktop, as its own speakers write it (GOG's names).
+fn language() -> Option<&'static str> {
+    Some(match data::steam_language()?.0 {
+        "italian" => "italiano",
+        "german" => "Deutsch",
+        "french" => "français",
+        "spanish" | "latam" => "español",
+        "brazilian" => "Português do Brasil",
+        "portuguese" => "português",
+        "russian" => "русский",
+        "polish" => "polski",
+        "japanese" => "日本語",
+        "koreana" => "한국어",
+        "schinese" | "tchinese" => "中文(简体)",
+        _ => return None,
+    })
+}
+
+/// The dialog with a game's offline installers and extras on GOG: pick, and they're downloaded.
+pub struct Installers {
+    engine: Arc<Engine>,
+    name: String,
+    game: String,
+    folder: PathBuf,
+    list: Option<Vec<Installer>>,
+    picked: BTreeSet<usize>,
+    error: Option<String>,
+    busy: bool,
+}
+
+impl EventEmitter<DismissEvent> for Installers {}
+
+impl Installers {
+    /// `id` is the game's GOG id.
+    pub fn new(
+        engine: Arc<Engine>,
+        name: String,
+        id: String,
+        cx: &mut Context<Self>,
+    ) -> Installers {
+        data::call(
+            &engine,
+            "gog.installers",
+            json!({ "id": id.parse::<u64>().unwrap_or(0) }),
+            cx,
+            |this: &mut Installers, r: Result<Vec<Installer>, String>, _| match r {
+                Ok(all) => {
+                    let list = offered(all, language());
+                    // the first installer is what most want
+                    this.picked = list.iter().position(|i| !i.extra()).into_iter().collect();
+                    this.list = Some(list);
+                }
+                Err(e) => this.error = Some(e),
+            },
+        );
+        Installers {
+            folder: ludrift_core::prefs::Prefs::load()
+                .folder()
+                .join("Installers")
+                .join(file_name(&name)),
+            engine,
+            name,
+            game: format!("gog:{id}"),
+            list: None,
+            picked: BTreeSet::new(),
+            error: None,
+            busy: false,
+        }
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        let links: Vec<String> = self
+            .list
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter(|(n, _)| self.picked.contains(n))
+            .flat_map(|(_, i)| i.links.clone())
+            .collect();
+        if links.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        let (engine, folder, game) = (self.engine.clone(), self.folder.clone(), self.game.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    for link in links {
+                        engine
+                            .call(
+                                ludrift_core::Caller::Window,
+                                "downloads.add",
+                                json!({ "link": link, "folder": folder, "game": game }),
+                            )
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => cx.emit(DismissEvent),
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// A game's name as a folder's: nothing in it that means something in a path.
+fn file_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c == '/' || c.is_control() { ' ' } else { c })
+        .collect();
+    match clean.trim().trim_start_matches('.').trim() {
+        "" => "Game".into(),
+        n => n.to_string(),
+    }
+}
+
+impl Render for Installers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size: u64 = self
+            .list
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter(|(n, _)| self.picked.contains(n))
+            .map(|(_, i)| i.size_bytes)
+            .sum();
+        let mut body: Vec<AnyElement> = vec![
+            div()
+                .text_sm()
+                .text_color(theme::text_dim())
+                .child("GOG's own installers, yours to keep. They work without Ludrift.")
+                .into_any_element(),
+        ];
+        match &self.list {
+            None if self.error.is_none() => {
+                body.push(div().text_sm().child("Asking GOG…").into_any_element())
+            }
+            Some(l) if l.is_empty() => body.push(
+                div()
+                    .text_sm()
+                    .child("GOG has none for this game.")
+                    .into_any_element(),
+            ),
+            Some(list) => {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                let mut extras = false;
+                for (n, i) in list.iter().enumerate() {
+                    if i.extra() && !extras {
+                        extras = true;
+                        rows.push(
+                            div()
+                                .pt_2()
+                                .text_xs()
+                                .text_color(theme::text_dim())
+                                .child("Extras")
+                                .into_any_element(),
+                        );
+                    }
+                    rows.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Checkbox::new(("installer", n))
+                                        .label(i.line())
+                                        .checked(self.picked.contains(&n))
+                                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                            if *on {
+                                                this.picked.insert(n);
+                                            } else {
+                                                this.picked.remove(&n);
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(theme::text_dim())
+                                    .child(data::size(i.size_bytes)),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                body.push(
+                    div()
+                        .id("installers-list")
+                        .max_h(px(320.))
+                        .overflow_y_scrollbar()
+                        .child(div().flex().flex_col().gap_2().pr_3().children(rows))
+                        .into_any_element(),
+                );
+                body.push(
+                    folder_line(
+                        Some(&self.folder),
+                        Button::new("installers-folder").on_click(cx.listener(|_, _, _, cx| {
+                            pick(
+                                false,
+                                "Download here",
+                                cx,
+                                |this: &mut Installers, r, _| match r {
+                                    Ok(p) => this.folder = p,
+                                    Err(e) => this.error = Some(e),
+                                },
+                            )
+                        })),
+                    )
+                    .into_any_element(),
+                );
+            }
+            None => {}
+        }
+        body.extend(error_line(self.error.as_ref()));
+        modal(
+            520.,
+            format!("Installers of {}", self.name),
+            body,
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("installers-cancel")
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                )
+                .child(
+                    Button::new("installers-ok")
+                        .primary()
+                        .label(match size {
+                            0 => "Download".to_string(),
+                            s => format!("Download {}", data::size(s)),
+                        })
+                        .loading(self.busy)
+                        .disabled(self.picked.is_empty() || self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+// ---- the settings ----
+
+/// The Downloads section of Ludrift's settings.
+pub struct DownloadSettings {
+    engine: Arc<Engine>,
+    chosen: Option<Chosen>,
+    error: Option<String>,
+}
+
+const LIMITS: [(u64, &str); 8] = [
+    (0, "No limit"),
+    (1024, "1 MB/s"),
+    (2 * 1024, "2 MB/s"),
+    (5 * 1024, "5 MB/s"),
+    (10 * 1024, "10 MB/s"),
+    (25 * 1024, "25 MB/s"),
+    (50 * 1024, "50 MB/s"),
+    (100 * 1024, "100 MB/s"),
+];
+
+const HOURS: [(&str, &str); 5] = [
+    ("", "At any time"),
+    ("22:00-07:00", "22:00 to 07:00"),
+    ("23:00-07:00", "23:00 to 07:00"),
+    ("00:00-08:00", "00:00 to 08:00"),
+    ("01:00-06:00", "01:00 to 06:00"),
+];
+
+impl DownloadSettings {
+    pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> DownloadSettings {
+        data::call(
+            &engine,
+            "downloads.settings",
+            Value::Null,
+            cx,
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| this.chosen = r.ok(),
+        );
+        DownloadSettings {
+            engine,
+            chosen: None,
+            error: None,
+        }
+    }
+
+    fn set(&mut self, change: Value, cx: &mut Context<Self>) {
+        self.error = None;
+        data::call(
+            &self.engine,
+            "downloads.set",
+            change,
+            cx,
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
+                Ok(c) => this.chosen = Some(c),
+                Err(e) => this.error = Some(e),
+            },
+        );
+    }
+
+    /// `−  16  +`.
+    fn stepper(
+        &self,
+        key: &'static str,
+        value: u8,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let to =
+            |v: u8| cx.listener(move |this: &mut Self, _, _, cx| this.set(json!({ key: v }), cx));
+        let (down, up) = (to(value.saturating_sub(1).max(1)), to((value + 1).min(16)));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new(SharedString::from(format!("{key}-down")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Minus)
+                    .disabled(value <= 1)
+                    .on_click(down),
+            )
+            .child(
+                div()
+                    .w(px(24.))
+                    .text_center()
+                    .text_sm()
+                    .child(value.to_string()),
+            )
+            .child(
+                Button::new(SharedString::from(format!("{key}-up")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Plus)
+                    .disabled(value >= 16)
+                    .on_click(up),
+            )
+    }
+}
+
+/// One setting: its name, a line about it, its control.
+fn setting(
+    label: &'static str,
+    about: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_sm().child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .truncate()
+                        .child(about.into()),
+                ),
+        )
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+impl Render for DownloadSettings {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = div().flex().flex_col().gap_2();
+        let Some(c) = self.chosen.clone() else {
+            return list;
+        };
+        let this = cx.entity().downgrade();
+        let choose = move |key: &'static str, value: Value| {
+            let this = this.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                let change = json!({ key: value });
+                this.update(cx, |t, cx| t.set(change, cx)).ok();
+            }
+        };
+        let limit = LIMITS
+            .iter()
+            .find(|(l, _)| *l == c.limit)
+            .map(|(_, t)| t.to_string())
+            .unwrap_or_else(|| format!("{}/s", data::size(c.limit * 1024)));
+        let hours = c.hours.clone().unwrap_or_default();
+        let hours_shown = HOURS
+            .iter()
+            .find(|(h, _)| *h == hours)
+            .map(|(_, t)| t.to_string())
+            .unwrap_or_else(|| hours.replace('-', " to "));
+        list.children(error_line(self.error.as_ref()))
+            .when(!c.has_aria2, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::danger())
+                        .child("Links and torrents need aria2: install it with your system."),
+                )
+            })
+            .child(setting(
+                "Folder",
+                short(&c.folder),
+                Button::new("downloads-folder")
+                    .ghost()
+                    .small()
+                    .label("Change…")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        pick(
+                            false,
+                            "Download here",
+                            cx,
+                            |this: &mut DownloadSettings, r, cx| match r {
+                                Ok(p) => this.set(json!({ "folder": p }), cx),
+                                Err(e) => this.error = Some(e),
+                            },
+                        )
+                    })),
+            ))
+            .child(setting("Hours", "Installs and updates too.", {
+                let choose = choose.clone();
+                Button::new("downloads-hours")
+                    .outline()
+                    .small()
+                    .label(hours_shown)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (value, text) in HOURS {
+                            menu = menu.item(
+                                PopupMenuItem::new(text)
+                                    .checked(value == hours)
+                                    .on_click(choose("hours", value.into())),
+                            );
+                        }
+                        menu
+                    })
+            }))
+            .child(setting("Speed", "All links and torrents together.", {
+                let (choose, now) = (choose.clone(), c.limit);
+                Button::new("downloads-limit")
+                    .outline()
+                    .small()
+                    .label(limit)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (value, text) in LIMITS {
+                            menu = menu.item(
+                                PopupMenuItem::new(text)
+                                    .checked(value == now)
+                                    .on_click(choose("limit", value.into())),
+                            );
+                        }
+                        menu
+                    })
+            }))
+            .child(setting(
+                "At the same time",
+                "The others wait their turn.",
+                self.stepper("at_once", c.at_once, cx),
+            ))
+            .child(setting(
+                "Connections",
+                "To one server. Fewer when they don't help.",
+                self.stepper("connections", c.connections, cx),
+            ))
+            .child(setting(
+                "Keep sending torrents",
+                "Until you've sent as much as you got.",
+                Switch::new("downloads-seed").checked(c.seed).on_click(
+                    cx.listener(|this, on: &bool, _, cx| this.set(json!({ "seed": on }), cx)),
+                ),
+            ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rows_words() {
+        let l = |state: &str, done: u64, speed: u64| {
+            Link {
+                state: state.into(),
+                done: done << 20,
+                total: 200 << 20,
+                speed: speed << 20,
+                ..Link::default()
+            }
+            .far()
+        };
+        assert_eq!(l("running", 50, 10), "25% · 10 MB/s · 15 s");
+        assert_eq!(l("running", 50, 0), "25%");
+        assert_eq!(l("paused", 50, 0), "Paused 25%");
+        assert_eq!(l("done", 200, 0), "200 MB");
+        assert_eq!(left(3 * 3600 + 120), "3 h 2 min");
+        assert!(is_link(" https://example.com/x.zip "));
+        assert!(!is_link("see https://example.com") && !is_link("hello"));
+    }
+
+    #[test]
+    fn the_installers_worth_showing() {
+        let i = |os: Option<&str>, language: Option<&str>| Installer {
+            os: os.map(str::to_string),
+            language: language.map(str::to_string),
+            kind: "installer".into(),
+            ..Installer::default()
+        };
+        let all = vec![
+            i(Some("windows"), Some("Deutsch")),
+            i(Some("mac"), Some("English")),
+            i(Some("windows"), Some("English")),
+            i(Some("windows"), Some("italiano")),
+            i(Some("linux"), Some("English")),
+            i(None, None),
+        ];
+        let lines = |l: Vec<Installer>| l.iter().map(Installer::line).collect::<Vec<_>>();
+        assert_eq!(
+            lines(offered(all.clone(), Some("italiano"))),
+            [
+                "Windows · English",
+                "Windows · italiano",
+                "Linux · English",
+                ""
+            ]
+        );
+        // only in a language that isn't the user's: better than nothing
+        assert_eq!(
+            lines(offered(all[..1].to_vec(), None)),
+            ["Windows · Deutsch"]
+        );
+        assert_eq!(file_name("AC/DC: ../Live"), "AC DC: .. Live");
+    }
+}

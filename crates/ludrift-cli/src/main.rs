@@ -1,11 +1,12 @@
 //! `ludrift`: Ludrift from the terminal, locally or over SSH.
 //!
-//! There is no list of commands in this file: every action of every module is a command, found by
+//! There is (nearly) no list of commands in this file: every action of every module is a command, found by
 //! its name (`ludrift settings show` runs `settings.show`). A new action is a new command, with
 //! nothing to change here.
 
 mod complete;
 mod input;
+mod progress;
 mod render;
 
 use ludrift_core::{ActionError, ActionInfo, Caller, Engine};
@@ -20,6 +21,7 @@ ludrift: Ludrift from the terminal
   ludrift actions                every command there is
   ludrift GROUP VERB [ARGS…]     run a command, for example: ludrift settings show \"Elden Ring\"
   ludrift GROUP VERB --help      what a command does, and what it takes
+  ludrift downloads watch        how far the downloads are, until they're done
   ludrift mcp                    the MCP server for AI assistants (your AI app starts it)
   ludrift completions SHELL      shell completion (fish, zsh, bash); see its first line for where it goes
 
@@ -118,6 +120,25 @@ fn run(engine: Engine, flags: Flags, words: Vec<String>) -> ExitCode {
                 ExitCode::from(FAILED)
             }
         },
+        Some("downloads") if words.get(1).is_some_and(|w| w == "watch") && !flags.help => {
+            let list = || {
+                let name = "downloads.list";
+                match flags.local {
+                    true => engine.call(Caller::Terminal, name, serde_json::Value::Null),
+                    false => {
+                        ludrift_ipc::call(&engine, Caller::Terminal, name, serde_json::Value::Null)
+                    }
+                }
+                .map_err(|e| e.to_string())
+            };
+            match progress::watch(list) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("ludrift downloads watch: {e}");
+                    ExitCode::from(FAILED)
+                }
+            }
+        }
         Some(_) => command(&engine, &flags, &words),
     }
 }
@@ -144,6 +165,7 @@ fn command(engine: &Engine, flags: &Flags, words: &[String]) -> ExitCode {
             return ExitCode::from(USAGE);
         }
     };
+    progress::show(engine);
     // with a window open, its engine runs the command: one live engine for everything
     let result = if flags.local {
         // what this engine changes, an open window still hears about (a play session ending…)

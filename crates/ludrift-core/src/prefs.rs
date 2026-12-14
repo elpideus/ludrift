@@ -49,6 +49,8 @@ pub struct Prefs {
     pub runtime: Option<String>,
     /// The first-start setup was finished (or skipped).
     pub setup_done: bool,
+    /// Downloads run only between these hours. Unset: at any time.
+    pub download_hours: Option<crate::waiting::Hours>,
     /// What Ludrift does while a game runs.
     pub while_playing: WhilePlaying,
 }
@@ -200,6 +202,7 @@ mod tests {
             install_to: None,
             runtime: Some("GE-Proton10-25".into()),
             setup_done: true,
+            download_hours: crate::waiting::Hours::parse("23:30-07:00"),
             while_playing: WhilePlaying {
                 quiet: false,
                 ..WhilePlaying::default()

@@ -141,6 +141,21 @@
     installed on the second drive, moved to the first, damaged and repaired there, moved back,
     "unplugged" and plugged in again, uninstalled. Ludrift's Cuphead: a move stopped halfway left
     nothing behind; moved, it started from the second drive with its saves; moved back, unchanged.
+- **Ludrift's own downloads** (`ludrift-downloads`, aria2 driven as the adl script did): a pasted link, a
+  magnet link, a .torrent file (the + in Downloads, or `downloads add`), and a GOG game's **offline
+  installers and extras** (⋯ → Download installers…: the user's language and English, checked against
+  GOG's checksums, into `Installers/<Game>`). Many connections, fewer for a server that refuses them or
+  a slow line they don't help; goes on after a restart, a lost connection, a game. Pause, go on, try
+  again, remove; `downloads watch` follows them in the terminal, `downloads change` sets one's
+  connections and speed.
+  - Made in a hidden folder beside its place and moved there when whole: nothing half done is taken for
+    the real thing, and a taken name gets a number.
+  - Settings → Downloads: folder, hours (the stores' installs keep them too), speed, how many at once,
+    connections, sending torrents on (off; until as much is sent as was got).
+  - Proton and Wine builds download through it too.
+  - Checked live: Debian's image by link and by its torrent (its published SHA-512 fits), across a
+    killed and reopened Ludrift, outside the hours and while a game ran; a magnet link; sending a
+    torrent on; a GOG installer and an extra. A test drives the real aria2 against a local server.
 - **While a game runs** (Settings, a switch each, all on): **downloads pause** (installs, updates,
   repairs and moves wait, shown as "Paused 43%", and go on once the game is closed); the
   **performance power profile** (not on battery); **Do Not Disturb** for the desktop's other
@@ -209,7 +224,7 @@
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with Libraries, While a game runs, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
+  with Libraries, While a game runs, Downloads, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
@@ -222,7 +237,7 @@
 
 ## Checks
 
-238 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+252 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -234,10 +249,9 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. the download engine (aria2): DRM-free installers, pasted links, torrents
-2. several ways to start a game; base prefixes shared between games
-3. community profiles (question 6)
-4. translations, full keyboard control, reduced motion, a sync folder
+1. several ways to start a game; base prefixes shared between games
+2. community profiles (question 6)
+3. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

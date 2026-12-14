@@ -130,6 +130,11 @@ Work on a game's files gives way to a running game (`care::giving_way`): the sto
 So a store's work has to go on from what it left. What else a running game changes on the PC is held by
 its tracker (`ludrift-library/src/gaming.rs`).
 
+Whether downloads wait now, and why, is `ludrift_core::waiting::now()`: the same answer for the stores'
+installs and `ludrift-downloads`. A module that needs a file calls `downloads.fetch` (and downloads it
+itself when that isn't there); a store that has files for the user gives them links of its own
+(`gog://…`) and an action `<store>.link` that turns one into an address each time it's needed.
+
 **Tests never touch the user's folders.** What saves preferences or drives Ludrift's own Steam belongs
 in an action, not in the function a test calls.
 
@@ -181,6 +186,7 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-prices` | core | Store comparison: AllKeyShop (schema.org data in its pages), CheapShark as the fallback |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
+| `ludrift-downloads` | core | Links, torrents, a store's installers, through aria2; the window program hosts the loop (`downloads.host`) |
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
 | `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |

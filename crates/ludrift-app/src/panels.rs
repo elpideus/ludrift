@@ -21,12 +21,15 @@ fn title(panel: Panel) -> &'static str {
     }
 }
 
-fn body(panel: Panel, jobs: &Jobs, stop: StopJob) -> AnyElement {
-    match panel {
+/// What a panel holds; `alone`: there's nothing under it.
+fn body(panel: Panel, jobs: &Jobs, alone: bool, stop: StopJob) -> Option<AnyElement> {
+    let nothing = jobs.running.is_empty() && jobs.finished.is_empty();
+    Some(match panel {
+        Panel::Downloads if nothing && !alone => return None,
         Panel::Downloads => downloads(jobs, stop),
         Panel::Stats => note("Playtime charts, achievements. Not built yet."),
         Panel::Settings | Panel::Game | Panel::Notifications => note(""),
-    }
+    })
 }
 
 fn note(text: &'static str) -> AnyElement {
@@ -34,6 +37,45 @@ fn note(text: &'static str) -> AnyElement {
         .text_sm()
         .text_color(theme::text_dim())
         .child(text)
+        .into_any_element()
+}
+
+/// A dialog over everything, its window darkened: a title, what it's about, its buttons.
+pub fn modal(
+    width: f32,
+    title: impl Into<gpui_kit::SharedString>,
+    body: Vec<AnyElement>,
+    buttons: AnyElement,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui_kit::rgba(0x000000aa))
+        .occlude()
+        .child(
+            div()
+                .w(px(width))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_5()
+                .rounded_2xl()
+                .bg(theme::flyout())
+                .border_1()
+                .border_color(theme::edge())
+                .shadow_lg()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child(title.into()),
+                )
+                .children(body)
+                .child(buttons),
+        )
         .into_any_element()
 }
 
@@ -101,12 +143,12 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                             .w(gpui_kit::relative(j.fraction())),
                     ),
             )
-            .when(j.what == "paused", |d| {
+            .when(!j.why.is_empty(), |d| {
                 d.child(
                     div()
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child("It goes on when the game is closed."),
+                        .child(j.why.clone()),
                 )
             })
     });
@@ -125,11 +167,12 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
         .into_any_element()
 }
 
-/// A floating panel, with `more` under its content. `on_close` runs when its close button is clicked.
+/// A floating panel, with `button` in its header and `more` under its content. `on_close` runs when its close button is clicked.
 pub fn floating(
     panel: Panel,
     jobs: &Jobs,
-    more: Option<AnyElement>,
+    button: Option<Button>,
+    more: Vec<AnyElement>,
     stop: StopJob,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -159,6 +202,7 @@ pub fn floating(
                         .font_weight(FontWeight::BOLD)
                         .child(title(panel)),
                 )
+                .children(button)
                 .child(
                     Button::new("panel-close")
                         .ghost()
@@ -168,6 +212,6 @@ pub fn floating(
                         .on_click(on_close),
                 ),
         )
-        .child(body(panel, jobs, stop))
+        .children(body(panel, jobs, more.is_empty(), stop))
         .children(more)
 }

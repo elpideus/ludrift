@@ -152,6 +152,11 @@ pub struct Shell {
     focus: gpui_kit::FocusHandle,
     /// Long jobs and their progress.
     pub(crate) jobs: Entity<Jobs>,
+    /// Ludrift's own downloads: links, torrents, installers.
+    links: Entity<crate::downloads::Links>,
+    /// The dialog over everything, while one of these is open: adding a download, a game's
+    /// installers.
+    dialog: Option<(gpui_kit::AnyView, Subscription)>,
     /// The first-start setup: wanted (setup isn't done), and its view once shown.
     setup_wanted: bool,
     setup: Option<(Entity<Setup>, Subscription)>,
@@ -175,6 +180,7 @@ impl Shell {
             theme::apply(cx);
         }
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
+        let links = crate::downloads::follow(&library.read(cx).engine().clone(), cx);
         // the first-start setup, when it isn't done
         crate::data::call(
             &library.read(cx).engine().clone(),
@@ -208,6 +214,7 @@ impl Shell {
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
+            cx.observe(&links, |_, _, cx| cx.notify()),
             cx.observe(&notices, |_, _, cx| cx.notify()),
             cx.observe(&asks, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
@@ -272,6 +279,8 @@ impl Shell {
             palette: None,
             focus,
             jobs,
+            links,
+            dialog: None,
             setup_wanted: false,
             setup: None,
             setup_skipped: false,
@@ -417,6 +426,34 @@ impl Shell {
         });
         self.game_settings = Some((panel.clone(), sub));
         Some(panel)
+    }
+
+    /// Shows a dialog until it's dismissed; then the Downloads panel, where what it added is.
+    fn show_dialog<D>(&mut self, dialog: Entity<D>, cx: &mut Context<Self>)
+    where
+        D: Render + gpui_kit::EventEmitter<gpui_kit::DismissEvent>,
+    {
+        let sub = cx.subscribe(&dialog, |this, _, _: &gpui_kit::DismissEvent, cx| {
+            this.dialog = None;
+            cx.notify();
+        });
+        self.dialog = Some((dialog.into(), sub));
+        cx.notify();
+    }
+
+    /// The dialog that adds a link or a torrent.
+    pub fn add_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| crate::downloads::Add::new(engine, window, cx));
+        self.show_dialog(dialog, cx);
+    }
+
+    /// The installers and extras of a game owned on GOG (its id there).
+    pub fn installers(&mut self, name: String, id: String, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        self.panel = Some(Panel::Downloads);
+        let dialog = cx.new(|cx| crate::downloads::Installers::new(engine, name, id, cx));
+        self.show_dialog(dialog, cx);
     }
 
     /// Ludrift's settings panel, made when it's first shown.
@@ -930,7 +967,9 @@ impl Shell {
         let active = self.is_active(item);
         // something downloading, or a notification not looked at yet: a dot
         let busy = match item {
-            RailItem::Downloads => !self.jobs.read(cx).running.is_empty(),
+            RailItem::Downloads => {
+                !self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy()
+            }
             RailItem::Notifications => self.notices.read(cx).unread() > 0,
             _ => false,
         };
@@ -1237,7 +1276,25 @@ impl Render for Shell {
                 panels::floating(
                     p,
                     self.jobs.read(cx),
-                    (p == Panel::Downloads).then(|| self.updates(cx)).flatten(),
+                    (p == Panel::Downloads).then(|| {
+                        Button::new("add-download")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Plus)
+                            .tooltip("Add a link or a torrent")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_download(window, cx)),
+                            )
+                    }),
+                    if p == Panel::Downloads {
+                        let engine = self.library.read(cx).engine();
+                        crate::downloads::rows(self.links.read(cx), engine)
+                            .into_iter()
+                            .chain(self.updates(cx))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                     {
                         let library = self.library.clone();
                         std::rc::Rc::new(move |name: &str, cx: &mut gpui_kit::App| {
@@ -1278,6 +1335,7 @@ impl Render for Shell {
             .children(self.setup_view(window, cx))
             .children(self.confirm(cx))
             .children(crate::libraries::question(self, cx))
+            .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
             .children(self.question(cx))
             .children(self.approval(cx))
     }

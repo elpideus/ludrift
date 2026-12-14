@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [failed]
 //!
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
@@ -49,6 +49,7 @@ fn main() {
         },
         setup: has("setup"),
         downloading: has("downloading"),
+        failed: has("failed"),
         // leaked: the picture is taken once, then the program ends
         compare: std::env::var("SHOT_COMPARE")
             .ok()

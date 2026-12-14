@@ -266,6 +266,16 @@ return 'ok';
     }
 }
 
+/// Closes a running game as Steam's own Stop button does (`SteamClient.Apps.TerminateApp`).
+pub fn stop(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    eval(
+        page,
+        &format!("(()=>{{SteamClient.Apps.TerminateApp(String({app}),false);return 'ok'}})()"),
+    )
+    .map(|_| ())
+}
+
 /// Whether Steam says the game runs (its interface's list of running apps).
 pub fn running(page: &str, app: u64) -> Result<bool, String> {
     check_app(app)?;

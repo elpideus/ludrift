@@ -154,3 +154,15 @@ fn every_page_and_panel_renders() {
         }
     }
 }
+
+#[test]
+fn a_failed_start_shows_on_the_page() {
+    // drawn over the real library, when there's one with a game; only that it renders is checked
+    let view = View {
+        failed: true,
+        ..View::default()
+    };
+    if let Err(e) = support::headless::render(view) {
+        eprintln!("skipped: no headless renderer here ({e})");
+    }
+}

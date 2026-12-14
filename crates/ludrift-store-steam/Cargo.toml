@@ -13,6 +13,7 @@ path = "src/bin/ludrift-steam-bridge.rs"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # the private bus's stand-in tray watcher (the same zbus the window uses through ashpd)
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+libc.workspace = true
 ludrift-core.workspace = true
 ludrift-steam.workspace = true
 schemars.workspace = true

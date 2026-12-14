@@ -311,6 +311,20 @@ fn forward(engine: &Engine, path: PathBuf, start_window: bool) {
     });
 }
 
+/// Shows a notification in the running Ludrift; with `start`, one that isn't running starts
+/// windowless for it. Gives whether Ludrift took it.
+pub fn tell(n: &ludrift_core::Notification, start: bool) -> bool {
+    let path = socket_path();
+    let client =
+        Client::connect_at(&path).or_else(|| start.then(|| start_windowless(&path)).flatten());
+    let Some(mut client) = client else {
+        return false;
+    };
+    let event = n.event();
+    let input = serde_json::json!({ "topic": event.topic, "data": event.data });
+    client.call(Caller::Terminal, "events.emit", input).is_ok()
+}
+
 /// Starts `ludrift-gui --background` (not again within a few seconds) and waits for its socket.
 fn start_windowless(path: &Path) -> Option<Client> {
     use std::sync::Mutex;

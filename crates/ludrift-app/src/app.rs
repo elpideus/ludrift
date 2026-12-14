@@ -46,6 +46,7 @@ pub struct Inbox(std::sync::mpsc::Receiver<Arrived>);
 /// Listens to the engine for the program: call before the engine is served to other processes, so
 /// a notification that started the program windowless isn't missed.
 pub fn listen(engine: &Engine) -> Inbox {
+    crate::play::listen(engine);
     let (sent, arrived) = std::sync::mpsc::channel::<Arrived>();
     let to_notices = std::sync::Mutex::new(sent.clone());
     engine.subscribe(ludrift_core::Notification::TOPIC, move |e| {

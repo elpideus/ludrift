@@ -10,6 +10,8 @@ name = "ludrift-run"
 path = "src/main.rs"
 
 [dependencies]
+ludrift-core.workspace = true
+ludrift-ipc.workspace = true
 ludrift-settings.workspace = true
 libc.workspace = true
 serde_json.workspace = true

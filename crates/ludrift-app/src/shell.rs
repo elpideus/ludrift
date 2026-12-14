@@ -169,7 +169,7 @@ pub struct Shell {
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
     /// Long jobs and their progress.
-    jobs: Entity<Jobs>,
+    pub(crate) jobs: Entity<Jobs>,
     /// The first-start setup: wanted (setup isn't done), and its view once shown.
     setup_wanted: bool,
     setup: Option<(Entity<Setup>, Subscription)>,
@@ -614,26 +614,45 @@ impl Shell {
         cx.notify();
     }
 
-    /// "Uninstall <game>?": Ludrift asks before a game's files go.
-    fn confirm_uninstall(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+    /// The question before something is lost: uninstalling a game, stopping a running one.
+    fn confirm(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let library = self.library.read(cx);
-        let id = library.confirm_uninstall?;
+        let (id, stop) = match (library.confirm_stop, library.confirm_uninstall) {
+            (Some(id), _) => (id, true),
+            (None, Some(id)) => (id, false),
+            (None, None) => return None,
+        };
         let name = library
             .games
             .iter()
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
             .unwrap_or_else(|| "this game".into());
+        let (title, text, yes) = if stop {
+            (
+                format!("Stop {name}?"),
+                "Progress you haven't saved is lost.",
+                "Stop",
+            )
+        } else {
+            (
+                format!("Uninstall {name}?"),
+                "Its files are deleted. Cloud saves stay.",
+                "Uninstall",
+            )
+        };
         let close = |accept: bool| {
             move |this: &mut Shell,
                   _: &gpui_kit::ClickEvent,
                   _: &mut Window,
                   cx: &mut Context<Shell>| {
                 this.library.update(cx, |l, cx| {
+                    l.confirm_stop = None;
                     l.confirm_uninstall = None;
-                    if accept {
-                        l.uninstall(id, cx);
+                    match (accept, stop) {
+                        (true, true) => l.stop(id, cx),
+                        (true, false) => l.uninstall(id, cx),
+                        _ => {}
                     }
                     cx.notify();
                 });
@@ -660,33 +679,23 @@ impl Shell {
                         .border_1()
                         .border_color(theme::edge())
                         .shadow_lg()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::BOLD)
-                                .child(format!("Uninstall {name}?")),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::text_dim())
-                                .child("Its files are deleted. Cloud saves stay."),
-                        )
+                        .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
+                        .child(div().text_sm().text_color(theme::text_dim()).child(text))
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap_2()
                                 .child(
-                                    Button::new("uninstall-cancel")
+                                    Button::new("confirm-cancel")
                                         .ghost()
                                         .label("Cancel")
                                         .on_click(cx.listener(close(false))),
                                 )
                                 .child(
-                                    Button::new("uninstall-ok")
+                                    Button::new("confirm-ok")
                                         .danger()
-                                        .label("Uninstall")
+                                        .label(yes)
                                         .on_click(cx.listener(close(true))),
                                 ),
                         ),
@@ -1205,7 +1214,7 @@ impl Render for Shell {
             .children(panel)
             .children(self.palette_view(cx))
             .children(self.setup_view(window, cx))
-            .children(self.confirm_uninstall(cx))
+            .children(self.confirm(cx))
             .children(self.question(cx))
             .children(self.approval(cx))
     }

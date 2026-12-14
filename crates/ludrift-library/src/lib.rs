@@ -15,6 +15,8 @@ pub mod launch;
 pub mod model;
 pub mod prefix;
 pub mod queries;
+pub mod report;
+pub mod runs;
 pub mod umu;
 
 use ludrift_core::{
@@ -452,6 +454,33 @@ impl Module for LibraryModule {
                 let played = launch::track(cx, id, g.store.as_deref()).map_err(failed)?;
                 changed(cx, Some(id));
                 Ok(played)
+            },
+        ));
+        r.action(action(
+            "game.playing",
+            "Lists the games being played through Ludrift now: starting or running, and since when.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(serde_json::json!({ "games": ludrift_core::playing::sessions() })),
+        ));
+        r.action(action(
+            "game.stop",
+            "Stops a game that runs through Ludrift, like closing it: unsaved progress is lost.",
+            Safety::Changes,
+            |_, g: GameRef| {
+                let (id, name) = with_game(&g.game, |conn, id| {
+                    Ok((id, queries::info(conn, id)?.summary.name))
+                })?;
+                launch::stop(id, &name).map_err(failed)?;
+                Ok(serde_json::json!({ "game": name, "stopping": true }))
+            },
+        ));
+        r.action(action(
+            "game.report",
+            "Makes a text to share when a game doesn't work: this PC, how the game starts, its changed settings, and the end of its last run's log. Your user name, sign-in codes and Steam id are left out.",
+            Safety::Reads,
+            |cx, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                Ok(serde_json::json!({ "game": info.summary.name, "report": report::of(cx, &info) }))
             },
         ));
         r.action(action(

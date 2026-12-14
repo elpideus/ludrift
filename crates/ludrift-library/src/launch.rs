@@ -1,15 +1,16 @@
 //! Starting games, and tracking play sessions.
 //!
-//! When the started process is the game itself (your own games), Ludrift starts it through a small
-//! tracker, `ludrift game track`, which stays with the game and records the session in the library
-//! when it quits. The tracker is its own process, so the session is recorded whichever front end
-//! started the game, even a terminal that has already closed. When a launcher starts the game and
-//! returns (Steam), that store records playtime itself and the command just runs.
+//! Ludrift starts a game through a small tracker, `ludrift game track`, which stays until the game
+//! ends: it marks the play session ([`ludrift_core::playing`]: the window's Running and Stop), logs
+//! what the game prints, tells a failed start, and records the playtime, unless the store does that
+//! itself (Steam). The tracker is its own process, so all of it works whichever front end started
+//! the game, even a terminal or a window that has already closed.
 
 use crate::db;
 use crate::model::Copy;
 use crate::queries;
-use ludrift_core::{Context, Event, LaunchCommand, Question};
+use crate::runs;
+use ludrift_core::{Context, Event, LaunchCommand, Question, playing};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -302,11 +303,26 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
     let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
     let info = queries::info(&conn, game)?;
     let copy = pick_copy(&info, store)?;
-    let cmd = command_for(cx, &conn, &copy)?;
     let name = info.summary.name.clone();
-    let tracked = if cmd.is_game_process
-        && let Some(ludrift) = ludrift_program()
-    {
+    for s in playing::sessions() {
+        let other = if s.name.is_empty() {
+            "A Steam game"
+        } else {
+            &s.name
+        };
+        // the same game, or a second Steam game: Ludrift's Steam plays one at a time
+        if s.game == Some(game) || (copy.store == "steam" && s.store == "steam") {
+            return Err(match s.phase {
+                playing::Phase::Ending => {
+                    format!("{other} is still closing (its saves sync). Try again in a moment.")
+                }
+                _ if s.game == Some(game) => format!("{name} is already running."),
+                _ => format!("{other} is running: close it first."),
+            });
+        }
+    }
+    let cmd = command_for(cx, &conn, &copy)?;
+    let tracked = if let Some(ludrift) = ludrift_program() {
         let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store });
         let mut tracker = Command::new(ludrift);
         // --local: the session is recorded by this tracker's own engine, so it survives the window
@@ -329,6 +345,62 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
     })
 }
 
+/// Runs a game's command to its end, its output in `log`. A stop asked meanwhile closes the game:
+/// its processes are asked to close, and ended when they're still there ten seconds later. (A Steam
+/// game is started and stopped by `steam play`, which looks at the session itself.)
+fn run(
+    cx: &Context,
+    game: i64,
+    copy: &Copy,
+    cmd: &LaunchCommand,
+    mark: &mut playing::Playing,
+    log: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    let mut c = build(cmd);
+    c.env(playing::ENV, mark.id()).stdin(Stdio::null());
+    match runs::new_log(log).and_then(|f| Some((f.try_clone().ok()?, f))) {
+        Some((out, err)) => c.stdout(out).stderr(err),
+        None => c.stdout(Stdio::null()).stderr(Stdio::null()),
+    };
+    let mut child = c.spawn()?;
+    let steam = copy.store == "steam";
+    if !steam {
+        mark.phase(playing::Phase::Running);
+        cx.emit(Event::new(
+            "game.running",
+            serde_json::json!({ "game": game }),
+        ));
+    }
+    let mut asked: Option<std::time::Instant> = None;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if !steam && mark.stop_asked() {
+            match asked {
+                None => {
+                    runs::end_processes(std::process::id(), false);
+                    asked = Some(std::time::Instant::now());
+                }
+                Some(t) if t.elapsed() > Duration::from_secs(10) => {
+                    runs::end_processes(std::process::id(), true);
+                }
+                Some(_) => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Asks the session that plays a game to stop it.
+pub fn stop(game: i64, name: &str) -> Result<(), String> {
+    let session = playing::sessions()
+        .into_iter()
+        .find(|s| s.game == Some(game))
+        .ok_or_else(|| format!("{name} isn't running."))?;
+    playing::stop(&session).map_err(|e| format!("can't stop {name}: {e}"))
+}
+
 /// Starts a game, waits until it quits, and records the session.
 pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, String> {
     let (name, copy, cmd, session) = {
@@ -336,33 +408,56 @@ pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, Str
         let info = queries::info(&conn, game)?;
         let copy = pick_copy(&info, store)?;
         let cmd = command_for(cx, &conn, &copy)?;
-        if !cmd.is_game_process {
-            return Err(format!(
-                "{} starts through {}, which records its playtime itself: use `ludrift game launch`",
-                info.summary.name, copy.store
-            ));
-        }
-        let session = queries::start_session(&conn, game, &copy.store)?;
+        // Steam records its games' playtime itself
+        let session = match cmd.is_game_process {
+            true => Some(queries::start_session(&conn, game, &copy.store)?),
+            false => None,
+        };
         (info.summary.name, copy, cmd, session)
     };
+    // while it plays, Ludrift's window program stays for its notifications, window closed or not
+    let mut session_mark = playing::start(game, &name, &copy.store);
     cx.emit(Event::new(
         "game.started",
         serde_json::json!({ "game": game, "store": copy.store }),
     ));
     let started = std::time::Instant::now();
-    // while it plays, Ludrift's window program stays for its notifications, window closed or not
-    let playing = ludrift_core::playing::start();
-    let status = build(&cmd).status();
-    drop(playing);
-    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
-    queries::end_session(&conn, session)?;
+    let log = runs::log_path(game);
+    let ended = run(cx, game, &copy, &cmd, &mut session_mark, &log);
+    let ran = started.elapsed();
+    let stopped = session_mark.stop_asked();
+    drop(session_mark);
+    if let Some(session) = session {
+        let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+        queries::end_session(&conn, session)?;
+    }
+    let failed = match &ended {
+        Err(e) => Some(format!("{} can't start: {e}.", cmd.program.display())),
+        Ok(_) if stopped => None,
+        Ok(status) => runs::failure(status, ran, &runs::tail(&log, 64 * 1024)),
+    };
     cx.emit(Event::new(
         "game.stopped",
         serde_json::json!({ "game": game }),
     ));
-    status.map_err(|e| format!("can't start {name} ({}): {e}", cmd.program.display()))?;
+    if let Some(reason) = failed {
+        cx.emit(Event::new(
+            "game.failed",
+            serde_json::json!({ "game": game, "name": name, "reason": reason }),
+        ));
+        cx.emit(
+            ludrift_core::Notification {
+                title: format!("{name} didn't start"),
+                body: reason.clone(),
+                game: Some(format!("{}:{}", copy.store, copy.store_id)),
+                ..Default::default()
+            }
+            .event(),
+        );
+        return Err(format!("{name} didn't start: {reason}"));
+    }
     Ok(Played {
         game: name,
-        minutes: started.elapsed().as_secs() / 60,
+        minutes: ran.as_secs() / 60,
     })
 }

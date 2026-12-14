@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod tell;
 mod twintail;
 
 const HELP: &str = "\
@@ -336,14 +337,6 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if found.created {
-        notify(
-            "normal",
-            "dialog-information",
-            &format!("Ludrift set up {}", game.info.name),
-            &format!("Its settings are in Ludrift now ({}).", game.path.display()),
-        );
-    }
     for n in &p.notes {
         eprintln!("ludrift-run: {}: {n}", game.info.name);
     }
@@ -383,11 +376,11 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         && let Some(prog) = p.argv.get(i + 1)
         && !Path::new(prog).is_file()
     {
-        warn(
+        let text = format!("{prog} is missing (How it starts → Program).");
+        tell::cant_start(&format!("{} isn't installed", game.info.name), &text);
+        append_log(
             paths,
-            false,
-            &format!("{} isn't installed", game.info.name),
-            &format!("{prog} is missing (How it starts → Program)."),
+            &format!("{} {text}", ludrift_settings::clock::now_text()),
         );
         return ExitCode::from(1);
     }
@@ -493,13 +486,7 @@ fn run(p: &Plan, dry_run: bool) -> ExitCode {
     }
     let err = cmd.envs(p.env.iter().map(|(k, v)| (k, v))).exec();
     // exec only returns when it failed
-    eprintln!("ludrift-run: can't start {prog}: {err}");
-    notify(
-        "critical",
-        "dialog-error",
-        "The game didn't start",
-        &format!("{prog}: {err}"),
-    );
+    tell::cant_start("The game didn't start", &format!("{prog}: {err}"));
     ExitCode::from(127)
 }
 
@@ -565,9 +552,7 @@ fn gpu_check(paths: &Paths, game: &str, vram_min: i64) -> bool {
         })
     });
     if !ok {
-        notify(
-            "critical",
-            "dialog-warning",
+        tell::cant_start(
             "NVIDIA GPU not available",
             &format!(
                 "The NVIDIA driver refused a new Vulkan device, so {game} would start on another GPU or not at all. Quit Discord completely (tray icon → Quit) and launch again; if that doesn't help, close other GPU programs or restart."
@@ -584,9 +569,7 @@ fn gpu_check(paths: &Paths, game: &str, vram_min: i64) -> bool {
             .and_then(|o| o.lines().next().and_then(|l| l.trim().parse::<i64>().ok()))
             && free < vram_min
         {
-            notify(
-                "normal",
-                "dialog-warning",
+            tell::tell(
                 "Low video memory",
                 &format!(
                     "Only {free} MiB of video memory is free. If {game} fails or stutters, close GPU-heavy programs first."
@@ -619,20 +602,12 @@ fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
 
 // ------------------------------------------------------------------------------------------ messages
 
-fn notify(urgency: &str, icon: &str, title: &str, text: &str) {
-    let _ = Command::new("notify-send")
-        .args(["-a", "Ludrift", "-i", icon, "-u", urgency, title, text])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 fn warn(paths: &Paths, dry_run: bool, title: &str, text: &str) {
     eprintln!("ludrift-run: {text}");
     if dry_run {
         return;
     }
-    notify("normal", "dialog-warning", title, text);
+    tell::tell(title, text);
     append_log(
         paths,
         &format!("{} {text}", ludrift_settings::clock::now_text()),

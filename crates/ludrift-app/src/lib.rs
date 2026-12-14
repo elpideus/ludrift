@@ -14,6 +14,7 @@
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
+//! - [`libraries`]: which library a game goes to, when there's a choice.
 //! - [`palette`]: the command palette (Ctrl+K).
 //! - [`setup`]: the first-start setup (stores found, main folder, system check).
 //! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
@@ -31,6 +32,7 @@ pub mod data;
 pub mod drag;
 pub mod game_settings;
 pub mod jobs;
+pub mod libraries;
 pub mod notices;
 pub mod pages;
 pub mod palette;

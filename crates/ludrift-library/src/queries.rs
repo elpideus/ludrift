@@ -156,6 +156,21 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     .collect()
 }
 
+/// The folders of the installed games, with their sizes.
+pub fn install_dirs(conn: &Connection) -> rusqlite::Result<Vec<(PathBuf, u64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT install_dir, COALESCE(size_bytes, 0) FROM entries
+         WHERE installed = 1 AND install_dir IS NOT NULL AND store != 'custom'",
+    )?;
+    stmt.query_map([], |r| {
+        Ok((
+            PathBuf::from(r.get::<_, String>(0)?),
+            r.get::<_, i64>(1)?.max(0) as u64,
+        ))
+    })?
+    .collect()
+}
+
 struct EntryRow {
     copy: Copy,
     art: Art,

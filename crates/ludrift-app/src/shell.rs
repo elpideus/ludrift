@@ -1249,6 +1249,7 @@ impl Render for Shell {
             .children(self.palette_view(cx))
             .children(self.setup_view(window, cx))
             .children(self.confirm(cx))
+            .children(crate::libraries::question(self, cx))
             .children(self.question(cx))
             .children(self.approval(cx))
     }

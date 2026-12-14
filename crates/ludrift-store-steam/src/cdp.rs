@@ -153,27 +153,39 @@ pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), 
 
 /// Installs a game the way Steam's own interface does when you press Install: through its
 /// install manager's `InstallApp`, so the interface knows the install was asked for and starts it
-/// without its dialog when there's nothing to ask (one library, enough space, licenses accepted).
+/// without its dialog when there's nothing to ask (enough space, licenses accepted). `folder` is the
+/// library it goes to, as Steam names it: Steam's default one from then on, which its installer
+/// takes.
 /// The manager is found in the interface's loaded modules by its method names (`InstallApp`,
 /// `OnShowInstallWizard`), as Decky Loader finds Steam's parts. When Steam would need to ask
 /// (where to install, a key, a password), that step is cancelled and the reason given: no dialog
 /// is left open.
-pub fn install(page: &str, app: u64) -> Result<(), String> {
+pub fn install(page: &str, app: u64, folder: &str) -> Result<(), String> {
     check_app(app)?;
     wait_online(page, Duration::from_secs(90))?;
+    // as a JSON string: nothing else gets into the call
+    let folder = serde_json::to_string(folder).map_err(|e| e.to_string())?;
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
 if(typeof mgr.BShowDiskSettingsForInstall!=='function') return 'Steam changed: no silent install';
-const I=SteamClient.Installs;
+const I=SteamClient.Installs, F=SteamClient.InstallFolder;
+const library=async()=>(await F.GetInstallFolders()).find(f=>f.strFolderPath==={folder});
+let to=await library();
+if(!to) return "it doesn't have this library";
+if(!to.bIsDefaultFolder){{
+  F.SetDefaultInstallFolder(to.nFolderIndex);
+  for(let i=0;i<20&&!to.bIsDefaultFolder;i++){{ await new Promise(r=>setTimeout(r,250)); to=await library(); }}
+  if(!to.bIsDefaultFolder) return "it didn't take this library";
+}}
 // Desktop Steam always asks where to install; in its controller mode (a Steam Deck) it doesn't
-// when there's one library. For this one install the folder question answers no, as there; the
-// change lives in this Steam's memory only and is undone below.
+// when there's one library. For this one install, into the library chosen in Ludrift, the folder
+// question answers no, as there; the change lives in this Steam's memory only and is undone below.
 const ask=mgr.BShowDiskSettingsForInstall;
 mgr.BShowDiskSettingsForInstall=function(N){{
   const ours=this.m_unAppIDExpectedInstall==={app}&&(N.rgApps||[]).some(a=>a.nAppID==={app});
   const fits=N.nDiskSpaceRequired<N.nDiskSpaceAvailable&&N.iUnmountedFolder===-1;
-  return ours&&fits?false:ask.call(this,N);
+  return ours&&fits&&N.iInstallFolder===to.nFolderIndex?false:ask.call(this,N);
 }};
 const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; }};
 // "0": this PC (Steam's local client id)

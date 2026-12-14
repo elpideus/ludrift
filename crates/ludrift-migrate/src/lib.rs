@@ -239,6 +239,32 @@ pub fn move_in(c: &Candidate, home: &Path) -> Moved {
     }
 }
 
+/// The Ludrift folder a path like `<folder>/PC_Games/GOG/<Game>` is in.
+fn ludrift_folder_of(game: &Path) -> Option<&Path> {
+    game.ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "PC_Games"))?
+        .parent()
+}
+
+/// A game moved in on another drive makes the Ludrift folder there a library. Ludrift's Steam gets
+/// it when it starts next.
+fn add_library_of(game: &Path, steam: bool) {
+    let Some(folder) = ludrift_folder_of(game) else {
+        return;
+    };
+    let mut prefs = ludrift_core::prefs::Prefs::load();
+    if !prefs.library_folders().iter().any(|l| l == folder) {
+        prefs.add_library(folder);
+        if let Err(e) = prefs.save() {
+            eprintln!("ludrift: the library {} isn't saved: {e}", folder.display());
+        }
+    }
+    let ludrift_steam = ludrift_store_steam::instance::Instance::ludrift();
+    if steam && !ludrift_steam.running() {
+        let _ = ludrift_store_steam::libraries::sync(&ludrift_steam);
+    }
+}
+
 fn move_steam(c: &Candidate, home: &Path) -> Result<String, String> {
     let steam = ludrift_steam::steam_root(home);
     if ludrift_steam::steam_running(&steam) {
@@ -269,7 +295,6 @@ fn move_steam(c: &Candidate, home: &Path) -> Result<String, String> {
             Err(e) => format!("{note}; prefix not moved: {e}"),
         };
     }
-    ludrift_store_steam::instance::Instance::ludrift().ensure_library(&library)?;
     Ok(note)
 }
 
@@ -360,7 +385,14 @@ impl Module for MigrateModule {
                 let results: Vec<Moved> = scan(&home, &main)
                     .iter()
                     .filter(|c| i.games.is_empty() || i.games.contains(&c.id))
-                    .map(|c| move_in(c, &home))
+                    .map(|c| {
+                        let moved = move_in(c, &home);
+                        // here, not in move_in: its tests mustn't touch the user's preferences
+                        if moved.moved {
+                            add_library_of(&c.to, c.launcher == "steam");
+                        }
+                        moved
+                    })
                     .collect();
                 if results.iter().any(|m| m.moved) {
                     cx.emit(Event::new(
@@ -415,6 +447,16 @@ mod tests {
         );
         assert!(!game.exists());
         assert!(scan(&home, &main).is_empty(), "nothing left to move");
+    }
+
+    #[test]
+    fn the_library_a_game_moved_to() {
+        let of = |p| ludrift_folder_of(Path::new(p)).map(|f| f.display().to_string());
+        assert_eq!(
+            of("/mnt/D/Ludrift/PC_Games/Steam/steamapps/common/Game").as_deref(),
+            Some("/mnt/D/Ludrift")
+        );
+        assert_eq!(of("/mnt/D/Other/Game"), None);
     }
 
     #[test]

@@ -83,9 +83,11 @@ fn a_panel_moves_by_its_header() {
     };
     let scale = image.width() / WINDOW_SIZE.0 as u32;
     let px = |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale);
-    // where the panel was is the page again; where it went is the panel
-    assert_ne!(px(width - 40., 120.), DARK_FLYOUT);
-    assert_eq!(px(to.0 + 150., to.1 + 120.), DARK_FLYOUT);
+    // in the panel's empty margin, left of what it holds: where it was is the page again, where it
+    // went is the panel
+    let there = width - theme::PANEL_WIDTH - 16. + 8.;
+    assert_ne!(px(there, 156.), DARK_FLYOUT);
+    assert_eq!(px(to.0 + 5., to.1 + 120.), DARK_FLYOUT);
 }
 
 #[test]
@@ -153,6 +155,57 @@ fn every_page_and_panel_renders() {
             }
         }
     }
+}
+
+#[test]
+fn which_library_is_asked_over_everything() {
+    let draw = |choosing, moving| {
+        support::headless::render(View {
+            empty: true,
+            choosing,
+            moving,
+            ..View::default()
+        })
+    };
+    let (Ok(plain), Ok(install), Ok(moving)) =
+        (draw(false, false), draw(true, false), draw(false, true))
+    else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let middle = (WINDOW_SIZE.0 as u32 / 2, WINDOW_SIZE.1 as u32 / 2);
+    assert_eq!(hex(&plain, middle.0, middle.1), DARK_ISLAND);
+    for asked in [install, moving] {
+        // the dialog's own colours in the middle, the window darkened around it
+        assert_ne!(hex(&asked, middle.0, middle.1), DARK_ISLAND);
+        assert_ne!(hex(&asked, 4, 4), DARK_GROUND);
+    }
+}
+
+#[test]
+fn the_question_answers_to_clicks() {
+    let click = |at: (f32, f32)| {
+        support::headless::render(View {
+            empty: true,
+            choosing: true,
+            drag: Some((at, at)),
+            ..View::default()
+        })
+    };
+    let (second, cancel) = ((700., 436.), (767., 532.));
+    let (Ok(before), Ok(picked), Ok(closed)) = (click((700., 300.)), click(second), click(cancel))
+    else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = before.width() / WINDOW_SIZE.0 as u32;
+    let px = |i: &RgbaImage, x: f32, y: f32| hex(i, (x * scale as f32) as u32, (y as u32) * scale);
+    // the second library's row is the bright one now, the first isn't any more
+    assert_ne!(px(&before, 560., 426.), px(&picked, 560., 426.));
+    assert_ne!(px(&before, 560., 378.), px(&picked, 560., 378.));
+    // Cancel: the window is as it was
+    assert_eq!(px(&closed, 4., 4.), DARK_GROUND);
+    assert_ne!(px(&picked, 4., 4.), DARK_GROUND);
 }
 
 #[test]

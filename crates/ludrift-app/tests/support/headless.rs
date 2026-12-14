@@ -35,6 +35,9 @@ pub struct View {
     pub failed: bool,
     /// The first few installed games have an update.
     pub updates: bool,
+    /// "Which library?" is asked for a game to install (or with `moving`, to move).
+    pub choosing: bool,
+    pub moving: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
@@ -124,6 +127,34 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
                 if let Some(g) = l.games.iter_mut().find(|g| Some(g.id) == chosen) {
                     g.update = Some("1.4.2".into());
                 }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if view.choosing || view.moving {
+        let place = |folder: &str, free: u64| ludrift_app::libraries::Place {
+            folder: folder.into(),
+            there: true,
+            free,
+            ..Default::default()
+        };
+        let mut places = vec![
+            place("/mnt/Storage/Ludrift", 1_527_000_000_000),
+            place("/mnt/USB/Ludrift", 2_100_000_000),
+        ];
+        if view.choosing {
+            places.insert(0, place("/home/you/Games/Ludrift", 412_000_000_000));
+        }
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.choice = Some(ludrift_app::libraries::Choice {
+                    game: l.selected.unwrap_or(0),
+                    moving: view.moving,
+                    picked: places[0].folder.clone(),
+                    places,
+                    size: view.moving.then_some(4_044_947_883),
+                });
                 cx.notify();
             })
         });

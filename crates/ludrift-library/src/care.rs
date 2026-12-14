@@ -4,10 +4,11 @@
 
 use crate::launch;
 use crate::model::Copy;
-use crate::{db, queries};
+use crate::{db, folders, queries};
 use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Store, playing};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ pub enum Work {
     Install,
     Update,
     Repair,
+    Move,
     Uninstall,
 }
 
@@ -28,6 +30,7 @@ impl Work {
             Work::Install => "installed",
             Work::Update => "updated",
             Work::Repair => "repaired",
+            Work::Move => "moved",
             Work::Uninstall => "uninstalled",
         }
     }
@@ -138,8 +141,24 @@ pub struct Done {
 
 /// Does one piece of work on a game's copy: in `store`, or the one that fits (the installed copy; to
 /// install, the preferred store's or the first that isn't there).
-pub fn work(cx: &Context, game: i64, store: Option<&str>, work: Work) -> Result<Done, String> {
+/// `to` is the library an install or a move goes to (none: the one offered first).
+pub fn work(
+    cx: &Context,
+    game: i64,
+    store: Option<&str>,
+    work: Work,
+    to: Option<&str>,
+) -> Result<Done, String> {
     let (name, copy) = pick(game, store, work)?;
+    let library = folders::choose(to)?;
+    if work == Work::Move
+        && copy
+            .install_dir
+            .as_ref()
+            .is_some_and(|d| d.starts_with(&library))
+    {
+        return Err(format!("{name} is already in {}.", library.display()));
+    }
     let hold = Hold::on(game, &name, work)?;
     let s = cx
         .engine()
@@ -156,11 +175,15 @@ pub fn work(cx: &Context, game: i64, store: Option<&str>, work: Work) -> Result<
     let result = match Turn::of(&copy.store, &stopped, || show("wait".into(), 0, 0)) {
         Some(_turn) => {
             at(0, 0);
-            run(cx, s, &copy, work, &Progress::new(&at, &stopped))
+            run(cx, s, &copy, work, &library, &Progress::new(&at, &stopped))
         }
         None => Err(STOPPED.into()),
     };
-    if result.is_ok() {
+    if result.is_ok() && work == Work::Install {
+        folders::remember(&library);
+    }
+    // a game can be in its new place and something of the old one be left over
+    if result.is_ok() || work == Work::Move {
         let _ = cx.call("library.refresh", serde_json::Value::Null);
     }
     // finished either way, and the library knows: it leaves Downloads
@@ -181,13 +204,15 @@ fn run(
     s: &Arc<dyn Store>,
     copy: &Copy,
     work: Work,
+    library: &Path,
     progress: &Progress,
 ) -> Result<(), String> {
     let id = &copy.store_id;
     match work {
-        Work::Install => s.install(id, progress, &|q| launch::ask(cx, q)),
+        Work::Install => s.install(id, library, progress, &|q| launch::ask(cx, q)),
         Work::Update => s.update(id, progress),
         Work::Repair => s.repair(id, progress),
+        Work::Move => s.move_to(id, library, progress),
         Work::Uninstall => s.uninstall(id),
     }
 }
@@ -221,6 +246,8 @@ fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), S
         (Err(why), Work::Install) => (format!("{name} isn't installed"), why.clone()),
         (Err(why), Work::Update) => (format!("{name} isn't updated"), why.clone()),
         (Err(why), Work::Repair) => (format!("{name} isn't repaired"), why.clone()),
+        (Err(why), Work::Move) => (format!("{name} isn't moved"), why.clone()),
+        (Ok(()), Work::Move) => (name.to_string(), "Moved.".into()),
         (Ok(()), Work::Install) if copy.store != "steam" => {
             (name.to_string(), "Download complete.".into())
         }

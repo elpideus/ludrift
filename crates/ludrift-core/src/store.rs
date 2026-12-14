@@ -250,13 +250,14 @@ pub trait Store: Send + Sync {
     fn news(&self, _id: &str) -> Result<Vec<News>, String> {
         Ok(Vec::new())
     }
-    /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as
+    /// Installs one of its games into a library (`<library>/PC_Games/<Store>`), telling its progress as
     /// it goes: [`Progress::at`] in bytes (total 0 while it isn't known). `ask` puts a
     /// question to the user (a license to accept) and gives the answer: true for accept. Blocks
     /// until it's done. The default: this store can't install from Ludrift yet.
     fn install(
         &self,
         _id: &str,
+        _library: &std::path::Path,
         _progress: &Progress,
         _ask: &dyn Fn(&Question) -> bool,
     ) -> Result<(), String> {
@@ -278,6 +279,19 @@ pub trait Store: Send + Sync {
     fn repair(&self, _id: &str, _progress: &Progress) -> Result<(), String> {
         Err(format!(
             "{} games can't be repaired from Ludrift yet.",
+            self.name()
+        ))
+    }
+    /// Moves an installed game to another library. Stopped or failed, it stays where it was. Blocks
+    /// until it's done.
+    fn move_to(
+        &self,
+        _id: &str,
+        _library: &std::path::Path,
+        _progress: &Progress,
+    ) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be moved from Ludrift yet.",
             self.name()
         ))
     }

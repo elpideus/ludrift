@@ -215,9 +215,11 @@ pub fn user_apps(steam_root: &Path) -> HashMap<u64, UserApp> {
                 .and_then(Vdf::str)
                 .and_then(|v| v.parse::<u64>().ok())
         };
+        let playtime = number("Playtime");
         let entry = UserApp {
-            playtime_minutes: number("Playtime").unwrap_or(0),
-            last_played: number("LastPlayed").filter(|t| *t > 0),
+            playtime_minutes: playtime.unwrap_or(0),
+            // installing a game writes it too, with no playtime
+            last_played: number("LastPlayed").filter(|t| *t > 0 && playtime.is_some()),
         };
         if entry != UserApp::default() {
             out.insert(id, entry);
@@ -374,7 +376,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write(
             &root.path().join("userdata/42/config/localconfig.vdf"),
-            "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"46500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"95\"\n\t\t\t\t\t}\n\t\t\t\t\t\"7\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"cloud\"\t\t\"x\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+            "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"46500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"95\"\n\t\t\t\t\t}\n\t\t\t\t\t\"7\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
         );
         // with no registry.vdf for this fake root, the most recently written localconfig wins
         assert_eq!(most_recent_user(root.path()), Some(42));

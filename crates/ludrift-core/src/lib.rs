@@ -20,6 +20,7 @@ pub mod action;
 pub mod dirs;
 pub mod engine;
 pub mod event;
+pub mod files;
 pub mod module;
 pub mod playing;
 pub mod prefs;

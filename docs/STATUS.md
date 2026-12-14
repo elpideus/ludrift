@@ -123,8 +123,22 @@
   Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
   stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
   for any game: type its name, press Enter.
-- Not tried end to end yet: installing and starting an Epic or GOG game, a Steam game with a license
-  to accept, moving your games in.
+- **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
+  a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
+  **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
+  file and downloads the damaged and missing ones. **Uninstall** works for Epic and GOG too. Any
+  install, update or repair can be **stopped**; what was downloaded stays, and doing it again goes
+  on from there. A game isn't started or changed while something is done to it, or changed while
+  it's played. How it ended is told in a toast. Quitting Ludrift stops its downloads first.
+  - Epic through legendary, judged by its result (it can fail and still end well); GOG through
+    gogdl, with its records in Ludrift's own folder (left alone it shares Heroic's); Steam through
+    its own "Verify integrity", out of sight. Steam's games update by themselves when they start,
+    and show it ("Updating 43%") without the ten-minute limit on starting.
+  - Checked with real games, file by file: a GOG game repaired, uninstalled, updated from GOG's
+    older build, stopped halfway and finished; an Epic game installed, repaired, updated (from a
+    pretended older version) and uninstalled; Ludrift's Cuphead repaired twice.
+- Not tried end to end yet: starting an Epic or GOG game, a Steam game with a license to accept,
+  moving your games in. Epic games that other launchers run (EA's) can't be installed.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
   from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A
   screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
@@ -160,7 +174,7 @@
 
 ## Checks
 
-201 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+208 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -172,8 +186,8 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. **Looking after installed games:** updates, verify and repair, size on disk, moving a game to
-   another drive (Epic and GOG games don't update themselves; Steam's do when they start)
+1. **Ludrift libraries:** more than one games folder (another drive), added in Settings; moving a
+   game between them; where to install, asked only when there's a choice
 2. a game outside Ludrift: a desktop entry per game, `ludrift://` links
 3. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
 4. the download engine (aria2): DRM-free installers, pasted links, torrents

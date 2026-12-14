@@ -18,6 +18,8 @@ pub struct InstalledApp {
     pub last_played: Option<u64>,
     /// false while it's downloading, updating or broken (StateFlags without "fully installed")
     pub fully_installed: bool,
+    /// Steam found a newer version and hasn't fetched it yet (StateFlags "update required")
+    pub update_waits: bool,
     /// a soundtrack: Steam installs those in `steamapps/music/`
     pub is_music: bool,
 }
@@ -107,6 +109,7 @@ fn read_manifest(file: &Path, library: &Path) -> Option<InstalledApp> {
         size_on_disk: number("SizeOnDisk").unwrap_or(0),
         last_played: number("LastPlayed").filter(|t| *t > 0),
         fully_installed: number("StateFlags").is_some_and(|f| f & 4 != 0),
+        update_waits: number("StateFlags").is_some_and(|f| f & 6 == 6),
         is_music,
     })
 }

@@ -8,6 +8,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{AnyElement, App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
 
+/// Stops the work on a game, by its name.
+pub type StopJob = std::rc::Rc<dyn Fn(&str, &mut App)>;
+
 fn title(panel: Panel) -> &'static str {
     match panel {
         Panel::Stats => "Stats",
@@ -18,9 +21,9 @@ fn title(panel: Panel) -> &'static str {
     }
 }
 
-fn body(panel: Panel, jobs: &Jobs) -> AnyElement {
+fn body(panel: Panel, jobs: &Jobs, stop: StopJob) -> AnyElement {
     match panel {
-        Panel::Downloads => downloads(jobs),
+        Panel::Downloads => downloads(jobs, stop),
         Panel::Stats => note("Playtime charts, achievements. Not built yet."),
         Panel::Settings | Panel::Game | Panel::Notifications => note(""),
     }
@@ -35,7 +38,7 @@ fn note(text: &'static str) -> AnyElement {
 }
 
 /// What's downloading (games, Proton builds), each with its progress, then what finished.
-fn downloads(jobs: &Jobs) -> AnyElement {
+fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
     if jobs.running.is_empty() && jobs.finished.is_empty() {
         return note("Nothing downloading.");
     }
@@ -48,13 +51,26 @@ fn downloads(jobs: &Jobs) -> AnyElement {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .text_sm()
+                    .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(j.name.clone()))
                     .child(div().text_color(theme::text_dim()).child(if j.total == 0 {
-                        "Starting…".to_string()
+                        format!("{}…", j.doing())
                     } else {
-                        format!("{pct}%")
-                    })),
+                        format!("{} {pct}%", j.doing())
+                    }))
+                    .when(j.can_stop(), |d| {
+                        let (stop, name) = (stop.clone(), j.name.clone());
+                        d.child(
+                            Button::new(gpui_kit::SharedString::from(format!("stop-{name}")))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip("Stop (what was downloaded stays)")
+                                .on_click(move |_, _, cx| stop(&name, cx)),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -86,10 +102,12 @@ fn downloads(jobs: &Jobs) -> AnyElement {
         .into_any_element()
 }
 
-/// A floating panel. `on_close` runs when its close button is clicked.
+/// A floating panel, with `more` under its content. `on_close` runs when its close button is clicked.
 pub fn floating(
     panel: Panel,
     jobs: &Jobs,
+    more: Option<AnyElement>,
+    stop: StopJob,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -127,5 +145,6 @@ pub fn floating(
                         .on_click(on_close),
                 ),
         )
-        .child(body(panel, jobs))
+        .child(body(panel, jobs, stop))
+        .children(more)
 }

@@ -25,6 +25,12 @@ use std::time::{Duration, Instant};
 /// A program started windowless waits this long for its first notification before it may quit.
 const FIRST_WAIT: Duration = Duration::from_secs(30);
 
+/// With nothing left to do, Ludrift quits after this long.
+const IDLE: Duration = Duration::from_secs(5);
+
+/// How often the stores are asked again (new games, updates) while Ludrift runs, window open or not.
+const ASK_STORES: Duration = Duration::from_secs(6 * 3600);
+
 /// What the program keeps besides its windows.
 pub struct LudriftApp {
     engine: Arc<Engine>,
@@ -92,7 +98,9 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
     // tray's clicks: the program takes them up here
     let arrived = inbox.0;
     let incoming = notices.clone();
+    let stopping = engine.clone();
     cx.spawn(async move |cx| {
+        let mut idle_since: Option<Instant> = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(100))
@@ -113,13 +121,34 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
                         TrayAsk::Quit => quit = true,
                     }
                 }
-                quit || done(cx)
+                (quit, done(cx))
             });
-            if quit {
+            // idle for a moment, not between two things (an install's answer on its way)
+            let (quit, idle) = quit;
+            idle_since = idle.then(|| idle_since.unwrap_or_else(Instant::now));
+            if quit || idle_since.is_some_and(|t| t.elapsed() > IDLE) {
                 log::debug!("quitting");
+                end_work(&stopping, cx).await;
                 cx.update(|cx| cx.quit());
                 break;
             }
+        }
+    })
+    .detach();
+    let stores = engine.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(ASK_STORES).await;
+            let engine = stores.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = engine.call(
+                        ludrift_core::Caller::Window,
+                        "library.refresh",
+                        serde_json::Value::Null,
+                    );
+                })
+                .await;
         }
     })
     .detach();
@@ -142,15 +171,28 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
         show_window(game.clone(), None, cx);
     })
     .detach();
-    cx.on_window_closed(|cx, _| {
-        if done(cx) {
-            log::debug!("last window closed: quitting");
-            cx.quit();
-        }
-    })
-    .detach();
     if !background {
         show_window(None, None, cx);
+    }
+}
+
+/// Before quitting: what's being installed or updated stops, a few seconds at most, so no download
+/// goes on without Ludrift. What was downloaded stays.
+async fn end_work(engine: &Arc<Engine>, cx: &mut gpui_kit::AsyncApp) {
+    for game in crate::play::work() {
+        let _ = engine.call(
+            ludrift_core::Caller::Window,
+            "game.cancel",
+            serde_json::json!({ "game": game }),
+        );
+    }
+    for _ in 0..80 {
+        if crate::play::work().is_empty() {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
     }
 }
 
@@ -181,6 +223,7 @@ fn done(cx: &App) -> bool {
     cx.windows().is_empty()
         && waited
         && app.asks.read(cx).is_empty()
+        && crate::play::work().is_empty()
         && !ludrift_core::playing::anyone()
 }
 

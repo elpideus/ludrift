@@ -33,6 +33,6 @@ pub use event::{Event, Events, Notification};
 pub use module::{Module, ModuleInfo, Registrar};
 pub use runner::LaunchCommand;
 pub use store::{
-    Art, GameDetails, News, Offer, Prices, Question, Rating, Review, ReviewPage, ReviewQuery,
-    Store, StoreGame, Trailer,
+    Art, GameDetails, News, Offer, Prices, Progress, Question, Rating, Review, ReviewPage,
+    ReviewQuery, STOPPED, Store, StoreGame, Trailer,
 };

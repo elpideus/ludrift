@@ -10,11 +10,30 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub name: String,
+    /// What is done: "install", "update", "repair", "uninstall"; empty for a plain download.
+    pub what: String,
     pub done: u64,
     pub total: u64,
 }
 
 impl Job {
+    /// "Updating", "Checking files"…: what its button and its line in Downloads say.
+    pub fn doing(&self) -> &'static str {
+        match self.what.as_str() {
+            "install" => "Installing",
+            "update" => "Updating",
+            "repair" => "Checking files",
+            "uninstall" => "Uninstalling",
+            "wait" => "Waiting",
+            _ => "Downloading",
+        }
+    }
+
+    /// Work on a game's files, that the user can stop (what was downloaded stays).
+    pub fn can_stop(&self) -> bool {
+        matches!(self.what.as_str(), "install" | "update" | "repair" | "wait")
+    }
+
     /// 0.0 to 1.0 (0 when the total isn't known).
     pub fn fraction(&self) -> f32 {
         if self.total == 0 {
@@ -64,6 +83,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
         if let Some(name) = d.get("name").and_then(serde_json::Value::as_str) {
             tx.send(Job {
                 name: name.to_string(),
+                what: d["what"].as_str().unwrap_or_default().to_string(),
                 done: field("done"),
                 total: field("total"),
             })
@@ -107,12 +127,14 @@ mod tests {
         let mut j = Jobs::default();
         j.update(Job {
             name: "GE-Proton10-26".into(),
+            what: String::new(),
             done: 10,
             total: 100,
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.update(Job {
             name: "GE-Proton10-26".into(),
+            what: String::new(),
             done: 100,
             total: 100,
         });

@@ -21,7 +21,8 @@ gpui_kit::assets::icon_assets!(
         Clock,
         HardDrive,
         Bell,
-        CircleStop
+        CircleStop,
+        Wrench
     ]
 );
 

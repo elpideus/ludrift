@@ -152,6 +152,35 @@ fn gogdl_auth() -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// After a download: a sign-in gogdl renewed meanwhile (they last an hour) is Ludrift's again, as GOG
+/// may not take the old one any more.
+fn take_back(auth: &Path) {
+    let read = |p: &Path| -> Option<Value> {
+        serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+    };
+    let (Some(theirs), Some(mut ours)) = (
+        read(auth).map(|v| v[CLIENT_ID].clone()),
+        std::fs::read_to_string(auth_file())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Tokens>(&t).ok()),
+    ) else {
+        return;
+    };
+    let (Some(access), Some(refresh)) = (
+        theirs["access_token"].as_str(),
+        theirs["refresh_token"].as_str(),
+    ) else {
+        return;
+    };
+    if refresh != ours.refresh_token || access != ours.access_token {
+        ours.access_token = access.into();
+        ours.refresh_token = refresh.into();
+        ours.expires_at = (theirs["loginTime"].as_f64().unwrap_or(0.0)
+            + theirs["expires_in"].as_f64().unwrap_or(0.0)) as u64;
+        let _ = save(&ours);
+    }
+}
+
 /// How far a gogdl download got, from one of its lines: the download size, or a percent.
 #[derive(Debug, PartialEq)]
 pub enum DownloadLine {
@@ -281,6 +310,7 @@ pub fn game_of(id: u64, v: &Value, dir: Option<PathBuf>) -> Option<StoreGame> {
         installed: dir.is_some(),
         install_dir: dir,
         size_bytes,
+        update: None,
         playtime_minutes: 0,
         last_played: None,
         art: Art {
@@ -388,6 +418,136 @@ pub fn command_for(dir: &Path, info: &Value) -> Result<LaunchCommand, String> {
     Ok(cmd)
 }
 
+/// Removes a game's folder: one folder right inside Ludrift's GOG games, never through a link.
+fn remove_game(games: &Path, dir: &Path) -> Result<(), String> {
+    let plain = dir.parent() == Some(games)
+        && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !m.is_symlink());
+    if !plain {
+        return Err(format!(
+            "{} isn't a game folder of Ludrift's.",
+            dir.display()
+        ));
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// The build in a game's folder, from its `goggame-<id>.info`.
+pub fn build_of(dir: &Path, id: u64) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(format!("goggame-{id}.info"))).ok()?;
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    v["buildId"].as_str().map(str::to_string)
+}
+
+/// The newest public build GOG has of a game: its id and version name.
+fn newest_build(id: u64) -> Option<(String, String)> {
+    let text = agent()
+        .get(format!(
+            "https://content-system.gog.com/products/{id}/os/windows/builds?generation=2"
+        ))
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()?;
+    newest_of(&serde_json::from_str(&text).ok()?)
+}
+
+/// The newest build in GOG's list that isn't a test branch's.
+pub fn newest_of(builds: &Value) -> Option<(String, String)> {
+    let b = builds["items"]
+        .as_array()?
+        .iter()
+        .find(|b| b["branch"].is_null())?;
+    Some((
+        b["build_id"].as_str()?.to_string(),
+        b["version_name"].as_str().unwrap_or("").trim().to_string(),
+    ))
+}
+
+/// What to call the update of an installed game; `None` when it's up to date (or can't be told).
+pub fn update_for(installed: Option<String>, newest: Option<(String, String)>) -> Option<String> {
+    let (build, version) = newest?;
+    (installed? != build).then_some(if version.is_empty() { build } else { version })
+}
+
+/// A GOG id, with Ludrift signed in to GOG.
+fn valid(id: &str) -> Result<u64, String> {
+    let gid = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
+    if !signed_in() {
+        return Err("GOG sign-in needed".into());
+    }
+    Ok(gid)
+}
+
+fn folder_of(id: u64) -> Result<PathBuf, String> {
+    installed(&games_dir())
+        .remove(&id)
+        .ok_or_else(|| "It isn't installed.".into())
+}
+
+/// gogdl's own folder for Ludrift (its records of what it installed): left to itself, it would use
+/// the one Heroic's gogdl uses.
+fn gogdl_dir() -> PathBuf {
+    ludrift_core::dirs::config().join("gog")
+}
+
+/// Runs one of gogdl's downloads (`download`, `update`, `repair`) into `path`, telling its progress.
+fn download(
+    what: &str,
+    id: &str,
+    path: &Path,
+    progress: &ludrift_core::Progress,
+) -> Result<(), String> {
+    let auth = gogdl_auth()?;
+    let gogdl = ludrift_runtimes::tools::ensure(
+        &ludrift_runtimes::runtimes_dir(),
+        &ludrift_runtimes::tools::GOGDL,
+    )?;
+    let mut command = std::process::Command::new(gogdl);
+    command
+        .env("GOGDL_CONFIG_PATH", gogdl_dir())
+        .arg("--auth-config-path")
+        .arg(&auth)
+        .args([what, id, "--platform", "windows", "--lang", "en-US"])
+        .arg("--with-dlcs")
+        .arg("--path")
+        .arg(path);
+    // an installed game's support files: where gogdl put them. Not told, its repair looks for them
+    // forever (it only finds the default when it installs)
+    if what != "download" {
+        command.arg("--support").arg(path.join("gog-support"));
+    }
+    let (mut total, mut last, mut problem) = (0u64, String::new(), None::<String>);
+    let status = ludrift_core::runner::follow(&mut command, &|| progress.stopped(), |line| {
+        match download_line(line) {
+            Some(DownloadLine::Size(n)) => total = n,
+            Some(DownloadLine::Percent(p)) => {
+                let scale = if total > 0 { total } else { 100_000 };
+                progress.at((scale as f64 * p / 100.0) as u64, scale);
+            }
+            None => {}
+        }
+        if let Some((_, what)) = line
+            .split_once("ERROR: ")
+            .or_else(|| line.split_once("CRITICAL: "))
+        {
+            problem = Some(what.trim().to_string());
+        }
+        if !line.trim().is_empty() {
+            last = line.trim().to_string();
+        }
+    })
+    .map_err(|e| format!("can't run gogdl: {e}"))?;
+    take_back(&auth);
+    if progress.stopped() {
+        return Err(ludrift_core::STOPPED.into());
+    }
+    if status.success() {
+        return Ok(());
+    }
+    Err(format!("gogdl: {}", problem.unwrap_or(last)))
+}
+
 pub struct GogStore;
 
 impl Store for GogStore {
@@ -408,7 +568,13 @@ impl Store for GogStore {
         let ids = owned()?;
         Ok(ids
             .into_iter()
-            .filter_map(|id| game_of(id, &product(id)?, here.get(&id).cloned()))
+            .filter_map(|id| {
+                let mut game = game_of(id, &product(id)?, here.get(&id).cloned())?;
+                if let Some(dir) = &game.install_dir {
+                    game.update = update_for(build_of(dir, id), newest_build(id));
+                }
+                Some(game)
+            })
             .collect())
     }
 
@@ -421,59 +587,50 @@ impl Store for GogStore {
     fn install(
         &self,
         id: &str,
-        progress: &dyn Fn(u64, u64),
+        progress: &ludrift_core::Progress,
         _ask: &dyn Fn(&ludrift_core::Question) -> bool,
     ) -> Result<(), String> {
-        use std::io::BufRead as _;
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-            return Err(format!("“{id}” isn't a GOG id"));
-        }
-        let auth = gogdl_auth()?;
-        let gogdl = ludrift_runtimes::tools::ensure(
-            &ludrift_runtimes::runtimes_dir(),
-            &ludrift_runtimes::tools::GOGDL,
-        )?;
+        let gid = valid(id)?;
         let dir = games_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut child = std::process::Command::new(gogdl)
-            .arg("--auth-config-path")
-            .arg(&auth)
-            .args([
-                "download",
-                id,
-                "--platform",
-                "windows",
-                "--lang",
-                "en-US",
-                "--path",
-            ])
-            .arg(&dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("can't run gogdl: {e}"))?;
-        let mut total = 0u64;
-        let mut last = String::new();
-        if let Some(err) = child.stderr.take() {
-            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                match download_line(&line) {
-                    Some(DownloadLine::Size(n)) => total = n,
-                    Some(DownloadLine::Percent(p)) => {
-                        let scale = if total > 0 { total } else { 100_000 };
-                        progress((scale as f64 * p / 100.0) as u64, scale);
-                    }
-                    None => {}
-                }
-                if !line.trim().is_empty() {
-                    last = line;
-                }
+        download("download", id, &dir, progress)?;
+        installed(&dir)
+            .contains_key(&gid)
+            .then_some(())
+            .ok_or_else(|| "gogdl didn't install it.".into())
+    }
+
+    fn update(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
+        let gid = valid(id)?;
+        let dir = folder_of(gid)?;
+        let before = build_of(&dir, gid);
+        download("update", id, &dir, progress)?;
+        // gogdl can stop on a problem and still end well
+        match (before, build_of(&dir, gid), newest_build(gid)) {
+            (Some(old), Some(now), Some((newest, _))) if now == old && now != newest => {
+                Err("gogdl ended, but the game is still the old version.".into())
             }
+            _ => Ok(()),
         }
-        let status = child.wait().map_err(|e| format!("gogdl: {e}"))?;
-        if !status.success() {
-            return Err(format!("gogdl: {}", last.trim()));
-        }
+    }
+
+    /// gogdl checks every file against its record of the install, then downloads the damaged and
+    /// missing ones. Without that record (a game moved in), the game's files are downloaded again.
+    fn repair(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
+        let gid = valid(id)?;
+        let dir = folder_of(gid)?;
+        let known = gogdl_dir()
+            .join("heroic_gogdl/manifests")
+            .join(id)
+            .is_file();
+        download(if known { "repair" } else { "update" }, id, &dir, progress)
+    }
+
+    fn uninstall(&self, id: &str) -> Result<(), String> {
+        let gid = valid(id)?;
+        let dir = folder_of(gid)?;
+        remove_game(&games_dir(), &dir)?;
+        let _ = std::fs::remove_file(gogdl_dir().join("heroic_gogdl/manifests").join(id));
         Ok(())
     }
 
@@ -564,6 +721,42 @@ impl Module for GogModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_is_another_public_build() {
+        let builds = serde_json::json!({ "items": [
+            { "build_id": "9", "branch": "beta", "version_name": "2.0b" },
+            { "build_id": "7", "branch": null, "version_name": "1.4 " },
+            { "build_id": "5", "branch": null, "version_name": "1.3" },
+        ]});
+        let newest = newest_of(&builds);
+        assert_eq!(newest, Some(("7".into(), "1.4".into())));
+        assert_eq!(
+            update_for(Some("5".into()), newest.clone()).as_deref(),
+            Some("1.4")
+        );
+        assert_eq!(update_for(Some("7".into()), newest.clone()), None);
+        // a game without its build number, or GOG not answering: nothing to say
+        assert_eq!(update_for(None, newest), None);
+        assert_eq!(update_for(Some("5".into()), None), None);
+    }
+
+    #[test]
+    fn only_a_games_own_folder_is_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let games = d.path().join("GOG");
+        let game = games.join("Game");
+        std::fs::create_dir_all(game.join("data")).unwrap();
+        let outside = d.path().join("Precious");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, games.join("Link")).unwrap();
+        assert!(remove_game(&games, &outside).is_err());
+        assert!(remove_game(&games, &games.join("Link")).is_err());
+        assert!(remove_game(&games, &games).is_err());
+        remove_game(&games, &game).unwrap();
+        assert!(!game.exists() && outside.exists() && games.exists());
+    }
+
     use serde_json::json;
 
     #[test]

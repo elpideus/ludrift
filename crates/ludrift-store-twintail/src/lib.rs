@@ -193,6 +193,8 @@ pub fn games(db: &Path) -> Result<Vec<StoreGame>, String> {
                 installed: true,
                 install_dir: text(2)?.map(PathBuf::from),
                 size_bytes: None,
+                // Twintail looks after its games' updates itself
+                update: None,
                 playtime_minutes: seconds.unwrap_or(0).max(0) as u64 / 60,
                 last_played: last.filter(|t| *t > 0).map(|t| t as u64),
                 art: Art {

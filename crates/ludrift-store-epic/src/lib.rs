@@ -74,6 +74,84 @@ fn run(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// An Epic app id, with Ludrift signed in to Epic.
+fn valid(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    {
+        return Err(format!("“{id}” isn't an Epic Games app id"));
+    }
+    if !signed_in() {
+        return Err("Epic Games sign-in needed".into());
+    }
+    Ok(())
+}
+
+/// The installed version of a game; `None` when it isn't installed.
+fn installed_version(id: &str) -> Result<Option<String>, String> {
+    let installed = json_in(&run(&["list-installed", "--json"])?)?;
+    Ok(installed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|g| g["app_name"].as_str() == Some(id))
+        .map(|g| g["version"].as_str().unwrap_or("").to_string()))
+}
+
+/// Runs one of legendary's downloads, telling its progress. Gives what legendary said last, or the
+/// last problem it named: it goes on past many (a damaged file it then repairs) and can also end well
+/// after giving up, so whoever calls this looks at the result. A critical one is a failure.
+fn download(args: &[&str], progress: &ludrift_core::Progress) -> Result<String, String> {
+    let (mut total, mut last) = (0u64, String::new());
+    let (mut problem, mut fatal) = (None::<String>, false);
+    let status = ludrift_core::runner::follow(
+        std::process::Command::new(legendary()?)
+            .args(args)
+            .env("LEGENDARY_CONFIG_PATH", config_dir()),
+        &|| progress.stopped(),
+        |line| {
+            match install_line(line) {
+                Some(InstallLine::Size(n)) => total = n,
+                // the total isn't known yet (or files are checked): tell it in parts of 100 000
+                Some(InstallLine::Percent(p)) => {
+                    let scale = if total > 0 { total } else { 100_000 };
+                    progress.at((scale as f64 * p / 100.0) as u64, scale);
+                }
+                Some(InstallLine::Checked(p)) => progress.at((1000.0 * p) as u64, 100_000),
+                Some(InstallLine::Problem(p)) => {
+                    problem = Some(p);
+                    fatal |= line.contains("CRITICAL: ");
+                }
+                None => {}
+            }
+            if !line.trim().is_empty() {
+                last = said(line).to_string();
+            }
+        },
+    )
+    .map_err(|e| format!("can't run legendary: {e}"))?;
+    keep_private(&config_dir());
+    if progress.stopped() {
+        return Err(ludrift_core::STOPPED.into());
+    }
+    let said = problem.unwrap_or(last);
+    if fatal || !status.success() {
+        return Err(format!("legendary: {said}"));
+    }
+    Ok(said)
+}
+
+/// A line of legendary's log without its frame: "[cli] INFO: Finished." says "Finished.".
+fn said(line: &str) -> &str {
+    ["INFO: ", "WARNING: ", "ERROR: ", "CRITICAL: "]
+        .iter()
+        .find_map(|level| line.split_once(level))
+        .map_or(line, |(_, rest)| rest)
+        .trim()
+}
+
 /// The JSON in legendary's output (it may print other lines first).
 fn json_in(text: &str) -> Result<Value, String> {
     let start = text.find(['[', '{']).ok_or("legendary printed no data")?;
@@ -116,9 +194,20 @@ fn bytes_of(text: &str) -> Option<u64> {
 pub enum InstallLine {
     Size(u64),
     Percent(f64),
+    /// How much of the installed files is checked (percent), before a repair.
+    Checked(f64),
+    /// A problem it names; it may go on all the same.
+    Problem(String),
 }
 
 pub fn install_line(line: &str) -> Option<InstallLine> {
+    if let Some(rest) = line.split("Verification progress:").nth(1) {
+        let pct = rest.split_once('(')?.1.split('%').next()?;
+        return pct.trim().parse().ok().map(InstallLine::Checked);
+    }
+    if line.contains("CRITICAL: ") || line.contains("ERROR: ") {
+        return Some(InstallLine::Problem(said(line).to_string()));
+    }
     if let Some(rest) = line.split("Download size:").nth(1) {
         return bytes_of(rest.trim()).map(InstallLine::Size);
     }
@@ -168,6 +257,13 @@ pub fn games_from(owned: &Value, installed: &Value) -> Vec<StoreGame> {
                     .and_then(|i| i["install_path"].as_str())
                     .map(PathBuf::from),
                 size_bytes: inst.and_then(|i| i["install_size"].as_u64()),
+                // the account's list names the newest version of each game
+                update: inst.and_then(|i| {
+                    let newest = g["asset_infos"][i["platform"].as_str().unwrap_or("Windows")]
+                        ["build_version"]
+                        .as_str()?;
+                    (i["version"].as_str() != Some(newest)).then(|| newest.to_string())
+                }),
                 playtime_minutes: 0,
                 last_played: None,
                 art: Art {
@@ -272,61 +368,55 @@ impl Store for EpicStore {
     fn install(
         &self,
         id: &str,
-        progress: &dyn Fn(u64, u64),
+        progress: &ludrift_core::Progress,
         _ask: &dyn Fn(&ludrift_core::Question) -> bool,
     ) -> Result<(), String> {
-        use std::io::BufRead as _;
-        if !signed_in() {
-            return Err("Epic Games sign-in needed".into());
-        }
+        valid(id)?;
         let dir = games_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut child = std::process::Command::new(legendary()?)
-            .args(["install", id, "-y", "--skip-sdl", "--base-path"])
-            .arg(&dir)
-            .env("LEGENDARY_CONFIG_PATH", config_dir())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("can't run legendary: {e}"))?;
-        let mut total = 0u64;
-        let mut last = String::new();
-        if let Some(err) = child.stderr.take() {
-            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                match install_line(&line) {
-                    Some(InstallLine::Size(n)) => total = n,
-                    Some(InstallLine::Percent(p)) => {
-                        // the total isn't known yet: tell it in parts of 100 000
-                        let scale = if total > 0 { total } else { 100_000 };
-                        progress((scale as f64 * p / 100.0) as u64, scale);
-                    }
-                    None => {}
-                }
-                if !line.trim().is_empty() {
-                    last = line;
-                }
-            }
-        }
-        let status = child.wait().map_err(|e| format!("legendary: {e}"))?;
-        if !status.success() {
-            return Err(format!("legendary: {}", last.trim()));
+        let base = dir.display().to_string();
+        let said = download(
+            &["install", id, "-y", "--skip-sdl", "--base-path", &base],
+            progress,
+        )?;
+        installed_version(id)?
+            .map(|_| ())
+            .ok_or_else(|| format!("legendary didn't install it: {said}"))
+    }
+
+    fn update(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
+        valid(id)?;
+        let before = installed_version(id)?.ok_or("It isn't installed.")?;
+        let said = download(
+            &["update", id, "-y", "--skip-sdl", "--update-only"],
+            progress,
+        )?;
+        // legendary can stop on a problem and still end well
+        if installed_version(id)?.as_deref() == Some(&before) && !said.contains("up to date") {
+            return Err(format!("It's still version {before}. legendary: {said}"));
         }
         Ok(())
     }
 
+    /// legendary checks every file, then downloads the damaged and missing ones.
+    fn repair(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
+        valid(id)?;
+        installed_version(id)?.ok_or("It isn't installed.")?;
+        download(&["repair", id, "-y", "--skip-sdl"], progress).map(|_| ())
+    }
+
+    fn uninstall(&self, id: &str) -> Result<(), String> {
+        valid(id)?;
+        run(&["-y", "uninstall", "--skip-uninstaller", id])?;
+        match installed_version(id)? {
+            None => Ok(()),
+            Some(_) => Err("legendary couldn't remove it.".into()),
+        }
+    }
+
     /// legendary prepares the launch (signed in, else offline) and exits; Ludrift starts the game.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-        {
-            return Err(format!("“{id}” isn't an Epic Games app id"));
-        }
-        if !signed_in() {
-            return Err("Epic Games sign-in needed".into());
-        }
+        valid(id)?;
         let base = ["launch", id, "--json", "--skip-version-check"];
         let v = run(&base)
             .or_else(|_| run(&[&base[..], &["--offline"]].concat()))
@@ -453,6 +543,35 @@ mod tests {
             Some(InstallLine::Percent(9.57))
         );
         assert_eq!(install_line("[cli] INFO: Preparing download..."), None);
+        assert_eq!(
+            install_line("Verification progress: 12/40 (30.5%) [210.0 MiB/s]\t"),
+            Some(InstallLine::Checked(30.5))
+        );
+        assert_eq!(
+            install_line("[cli] CRITICAL: Login failed!"),
+            Some(InstallLine::Problem("Login failed!".into()))
+        );
+    }
+
+    #[test]
+    fn an_update_is_a_newer_version_in_the_list() {
+        let owned = json!([
+            { "app_name": "A", "app_title": "A", "metadata": {},
+              "asset_infos": { "Windows": { "build_version": "1.2" } } },
+            { "app_name": "B", "app_title": "B", "metadata": {},
+              "asset_infos": { "Windows": { "build_version": "3" } } },
+            { "app_name": "C", "app_title": "C", "metadata": {}, "asset_infos": {} },
+        ]);
+        let installed = json!([
+            { "app_name": "A", "version": "1.1", "platform": "Windows" },
+            { "app_name": "B", "version": "3", "platform": "Windows" },
+            { "app_name": "C", "version": "1", "platform": "Windows" },
+        ]);
+        let updates: Vec<_> = games_from(&owned, &installed)
+            .into_iter()
+            .map(|g| g.update)
+            .collect();
+        assert_eq!(updates, [Some("1.2".into()), None, None]);
     }
 
     #[test]

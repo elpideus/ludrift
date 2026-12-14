@@ -108,6 +108,9 @@ pub struct GameSummary {
     /// The stores you have it on.
     pub stores: Vec<String>,
     pub installed: bool,
+    /// The newer version there is of an installed copy, as its store names it.
+    #[serde(default)]
+    pub update: Option<String>,
     /// Total playtime in minutes: the stores' own, plus sessions Ludrift tracked.
     pub playtime_minutes: u64,
     /// Unix seconds.
@@ -130,6 +133,9 @@ pub struct Copy {
     pub installed: bool,
     pub install_dir: Option<PathBuf>,
     pub size_bytes: Option<u64>,
+    /// The newer version there is, as the store names it.
+    #[serde(default)]
+    pub update: Option<String>,
     pub playtime_minutes: u64,
     pub last_played: Option<i64>,
 }

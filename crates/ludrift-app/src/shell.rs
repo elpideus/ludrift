@@ -588,7 +588,7 @@ impl Shell {
         } else {
             (
                 format!("Uninstall {name}?"),
-                "Its files are deleted. Cloud saves stay.",
+                "Its folder is deleted. Saves kept outside it, like cloud saves, stay.",
                 "Uninstall",
             )
         };
@@ -960,6 +960,76 @@ impl Shell {
             }))
     }
 
+    /// The installed games that have an update, in the Downloads panel: each on its own, or all.
+    fn updates(&self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let library = self.library.read(cx);
+        let jobs = self.jobs.read(cx);
+        let waiting: Vec<(i64, String)> = library
+            .games
+            .iter()
+            .filter(|g| g.installed && g.update.is_some())
+            .filter(|g| {
+                jobs.get(&g.name).is_none()
+                    && library.play.of(g.id, None) == crate::play::State::Idle
+            })
+            .map(|g| (g.id, g.name.clone()))
+            .collect();
+        if waiting.is_empty() {
+            return None;
+        }
+        let all: Vec<i64> = waiting.iter().map(|(id, _)| *id).collect();
+        let model = self.library.clone();
+        let update = |ids: Vec<i64>| {
+            let model = model.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                model.update(cx, |l, cx| ids.iter().for_each(|id| l.update(*id, cx)))
+            }
+        };
+        let rows = waiting.into_iter().map(|(id, name)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(
+                    Button::new(("update", id as usize))
+                        .ghost()
+                        .small()
+                        .label("Update")
+                        .on_click(update(vec![id])),
+                )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .child("Updates"),
+                        )
+                        .when(all.len() > 1, |d| {
+                            d.child(
+                                Button::new("update-all")
+                                    .small()
+                                    .label("Update all")
+                                    .on_click(update(all.clone())),
+                            )
+                        }),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     /// Ludrift's notifications, newest first: each opens its game; Clear empties the list. Looking at
     /// them marks them read.
     fn notifications_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1139,6 +1209,19 @@ impl Render for Shell {
                 panels::floating(
                     p,
                     self.jobs.read(cx),
+                    (p == Panel::Downloads).then(|| self.updates(cx)).flatten(),
+                    {
+                        let library = self.library.clone();
+                        std::rc::Rc::new(move |name: &str, cx: &mut gpui_kit::App| {
+                            library.update(cx, |l, cx| {
+                                if let Some(id) =
+                                    l.games.iter().find(|g| g.name == name).map(|g| g.id)
+                                {
+                                    l.cancel(id, cx);
+                                }
+                            })
+                        })
+                    },
                     cx.listener(move |this, _, _, cx| {
                         this.panel = None;
                         cx.notify();

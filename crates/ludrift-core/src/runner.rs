@@ -39,6 +39,82 @@ impl LaunchCommand {
     }
 }
 
+/// Runs a tool to its end and gives each line it prints, on either stream, as it comes (a progress
+/// line it keeps rewriting counts too). Gives how it ended. Once `stopped` says so, the tool and
+/// what it started are asked to end, and ended when they don't within five seconds.
+pub fn follow(
+    command: &mut std::process::Command,
+    stopped: &dyn Fn() -> bool,
+    mut line: impl FnMut(&str),
+) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    // a group of its own, so its workers end with it
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (tx, lines) = std::sync::mpsc::channel::<String>();
+    let streams: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|s| Box::new(s) as _),
+        child.stderr.take().map(|s| Box::new(s) as _),
+    ];
+    for mut stream in streams.into_iter().flatten() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let (mut read, mut open) = ([0u8; 4096], Vec::new());
+            while let Ok(n) = stream.read(&mut read) {
+                if n == 0 {
+                    break;
+                }
+                for b in &read[..n] {
+                    if matches!(b, b'\n' | b'\r') {
+                        if !open.is_empty() {
+                            let _ = tx.send(String::from_utf8_lossy(&open).into_owned());
+                            open.clear();
+                        }
+                    } else {
+                        open.push(*b);
+                    }
+                }
+            }
+            if !open.is_empty() {
+                let _ = tx.send(String::from_utf8_lossy(&open).into_owned());
+            }
+        });
+    }
+    drop(tx);
+    let group = format!("-{}", child.id());
+    let signal = |name: &str| {
+        let _ = std::process::Command::new("kill")
+            .args([name, "--", &group])
+            .stderr(Stdio::null())
+            .status();
+    };
+    let mut asked: Option<Instant> = None;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(250)) {
+            Ok(l) => line(&l),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        match asked {
+            None if stopped() => {
+                signal("-TERM");
+                asked = Some(Instant::now());
+            }
+            Some(t) if t.elapsed() > Duration::from_secs(5) => signal("-KILL"),
+            _ => {}
+        }
+    }
+    child.wait()
+}
+
 /// The `ludrift` terminal program, which runs Ludrift's helpers (the play-session tracker, the
 /// Steam session): `LUDRIFT_CLI`, else next to the running program, else on the PATH.
 pub fn ludrift_cli() -> Option<PathBuf> {
@@ -162,5 +238,40 @@ impl LaunchCommand {
             args,
             ..self
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tools_lines_come_from_both_streams() {
+        let mut got = Vec::new();
+        let status = follow(
+            std::process::Command::new("sh").args([
+                "-c",
+                "printf '10%%\\r20%%\\r'; echo done; echo bad >&2; exit 3",
+            ]),
+            &|| false,
+            |l| got.push(l.to_string()),
+        )
+        .unwrap();
+        got.sort();
+        assert_eq!(got, ["10%", "20%", "bad", "done"]);
+        assert_eq!(status.code(), Some(3));
+    }
+
+    #[test]
+    fn a_stopped_tool_ends_with_its_workers() {
+        let started = std::time::Instant::now();
+        let status = follow(
+            std::process::Command::new("sh").args(["-c", "sleep 60 & sleep 60; echo no"]),
+            &|| true,
+            |_| panic!("it printed nothing"),
+        )
+        .unwrap();
+        assert!(!status.success());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

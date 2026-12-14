@@ -65,6 +65,8 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (collection, game)
     );
     ",
+    // 2: the newer version there is of an installed copy
+    "ALTER TABLE entries ADD COLUMN update_version TEXT;",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

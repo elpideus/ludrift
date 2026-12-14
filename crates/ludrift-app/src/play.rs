@@ -3,7 +3,7 @@
 //! hasn't seen happen yet.
 
 use ludrift_core::playing::{Phase, Session};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 /// What a game is doing.
@@ -11,8 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 pub enum State {
     #[default]
     Idle,
-    /// Downloading into Ludrift: how far (0 to 1), once known.
-    Installing(Option<f32>),
+    /// Something is done to its files ("Installing", "Updating", "Checking files"): how far (0 to
+    /// 1), once known.
+    Working(&'static str, Option<f32>),
     /// Asked to start, not running yet.
     Starting,
     /// Running since (Unix seconds).
@@ -32,7 +33,8 @@ pub struct Play {
     starting: HashSet<i64>,
     /// Asked to stop here.
     stopping: HashSet<i64>,
-    installing: HashSet<i64>,
+    /// What was asked for here, until its progress shows.
+    working: BTreeMap<i64, &'static str>,
 }
 
 /// Why each game's last start failed, until it's started again or the line is closed. The program's,
@@ -56,8 +58,30 @@ pub fn forget_failure(game: i64) {
     failed().remove(&game);
 }
 
-/// Keeps the engine's failed starts (event `game.failed`).
+/// What's being downloaded or worked on now, by name: Ludrift doesn't quit under it.
+static WORK: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// What's being downloaded or worked on now.
+pub fn work() -> Vec<String> {
+    let work = WORK.lock().unwrap_or_else(|e| e.into_inner());
+    work.iter().cloned().collect()
+}
+
+/// Keeps the engine's failed starts (event `game.failed`) and what it works on
+/// (`downloads.progress`).
 pub fn listen(engine: &ludrift_core::Engine) {
+    engine.subscribe("downloads.progress", |e| {
+        let n = |k: &str| e.data[k].as_u64().unwrap_or(0);
+        let Some(name) = e.data["name"].as_str() else {
+            return;
+        };
+        let mut work = WORK.lock().unwrap_or_else(|e| e.into_inner());
+        if n("total") > 0 && n("done") >= n("total") {
+            work.remove(name);
+        } else {
+            work.insert(name.to_string());
+        }
+    });
     engine.subscribe("game.failed", |e| {
         if let (Some(game), Some(why)) = (e.data["game"].as_i64(), e.data["reason"].as_str()) {
             fail(game, why.to_string());
@@ -66,23 +90,34 @@ pub fn listen(engine: &ludrift_core::Engine) {
 }
 
 impl Play {
-    /// A game's state; `download` is its download's progress, when there is one.
-    pub fn of(&self, game: i64, download: Option<f32>) -> State {
+    /// A game's state; `job` is what its job does and how far it is, when there is one.
+    pub fn of(&self, game: i64, job: Option<(&'static str, Option<f32>)>) -> State {
         if let Some(s) = self.sessions.iter().find(|s| s.game == Some(game)) {
             return match s.phase {
                 Phase::Ending => State::Closing,
                 _ if self.stopping.contains(&game) => State::Stopping,
-                Phase::Starting => State::Starting,
+                // Steam fetching an update first
+                Phase::Starting => match job {
+                    Some((what, far)) => State::Working(what, far),
+                    None => State::Starting,
+                },
                 Phase::Running => State::Running(s.since),
             };
         }
         if self.starting.contains(&game) {
             State::Starting
-        } else if download.is_some() || self.installing.contains(&game) {
-            State::Installing(download)
+        } else if let Some((what, far)) = job {
+            State::Working(what, far)
+        } else if let Some(what) = self.working.get(&game) {
+            State::Working(what, None)
         } else {
             State::Idle
         }
+    }
+
+    /// Whether this game has a play session.
+    pub fn has_session(&self, game: i64) -> bool {
+        self.sessions.iter().any(|s| s.game == Some(game))
     }
 
     /// Whether any game is being played (its time on screen moves on).
@@ -114,12 +149,12 @@ impl Play {
         self.stopping.insert(game);
     }
 
-    pub fn installing(&mut self, game: i64, yes: bool) {
-        if yes {
-            self.installing.insert(game);
-        } else {
-            self.installing.remove(&game);
-        }
+    /// Work on its files was asked for here ("Updating"), or (`None`) is over.
+    pub fn working(&mut self, game: i64, what: Option<&'static str>) {
+        match what {
+            Some(w) => self.working.insert(game, w),
+            None => self.working.remove(&game),
+        };
     }
 }
 
@@ -167,7 +202,14 @@ mod tests {
         // Stop was for that session: the next one runs
         p.told(vec![session(1, Phase::Running)]);
         assert_eq!(p.of(1, None), State::Running(100));
-        assert_eq!(p.of(2, Some(0.4)), State::Installing(Some(0.4)));
+        p.working(2, Some("Updating"));
+        assert_eq!(p.of(2, None), State::Working("Updating", None));
+        assert_eq!(
+            p.of(2, Some(("Updating", Some(0.4)))),
+            State::Working("Updating", Some(0.4))
+        );
+        p.working(2, None);
+        assert_eq!(p.of(2, None), State::Idle);
     }
 
     #[test]

@@ -564,8 +564,11 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
-    let download = shell.jobs.read(cx).get(&game.name).map(|j| j.fraction());
-    let state = library.play.of(game.id, download);
+    let job = shell.jobs.read(cx).get(&game.name).map(|j| {
+        let far = (j.total > 0).then(|| j.fraction());
+        (j.doing(), far)
+    });
+    let state = library.play.of(game.id, job);
     let failure = crate::play::failure(game.id);
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
     let review_query = library.review_query.clone();
@@ -768,10 +771,10 @@ fn play_bar(
                     State::Idle if installed => b.icon(IconName::Play).label("Play"),
                     State::Idle => b.icon(Icon::new(Lucide::Download)).label("Install"),
                     State::Running(_) => b.icon(Icon::new(Lucide::CircleStop)).label("Stop"),
-                    State::Installing(Some(f)) => b
-                        .label(format!("Installing {}%", (f * 100.).floor()))
+                    State::Working(what, Some(f)) => b
+                        .label(format!("{what} {}%", (f * 100.).floor()))
                         .loading(true),
-                    State::Installing(None) => b.label("Installing…").loading(true),
+                    State::Working(what, None) => b.label(format!("{what}…")).loading(true),
                     State::Starting => b.label("Starting…").loading(true),
                     State::Stopping => b.label("Stopping…").loading(true),
                     State::Closing => b.label("Closing…").loading(true),
@@ -792,18 +795,43 @@ fn play_bar(
                     }
                 })),
         )
+        .when_some(
+            game.update
+                .clone()
+                .filter(|_| installed && *state == State::Idle),
+            |d, version| {
+                d.child(
+                    Button::new("update")
+                        .outline()
+                        .large()
+                        .label("Update")
+                        .tooltip(format!("There's a newer version: {version}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.library.update(cx, |l, cx| l.update(id, cx));
+                        })),
+                )
+            },
+        )
         // a start can take minutes (Steam fetching an update): it can be called off
-        .when(*state == State::Starting, |d| {
-            d.child(
-                Button::new("cancel-start")
-                    .ghost()
-                    .icon(IconName::Close)
-                    .tooltip("Don't start")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.library.update(cx, |l, cx| l.stop(id, cx));
-                    })),
-            )
-        })
+        // and so can work on its files
+        .when(
+            matches!(state, State::Starting | State::Working(..))
+                && !matches!(state, State::Working("Uninstalling", _)),
+            |d| {
+                d.child(
+                    Button::new("cancel")
+                        .ghost()
+                        .icon(IconName::Close)
+                        .tooltip(match state {
+                            State::Starting => "Don't start",
+                            _ => "Stop (what was downloaded stays)",
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.library.update(cx, |l, cx| l.cancel(id, cx));
+                        })),
+                )
+            },
+        )
         .child(
             Button::new("favorite")
                 .ghost()
@@ -908,6 +936,12 @@ fn more_menu(
 ) -> impl IntoElement {
     let id = game.id;
     let installed = game.installed;
+    // Ludrift looks after the files of these stores' games
+    let files = info.is_some_and(|i| {
+        i.copies
+            .iter()
+            .any(|c| c.installed && matches!(c.store.as_str(), "steam" | "epic" | "gog"))
+    });
     let folder = info.and_then(|i| i.copies.iter().find_map(|c| c.install_dir.clone()));
     let steam = info.and_then(|i| {
         i.copies
@@ -953,6 +987,16 @@ fn more_menu(
                         .icon(IconName::Copy)
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.copy_report(id, cx)).ok();
+                        }),
+                );
+            }
+            if files {
+                let library = library.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Check and repair files")
+                        .icon(Icon::new(Lucide::Wrench))
+                        .on_click(move |_, _, cx| {
+                            library.update(cx, |l, cx| l.repair(id, cx)).ok();
                         }),
                 );
             }

@@ -276,6 +276,62 @@ pub fn stop(page: &str, app: u64) -> Result<(), String> {
     .map(|_| ())
 }
 
+/// Has Steam check an installed game's files (`SteamClient.Apps.VerifyApp`, "Verify integrity"); it
+/// downloads the damaged ones afterwards by itself. [`verify_state`] follows it.
+pub fn verify(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
+    let js = format!(
+        r#"(async()=>{{
+{FIND_MANAGER}
+// nothing of it on screen, as for a launch
+if(typeof mgr.BShouldHandleGameActions==='function') mgr.BShouldHandleGameActions=()=>false;
+const v=window.__ludriftVerify={{id:null,done:0,total:0,task:''}};
+SteamClient.Apps.RegisterForGameActionTaskChange((id,app,action,task)=>{{
+  if(v.id!==null&&String(id)===String(v.id)&&(task==='Completed'||task==='Failed')) v.task=task;
+}});
+const k=await SteamClient.Apps.VerifyApp({app});
+if(!k||!k.nGameActionID) return 'no answer';
+v.id=k.nGameActionID;
+return 'ok';
+}})()"#
+    );
+    match eval(page, &js)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(format!("Steam's check: {why}")),
+        None => Err("Steam's check gave no answer.".into()),
+    }
+}
+
+/// How far the check is: `{"done", "total", "task"}`, files checked and "Completed" or "Failed" at
+/// the end.
+pub fn verify_state(page: &str) -> Result<Value, String> {
+    eval(
+        page,
+        r#"(async()=>{const v=window.__ludriftVerify; if(!v) return null;
+if(v.id!==null&&!v.task) await new Promise(r=>{
+  setTimeout(r,2000);
+  SteamClient.Apps.GetGameActionDetails(v.id,d=>{
+    if(d){ v.done=parseInt(d.strNumDone)||v.done; v.total=parseInt(d.strNumTotal)||v.total; }
+    r();
+  });
+});
+return {done:v.done,total:v.total,task:v.task};})()"#,
+    )
+}
+
+/// Has Steam fetch a game's update now (`SteamClient.Downloads.QueueAppUpdate`).
+pub fn update(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
+    // "0": this PC, as for an install
+    eval(
+        page,
+        &format!("(()=>{{SteamClient.Downloads.QueueAppUpdate({app},\"0\");return 'ok'}})()"),
+    )
+    .map(|_| ())
+}
+
 /// Whether Steam says the game runs (its interface's list of running apps).
 pub fn running(page: &str, app: u64) -> Result<bool, String> {
     check_app(app)?;

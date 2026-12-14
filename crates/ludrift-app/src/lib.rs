@@ -34,6 +34,7 @@ pub mod notices;
 pub mod pages;
 pub mod palette;
 pub mod panels;
+pub mod play;
 pub mod prefs_panel;
 pub mod setup;
 pub mod shell;

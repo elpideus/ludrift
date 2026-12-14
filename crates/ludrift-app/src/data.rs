@@ -127,6 +127,10 @@ pub struct Library {
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// A game waiting for "Uninstall?" to be answered.
     pub confirm_uninstall: Option<i64>,
+    /// What each game is doing: starting, running, installing…
+    pub play: crate::play::Play,
+    /// A running game waiting for "Stop?" to be answered.
+    pub confirm_stop: Option<i64>,
     /// News posts per game (empty: none, or the store didn't answer).
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
@@ -175,6 +179,8 @@ impl Library {
             verdicts: HashMap::new(),
             news: HashMap::new(),
             confirm_uninstall: None,
+            play: Default::default(),
+            confirm_stop: None,
             verdict_open: false,
             screenshot: 0,
             search: String::new(),
@@ -189,6 +195,7 @@ impl Library {
             fetching: HashSet::new(),
         };
         library.reload(true, cx);
+        library.ask_playing(cx);
         library.follow_changes(cx);
         library
     }
@@ -205,23 +212,52 @@ impl Library {
             });
         }
         cx.spawn(async move |this, cx| {
+            let mut looked = std::time::Instant::now();
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(500))
                     .await;
                 // many events in a row make one reload
-                if rx.try_iter().count() == 0 {
-                    if this.upgrade().is_none() {
-                        break;
+                let news = rx.try_iter().count() > 0;
+                // a game's time moves on, and a session that was killed tells nothing
+                let due = looked.elapsed() > std::time::Duration::from_secs(10);
+                let Ok(()) = this.update(cx, |l, cx| {
+                    if !news {
+                        if due && l.play.anything() {
+                            l.ask_playing(cx);
+                            cx.notify();
+                        }
+                        return;
                     }
-                    continue;
-                }
-                if this.update(cx, |l, cx| l.reload(false, cx)).is_err() {
+                    l.ask_playing(cx);
+                    l.reload(false, cx);
+                }) else {
                     break;
+                };
+                if due {
+                    looked = std::time::Instant::now();
                 }
             }
         })
         .detach();
+    }
+
+    /// Asks the engine which games are being played.
+    fn ask_playing(&self, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Now {
+            games: Vec<ludrift_core::playing::Session>,
+        }
+        self.call(
+            "game.playing",
+            Value::Null,
+            cx,
+            |this, result: Result<Now, String>, _| {
+                if let Ok(now) = result {
+                    this.play.told(now.games);
+                }
+            },
+        );
     }
 
     /// A library that loads nothing (for tests and pictures of an empty library).
@@ -243,6 +279,8 @@ impl Library {
             verdicts: HashMap::new(),
             news: HashMap::new(),
             confirm_uninstall: None,
+            play: Default::default(),
+            confirm_stop: None,
             verdict_open: false,
             screenshot: 0,
             search: String::new(),
@@ -408,6 +446,8 @@ impl Library {
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.screenshot = 0;
+            // it was about the game that was open
+            self.notice = None;
         }
         self.selected = Some(id);
         if self.info.as_ref().is_none_or(|i| i.game.id != id) {
@@ -476,23 +516,71 @@ impl Library {
         }
     }
 
-    /// Starts a game.
+    /// Starts a game. Its button follows from here; a start that fails says why on its page.
     pub fn launch(&mut self, id: i64, cx: &mut Context<Self>) {
-        let name = self
-            .games
-            .iter()
-            .find(|g| g.id == id)
-            .map(|g| g.name.clone())
-            .unwrap_or_default();
-        self.notice = Some(format!("Starting {name}…"));
+        if self.play.of(id, None) != crate::play::State::Idle {
+            return;
+        }
+        self.notice = None;
+        self.play.started(id);
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
             "game.launch",
             game,
             cx,
-            move |this, result: Result<Value, String>, _| {
+            move |this, result: Result<Value, String>, cx| {
+                if let Err(e) = result {
+                    this.play.not_started(id);
+                    crate::play::fail(id, e);
+                    return;
+                }
+                // its session shows within moments; if it never does, the button comes back
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(10))
+                        .await;
+                    this.update(cx, |l, cx| {
+                        l.play.not_started(id);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            },
+        );
+    }
+
+    /// Stops a running game (the window asked first).
+    pub fn stop(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.play.stopped(id);
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.stop",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
+                if let Err(e) = result {
+                    this.notice = Some(e);
+                    this.ask_playing(cx);
+                }
+            },
+        );
+    }
+
+    /// Puts a game's debug report on the clipboard.
+    pub fn copy_report(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.report",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
                 this.notice = Some(match result {
-                    Ok(_) => format!("Started {name}"),
+                    Ok(v) => {
+                        let text = v["report"].as_str().unwrap_or_default().to_string();
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                        "Report copied.".into()
+                    }
                     Err(e) => e,
                 });
             },
@@ -552,13 +640,15 @@ impl Library {
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
             .unwrap_or_default();
-        self.notice = Some(format!("Installing {name}. Progress: Downloads."));
+        self.notice = None;
+        self.play.installing(id, true);
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
             "game.install",
             game,
             cx,
             move |this, result: Result<Value, String>, cx| {
+                this.play.installing(id, false);
                 this.notice = Some(match result {
                     Ok(_) => format!("Installed {name}."),
                     Err(e) => e,

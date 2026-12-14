@@ -4,6 +4,7 @@
 //!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
 //!     ludrift-steam-bridge install <app id>                     installs it, no dialog
 //!     ludrift-steam-bridge play <app id>                        starts it, no Steam window
+//!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers; its
 //!                                                               notifications come to Ludrift
@@ -33,6 +34,7 @@ fn main() {
             .and_then(|a| cdp::accept_eula(&page()?, a, id, version).map(|_| "ok".to_string())),
         ["install", a] => app(a).and_then(|a| cdp::install(&page()?, a).map(|_| "ok".to_string())),
         ["play", a] => app(a).and_then(|a| cdp::play(&page()?, a).map(|_| "ok".to_string())),
+        ["stop", a] => app(a).and_then(|a| cdp::stop(&page()?, a).map(|_| "ok".to_string())),
         ["running", a] => app(a)
             .and_then(|a| cdp::running(&page()?, a))
             .map(|r| if r { "yes" } else { "no" }.to_string()),
@@ -43,6 +45,10 @@ fn main() {
         ["probe"] => page()
             .and_then(|p| cdp::take_notifications(&p))
             .map(|_| "ok".to_string()),
+        // the same, waiting only this many seconds
+        ["probe", secs] => cdp::steam_page(Duration::from_secs(secs.parse().unwrap_or(3)))
+            .and_then(|p| cdp::take_notifications(&p))
+            .map(|_| "ok".to_string()),
         ["notes"] => page()
             .and_then(|p| cdp::notifications(&p))
             .map(|n| serde_json::Value::Array(n).to_string()),
@@ -50,7 +56,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | play <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | play <app> | stop <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

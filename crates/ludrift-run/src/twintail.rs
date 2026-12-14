@@ -43,21 +43,6 @@ impl Ctx<'_> {
     }
 }
 
-fn notify(title: &str, text: &str) {
-    let _ = Command::new("notify-send")
-        .args([
-            "-a",
-            "TwintailLauncher",
-            "-i",
-            "twintaillauncher",
-            title,
-            text,
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 /// One query on Twintail's database; None when sqlite3 fails.
 fn sql(db: &Path, query: &str, write: bool) -> Option<String> {
     let mut c = Command::new("sqlite3");
@@ -243,7 +228,7 @@ fn update_runtime(c: &Ctx, broken_only: bool) -> bool {
             return true;
         }
         log("Steam Runtime 4 is broken, and the latest version can't be read (offline?)");
-        notify(
+        crate::tell::tell(
             "Steam Runtime 4 is missing",
             "It couldn't be downloaded (offline?), so the game can't start.",
         );
@@ -266,7 +251,7 @@ fn update_runtime(c: &Ctx, broken_only: bool) -> bool {
         "Steam Runtime 4: installing {want} (installed: {})",
         have.as_deref().unwrap_or("none, broken")
     ));
-    notify(
+    crate::tell::tell(
         "Updating Steam Runtime 4",
         "The game starts once it's installed, usually within a minute.",
     );
@@ -334,7 +319,7 @@ fn update_runtime(c: &Ctx, broken_only: bool) -> bool {
         log(&format!("keeping Steam Runtime 4 {h}"));
         return true;
     }
-    notify(
+    crate::tell::tell(
         "Steam Runtime 4 couldn't be installed",
         "See Ludrift's log: ~/.local/state/ludrift/launch.log",
     );
@@ -442,7 +427,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         } else {
             log("Twintail already open: showing its window");
             show_ttl();
-            notify(
+            crate::tell::tell(
                 "TwintailLauncher is already open",
                 "Press Play there to start the game.",
             );
@@ -483,7 +468,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
             "update: {name} has {installed}, {latest} is out: opening Twintail's window"
         ));
         let child = ttl().spawn();
-        notify(
+        crate::tell::tell(
             &format!("{} {latest} is available", c.game),
             "Update it in TwintailLauncher, then press Play there.",
         );
@@ -508,7 +493,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         Ok(child) => child,
         Err(e) => {
             log(&format!("couldn't start Twintail: {e}"));
-            notify(
+            crate::tell::cant_start(
                 "TwintailLauncher didn't start",
                 &format!("{}: {e}", ttl_path()),
             );
@@ -544,7 +529,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
                 shown = true;
                 if alive(&mut ttl) {
                     show_ttl();
-                    notify(
+                    crate::tell::tell(
                         &format!("The game closed after {ran} seconds"),
                         "TwintailLauncher stays open in case it needs an update or a repair.",
                     );
@@ -564,7 +549,7 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
                 ));
                 shown = true;
                 show_ttl();
-                notify(
+                crate::tell::tell(
                     "The game hasn't started",
                     "Have a look at TwintailLauncher's window.",
                 );

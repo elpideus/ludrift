@@ -15,7 +15,7 @@
 //!
 //! When any of these is missing, Ludrift doesn't open the port at all.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -77,6 +77,56 @@ pub fn available() -> bool {
 pub struct Private {
     /// The process holding the namespace (it becomes Steam's `steam.sh`).
     pub pid: u32,
+    /// That network, as the kernel names it (`net:[4026534043]`).
+    network: Option<PathBuf>,
+}
+
+impl Private {
+    /// The Steam whose process holding the network is `pid`.
+    pub fn of(pid: u32) -> Private {
+        Private {
+            pid,
+            network: std::fs::read_link(format!("/proc/{pid}/ns/net")).ok(),
+        }
+    }
+
+    /// Whether that Steam still runs.
+    pub fn alive(&self) -> bool {
+        Path::new(&format!("/proc/{}", self.pid)).exists()
+    }
+
+    /// Ends what a closed Steam left behind (one that crashed leaves its web helpers): only
+    /// programs of the Steam in `root`, only in this network.
+    pub fn end_rest(&self, root: &Path) {
+        let Some(network) = &self.network else {
+            return;
+        };
+        let root = root.display().to_string();
+        for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
+                continue;
+            };
+            let link = |name: &str| std::fs::read_link(e.path().join(name)).unwrap_or_default();
+            if link("ns/net") != *network {
+                continue;
+            }
+            // by its first word, or by its file (some of Steam's helpers call themselves
+            // /proc/self/exe)
+            let words = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+            let word = String::from_utf8_lossy(words.split(|b| *b == 0).next().unwrap_or(&[]));
+            let file = link("exe");
+            if steams_own(&word, &root) || steams_own(&file.display().to_string(), &root) {
+                // SAFETY: kill only sends a signal, to a process checked just above
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+/// Whether a program is the Steam in `root`'s or its container's (not a game's, or a browser a game
+/// opened).
+fn steams_own(program: &str, root: &str) -> bool {
+    program.starts_with(&format!("{root}/")) || program.ends_with("/pv-adverb")
 }
 
 /// Starts `steam` (its `steam.sh` with `args`, in its own environment) in a private network with
@@ -155,7 +205,7 @@ pub fn start(
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    Ok(Private { pid })
+    Ok(Private::of(pid))
 }
 
 /// Runs a program inside the private network of `private`, as the same user.
@@ -177,4 +227,18 @@ pub fn run_inside(
         .args(args)
         .stdin(Stdio::null())
         .output()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_steams_own_programs_are_swept_up() {
+        let root = "/g/Steam";
+        assert!(steams_own("/g/Steam/steamrt64/steamwebhelper", root));
+        assert!(steams_own("/usr/lib/pressure-vessel/x/pv-adverb", root));
+        assert!(!steams_own("/usr/bin/firefox", root));
+        assert!(!steams_own("/g/SteamGames/Cuphead/Cuphead.exe", root));
+    }
 }

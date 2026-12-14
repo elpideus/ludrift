@@ -3,6 +3,7 @@
 
 use crate::data::{self, Game, Layout, Library, Sort};
 use crate::drag;
+use crate::play::State;
 use crate::shell::Shell;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -563,6 +564,9 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
+    let download = shell.jobs.read(cx).get(&game.name).map(|j| j.fraction());
+    let state = library.play.of(game.id, download);
+    let failure = crate::play::failure(game.id);
     let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
     let review_query = library.review_query.clone();
     let has_reviews = library.has_reviews.contains(&game.id);
@@ -593,10 +597,12 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         .child(play_bar(
             &game,
             info.as_ref(),
+            &state,
             notice,
             shell.library.downgrade(),
             cx,
         ))
+        .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
         .child(
             div()
                 .id("details-body")
@@ -715,6 +721,7 @@ fn hero(game: &Game) -> impl IntoElement {
 fn play_bar(
     game: &Game,
     info: Option<&data::GameInfo>,
+    state: &State,
     notice: Option<String>,
     library: WeakEntity<Library>,
     cx: &mut Context<Shell>,
@@ -722,15 +729,20 @@ fn play_bar(
     let id = game.id;
     let installed = game.installed;
     let favorite = game.favorite;
-    let played = match game.last_played {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let played = match (state, game.last_played) {
+        (State::Running(since), _) => crate::play::running_for(*since, now),
         // opened, but not for a minute yet
-        Some(t) if game.playtime_minutes == 0 => format!("Last played {}", data::date(t)),
-        Some(t) => format!(
+        (_, Some(t)) if game.playtime_minutes == 0 => format!("Last played {}", data::date(t)),
+        (_, Some(t)) => format!(
             "{} · last played {}",
             data::playtime(game.playtime_minutes),
             data::date(t)
         ),
-        None => data::playtime(game.playtime_minutes),
+        (_, None) => data::playtime(game.playtime_minutes),
     };
     div()
         .mx_4()
@@ -746,25 +758,52 @@ fn play_bar(
         .border_color(theme::edge())
         .child(
             Button::new("play")
-                .primary()
-                .large()
-                .map(|b| {
-                    if installed {
-                        b.icon(IconName::Play).label("Play")
-                    } else {
-                        b.icon(Icon::new(Lucide::Download)).label("Install")
-                    }
+                // Play invites; Stop doesn't
+                .map(|b| match state {
+                    State::Running(_) => b.outline(),
+                    _ => b.primary(),
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.library.update(cx, |l, cx| {
-                        if installed {
-                            l.launch(id, cx)
-                        } else {
-                            l.install(id, cx)
-                        }
-                    });
+                .large()
+                .map(|b| match state {
+                    State::Idle if installed => b.icon(IconName::Play).label("Play"),
+                    State::Idle => b.icon(Icon::new(Lucide::Download)).label("Install"),
+                    State::Running(_) => b.icon(Icon::new(Lucide::CircleStop)).label("Stop"),
+                    State::Installing(Some(f)) => b
+                        .label(format!("Installing {}%", (f * 100.).floor()))
+                        .loading(true),
+                    State::Installing(None) => b.label("Installing…").loading(true),
+                    State::Starting => b.label("Starting…").loading(true),
+                    State::Stopping => b.label("Stopping…").loading(true),
+                    State::Closing => b.label("Closing…").loading(true),
+                })
+                .on_click(cx.listener({
+                    let state = state.clone();
+                    move |this, _, _, cx| {
+                        this.library.update(cx, |l, cx| match state {
+                            State::Idle if installed => l.launch(id, cx),
+                            State::Idle => l.install(id, cx),
+                            State::Running(_) => {
+                                // Ludrift asks first: unsaved progress goes
+                                l.confirm_stop = Some(id);
+                                cx.notify();
+                            }
+                            _ => {}
+                        });
+                    }
                 })),
         )
+        // a start can take minutes (Steam fetching an update): it can be called off
+        .when(*state == State::Starting, |d| {
+            d.child(
+                Button::new("cancel-start")
+                    .ghost()
+                    .icon(IconName::Close)
+                    .tooltip("Don't start")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.library.update(cx, |l, cx| l.stop(id, cx));
+                    })),
+            )
+        })
         .child(
             Button::new("favorite")
                 .ghost()
@@ -795,7 +834,10 @@ fn play_bar(
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(match state {
+                    State::Running(_) => theme::accent(),
+                    _ => theme::text_dim(),
+                })
                 .truncate()
                 .child(played),
         )
@@ -807,6 +849,55 @@ fn play_bar(
                 .text_color(theme::text_dim())
                 .child(n)
         }))
+}
+
+/// Why the game's last start failed, under its Play bar, until it's started again or closed.
+fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoElement {
+    let (report, close) = (library.clone(), library);
+    div()
+        .mx_4()
+        .mb_4()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded_xl()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::danger())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .child(format!("It didn't start. {why}")),
+        )
+        .child(
+            Button::new("copy-report")
+                .ghost()
+                .small()
+                .label("Copy report")
+                .tooltip("What to share when asking for help")
+                .on_click(move |_, _, cx| {
+                    report.update(cx, |l, cx| l.copy_report(id, cx)).ok();
+                }),
+        )
+        .child(
+            Button::new("close-failure")
+                .ghost()
+                .small()
+                .icon(IconName::Close)
+                .on_click(move |_, _, cx| {
+                    close
+                        .update(cx, |_, cx| {
+                            crate::play::forget_failure(id);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+        )
 }
 
 /// The ⋯ menu: the game's folder, its store page, uninstalling.
@@ -852,6 +943,16 @@ fn more_menu(
                         .icon(IconName::ExternalLink)
                         .on_click(move |_, _, _| {
                             open(&format!("https://store.steampowered.com/app/{app}/"))
+                        }),
+                );
+            }
+            {
+                let library = library.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Copy debug report")
+                        .icon(IconName::Copy)
+                        .on_click(move |_, _, cx| {
+                            library.update(cx, |l, cx| l.copy_report(id, cx)).ok();
                         }),
                 );
             }

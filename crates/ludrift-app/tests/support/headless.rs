@@ -31,6 +31,8 @@ pub struct View {
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
     pub downloading: bool,
+    /// The selected game's last start failed.
+    pub failed: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
@@ -56,6 +58,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         shell::init(cx);
     });
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
+    let games = library.clone();
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
     let mut shell_entity = None;
     let window = cx
@@ -107,6 +110,18 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+    }
+    if view.failed {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                if let Some(id) = l.selected {
+                    let why = "Steam is busy (an install or a game): try again when it's done.";
+                    ludrift_app::play::fail(id, why.into());
+                    cx.notify();
+                }
+            })
+        });
+        cx.run_until_parked();
     }
     if let Some((from, to)) = view.drag {
         use gpui_kit::{

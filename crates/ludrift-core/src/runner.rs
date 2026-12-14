@@ -15,8 +15,9 @@ pub struct LaunchCommand {
     /// Variables added to the environment.
     pub env: BTreeMap<String, String>,
     pub working_dir: Option<PathBuf>,
-    /// Whether the started process is the game itself, so its lifetime is the play session. False
-    /// when a launcher starts the game and returns (Steam): that store records playtime itself.
+    /// Whether the started process is the game itself, whose lifetime Ludrift records as playtime.
+    /// False when the store records playtime itself (Steam); its command stays until the game ends
+    /// all the same.
     pub is_game_process: bool,
     /// A command the whole launch runs inside (a wrapper script you set for the game): its program
     /// and arguments, put in front of everything else.

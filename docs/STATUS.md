@@ -83,7 +83,12 @@
   something is unread), which keeps the last 100 in `~/.local/state/ludrift/notifications.json`.
   Clicking either brings Ludrift forward at the game's page. A friend's messages in a row are one
   notification ("Ana (3 messages)", the newest text). The notifications belong to the program, not
-  its window, so they show with the window closed.
+  its window, so they show with the window closed. ludrift-run's own messages (a GPU the driver
+  refuses, low video memory) are Ludrift's notifications too. Event `notification.new`; `ludrift
+  notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
+  and a friend's real messages were taken; the toast showed above a fullscreen window and left
+  after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page;
+  with no Ludrift running, a notification started it windowless and showed.
 - **Ludrift lives in the tray** (StatusNotifierItem, via ksni): its icon is there whenever Ludrift
   runs, window open or not. A click brings the window (opening it when it's closed, brought
   forward with the desktop's activation token); its menu has Open Ludrift and Quit Ludrift.
@@ -94,11 +99,20 @@
   brings its window back. With no tray on the desktop, closing the window quits Ludrift unless a
   game plays. Checked live: the icon registered with Plasma's tray; with the window closed
   Ludrift stayed; a click on the icon opened the window; Quit ended it and took the icon away; a
-  copy started for a notification showed its icon and left after 31 s. Event `notification.new`; `ludrift
-  notification show` (never for AI) shows one by hand. Checked live: Steam's test notifications
-  and a friend's real messages were taken; the toast showed above a fullscreen window and left
-  after its time; over a running Cuphead, a click on it brought Ludrift forward at Cuphead's page;
-  with no Ludrift running, a notification started it windowless and showed.
+  copy started for a notification showed its icon and left after 31 s.
+- **The Play button follows the game:** Play, Starting… (it can be called off: Steam may fetch an
+  update first), Running with its time and **Stop** (asks first: unsaved progress is lost), Closing…
+  while saves sync, Installing 43%. Every game starts through a small tracker (`game track`) that
+  knows this whatever started it; `game playing` and `game stop` do the same from the terminal or
+  AI. Steam's games stop through Steam's own Stop; others by asking their processes to close (Wine's
+  too), ending them after ten seconds. One Steam game at a time; a second start says what runs.
+- **A game that doesn't start says why**, in a toast and on its page, instead of nothing: the store's
+  or Ludrift's own reason, else how it ended. Each game's last run is logged in
+  `~/.local/state/ludrift/logs`. **Copy debug report** (`game report`): this PC, how the game starts,
+  its changed settings and the log's end, without the user's name, sign-in codes or Steam id.
+  Checked with Ludrift's Cuphead in an invisible session: running after 12 s, stopped 2 s after
+  Stop, all closed 8 s later; a start called off; a Steam that dies while starting, told at once and
+  nothing of it left behind.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
@@ -107,9 +121,8 @@
   Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
   stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
   for any game: type its name, press Enter.
-- Not tried end to end here (they need downloads, your accounts and windows on your screen): installing
-  and signing in to Ludrift's Steam, the Epic and GOG sign-ins, launching and installing games through
-  them, moving your games in.
+- Not tried end to end yet: installing and starting an Epic or GOG game, a Steam game with a license
+  to accept, moving your games in.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
   from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A
   screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
@@ -145,7 +158,7 @@
 
 ## Checks
 
-189 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+200 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -155,7 +168,17 @@
 
 ## Next
 
-- aria2 for Ludrift's own downloads, torrents
-- IsThereAnyDeal as a third price source once a key can be set (question 7); a wishlist with alerts
-- moving games in from your own Twintail
-- trailers (streamed through GStreamer)
+What the spec wants in version 1 and isn't there yet, in the order I plan it:
+
+1. **Looking after installed games:** updates, verify and repair, size on disk, moving a game to
+   another drive (Epic and GOG games don't update themselves; Steam's do when they start)
+2. a license question that comes while the window is closed (installs go on in the tray)
+3. a game outside Ludrift: a desktop entry per game, `ludrift://` links
+4. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
+5. the download engine (aria2): DRM-free installers, pasted links, torrents
+6. several ways to start a game; base prefixes shared between games
+7. community profiles (question 6)
+8. translations, full keyboard control, reduced motion, a sync folder
+
+Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
+trailers (streamed through GStreamer).

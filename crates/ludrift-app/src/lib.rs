@@ -12,6 +12,7 @@
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
+//! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
 //! - [`libraries`]: which library a game goes to, when there's a choice.
@@ -30,6 +31,7 @@ pub mod asks;
 pub mod assets;
 pub mod clips;
 pub mod data;
+pub mod downloads;
 pub mod drag;
 pub mod game_settings;
 pub mod jobs;

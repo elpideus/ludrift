@@ -672,6 +672,149 @@ impl Store for GogStore {
     }
 }
 
+/// A file of a game's offline installers and extras, as Ludrift's downloads name it:
+/// `gog://<product>/<installer or bonus>/<file>`.
+fn file_link(downlink: &str) -> Option<String> {
+    let (product, rest) = downlink.strip_prefix(PRODUCTS)?.split_once("/downlink/")?;
+    let link = format!("gog://{product}/{rest}");
+    (file_address(&link).is_some()).then_some(link)
+}
+
+/// Where GOG gives the address of a file named by [`file_link`].
+fn file_address(link: &str) -> Option<String> {
+    let mut parts = link.strip_prefix("gog://")?.split('/');
+    let (product, kind, file) = (parts.next()?, parts.next()?, parts.next()?);
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    (parts.next().is_none()
+        && product.chars().all(|c| c.is_ascii_digit())
+        && plain(product)
+        && plain(kind)
+        && plain(file))
+    .then(|| format!("{PRODUCTS}{product}/downlink/{kind}/{file}"))
+}
+
+const PRODUCTS: &str = "https://api.gog.com/products/";
+
+/// One installer (or an extra: a manual, a soundtrack) of a game, to keep.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Installer {
+    pub name: String,
+    /// installer, patch, language pack, or what kind of extra (manuals, audio…).
+    pub kind: String,
+    /// windows, mac, linux; none for an extra.
+    pub os: Option<String>,
+    /// "English"; none for an extra.
+    pub language: Option<String>,
+    pub version: Option<String>,
+    pub size_bytes: u64,
+    /// Its files, to give to `downloads add`.
+    pub links: Vec<String>,
+}
+
+/// What GOG's product data offers to download, the installers first.
+pub fn installers_of(v: &Value) -> Vec<Installer> {
+    let text = |i: &Value, k: &str| i[k].as_str().map(str::trim).map(str::to_string);
+    let mut out = Vec::new();
+    for (list, kind) in [
+        ("installers", "installer"),
+        ("patches", "patch"),
+        ("language_packs", "language pack"),
+        ("bonus_content", ""),
+    ] {
+        for i in v["downloads"][list].as_array().into_iter().flatten() {
+            let links: Vec<String> = i["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| file_link(f["downlink"].as_str()?))
+                .collect();
+            if links.is_empty() {
+                continue;
+            }
+            out.push(Installer {
+                name: text(i, "name").unwrap_or_default(),
+                kind: match kind {
+                    "" => text(i, "type").unwrap_or_else(|| "extra".into()),
+                    k => k.into(),
+                },
+                os: text(i, "os").filter(|_| !kind.is_empty()),
+                language: text(i, "language_full").filter(|_| !kind.is_empty()),
+                version: text(i, "version").filter(|v| !v.is_empty()),
+                size_bytes: i["total_size"].as_u64().unwrap_or(0),
+                links,
+            });
+        }
+    }
+    out
+}
+
+/// GOG's answer at an address of its API, as the signed-in user.
+fn ask(url: &str) -> Result<Value, String> {
+    let token = token()?;
+    let text = agent()
+        .get(url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(401 | 403 | 404) => {
+                "GOG doesn't give it: is the game in your library there?".to_string()
+            }
+            e => format!("GOG didn't answer: {e}"),
+        })?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("GOG: {e}"))?;
+    serde_json::from_str(&text).map_err(|_| "GOG sent no data".into())
+}
+
+/// A file's name and checksum, from the description GOG keeps beside it.
+fn name_and_md5(xml: &str) -> (Option<String>, Option<String>) {
+    let head = xml.split('>').next().unwrap_or_default();
+    let value = |key: &str| {
+        let (_, rest) = head.split_once(&format!(" {key}=\""))?;
+        let v = rest.split('"').next()?;
+        (!v.is_empty()).then(|| ludrift_core::text::plain_from_html(v))
+    };
+    let md5 = value("md5").filter(|m| m.len() == 32 && m.chars().all(|c| c.is_ascii_hexdigit()));
+    (value("name"), md5)
+}
+
+/// The address a file is at for now, its name, and its checksum.
+fn resolve(link: &str) -> Result<Value, String> {
+    let address = file_address(link).ok_or_else(|| format!("{link} isn't a GOG file."))?;
+    let v = ask(&address)?;
+    let url = v["downlink"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))
+        .ok_or("GOG gave no address for it.")?;
+    // an extra may have no description: its name is in its address then
+    let described = v["checksum"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))
+        .and_then(|u| agent().get(u).call().ok()?.body_mut().read_to_string().ok())
+        .map(|xml| name_and_md5(&xml));
+    let (name, md5) = described.unwrap_or_default();
+    Ok(serde_json::json!({ "url": url, "name": name, "md5": md5 }))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProductInput {
+    /// The game's GOG id, as `game info` shows it (1207660973).
+    id: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LinkInput {
+    /// A file's link, as `gog installers` shows it.
+    link: String,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SignInInput {
@@ -705,6 +848,22 @@ impl Module for GogModule {
                     "sign_in_page": SIGN_IN_URL,
                 }))
             },
+        ));
+        r.action(action(
+            "gog.installers",
+            "Lists a game's offline installers and extras (manuals, soundtracks) on GOG, yours to keep: give a file's link to downloads add.",
+            Safety::Reads,
+            |_, i: ProductInput| {
+                ask(&format!("{PRODUCTS}{}?expand=downloads", i.id))
+                    .map(|v| installers_of(&v))
+                    .map_err(ActionError::Failed)
+            },
+        ));
+        r.action(action(
+            "gog.link",
+            "Gives the address a GOG file is at for a while (the downloads ask for it themselves).",
+            Safety::NeverForAi,
+            |_, i: LinkInput| resolve(&i.link).map_err(ActionError::Failed),
         ));
         r.action(action(
             "gog.sign-in",
@@ -782,6 +941,49 @@ mod tests {
     }
 
     use serde_json::json;
+
+    #[test]
+    fn installers_and_extras() {
+        let file =
+            |d: &str| json!([{ "id": "x", "size": 5, "downlink": format!("{PRODUCTS}{d}") }]);
+        let v = json!({ "downloads": {
+            "installers": [
+                { "id": "installer_windows_en", "name": "Alone", "os": "windows", "language": "en",
+                  "language_full": "English", "version": "1.0 CS", "total_size": 144703488,
+                  "files": file("12/downlink/installer/en1installer0") },
+                { "name": "Odd", "os": "windows", "files": [{ "downlink": "https://evil.example/x" }] },
+            ],
+            "patches": [], "language_packs": [],
+            "bonus_content": [{ "id": 55623, "name": "AITD 3 manual", "type": "manuals",
+                "total_size": 11534336, "files": file("12/downlink/product_bonus/55623") }],
+        }});
+        let all = installers_of(&v);
+        assert_eq!(all.len(), 2, "only GOG's own files");
+        assert_eq!(all[0].links, ["gog://12/installer/en1installer0"]);
+        assert_eq!(all[0].language.as_deref(), Some("English"));
+        assert_eq!((all[1].kind.as_str(), &all[1].os), ("manuals", &None));
+        assert_eq!(
+            file_address(&all[1].links[0]).unwrap(),
+            "https://api.gog.com/products/12/downlink/product_bonus/55623"
+        );
+        for bad in [
+            "gog://12/installer",
+            "gog://12/../user",
+            "gog://x/installer/a",
+            "gog://12/a/b/c",
+        ] {
+            assert_eq!(file_address(bad), None, "{bad}");
+        }
+        let xml = "<file name=\"setup_alone_(28191).exe\" available=\"1\" md5=\"cda469d7ab60708290907b43e66dedb8\" chunks=\"14\">\r\n<chunk md5=\"0\">";
+        assert_eq!(
+            name_and_md5(xml),
+            (
+                Some("setup_alone_(28191).exe".into()),
+                Some("cda469d7ab60708290907b43e66dedb8".into())
+            )
+        );
+        assert_eq!(name_and_md5("no xml"), (None, None));
+    }
 
     #[test]
     fn codes_from_the_landing_address() {

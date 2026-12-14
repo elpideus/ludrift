@@ -14,6 +14,8 @@ pub struct Job {
     pub what: String,
     pub done: u64,
     pub total: u64,
+    /// While it's paused: when it goes on.
+    pub why: String,
 }
 
 impl Job {
@@ -100,6 +102,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
                 what: d["what"].as_str().unwrap_or_default().to_string(),
                 done: field("done"),
                 total: field("total"),
+                why: d["why"].as_str().unwrap_or_default().to_string(),
             })
             .ok();
         }
@@ -144,6 +147,7 @@ mod tests {
             what: String::new(),
             done: 10,
             total: 100,
+            why: String::new(),
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.update(Job {
@@ -151,6 +155,7 @@ mod tests {
             what: String::new(),
             done: 100,
             total: 100,
+            why: String::new(),
         });
         assert!(j.running.is_empty());
         assert_eq!(j.finished, ["GE-Proton10-26"]);

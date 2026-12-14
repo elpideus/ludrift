@@ -27,6 +27,7 @@ pub mod prefs;
 pub mod runner;
 pub mod store;
 pub mod text;
+pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};

@@ -4990,6 +4990,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-downloads"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "ureq",
+]
+
+[[package]]
 name = "ludrift-ipc"
 version = "0.1.0"
 dependencies = [
@@ -5048,6 +5062,7 @@ dependencies = [
  "ludrift-clips",
  "ludrift-core",
  "ludrift-detect",
+ "ludrift-downloads",
  "ludrift-library",
  "ludrift-migrate",
  "ludrift-prices",

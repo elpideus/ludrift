@@ -228,6 +228,32 @@ fn a_link_asks_before_it_starts_a_game() {
 }
 
 #[test]
+fn downloads_show_and_can_be_added() {
+    let draw = |links, adding| {
+        support::headless::render(View {
+            empty: true,
+            panel: Some(Panel::Downloads),
+            links,
+            adding,
+            ..View::default()
+        })
+    };
+    let (Ok(none), Ok(list), Ok(add)) = (draw(false, false), draw(true, false), draw(false, true))
+    else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the list makes the panel longer: its margin reaches further down
+    let scale = none.width() / WINDOW_SIZE.0 as u32;
+    let margin = WINDOW_SIZE.0 - theme::PANEL_WIDTH - 16. + 8.;
+    let at = |i: &RgbaImage| hex(i, margin as u32 * scale, 250 * scale);
+    assert_ne!(at(&none), DARK_FLYOUT);
+    assert_eq!(at(&list), DARK_FLYOUT);
+    // the dialog darkens the window around it
+    assert_ne!(hex(&add, 4, 4), DARK_GROUND);
+}
+
+#[test]
 fn failures_and_updates_show() {
     let view = View {
         empty: true,

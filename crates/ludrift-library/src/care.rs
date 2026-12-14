@@ -2,13 +2,14 @@
 //! thing at a time per game, and never while it's being played. Each shows in Downloads while it
 //! runs (event `downloads.progress`) and tells how it ended, window open or not.
 //!
-//! While any game runs the work waits ([`Pause`], a preference): a download is stopped as the user
-//! would stop it, and goes on from what it has once the game is closed.
+//! While any game runs, and outside the user's download hours, the work waits ([`Pause`],
+//! [`ludrift_core::waiting`]): a download is stopped as the user would stop it, and goes on from
+//! what it has afterwards.
 
 use crate::launch;
 use crate::model::Copy;
 use crate::{db, folders, queries};
-use ludrift_core::prefs::Prefs;
+use ludrift_core::waiting::{self, Wait};
 use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Store, playing};
 use serde::Serialize;
 use std::cell::Cell;
@@ -136,43 +137,48 @@ impl Drop for Turn {
     }
 }
 
-/// Whether work waits now because a game runs. It's asked often: the sessions are read once a
-/// second.
+/// Whether work waits now, and why. It's asked often: looked up once a second.
 struct Pause {
-    /// This work gives way to games.
+    /// This work can wait.
     on: bool,
-    looked: Cell<(Option<Instant>, bool)>,
-    playing: fn() -> bool,
+    looked: Cell<(Option<Instant>, Option<Wait>)>,
+    look: fn() -> Option<Wait>,
 }
 
 impl Pause {
     fn of(work: Work) -> Pause {
         Pause {
-            on: work != Work::Uninstall && Prefs::load().while_playing.pause_downloads,
-            looked: Cell::new((None, false)),
-            playing: playing::anyone,
+            on: work != Work::Uninstall,
+            looked: Cell::new((None, None)),
+            look: match work {
+                // a move downloads nothing: only games matter to it
+                Work::Move => || waiting::now().filter(|w| *w == Wait::Game),
+                _ => waiting::now,
+            },
         }
     }
 
-    fn now(&self) -> bool {
+    fn now(&self) -> Option<Wait> {
         if !self.on {
-            return false;
+            return None;
         }
         let (at, was) = self.looked.get();
         if at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return was;
         }
-        let now = (self.playing)();
+        let now = (self.look)();
         self.looked.set((Some(Instant::now()), now));
         now
     }
 
-    /// Waits until no game runs; `told` hears once that it waits. False: `stopped` meanwhile.
-    fn wait(&self, stopped: &dyn Fn() -> bool, told: impl FnOnce()) -> bool {
-        if self.now() {
-            told();
-        }
-        while self.now() {
+    /// Waits until it may go on; `told` hears why, when that changes. False: `stopped` meanwhile.
+    fn wait(&self, stopped: &dyn Fn() -> bool, told: impl Fn(Wait)) -> bool {
+        let mut last = None;
+        while let Some(why) = self.now() {
+            if last != Some(why) {
+                told(why);
+                last = Some(why);
+            }
             if stopped() {
                 return false;
             }
@@ -182,20 +188,20 @@ impl Pause {
     }
 }
 
-/// Does a piece of work that gives way to games: `once` runs it until it's done or told to stop,
-/// again after each game.
+/// Does a piece of work that can wait: `once` runs it until it's done or told to stop, again after
+/// each wait.
 fn giving_way(
     pause: &Pause,
     stopped: &dyn Fn() -> bool,
-    waits: &dyn Fn(),
+    waits: &dyn Fn(Wait),
     once: impl Fn(&dyn Fn() -> bool) -> Result<(), String>,
 ) -> Result<(), String> {
     loop {
         if !pause.wait(stopped, waits) {
             return Err(STOPPED.into());
         }
-        let result = once(&|| stopped() || pause.now());
-        // stopped, and not by the user: a game started
+        let result = once(&|| stopped() || pause.now().is_some());
+        // stopped, and not by the user: it has to wait
         if stopped() || result.as_ref().err().map(String::as_str) != Some(STOPPED) {
             return result;
         }
@@ -248,7 +254,14 @@ pub fn work(
         show(serde_json::json!(work), done, total);
     };
     let stopped = || hold.stopped();
-    let waits = || show("paused".into(), far.get().0, far.get().1);
+    let waits = |why: Wait| {
+        let (done, total) = far.get();
+        cx.emit(Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": name, "what": "paused", "done": done, "total": total,
+                "why": why.text() }),
+        ));
+    };
     let pause = Pause::of(work);
     let result = match Turn::of(&copy.store, &stopped, || show("wait".into(), 0, 0)) {
         // a move can't go on from what it has: it waits where it is, between two pieces of a file
@@ -380,11 +393,12 @@ mod tests {
         static PLAYS: AtomicBool = AtomicBool::new(false);
         let pause = || Pause {
             on: true,
-            looked: Cell::new((None, false)),
-            playing: || PLAYS.load(Ordering::Relaxed),
+            looked: Cell::new((None, None)),
+            look: || PLAYS.load(Ordering::Relaxed).then_some(Wait::Game),
         };
         let (runs, waited) = (Cell::new(0), Cell::new(0));
-        let waits = || {
+        let waits = |why: Wait| {
+            assert_eq!(why, Wait::Game);
             waited.set(waited.get() + 1);
             // the game is closed a moment later
             std::thread::spawn(|| {
@@ -407,10 +421,10 @@ mod tests {
         assert_eq!((result, runs.get(), waited.get()), (Ok(()), 2, 1));
         // the user's own stop ends it, also while it waits; a failure isn't tried again
         PLAYS.store(true, Ordering::Relaxed);
-        let stop = giving_way(&pause(), &|| true, &|| (), |_| panic!("it waits"));
+        let stop = giving_way(&pause(), &|| true, &|_| (), |_| panic!("it waits"));
         assert_eq!(stop, Err(STOPPED.into()));
         PLAYS.store(false, Ordering::Relaxed);
-        let fails = giving_way(&pause(), &|| false, &|| (), |_| Err("No room.".into()));
+        let fails = giving_way(&pause(), &|| false, &|_| (), |_| Err("No room.".into()));
         assert_eq!(fails, Err("No room.".into()));
         // turned off, games don't matter
         PLAYS.store(true, Ordering::Relaxed);
@@ -419,7 +433,7 @@ mod tests {
             ..pause()
         };
         assert!(
-            giving_way(&off, &|| false, &|| panic!("no wait"), |s| {
+            giving_way(&off, &|| false, &|_| panic!("no wait"), |s| {
                 assert!(!s());
                 Ok(())
             })

@@ -34,6 +34,8 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_prices::PricesModule));
     #[cfg(feature = "clips")]
     list.push(Box::new(ludrift_clips::ClipsModule));
+    #[cfg(feature = "downloads")]
+    list.push(Box::new(ludrift_downloads::DownloadsModule));
     #[cfg(feature = "shortcuts")]
     list.push(Box::new(ludrift_shortcuts::ShortcutsModule));
     #[cfg(feature = "verdict")]

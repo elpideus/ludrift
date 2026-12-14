@@ -92,6 +92,11 @@ pub fn check(root: &Path) -> Vec<Check> {
             fix: Some("Install Steam's udev rules (steam-devices, or the steam package)."),
         },
         Check {
+            check: "aria2",
+            ok: on_path("aria2c"),
+            fix: Some("Install aria2. Ludrift downloads links and torrents with it."),
+        },
+        Check {
             check: "Python 3",
             ok: on_path("python3"),
             fix: Some("Install Python 3. Ludrift's umu-launcher runs on it."),

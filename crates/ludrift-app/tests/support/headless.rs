@@ -17,6 +17,8 @@ pub struct View {
     pub panel: Option<Panel>,
     /// The library loads nothing; else it reads the real library (or `LUDRIFT_LIBRARY`'s).
     pub empty: bool,
+    /// A few pretend games in an empty library (tests never read the real one).
+    pub pretend: bool,
     /// Ctrl+K's palette is open.
     pub palette: bool,
     /// An AI assistant asks to change something (the approval dialog shows).
@@ -117,6 +119,20 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+    }
+    if view.pretend {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                for (id, name) in ["Cuphead", "Syberia", "Warframe"].into_iter().enumerate() {
+                    let game = serde_json::json!({ "id": id + 1, "name": name,
+                        "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
+                    l.games.extend(serde_json::from_value(game));
+                }
+                l.selected = Some(1);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
     }
     if view.updates {
         cx.update(|cx| {

@@ -209,9 +209,29 @@ fn the_question_answers_to_clicks() {
 }
 
 #[test]
+fn a_link_asks_before_it_starts_a_game() {
+    let draw = |linked| {
+        support::headless::render(View {
+            empty: true,
+            pretend: true,
+            linked,
+            ..View::default()
+        })
+    };
+    let (Ok(page), Ok(asked)) = (draw(false), draw(true)) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the question's margin in the middle, the window darkened around it
+    assert_eq!(hex(&page, 4, 4), DARK_GROUND);
+    assert_ne!(hex(&asked, 4, 4), DARK_GROUND);
+}
+
+#[test]
 fn failures_and_updates_show() {
-    // drawn over the real library, when there's one with a game; only that it renders is checked
     let view = View {
+        empty: true,
+        pretend: true,
         failed: true,
         updates: true,
         downloading: true,

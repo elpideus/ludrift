@@ -33,6 +33,8 @@ pub struct View {
     pub downloading: bool,
     /// The selected game's last start failed.
     pub failed: bool,
+    /// The first few installed games have an update.
+    pub updates: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
@@ -84,7 +86,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     if view.downloading {
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": "Warframe", "done": 42, "total": 100 }),
+            serde_json::json!({ "name": "Warframe", "what": "update", "done": 42, "total": 100 }),
         ));
     }
     if view.ai_request {
@@ -110,6 +112,22 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+    }
+    if view.updates {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let chosen = l.selected;
+                for g in l.games.iter_mut().take(2) {
+                    g.installed = true;
+                    g.update = Some("1.4.2".into());
+                }
+                if let Some(g) = l.games.iter_mut().find(|g| Some(g.id) == chosen) {
+                    g.update = Some("1.4.2".into());
+                }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
     }
     if view.failed {
         cx.update(|cx| {

@@ -10,6 +10,7 @@
 //! - [`model`]: what the actions take and return.
 
 pub mod art;
+pub mod care;
 pub mod db;
 pub mod launch;
 pub mod model;
@@ -427,7 +428,7 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                launch::install(cx, id, g.store.as_deref()).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Install).map_err(failed)
             },
         ));
         r.action(action(
@@ -437,12 +438,42 @@ impl Module for LibraryModule {
             |_, a: AnswerInput| launch::answer(a.id, a.accept).map_err(failed),
         ));
         r.action(action(
+            "game.update",
+            "Brings an installed game up to date (it may take long; progress shows in Downloads).",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                care::work(cx, id, g.store.as_deref(), care::Work::Update).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.repair",
+            "Checks every file of an installed game and downloads the damaged and missing ones.",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                care::work(cx, id, g.store.as_deref(), care::Work::Repair).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.cancel",
+            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there.",
+            Safety::Changes,
+            |_, g: GameRef| {
+                let (id, name) = with_game(&g.game, |conn, id| {
+                    Ok((id, queries::info(conn, id)?.summary.name))
+                })?;
+                care::stop(id, &name).map_err(failed)?;
+                Ok(serde_json::json!({ "game": name, "stopping": true }))
+            },
+        ));
+        r.action(action(
             "game.uninstall",
-            "Asks the game's store to uninstall it (the store asks you to confirm).",
+            "Uninstalls a game at once: its folder is deleted. Saves kept outside it (the cloud, its prefix) stay.",
             Safety::NeverForAi,
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                launch::uninstall(cx, id, g.store.as_deref()).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Uninstall).map_err(failed)
             },
         ));
         r.action(action(

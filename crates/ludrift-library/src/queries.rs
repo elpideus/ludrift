@@ -77,13 +77,14 @@ fn save_store_games(
         }
         tx.execute(
             "INSERT INTO entries (game, store, store_id, name, installed, install_dir, size_bytes,
-                playtime_minutes, last_played, cover, hero, logo, icon)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                playtime_minutes, last_played, cover, hero, logo, icon, update_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (store, store_id) DO UPDATE SET
                 name = excluded.name, installed = excluded.installed,
                 install_dir = excluded.install_dir, size_bytes = excluded.size_bytes,
                 playtime_minutes = excluded.playtime_minutes, last_played = excluded.last_played,
-                cover = excluded.cover, hero = excluded.hero, logo = excluded.logo, icon = excluded.icon",
+                cover = excluded.cover, hero = excluded.hero, logo = excluded.logo, icon = excluded.icon,
+                update_version = excluded.update_version",
             params![
                 game,
                 store,
@@ -98,6 +99,7 @@ fn save_store_games(
                 g.art.hero,
                 g.art.logo,
                 g.art.icon,
+                g.update,
             ],
         )?;
     }
@@ -112,7 +114,7 @@ fn save_store_games(
     drop(stmt);
     for id in gone {
         tx.execute(
-            "UPDATE entries SET installed = 0 WHERE store = ?1 AND store_id = ?2",
+            "UPDATE entries SET installed = 0, update_version = NULL WHERE store = ?1 AND store_id = ?2",
             params![store, id],
         )?;
     }
@@ -162,7 +164,7 @@ struct EntryRow {
 fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
     let mut stmt = conn.prepare(
         "SELECT game, store, store_id, installed, install_dir, size_bytes, playtime_minutes,
-                last_played, cover, hero, logo, icon
+                last_played, cover, hero, logo, icon, update_version
          FROM entries ORDER BY store, store_id",
     )?;
     let mut out: HashMap<i64, Vec<EntryRow>> = HashMap::new();
@@ -178,6 +180,7 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
                     size_bytes: r.get::<_, Option<i64>>(5)?.map(|s| s.max(0) as u64),
                     playtime_minutes: r.get::<_, i64>(6)?.max(0) as u64,
                     last_played: r.get(7)?,
+                    update: r.get(12)?,
                 },
                 art: Art {
                     cover: r.get(8)?,
@@ -252,6 +255,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 name: row.name.clone(),
                 stores,
                 installed: own.iter().any(|e| e.copy.installed),
+                update: own.iter().find_map(|e| e.copy.update.clone()),
                 playtime_minutes: own.iter().map(|e| e.copy.playtime_minutes).sum::<u64>()
                     + tracked,
                 last_played: own

@@ -29,6 +29,9 @@ pub struct Game {
     pub stores: Vec<String>,
     #[serde(default)]
     pub installed: bool,
+    /// The newer version there is of it.
+    #[serde(default)]
+    pub update: Option<String>,
     #[serde(default)]
     pub playtime_minutes: u64,
     pub last_played: Option<i64>,
@@ -567,6 +570,25 @@ impl Library {
         );
     }
 
+    /// Stops what is being done to a game's files; a game Steam updates before it starts isn't
+    /// started.
+    pub fn cancel(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.play.has_session(id) {
+            return self.stop(id, cx);
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.cancel",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, _| {
+                if let Err(e) = result {
+                    this.notice = Some(e);
+                }
+            },
+        );
+    }
+
     /// Puts a game's debug report on the clipboard.
     pub fn copy_report(&mut self, id: i64, cx: &mut Context<Self>) {
         let game = serde_json::json!({ "game": format!("#{id}") });
@@ -632,27 +654,52 @@ impl Library {
         }
     }
 
-    /// Installs a game from its store; progress shows in Downloads.
+    /// Installs a game.
     pub fn install(&mut self, id: i64, cx: &mut Context<Self>) {
-        let name = self
-            .games
-            .iter()
-            .find(|g| g.id == id)
-            .map(|g| g.name.clone())
-            .unwrap_or_default();
+        self.work(id, "game.install", "Installing", "Installed.", cx);
+    }
+
+    /// Brings a game up to date.
+    pub fn update(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.work(id, "game.update", "Updating", "Up to date.", cx);
+    }
+
+    /// Checks a game's files and replaces the damaged ones.
+    pub fn repair(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.work(
+            id,
+            "game.repair",
+            "Checking files",
+            "Its files are fine.",
+            cx,
+        );
+    }
+
+    /// Does one of the things Ludrift does to a game's files; its button follows, `done` is said at
+    /// the end (or why it didn't work).
+    fn work(
+        &mut self,
+        id: i64,
+        action: &'static str,
+        doing: &'static str,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
-        self.play.installing(id, true);
+        self.play.working(id, Some(doing));
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
-            "game.install",
+            action,
             game,
             cx,
             move |this, result: Result<Value, String>, cx| {
-                this.play.installing(id, false);
-                this.notice = Some(match result {
-                    Ok(_) => format!("Installed {name}."),
-                    Err(e) => e,
-                });
+                this.play.working(id, None);
+                if this.selected == Some(id) {
+                    this.notice = Some(match result {
+                        Ok(_) => done.into(),
+                        Err(e) => e,
+                    });
+                }
                 this.reload(false, cx);
             },
         );
@@ -680,22 +727,7 @@ impl Library {
 
     /// Asks the game's store to uninstall it (the store asks to confirm).
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        struct Uninstalling {
-            next: String,
-        }
-        let game = serde_json::json!({ "game": format!("#{id}") });
-        self.call(
-            "game.uninstall",
-            game,
-            cx,
-            move |this, result: Result<Uninstalling, String>, _| {
-                this.notice = Some(match result {
-                    Ok(u) => u.next,
-                    Err(e) => e,
-                });
-            },
-        );
+        self.work(id, "game.uninstall", "Uninstalling", "Uninstalled.", cx);
     }
 
     /// Sets a game's status, then shows the change.

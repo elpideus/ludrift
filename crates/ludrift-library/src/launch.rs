@@ -23,7 +23,7 @@ static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1);
 
 /// Puts a store's question to the user (event `install.question`) and waits for the answer
 /// (`install answer`), up to half an hour. No answer is a no.
-fn ask(cx: &Context, q: &Question) -> bool {
+pub(crate) fn ask(cx: &Context, q: &Question) -> bool {
     let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     WAITING
@@ -189,94 +189,6 @@ pub(crate) fn build(cmd: &LaunchCommand) -> Command {
     c
 }
 
-#[derive(Serialize)]
-pub struct Uninstalling {
-    pub game: String,
-    pub store: String,
-    /// What happens next, in a few words.
-    pub next: String,
-}
-
-#[derive(Serialize)]
-pub struct Installed {
-    pub game: String,
-    pub store: String,
-}
-
-/// Installs a game from one of its stores into Ludrift's folders, announcing progress
-/// (`downloads.progress`: name, done, total bytes), then reads the store again.
-pub fn install(cx: &Context, game: i64, store: Option<&str>) -> Result<Installed, String> {
-    let (name, copy) = {
-        let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
-        let info = queries::info(&conn, game)?;
-        let name = info.summary.name.clone();
-        let copy = match store {
-            Some(s) => info.copies.iter().find(|c| c.store == s),
-            None => info
-                .preferred_store
-                .as_deref()
-                .and_then(|p| info.copies.iter().find(|c| c.store == p))
-                .or_else(|| {
-                    info.copies
-                        .iter()
-                        .find(|c| !c.installed && c.store != "custom")
-                }),
-        }
-        .cloned()
-        .ok_or_else(|| format!("{name}: no store to install it from"))?;
-        (name, copy)
-    };
-    if copy.installed {
-        return Err(format!("{name} is already installed."));
-    }
-    let s = cx
-        .engine()
-        .store(&copy.store)
-        .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
-    let progress = |done: u64, total: u64| {
-        cx.emit(Event::new(
-            "downloads.progress",
-            serde_json::json!({ "name": name, "done": done, "total": total }),
-        ));
-    };
-    progress(0, 0);
-    let result = s.install(&copy.store_id, &progress, &|q| ask(cx, q));
-    // finished either way: the download leaves the list
-    progress(1, 1);
-    result?;
-    let _ = cx.call("library.refresh", serde_json::Value::Null);
-    cx.emit(Event::new(
-        "library.changed",
-        serde_json::json!({ "installed": name }),
-    ));
-    Ok(Installed {
-        game: name,
-        store: copy.store,
-    })
-}
-
-/// Asks the game's store to uninstall it. The store may ask the user to confirm; the library
-/// notices the change at its next refresh.
-pub fn uninstall(cx: &Context, game: i64, store: Option<&str>) -> Result<Uninstalling, String> {
-    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
-    let info = queries::info(&conn, game)?;
-    let name = info.summary.name.clone();
-    let copy = pick_copy(&info, store)?;
-    let s = cx
-        .engine()
-        .store(&copy.store)
-        .ok_or_else(|| format!("{name}: the {} store isn't in this Ludrift", copy.store))?;
-    let cmd = s
-        .uninstall(&copy.store_id)?
-        .ok_or_else(|| format!("{} games can't be uninstalled from Ludrift yet.", s.name()))?;
-    spawn_detached(build(&cmd)).map_err(|e| format!("can't ask {}: {e}", s.name()))?;
-    Ok(Uninstalling {
-        next: format!("Uninstalling {name}."),
-        game: name,
-        store: copy.store.clone(),
-    })
-}
-
 /// Starts a command in its own process group, with no terminal attached, so it outlives whoever
 /// started it and Ctrl+C in a terminal doesn't stop it.
 pub(crate) fn spawn_detached(mut c: Command) -> std::io::Result<()> {
@@ -304,6 +216,7 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
     let info = queries::info(&conn, game)?;
     let copy = pick_copy(&info, store)?;
     let name = info.summary.name.clone();
+    crate::care::busy(game, &name)?;
     for s in playing::sessions() {
         let other = if s.name.is_empty() {
             "A Steam game"

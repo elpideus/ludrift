@@ -156,10 +156,13 @@ fn every_page_and_panel_renders() {
 }
 
 #[test]
-fn a_failed_start_shows_on_the_page() {
+fn failures_and_updates_show() {
     // drawn over the real library, when there's one with a game; only that it renders is checked
     let view = View {
         failed: true,
+        updates: true,
+        downloading: true,
+        panel: Some(Panel::Downloads),
         ..View::default()
     };
     if let Err(e) = support::headless::render(view) {

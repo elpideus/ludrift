@@ -8,6 +8,31 @@ use crate::runner::LaunchCommand;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// What long work says when the user stopped it.
+pub const STOPPED: &str = "Stopped.";
+
+/// How long work on a game's files tells how far it is, and hears that the user stopped it.
+pub struct Progress<'a> {
+    at: &'a dyn Fn(u64, u64),
+    stopped: &'a dyn Fn() -> bool,
+}
+
+impl<'a> Progress<'a> {
+    pub fn new(at: &'a dyn Fn(u64, u64), stopped: &'a dyn Fn() -> bool) -> Progress<'a> {
+        Progress { at, stopped }
+    }
+
+    /// So much is done (total 0: not known).
+    pub fn at(&self, done: u64, total: u64) {
+        (self.at)(done, total)
+    }
+
+    /// The user stopped it: end it soon, with the error [`STOPPED`].
+    pub fn stopped(&self) -> bool {
+        (self.stopped)()
+    }
+}
+
 /// A game as one store knows it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoreGame {
@@ -17,6 +42,9 @@ pub struct StoreGame {
     pub installed: bool,
     pub install_dir: Option<PathBuf>,
     pub size_bytes: Option<u64>,
+    /// The newer version there is of an installed game, as the store names it.
+    #[serde(default)]
+    pub update: Option<String>,
     /// Playtime the store recorded, in minutes.
     pub playtime_minutes: u64,
     /// When the store last started it (Unix seconds).
@@ -223,13 +251,13 @@ pub trait Store: Send + Sync {
         Ok(Vec::new())
     }
     /// Installs one of its games into Ludrift's folders (`PC_Games/<Store>`), telling its progress as
-    /// it goes: `progress(done, total)` in bytes (total 0 while it isn't known). `ask` puts a
+    /// it goes: [`Progress::at`] in bytes (total 0 while it isn't known). `ask` puts a
     /// question to the user (a license to accept) and gives the answer: true for accept. Blocks
     /// until it's done. The default: this store can't install from Ludrift yet.
     fn install(
         &self,
         _id: &str,
-        _progress: &dyn Fn(u64, u64),
+        _progress: &Progress,
         _ask: &dyn Fn(&Question) -> bool,
     ) -> Result<(), String> {
         Err(format!(
@@ -237,9 +265,28 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
-    /// The command that uninstalls one of its games (the store may ask the user to confirm).
-    /// `Ok(None)`: this store can't uninstall from Ludrift.
-    fn uninstall(&self, _id: &str) -> Result<Option<LaunchCommand>, String> {
-        Ok(None)
+    /// Brings an installed game up to date, telling its progress as [`Store::install`] does. Blocks
+    /// until it's done.
+    fn update(&self, _id: &str, _progress: &Progress) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be updated from Ludrift yet.",
+            self.name()
+        ))
+    }
+    /// Checks every file of an installed game and downloads the damaged and missing ones, telling
+    /// its progress. Blocks until it's done.
+    fn repair(&self, _id: &str, _progress: &Progress) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be repaired from Ludrift yet.",
+            self.name()
+        ))
+    }
+    /// Removes an installed game's files (never its saves outside its folder). The user was asked
+    /// first. Blocks until it's done.
+    fn uninstall(&self, _id: &str) -> Result<(), String> {
+        Err(format!(
+            "{} games can't be uninstalled from Ludrift yet.",
+            self.name()
+        ))
     }
 }

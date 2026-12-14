@@ -5052,6 +5052,7 @@ dependencies = [
  "ludrift-prices",
  "ludrift-runtimes",
  "ludrift-settings",
+ "ludrift-shortcuts",
  "ludrift-store-epic",
  "ludrift-store-gog",
  "ludrift-store-steam",
@@ -5110,6 +5111,19 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.21+spec-1.1.0",
  "wayland-client",
+]
+
+[[package]]
+name = "ludrift-shortcuts"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

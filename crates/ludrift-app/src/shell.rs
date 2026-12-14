@@ -338,31 +338,41 @@ impl Shell {
         cx.notify();
     }
 
-    /// A click on one of Ludrift's notifications (its toast, or its line in the panel): the game's
-    /// page, when the notification was about one in the library. The program brings the window
-    /// forward (`app::show_window`).
-    pub fn open_from_notice(
-        &mut self,
-        game: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        log::debug!("notification opened (game {game:?})");
-        let _ = window;
-        let Some(game) = game else {
+    /// What opens the window from outside: a click on one of Ludrift's notifications (its toast, or
+    /// its line in the panel), a link. The game's page, when it's about one in the library; a link
+    /// to play it asks first. The program brings the window forward (`app::show_window`).
+    pub fn open_at(&mut self, at: crate::open::Open, cx: &mut Context<Self>) {
+        log::debug!("opened at {at:?}");
+        let Some(game) = at.game else {
             return;
         };
+        let link = at.link;
         let engine = self.library.read(cx).engine().clone();
         crate::data::call(
             &engine,
             "game.info",
             serde_json::json!({ "game": game }),
             cx,
-            |this: &mut Shell, r: Result<serde_json::Value, String>, cx| {
-                let Some(id) = r.ok().and_then(|v| v["id"].as_i64()) else {
+            move |this: &mut Shell, r: Result<serde_json::Value, String>, cx| {
+                let found = r.ok().and_then(|v| {
+                    let installed = v["installed"] == true;
+                    v["id"].as_i64().map(|id| (id, installed))
+                });
+                let Some((id, installed)) = found else {
+                    if link {
+                        this.notices.update(cx, |n, cx| {
+                            n.say(
+                                ludrift_core::Notification {
+                                    title: "Not in your library".into(),
+                                    body: "The link is for a game you don't have here.".into(),
+                                    ..Default::default()
+                                },
+                                cx,
+                            )
+                        });
+                    }
                     return;
                 };
-                log::debug!("notification opens game #{id}");
                 this.page = Page::Library;
                 // a panel open over it (another game's settings, Ludrift's) closes
                 this.panel = None;
@@ -370,6 +380,10 @@ impl Shell {
                 this.prefs = None;
                 this.library.update(cx, |l, cx| {
                     l.select(id, cx);
+                    // one that's installed and not already playing
+                    if at.ask && installed && l.play.of(id, None) == crate::play::State::Idle {
+                        l.confirm_start = Some(id);
+                    }
                     cx.notify();
                 });
                 cx.notify();
@@ -565,32 +579,41 @@ impl Shell {
         cx.notify();
     }
 
-    /// The question before something is lost: uninstalling a game, stopping a running one.
+    /// The question before something is lost (uninstalling a game, stopping a running one), and
+    /// before a link starts a game.
     fn confirm(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Ask {
+            Stop,
+            Uninstall,
+            Start,
+        }
         let library = self.library.read(cx);
-        let (id, stop) = match (library.confirm_stop, library.confirm_uninstall) {
-            (Some(id), _) => (id, true),
-            (None, Some(id)) => (id, false),
-            (None, None) => return None,
-        };
+        let (id, ask) = [
+            (library.confirm_stop, Ask::Stop),
+            (library.confirm_uninstall, Ask::Uninstall),
+            (library.confirm_start, Ask::Start),
+        ]
+        .into_iter()
+        .find_map(|(id, ask)| id.map(|id| (id, ask)))?;
         let name = library
             .games
             .iter()
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
             .unwrap_or_else(|| "this game".into());
-        let (title, text, yes) = if stop {
-            (
+        let (title, text, yes) = match ask {
+            Ask::Stop => (
                 format!("Stop {name}?"),
                 "Progress you haven't saved is lost.",
                 "Stop",
-            )
-        } else {
-            (
+            ),
+            Ask::Uninstall => (
                 format!("Uninstall {name}?"),
                 "Its folder is deleted. Saves kept outside it, like cloud saves, stay.",
                 "Uninstall",
-            )
+            ),
+            Ask::Start => (format!("Play {name}?"), "A link asks to start it.", "Play"),
         };
         let close = |accept: bool| {
             move |this: &mut Shell,
@@ -600,10 +623,12 @@ impl Shell {
                 this.library.update(cx, |l, cx| {
                     l.confirm_stop = None;
                     l.confirm_uninstall = None;
-                    match (accept, stop) {
-                        (true, true) => l.stop(id, cx),
-                        (true, false) => l.uninstall(id, cx),
-                        _ => {}
+                    l.confirm_start = None;
+                    match ask {
+                        _ if !accept => {}
+                        Ask::Stop => l.stop(id, cx),
+                        Ask::Uninstall => l.uninstall(id, cx),
+                        Ask::Start => l.launch(id, cx),
                     }
                     cx.notify();
                 });
@@ -645,7 +670,10 @@ impl Shell {
                                 )
                                 .child(
                                     Button::new("confirm-ok")
-                                        .danger()
+                                        .map(|b| match ask {
+                                            Ask::Start => b.primary(),
+                                            _ => b.danger(),
+                                        })
                                         .label(yes)
                                         .on_click(cx.listener(close(true))),
                                 ),
@@ -1043,7 +1071,7 @@ impl Shell {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let list = notices.read(cx).list.clone();
+        let list: Vec<_> = notices.read(cx).kept().cloned().collect();
         let rows: Vec<_> = list
             .into_iter()
             .map(|n| {

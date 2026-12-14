@@ -4,14 +4,16 @@
 //! Ludrift lives in the tray: its icon is there whenever it runs, and closing the window leaves it
 //! there (its menu's Quit ends it). The notifications belong to the program, not to the window, so
 //! they show with the window closed. A play session that has a notification and finds no Ludrift
-//! running starts it windowless (`ludrift-gui --background`): that one leaves by itself once no game
-//! plays, unless its window is opened. A click on the tray icon or on a toast opens the window
+//! running starts it windowless (`ludrift-gui --background`), and so does a game's entry in the
+//! application menu (`--play`): that one leaves by itself once no game plays, unless its window is
+//! opened. A click on the tray icon or on a toast opens the window
 //! (at the toast's game); starting Ludrift again while it runs brings its window back (event
 //! `window.show`). On a desktop with no tray, closing the window quits Ludrift unless a game plays.
 
 use crate::WINDOW_SIZE;
 use crate::asks::{Asked, Asks};
 use crate::notices::{NoticeEvent, Notices};
+use crate::open::Open;
 use crate::shell::{self, Shell};
 use crate::tray::TrayAsk;
 use gpui_kit::{
@@ -64,19 +66,27 @@ pub fn listen(engine: &Engine) -> Inbox {
         }
     });
     let to_window = std::sync::Mutex::new(sent);
-    engine.subscribe("window.show", move |_| {
-        let _ = to_window.lock().map(|tx| tx.send(Arrived::ShowWindow));
+    engine.subscribe("window.show", move |e| {
+        let open = serde_json::from_value::<Option<Open>>(e.data.clone())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let _ = to_window
+            .lock()
+            .map(|tx| tx.send(Arrived::Open(open.into())));
     });
     Inbox(arrived)
 }
 
 pub enum Arrived {
     Note(ludrift_core::Notification),
-    ShowWindow,
+    /// Started again: its window, at a game perhaps, or a game to play.
+    Open(Box<Open>),
 }
 
-/// Starts the program: its tray icon and notifications, then its main window unless `background`.
-pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) {
+/// Starts the program: its tray icon and notifications, then its main window unless `background`,
+/// and what it was started for.
+pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx: &mut App) {
     // GPUI would quit with the last window; Ludrift decides (it stays in the tray)
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     let notices =
@@ -111,13 +121,19 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
                 for a in new {
                     match a {
                         Arrived::Note(n) => incoming.update(cx, |list, cx| list.push(n, cx)),
-                        Arrived::ShowWindow => show_window(None, None, cx),
+                        Arrived::Open(open) => take_up(*open, cx),
                     }
                 }
                 let mut quit = false;
                 for ask in clicked {
                     match ask {
-                        TrayAsk::Show(token) => show_window(None, token, cx),
+                        TrayAsk::Show(token) => show_window(
+                            Open {
+                                token,
+                                ..Open::default()
+                            },
+                            cx,
+                        ),
                         TrayAsk::Quit => quit = true,
                     }
                 }
@@ -168,12 +184,95 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, cx: &mut App) 
     // a click on a notification: the window, at its game
     cx.subscribe(&notices, |_, event: &NoticeEvent, cx| {
         let NoticeEvent::Open(game) = event;
-        show_window(game.clone(), None, cx);
+        show_window(Open::game(game.clone()), cx);
     })
     .detach();
-    if !background {
-        show_window(None, None, cx);
+    follow_library(&engine, cx);
+    if !background || open.play.is_some() {
+        take_up(open, cx);
     }
+}
+
+/// What Ludrift was started (again) for: the game to play, else its window.
+fn take_up(open: Open, cx: &mut App) {
+    match open.play.clone() {
+        Some(game) => play(game, cx),
+        None => show_window(open, cx),
+    }
+}
+
+/// Starts a game from outside the window (its entry in the application menu). A toast says so at
+/// once, as it can take a while to appear; one that can't start is told with why.
+fn play(game: String, cx: &mut App) {
+    let Some((engine, notices)) = cx
+        .try_global::<LudriftApp>()
+        .map(|a| (a.engine.clone(), a.notices.clone()))
+    else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let asked = serde_json::json!({ "game": game });
+        let started = cx
+            .background_executor()
+            .spawn(async move { engine.call(ludrift_core::Caller::Window, "game.launch", asked) })
+            .await;
+        cx.update(|cx| {
+            notices.update(cx, |list, cx| match started {
+                Ok(v) => list.say(
+                    ludrift_core::Notification {
+                        title: v["game"].as_str().unwrap_or("Ludrift").to_string(),
+                        body: "Starting…".into(),
+                        game: Some(game),
+                        ..Default::default()
+                    },
+                    cx,
+                ),
+                Err(e) => list.push(
+                    ludrift_core::Notification {
+                        title: "Not started".into(),
+                        body: e.to_string(),
+                        game: Some(game),
+                        ..Default::default()
+                    },
+                    cx,
+                ),
+            })
+        });
+    })
+    .detach();
+}
+
+/// Keeps the application menu in step with the library: at the start, and when games come and go.
+fn follow_library(engine: &Arc<Engine>, cx: &mut App) {
+    let (changed, changes) = std::sync::mpsc::channel::<()>();
+    let _ = changed.send(());
+    let changed = std::sync::Mutex::new(changed);
+    engine.subscribe("library.changed", move |_| {
+        let _ = changed.lock().map(|tx| tx.send(()));
+    });
+    let engine = engine.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            // many changes in a row are one
+            if changes.try_iter().count() == 0 {
+                continue;
+            }
+            let engine = engine.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(e) = engine.call(
+                        ludrift_core::Caller::Window,
+                        "shortcuts.sync",
+                        serde_json::Value::Null,
+                    ) {
+                        log::warn!("the application menu: {e}");
+                    }
+                })
+                .await;
+        }
+    })
+    .detach();
 }
 
 /// Before quitting: what's being installed or updated stops, a few seconds at most, so no download
@@ -227,17 +326,19 @@ fn done(cx: &App) -> bool {
         && !ludrift_core::playing::anyone()
 }
 
-/// Brings the main window forward (opening it when it's closed), at `game`'s page when given; with
-/// the desktop's activation `token` when it gave one (a click on the tray icon).
-pub fn show_window(game: Option<String>, token: Option<String>, cx: &mut App) {
+/// Brings the main window forward (opening it when it's closed), at a game's page when asked; with
+/// the desktop's activation token when it gave one (a click on the tray icon).
+pub fn show_window(at: Open, cx: &mut App) {
+    let token = at.token.clone();
     let open = cx.try_global::<LudriftApp>().and_then(|a| {
         a.main
             .as_ref()
             .and_then(|(w, s)| s.upgrade().map(|s| (*w, s)))
     });
     log::debug!(
-        "main window: {} (game {game:?}, token: {})",
+        "main window: {} (game {:?}, token: {})",
         if open.is_some() { "forward" } else { "opening" },
+        at.game,
         token.is_some()
     );
     // its window opened: Ludrift stays in the tray from now on
@@ -247,7 +348,7 @@ pub fn show_window(game: Option<String>, token: Option<String>, cx: &mut App) {
     if let Some((window, shell)) = open {
         let _ = window.update(cx, |_, window, cx| {
             crate::activation::bring_forward(window, token.as_deref());
-            shell.update(cx, |s, cx| s.open_from_notice(game, window, cx))
+            shell.update(cx, |s, cx| s.open_at(at, cx))
         });
         return;
     }
@@ -270,8 +371,8 @@ pub fn show_window(game: Option<String>, token: Option<String>, cx: &mut App) {
         cx,
         move |window, cx| {
             let shell = cx.new(|cx| Shell::new(library, window, cx));
-            if game.is_some() {
-                shell.update(cx, |s, cx| s.open_from_notice(game, window, cx));
+            if at.game.is_some() {
+                shell.update(cx, |s, cx| s.open_at(at, cx));
             }
             shell
         },

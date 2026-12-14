@@ -49,6 +49,9 @@ pub struct Notice {
     pub at: u64,
     #[serde(default)]
     pub read: bool,
+    /// Only a toast: gone with it, never kept ("Starting…").
+    #[serde(skip)]
+    pub passing: bool,
 }
 
 impl Notice {
@@ -92,6 +95,7 @@ pub fn add(list: &mut Vec<Notice>, note: &Notification, now: u64, last_id: &mut 
             count: 1,
             at: now,
             read: false,
+            passing: false,
         },
     );
     list.truncate(KEEP);
@@ -166,7 +170,12 @@ impl Notices {
     }
 
     pub fn unread(&self) -> usize {
-        self.list.iter().filter(|n| !n.read).count()
+        self.kept().filter(|n| !n.read).count()
+    }
+
+    /// The notifications the panel shows: all but a toast that only passes by.
+    pub fn kept(&self) -> impl Iterator<Item = &Notice> {
+        self.list.iter().filter(|n| !n.passing)
     }
 
     fn save(&self) {
@@ -174,9 +183,32 @@ impl Notices {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(text) = serde_json::to_string(&self.list) {
+        if let Ok(text) = serde_json::to_string(&self.kept().collect::<Vec<_>>()) {
             let _ = std::fs::write(file, text);
         }
+    }
+
+    /// Something for this moment only: a toast, not kept in the list.
+    pub fn say(&mut self, note: Notification, cx: &mut Context<Self>) {
+        self.last_id += 1;
+        let id = self.last_id;
+        self.list.insert(
+            0,
+            Notice {
+                id,
+                title: note.title,
+                body: note.body,
+                game: note.game,
+                group: None,
+                count: 1,
+                at: now(),
+                read: true,
+                passing: true,
+            },
+        );
+        self.queue.push_back(id);
+        self.next_toast(cx);
+        cx.notify();
     }
 
     /// A new notification: into the list, and onto the screen.
@@ -225,6 +257,9 @@ impl Notices {
 
     /// The toast goes; the next one waiting comes.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.showing {
+            self.list.retain(|n| !(n.passing && n.id == id));
+        }
         self.showing = None;
         self.held = false;
         self.next_toast(cx);

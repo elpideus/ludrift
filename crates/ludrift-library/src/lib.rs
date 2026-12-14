@@ -12,6 +12,7 @@
 pub mod art;
 pub mod care;
 pub mod db;
+pub mod folders;
 pub mod launch;
 pub mod model;
 pub mod prefix;
@@ -79,6 +80,24 @@ struct ArtInput {
 struct GameRef {
     /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlaceInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The store copy, for a game owned on several stores.
+    store: Option<String>,
+    /// The library's folder (see `libraries list`); to install, left out: the last one used.
+    to: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FolderInput {
+    /// The folder's full path.
+    folder: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -426,9 +445,9 @@ impl Module for LibraryModule {
             "game.install",
             "Installs a game from one of its stores into Ludrift's folders (it may take long; progress shows in Downloads).",
             Safety::Changes,
-            |cx, g: LaunchInput| {
+            |cx, g: PlaceInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                care::work(cx, id, g.store.as_deref(), care::Work::Install).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Install, g.to.as_deref()).map_err(failed)
             },
         ));
         r.action(action(
@@ -443,7 +462,7 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                care::work(cx, id, g.store.as_deref(), care::Work::Update).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Update, None).map_err(failed)
             },
         ));
         r.action(action(
@@ -452,7 +471,45 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                care::work(cx, id, g.store.as_deref(), care::Work::Repair).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Repair, None).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.move",
+            "Moves an installed game to another of Ludrift's libraries (copied, checked, then removed from the old place).",
+            Safety::Changes,
+            |cx, g: PlaceInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                let to = g
+                    .to
+                    .ok_or_else(|| ActionError::BadInput("Say which library: to=/folder (libraries list).".into()))?;
+                care::work(cx, id, g.store.as_deref(), care::Work::Move, Some(&to)).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "libraries.list",
+            "Lists Ludrift's libraries (the main folder, and Ludrift folders on other drives): free space and games in each.",
+            Safety::Reads,
+            |_, _: NoInput| folders::list().map_err(failed),
+        ));
+        r.action(action(
+            "libraries.add",
+            "Adds a library on another drive, for games: in the given folder when it's empty or a Ludrift folder, else in a Ludrift folder in it.",
+            Safety::Changes,
+            |cx, i: FolderInput| {
+                let folder = folders::add(&i.folder).map_err(failed)?;
+                let _ = cx.call("library.refresh", serde_json::Value::Null);
+                Ok(serde_json::json!({ "library": folder }))
+            },
+        ));
+        r.action(action(
+            "libraries.remove",
+            "Forgets a library with no games in it. Its files stay as they are.",
+            Safety::Changes,
+            |cx, i: FolderInput| {
+                folders::remove(&i.folder).map_err(failed)?;
+                let _ = cx.call("library.refresh", serde_json::Value::Null);
+                Ok(serde_json::json!({ "removed": i.folder }))
             },
         ));
         r.action(action(
@@ -473,7 +530,7 @@ impl Module for LibraryModule {
             Safety::NeverForAi,
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                care::work(cx, id, g.store.as_deref(), care::Work::Uninstall).map_err(failed)
+                care::work(cx, id, g.store.as_deref(), care::Work::Uninstall, None).map_err(failed)
             },
         ));
         r.action(action(

@@ -28,10 +28,20 @@ fn auth_file() -> PathBuf {
     ludrift_core::dirs::config().join("gog/auth.json")
 }
 
-fn games_dir() -> PathBuf {
-    ludrift_core::prefs::Prefs::load()
-        .folder()
-        .join("PC_Games/GOG")
+/// Where a library keeps its GOG games.
+fn games_dir(library: &Path) -> PathBuf {
+    library.join("PC_Games/GOG")
+}
+
+/// The GOG games of every library that's there.
+fn installed_everywhere() -> HashMap<u64, PathBuf> {
+    let mut all = HashMap::new();
+    for l in ludrift_core::prefs::Prefs::load().library_folders() {
+        for (id, dir) in installed(&games_dir(&l)) {
+            all.entry(id).or_insert(dir);
+        }
+    }
+    all
 }
 
 fn cache_dir() -> PathBuf {
@@ -480,7 +490,7 @@ fn valid(id: &str) -> Result<u64, String> {
 }
 
 fn folder_of(id: u64) -> Result<PathBuf, String> {
-    installed(&games_dir())
+    installed_everywhere()
         .remove(&id)
         .ok_or_else(|| "It isn't installed.".into())
 }
@@ -564,7 +574,7 @@ impl Store for GogStore {
         if !signed_in() {
             return Ok(Vec::new());
         }
-        let here = installed(&games_dir());
+        let here = installed_everywhere();
         let ids = owned()?;
         Ok(ids
             .into_iter()
@@ -587,11 +597,12 @@ impl Store for GogStore {
     fn install(
         &self,
         id: &str,
+        library: &Path,
         progress: &ludrift_core::Progress,
         _ask: &dyn Fn(&ludrift_core::Question) -> bool,
     ) -> Result<(), String> {
         let gid = valid(id)?;
-        let dir = games_dir();
+        let dir = games_dir(library);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         download("download", id, &dir, progress)?;
         installed(&dir)
@@ -626,10 +637,25 @@ impl Store for GogStore {
         download(if known { "repair" } else { "update" }, id, &dir, progress)
     }
 
+    /// The game is where its folder is: nothing else keeps its place.
+    fn move_to(
+        &self,
+        id: &str,
+        library: &Path,
+        progress: &ludrift_core::Progress,
+    ) -> Result<(), String> {
+        let from = folder_of(valid(id)?)?;
+        let to = games_dir(library).join(from.file_name().ok_or("It has no folder.")?);
+        ludrift_core::files::move_folder(&from, &to, progress)?.finish()
+    }
+
     fn uninstall(&self, id: &str) -> Result<(), String> {
         let gid = valid(id)?;
         let dir = folder_of(gid)?;
-        remove_game(&games_dir(), &dir)?;
+        let library = ludrift_core::prefs::Prefs::load()
+            .library_of(&dir)
+            .ok_or("It isn't in one of Ludrift's libraries.")?;
+        remove_game(&games_dir(&library), &dir)?;
         let _ = std::fs::remove_file(gogdl_dir().join("heroic_gogdl/manifests").join(id));
         Ok(())
     }
@@ -637,9 +663,7 @@ impl Store for GogStore {
     /// From the game's own files: no launcher.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         let gid: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
-        let dir = installed(&games_dir())
-            .remove(&gid)
-            .ok_or("not installed")?;
+        let dir = installed_everywhere().remove(&gid).ok_or("not installed")?;
         let info: Value = std::fs::read_to_string(dir.join(format!("goggame-{id}.info")))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -677,7 +701,7 @@ impl Module for GogModule {
             |_, _: NoInput| {
                 Ok(serde_json::json!({
                     "signed_in": signed_in(),
-                    "games_folder": games_dir(),
+                    "games_folder": games_dir(&ludrift_core::prefs::Prefs::load().folder()),
                     "sign_in_page": SIGN_IN_URL,
                 }))
             },

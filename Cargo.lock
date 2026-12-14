@@ -4972,6 +4972,7 @@ dependencies = [
 name = "ludrift-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "schemars",
  "serde",
  "serde_json",

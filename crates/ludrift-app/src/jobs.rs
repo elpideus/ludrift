@@ -10,7 +10,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub name: String,
-    /// What is done: "install", "update", "repair", "uninstall"; empty for a plain download.
+    /// What is done: "install", "update", "repair", "move", "uninstall"; empty for a plain download.
     pub what: String,
     pub done: u64,
     pub total: u64,
@@ -23,15 +23,28 @@ impl Job {
             "install" => "Installing",
             "update" => "Updating",
             "repair" => "Checking files",
+            "move" => "Moving",
             "uninstall" => "Uninstalling",
             "wait" => "Waiting",
             _ => "Downloading",
         }
     }
 
-    /// Work on a game's files, that the user can stop (what was downloaded stays).
+    /// Work on a game's files, that the user can stop.
     pub fn can_stop(&self) -> bool {
-        matches!(self.what.as_str(), "install" | "update" | "repair" | "wait")
+        matches!(
+            self.what.as_str(),
+            "install" | "update" | "repair" | "move" | "wait"
+        )
+    }
+
+    /// What its stop button says: what becomes of the work done so far.
+    pub fn stop_hint(doing: &str) -> &'static str {
+        match doing {
+            "Moving" => "Stop (it stays where it was)",
+            "Waiting" => "Don't wait",
+            _ => "Stop (what was downloaded stays)",
+        }
     }
 
     /// 0.0 to 1.0 (0 when the total isn't known).

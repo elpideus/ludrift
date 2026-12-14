@@ -109,10 +109,20 @@ passes its events on to an open window with `ludrift_ipc::forward_events`, which
 
 ## Stores
 
-A store module implements `ludrift_core::Store` (`games()`, `details()`, `launch()`) and registers
+A store module implements `ludrift_core::Store` (`games()`, `details()`, `launch()`; `install()`,
+`update()`, `repair()`, `move_to()`, `uninstall()` when Ludrift looks after its files) and registers
 it with `r.store(…)` in its `register()`. The library module reads every registered store through
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.
+
+Games go into **libraries**: the main Ludrift folder and the ones on other drives
+(`Prefs::library_folders()`). A store gets the library to install or move into, and keeps its games in
+`<library>/PC_Games/<Store>`; it reports games from every library whose drive is there.
+`ludrift-library/src/folders.rs` adds, lists and removes them, `ludrift_core::files::move_folder`
+moves a folder between drives without ever risking the original.
+
+**Tests never touch the user's folders.** What saves preferences or drives Ludrift's own Steam belongs
+in an action, not in the function a test calls.
 
 ## Recipes
 
@@ -151,10 +161,10 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars, toml) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `text` |
+| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders), `text` |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
-| `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play) as a `Store`; store details, ratings, ProtonDB |
+| `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB |
 | `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in |
 | `ludrift-store-gog` | core | GOG with Ludrift's own sign-in; games started from their own files |
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |

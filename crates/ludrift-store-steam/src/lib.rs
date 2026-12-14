@@ -10,6 +10,7 @@ pub mod cdp;
 mod details;
 pub mod hidden;
 pub mod instance;
+pub mod libraries;
 pub mod notes;
 pub mod private_net;
 
@@ -360,13 +361,14 @@ fn utc_text(t: std::time::SystemTime) -> String {
 /// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
 /// through its interface's debugging port, which exists only in Steam's private network. A game's
 /// licenses (from Steam's app cache) are put to the user in Ludrift first, and the accepted ones
-/// recorded in Steam; then Steam's installer starts the install with no window: its only library is
-/// Ludrift's games folder, so it has nothing to ask.
+/// recorded in Steam; then Steam's installer starts the install with no window, into `folder` (one
+/// of its library folders), so it has nothing to ask.
 fn start_install(
     steam: &Instance,
     session: &hidden::Session,
     app: u64,
     name: &str,
+    folder: &std::path::Path,
     ask: &dyn Fn(&ludrift_core::Question) -> bool,
 ) -> Result<private_net::Private, String> {
     if !private_net::available() || bridge_path().is_none() {
@@ -398,41 +400,9 @@ fn start_install(
             &["accept-eula", &app.to_string(), &l.id, &l.version],
         )?;
     }
-    bridge(&private, &["install", &app.to_string()])?;
+    let folder = folder.display().to_string();
+    bridge(&private, &["install", &app.to_string(), &folder])?;
     Ok(private)
-}
-
-/// Removes an installed game while Steam is closed: its folder and Steam's record of it. Saves in
-/// its Proton prefix (`compatdata`) and the cloud stay.
-fn remove_game(root: &std::path::Path, app: u64) -> Result<String, String> {
-    let apps = root.join("steamapps");
-    let manifest = apps.join(format!("appmanifest_{app}.acf"));
-    let text = std::fs::read_to_string(&manifest)
-        .map_err(|_| format!("Steam game {app} isn't installed."))?;
-    let v = ludrift_steam::Vdf::parse(&text);
-    let field = |k: &str| {
-        v.path(&["AppState", k])
-            .and_then(ludrift_steam::Vdf::str)
-            .unwrap_or("")
-            .to_string()
-    };
-    let (name, dir) = (field("name"), field("installdir"));
-    // only a plain folder name inside steamapps/common
-    if dir.is_empty() || dir == "." || dir == ".." || dir.contains('/') {
-        return Err(format!("{name}: its manifest names no folder to remove."));
-    }
-    let folder = apps.join("common").join(&dir);
-    if folder.exists() {
-        std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    for leftover in [
-        apps.join("downloading").join(app.to_string()),
-        apps.join("shadercache").join(app.to_string()),
-    ] {
-        let _ = std::fs::remove_dir_all(leftover);
-    }
-    std::fs::remove_file(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    Ok(name)
 }
 
 #[derive(Serialize)]
@@ -616,11 +586,12 @@ impl Store for SteamStore {
     }
 
     /// Ludrift's Steam installs it out of sight: its licenses are shown in Ludrift first, then
-    /// Steam downloads it into Ludrift's games folder, its progress read from the game's manifest.
-    /// A Steam Ludrift started for it closes afterwards.
+    /// Steam downloads it into the library, its progress read from the game's manifest. A Steam
+    /// Ludrift started for it closes afterwards.
     fn install(
         &self,
         id: &str,
+        library: &std::path::Path,
         progress: &ludrift_core::Progress,
         ask: &dyn Fn(&ludrift_core::Question) -> bool,
     ) -> Result<(), String> {
@@ -647,13 +618,11 @@ impl Store for SteamStore {
                 ));
             }
         } else {
-            let games = ludrift_core::prefs::Prefs::load()
-                .folder()
-                .join("PC_Games/Steam");
-            steam.ensure_games_folder(&games)?;
+            libraries::sync(&steam)?;
             let s = hidden::Session::new()?;
             let started = if !underway {
-                start_install(&steam, &s, app, &name, ask).map(Some)
+                let folder = libraries::folder_of(&steam, library);
+                start_install(&steam, &s, app, &name, &folder, ask).map(Some)
             } else if private_net::available() && bridge_path().is_some() {
                 start_private(&steam, &s, false, &|| false).map(Some)
             } else {
@@ -750,7 +719,28 @@ impl Store for SteamStore {
                 "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
             );
         }
-        remove_game(&steam.root(), app).map(|_| ())
+        libraries::remove_game(&steam.root(), app)
+    }
+
+    /// Ludrift moves its files and Steam's record of it while Steam is closed: Steam finds it in
+    /// its new library when it starts next.
+    fn move_to(
+        &self,
+        id: &str,
+        library: &std::path::Path,
+        progress: &ludrift_core::Progress,
+    ) -> Result<(), String> {
+        let app = app_id(id)?;
+        let steam = Instance::ludrift();
+        if steam.running() {
+            return Err(
+                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
+            );
+        }
+        libraries::sync(&steam)?;
+        let from = libraries::apps_of(&steam.root(), app).ok_or("It isn't installed.")?;
+        let to = libraries::folder_of(&steam, library).join("steamapps");
+        libraries::move_game(&from, &to, app, progress)
     }
 }
 
@@ -778,6 +768,7 @@ impl SteamStore {
         if download_state(&steam.root(), app).is_none() {
             return Err("It isn't installed.".into());
         }
+        libraries::sync(&steam)?;
         let session = hidden::Session::new()?;
         let private = start_private(&steam, &session, false, &|| false)?;
         let result = work(&steam, &private);
@@ -832,12 +823,9 @@ struct Download {
 
 /// A game's download state in a Steam: `None` until its manifest exists.
 fn download_state(root: &std::path::Path, app: u64) -> Option<Download> {
-    ludrift_steam::libraries(root).into_iter().find_map(|lib| {
-        let text =
-            std::fs::read_to_string(lib.join("steamapps").join(format!("appmanifest_{app}.acf")))
-                .ok()?;
-        Some(parse_download(&text))
-    })
+    let apps = libraries::apps_of(root, app)?;
+    let text = std::fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))).ok()?;
+    Some(parse_download(&text))
 }
 
 fn parse_download(text: &str) -> Download {
@@ -950,8 +938,8 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
     };
     let stop_asked = || play_session.as_ref().is_some_and(playing::stop_asked);
     // closed: the moment its files can be written. The game starts through ludrift-run (so its
-    // Ludrift settings reach it, and it gets the desktop's own bus back), and Ludrift's
-    // PC_Games/Steam is Steam's library.
+    // Ludrift settings reach it, and it gets the desktop's own bus back), and Steam's libraries are
+    // Ludrift's.
     if let Some(wrapper) = ludrift_run_path() {
         let wrapper = wrapper.display().to_string();
         let _ =
@@ -960,10 +948,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
     // its Proton build: Steam fetches a Valve one it doesn't have yet
     let tool = steam_tool(cx, &steam.root(), app_id);
     ludrift_steam::set_compat_tool(&steam.root(), app_id, tool.as_deref())?;
-    let games = ludrift_core::prefs::Prefs::load()
-        .folder()
-        .join("PC_Games/Steam");
-    let _ = steam.ensure_games_folder(&games);
+    let _ = libraries::sync(&steam);
     let session = hidden::Session::new()?;
     let shutdown = || {
         std::thread::sleep(Duration::from_secs(5));

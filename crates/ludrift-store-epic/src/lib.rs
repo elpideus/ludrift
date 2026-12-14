@@ -26,10 +26,9 @@ pub fn signed_in() -> bool {
     config_dir().join("user.json").is_file()
 }
 
-fn games_dir() -> PathBuf {
-    ludrift_core::prefs::Prefs::load()
-        .folder()
-        .join("PC_Games/Epic")
+/// Where a library keeps its Epic games.
+fn games_dir(library: &Path) -> PathBuf {
+    library.join("PC_Games/Epic")
 }
 
 fn cache_file() -> PathBuf {
@@ -89,15 +88,23 @@ fn valid(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The installed version of a game; `None` when it isn't installed.
-fn installed_version(id: &str) -> Result<Option<String>, String> {
+/// legendary's record of an installed game; `None` when it isn't installed.
+fn record(id: &str) -> Result<Option<Value>, String> {
     let installed = json_in(&run(&["list-installed", "--json"])?)?;
     Ok(installed
         .as_array()
         .into_iter()
         .flatten()
         .find(|g| g["app_name"].as_str() == Some(id))
-        .map(|g| g["version"].as_str().unwrap_or("").to_string()))
+        .cloned())
+}
+
+fn installed_version(id: &str) -> Result<Option<String>, String> {
+    Ok(record(id)?.map(|g| g["version"].as_str().unwrap_or("").to_string()))
+}
+
+fn install_path(id: &str) -> Result<Option<PathBuf>, String> {
+    Ok(record(id)?.and_then(|g| g["install_path"].as_str().map(PathBuf::from)))
 }
 
 /// Runs one of legendary's downloads, telling its progress. Gives what legendary said last, or the
@@ -227,6 +234,11 @@ fn image(meta: &Value, kind: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether a game's folder is there.
+fn here(folder: &Path) -> bool {
+    cfg!(test) || folder.is_dir()
+}
+
 /// The account's games from `legendary list --json` and `list-installed --json`.
 pub fn games_from(owned: &Value, installed: &Value) -> Vec<StoreGame> {
     let installed: HashMap<String, &Value> = installed
@@ -250,7 +262,12 @@ pub fn games_from(owned: &Value, installed: &Value) -> Vec<StoreGame> {
                 .as_str()
                 .or_else(|| meta["title"].as_str())?
                 .to_string();
-            let inst = installed.get(&id);
+            // on a drive that isn't there now: not installed, for the moment
+            let inst = installed.get(&id).filter(|i| {
+                i["install_path"]
+                    .as_str()
+                    .is_none_or(|p| here(Path::new(p)))
+            });
             Some(StoreGame {
                 installed: inst.is_some(),
                 install_dir: inst
@@ -368,11 +385,18 @@ impl Store for EpicStore {
     fn install(
         &self,
         id: &str,
+        library: &Path,
         progress: &ludrift_core::Progress,
         _ask: &dyn Fn(&ludrift_core::Question) -> bool,
     ) -> Result<(), String> {
         valid(id)?;
-        let dir = games_dir();
+        if let Some(dir) = install_path(id)?.filter(|d| !d.exists()) {
+            return Err(format!(
+                "It's installed in {}, which isn't there: is its drive connected?",
+                dir.display()
+            ));
+        }
+        let dir = games_dir(library);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let base = dir.display().to_string();
         let said = download(
@@ -403,6 +427,29 @@ impl Store for EpicStore {
         valid(id)?;
         installed_version(id)?.ok_or("It isn't installed.")?;
         download(&["repair", id, "-y", "--skip-sdl"], progress).map(|_| ())
+    }
+
+    /// Ludrift moves the folder; legendary only writes down the new place.
+    fn move_to(
+        &self,
+        id: &str,
+        library: &Path,
+        progress: &ludrift_core::Progress,
+    ) -> Result<(), String> {
+        valid(id)?;
+        let from = install_path(id)?.ok_or("It isn't installed.")?;
+        let base = games_dir(library);
+        let to = base.join(from.file_name().ok_or("It has no folder.")?);
+        let moved = ludrift_core::files::move_folder(&from, &to, progress)?;
+        let told = run(&["move", "--skip-move", id, &base.display().to_string()]);
+        if install_path(id).ok().flatten().as_ref() == Some(&to) {
+            return moved.finish();
+        }
+        moved.undo()?;
+        Err(match told {
+            Err(e) => e,
+            Ok(_) => "legendary didn't take the new place.".into(),
+        })
     }
 
     fn uninstall(&self, id: &str) -> Result<(), String> {
@@ -454,7 +501,7 @@ impl Module for EpicModule {
             |_, _: NoInput| {
                 Ok(serde_json::json!({
                     "signed_in": signed_in(),
-                    "games_folder": games_dir(),
+                    "games_folder": games_dir(&ludrift_core::prefs::Prefs::load().folder()),
                     "sign_in_page": SIGN_IN_URL,
                 }))
             },

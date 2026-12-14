@@ -15,6 +15,10 @@ pub struct Prefs {
     /// The main Ludrift folder (launchers, games, prefixes, runtimes, clips: SPEC.md section 6).
     /// Unset: `~/Games/Ludrift`.
     pub folder: Option<String>,
+    /// The other libraries: Ludrift folders on other drives, for games only.
+    pub libraries: Vec<String>,
+    /// The library the last game was installed into, offered first the next time.
+    pub install_to: Option<String>,
     /// The Proton build for Windows games that don't pick one (its name, as `runtimes list` shows
     /// it). Unset: the newest GE-Proton found.
     pub runtime: Option<String>,
@@ -43,6 +47,33 @@ impl Prefs {
                 .map(|rest| home.join(rest))
                 .unwrap_or_else(|| PathBuf::from(f)),
             None => home.join("Games/Ludrift"),
+        }
+    }
+
+    /// Every library, the main folder first. One whose drive isn't there now is listed too.
+    pub fn library_folders(&self) -> Vec<PathBuf> {
+        let main = self.folder();
+        let mut all = vec![main];
+        for l in &self.libraries {
+            let l = PathBuf::from(l);
+            if !all.contains(&l) {
+                all.push(l);
+            }
+        }
+        all
+    }
+
+    /// The library a path is in.
+    pub fn library_of(&self, path: &Path) -> Option<PathBuf> {
+        self.library_folders()
+            .into_iter()
+            .find(|l| path.starts_with(l))
+    }
+
+    /// Makes `folder` a library, when it isn't one yet.
+    pub fn add_library(&mut self, folder: &Path) {
+        if !self.library_folders().iter().any(|l| l == folder) {
+            self.libraries.push(folder.display().to_string());
         }
     }
 
@@ -112,6 +143,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn libraries_are_the_main_folder_and_the_others() {
+        let mut p = Prefs {
+            folder: Some("/a/Ludrift".into()),
+            ..Prefs::default()
+        };
+        p.add_library(Path::new("/b/Ludrift"));
+        p.add_library(Path::new("/b/Ludrift"));
+        p.add_library(Path::new("/a/Ludrift"));
+        // a test run may set LUDRIFT_FOLDER: only the others are checked exactly
+        assert_eq!(p.libraries, ["/b/Ludrift"]);
+        assert_eq!(p.library_folders().len(), 2);
+        assert_eq!(
+            p.library_of(Path::new("/b/Ludrift/PC_Games/GOG/X")),
+            Some(PathBuf::from("/b/Ludrift"))
+        );
+        assert_eq!(p.library_of(Path::new("/b/LudriftX")), None);
+    }
+
+    #[test]
     fn saves_and_loads_but_never_saves_allow() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("ludrift.toml");
@@ -119,6 +169,8 @@ mod tests {
         let p = Prefs {
             ai_access: AiAccess::ReadOnly,
             folder: Some("~/Play".into()),
+            libraries: vec!["/mnt/HDD/Ludrift".into()],
+            install_to: None,
             runtime: Some("GE-Proton10-25".into()),
             setup_done: true,
         };
@@ -126,9 +178,7 @@ mod tests {
         assert_eq!(Prefs::load_from(&file), p);
         Prefs {
             ai_access: AiAccess::Allow,
-            folder: None,
-            runtime: None,
-            setup_done: false,
+            ..Prefs::default()
         }
         .save_to(&file)
         .unwrap();

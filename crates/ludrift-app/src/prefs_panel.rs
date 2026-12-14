@@ -1,15 +1,16 @@
-//! Ludrift's own settings, in a floating panel (the rail's Settings): Ludrift's launchers (sign out,
-//! update, the setup again), what AI assistants may do, the Proton and Wine builds
+//! Ludrift's own settings, in a floating panel (the rail's Settings): its libraries (the games folders
+//! on every drive), its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
 //! (Compatibility), and what this Ludrift is. Reads and changes them
 //! through actions, like every front end.
 
 use crate::data;
 use crate::drag;
 use crate::jobs::Jobs;
+use crate::libraries::Place;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
     Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
     Render, SharedString, Subscription, Window, div, prelude::*, px,
@@ -79,6 +80,9 @@ struct Launchers {
 
 pub struct PrefsPanel {
     engine: Arc<Engine>,
+    places: Vec<Place>,
+    /// A library being added or removed.
+    places_busy: bool,
     launchers: Launchers,
     /// A launcher action running (its button waits).
     launcher_busy: Option<&'static str>,
@@ -109,6 +113,8 @@ impl PrefsPanel {
         let subscriptions = vec![cx.observe(&jobs, |_, _, cx| cx.notify())];
         let panel = PrefsPanel {
             engine,
+            places: Vec::new(),
+            places_busy: false,
             launchers: Launchers::default(),
             launcher_busy: None,
             access: None,
@@ -124,6 +130,7 @@ impl PrefsPanel {
         panel.load(cx);
         panel.load_runtimes(cx);
         panel.load_launchers(cx);
+        panel.load_places(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -147,6 +154,138 @@ impl PrefsPanel {
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    fn load_places(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "libraries.list",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Vec<Place>, String>, _| match r {
+                Ok(places) => this.places = places,
+                Err(e) => this.error = Some(e),
+            },
+        );
+    }
+
+    /// Adds or removes a library, then reads them again.
+    fn change_places(&mut self, action: &'static str, folder: String, cx: &mut Context<Self>) {
+        self.error = None;
+        self.places_busy = true;
+        data::call(
+            &self.engine,
+            action,
+            json!({ "folder": folder }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
+                this.places_busy = false;
+                this.error = r.err();
+                this.load_places(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    /// Asks for a folder with the desktop's own folder picker, and makes a library there.
+    fn pick_library(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add library".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = picked.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(folder) = paths.first() {
+                        this.change_places("libraries.add", folder.display().to_string(), cx);
+                    }
+                }
+                Ok(Err(e)) => {
+                    this.error = Some(format!("The folder picker didn't open: {e}"));
+                    cx.notify();
+                }
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The Libraries section: each games folder, its room and games, and adding one.
+    fn libraries(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let mut rows: Vec<_> = self
+            .places
+            .iter()
+            .map(|p| {
+                let games = match p.games {
+                    0 => "no games".to_string(),
+                    1 => "1 game".to_string(),
+                    n => format!("{n} games"),
+                };
+                let detail = if p.there {
+                    format!("{} free · {games}", data::size(p.free))
+                } else {
+                    "Its drive isn't connected.".into()
+                };
+                let folder = p.folder.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().truncate().child(p.name()))
+                            .child(div().text_xs().text_color(theme::text_dim()).child(
+                                if p.main {
+                                    format!("Main · {detail}")
+                                } else {
+                                    detail
+                                },
+                            )),
+                    )
+                    .when(!p.main, |d| {
+                        let kept = p.there && p.games > 0;
+                        d.child(
+                            Button::new(SharedString::from(format!("rm-library-{folder}")))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Delete)
+                                .disabled(kept || self.places_busy)
+                                .tooltip(if kept {
+                                    "Move or uninstall its games first"
+                                } else {
+                                    "Remove from Ludrift (the folder stays)"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.change_places("libraries.remove", folder.clone(), cx)
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        rows.push(
+            div()
+                .pt_1()
+                .child(
+                    Button::new("add-library")
+                        .small()
+                        .icon(IconName::Plus)
+                        .label("Add library…")
+                        .tooltip("A folder for games, on another drive")
+                        .disabled(self.places_busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_library(cx))),
+                )
+                .into_any_element(),
+        );
+        rows
     }
 
     fn load_launchers(&self, cx: &mut Context<Self>) {
@@ -526,18 +665,7 @@ impl Render for PrefsPanel {
                     .border_color(if on { theme::accent() } else { theme::edge() })
                     .when(on, |d| d.bg(theme::card()))
                     .hover(|s| s.bg(theme::hover()))
-                    .child(
-                        div()
-                            .size(px(10.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if on {
-                                theme::accent()
-                            } else {
-                                theme::text_dim()
-                            })
-                            .when(on, |d| d.bg(theme::accent())),
-                    )
+                    .child(crate::panels::radio(on))
                     .child(
                         div()
                             .flex_1()
@@ -586,6 +714,7 @@ impl Render for PrefsPanel {
         );
         let compatibility = self.compatibility(cx);
         let launchers = self.launchers(cx);
+        let libraries = self.libraries(cx);
         let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
             .absolute()
@@ -624,6 +753,8 @@ impl Render for PrefsPanel {
                             .flex_col()
                             .gap_2()
                             .pr_2()
+                            .child(section("Libraries"))
+                            .children(libraries)
                             .child(section("Launchers"))
                             .children(launchers)
                             .child(section("AI assistants"))

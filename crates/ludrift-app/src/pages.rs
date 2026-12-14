@@ -688,9 +688,10 @@ fn hero(game: &Game) -> impl IntoElement {
             .into_any_element(),
     };
     let title = match &game.art.logo {
+        // as wide as its shape asks at this height, a very wide one smaller
         Some(path) => img(PathBuf::from(path))
-            .w(px(360.))
             .h(px(110.))
+            .max_w(px(360.))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
         None => div()
@@ -730,6 +731,11 @@ fn play_bar(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
+    // not while something else is done to it
+    let can_move = *state == State::Idle
+        && library
+            .read_with(cx, |l, _| l.can_move())
+            .unwrap_or_default();
     let installed = game.installed;
     let favorite = game.favorite;
     let now = std::time::SystemTime::now()
@@ -824,7 +830,8 @@ fn play_bar(
                         .icon(IconName::Close)
                         .tooltip(match state {
                             State::Starting => "Don't start",
-                            _ => "Stop (what was downloaded stays)",
+                            State::Working(what, _) => crate::jobs::Job::stop_hint(what),
+                            _ => "Stop",
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.update(cx, |l, cx| l.cancel(id, cx));
@@ -856,7 +863,7 @@ fn play_bar(
                     cx.notify();
                 })),
         )
-        .child(more_menu(game, info, library))
+        .child(more_menu(game, info, can_move, library))
         .child(
             div()
                 .flex_1()
@@ -928,10 +935,11 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
         )
 }
 
-/// The ⋯ menu: the game's folder, its store page, uninstalling.
+/// The ⋯ menu: the game's folder, its store page, moving, uninstalling.
 fn more_menu(
     game: &Game,
     info: Option<&data::GameInfo>,
+    can_move: bool,
     library: WeakEntity<Library>,
 ) -> impl IntoElement {
     let id = game.id;
@@ -997,6 +1005,16 @@ fn more_menu(
                         .icon(Icon::new(Lucide::Wrench))
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.repair(id, cx)).ok();
+                        }),
+                );
+            }
+            if files && can_move {
+                let library = library.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Move…")
+                        .icon(Icon::new(Lucide::FolderInput))
+                        .on_click(move |_, _, cx| {
+                            library.update(cx, |l, cx| l.ask_move(id, cx)).ok();
                         }),
                 );
             }

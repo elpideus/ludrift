@@ -1,6 +1,6 @@
 # Where development stands
 
-12 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** See
+14 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -48,13 +48,15 @@
 - **Ludrift's Steam is invisible.** It always starts with `-silent` (no main window) and its own
   private D-Bus bus with a stand-in tray watcher (no tray icon, no notifications); games get the
   desktop's bus back through `ludrift-run`. Its only window is the sign-in, and Ludrift closes it
-  once signed in. Its one library is `PC_Games/Steam` (its own `steamapps` links there).
+  once signed in. Its library is `PC_Games/Steam` (its own `steamapps` links there); one on another
+  drive is that drive's `PC_Games/Steam`.
 - **Installing Steam games with no dialog:** Ludrift drives Steam's own installer through its
   interface's debugging port, which exists only in a private network namespace (`unshare` + `pasta`,
   its own resolver forwarded by pasta, no root, no extra capability for Steam). Its install manager
   (found by method names, as Decky Loader does) gets `InstallApp`; desktop Steam would then ask where
   to install, so for Ludrift's install that one question answers "no", as Steam does on a Deck (in
-  that Steam's memory only, undone after). Licenses (from Steam's app cache) are shown in Ludrift
+  that Steam's memory only, undone after), and the library chosen in Ludrift is made Steam's default
+  one first. Licenses (from Steam's app cache) are shown in Ludrift
   with Accept and Decline first. Uninstall: Ludrift asks, then removes the game while Steam is
   closed. Checked live with Cuphead: installed (4 GB), no Steam window or tray icon appeared.
 - **Playing Steam games with nothing of Steam on screen:** the hidden Steam starts in its private
@@ -123,6 +125,22 @@
   Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
   stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
   for any game: type its name, press Enter.
+- **Libraries on other drives.** Settings → Libraries lists the main folder and the others with their
+  free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,
+  unless the folder is empty or one already) and forgets one that has no games (its files stay).
+  Windows drives (NTFS, FAT) are refused, saying why. With more than one library, **Install** asks
+  which one, the last used first; with one it asks nothing. All show as one library. **Move…** (⋯
+  menu) puts a game into another one: on the same drive at once, else copied, checked and only then
+  removed from the old place; stopped or failed, it stays where it was. Games on a drive that isn't
+  connected show as not installed until it's back; Ludrift never makes folders where it was.
+  - Steam's list of libraries follows Ludrift's whenever it starts. Saves stay on the main drive: a
+    library's `compatdata` is a link to the main one's. Epic's games are told to legendary; GOG's
+    are where their folder is.
+  - A game moved in from another launcher on another drive makes that drive's Ludrift folder a library.
+  - Checked with real games, file by file, between two drives: a Steam, a GOG and an Epic game
+    installed on the second drive, moved to the first, damaged and repaired there, moved back,
+    "unplugged" and plugged in again, uninstalled. Ludrift's Cuphead: a move stopped halfway left
+    nothing behind; moved, it started from the second drive with its saves; moved back, unchanged.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
   **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
@@ -138,7 +156,8 @@
     older build, stopped halfway and finished; an Epic game installed, repaired, updated (from a
     pretended older version) and uninstalled; Ludrift's Cuphead repaired twice.
 - Not tried end to end yet: starting an Epic or GOG game, a Steam game with a license to accept,
-  moving your games in. Epic games that other launchers run (EA's) can't be installed.
+  moving your games in, the folder picker of Add library. Epic games that other launchers run (EA's)
+  can't be installed.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
   from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A
   screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
@@ -161,7 +180,7 @@
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
+  with Libraries, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
@@ -174,7 +193,7 @@
 
 ## Checks
 
-208 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+225 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -186,14 +205,12 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. **Ludrift libraries:** more than one games folder (another drive), added in Settings; moving a
-   game between them; where to install, asked only when there's a choice
-2. a game outside Ludrift: a desktop entry per game, `ludrift://` links
-3. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
-4. the download engine (aria2): DRM-free installers, pasted links, torrents
-5. several ways to start a game; base prefixes shared between games
-6. community profiles (question 6)
-7. translations, full keyboard control, reduced motion, a sync folder
+1. a game outside Ludrift: a desktop entry per game, `ludrift://` links
+2. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
+3. the download engine (aria2): DRM-free installers, pasted links, torrents
+4. several ways to start a game; base prefixes shared between games
+5. community profiles (question 6)
+6. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

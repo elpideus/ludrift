@@ -37,6 +37,21 @@ fn note(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+/// The dot of a choice in a list: filled when it's the one.
+pub fn radio(on: bool) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .size(px(10.))
+        .rounded_full()
+        .border_1()
+        .border_color(if on {
+            theme::accent()
+        } else {
+            theme::text_dim()
+        })
+        .when(on, |d| d.bg(theme::accent()))
+}
+
 /// What's downloading (games, Proton builds), each with its progress, then what finished.
 fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
     if jobs.running.is_empty() && jobs.finished.is_empty() {
@@ -67,7 +82,7 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
-                                .tooltip("Stop (what was downloaded stays)")
+                                .tooltip(crate::jobs::Job::stop_hint(j.doing()))
                                 .on_click(move |_, _, cx| stop(&name, cx)),
                         )
                     }),

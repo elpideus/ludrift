@@ -130,6 +130,10 @@ pub struct Library {
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// A game waiting for "Uninstall?" to be answered.
     pub confirm_uninstall: Option<i64>,
+    /// Ludrift's libraries: the main folder and those on other drives.
+    pub places: Vec<crate::libraries::Place>,
+    /// "Which library?" waiting to be answered.
+    pub choice: Option<crate::libraries::Choice>,
     /// What each game is doing: starting, running, installing…
     pub play: crate::play::Play,
     /// A running game waiting for "Stop?" to be answered.
@@ -182,6 +186,8 @@ impl Library {
             verdicts: HashMap::new(),
             news: HashMap::new(),
             confirm_uninstall: None,
+            places: Vec::new(),
+            choice: None,
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -282,6 +288,8 @@ impl Library {
             verdicts: HashMap::new(),
             news: HashMap::new(),
             confirm_uninstall: None,
+            places: Vec::new(),
+            choice: None,
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -384,6 +392,14 @@ impl Library {
             });
             return;
         }
+        self.call(
+            "libraries.list",
+            Value::Null,
+            cx,
+            |this, result: Result<Vec<crate::libraries::Place>, String>, _| {
+                this.places = result.unwrap_or_default();
+            },
+        );
         self.call(
             "library.list",
             Value::Null,
@@ -654,9 +670,14 @@ impl Library {
         }
     }
 
-    /// Installs a game.
-    pub fn install(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.work(id, "game.install", "Installing", "Installed.", cx);
+    /// Installs a game into a library (none: the one there is).
+    pub fn install_to(&mut self, id: i64, to: Option<String>, cx: &mut Context<Self>) {
+        self.work_at(id, "game.install", to, "Installing", "Installed.", cx);
+    }
+
+    /// Moves an installed game into another library.
+    pub fn move_to(&mut self, id: i64, to: String, cx: &mut Context<Self>) {
+        self.work_at(id, "game.move", Some(to), "Moving", "Moved.", cx);
     }
 
     /// Brings a game up to date.
@@ -685,9 +706,25 @@ impl Library {
         done: &'static str,
         cx: &mut Context<Self>,
     ) {
+        self.work_at(id, action, None, doing, done, cx);
+    }
+
+    /// The same, with the library the game goes to.
+    fn work_at(
+        &mut self,
+        id: i64,
+        action: &'static str,
+        to: Option<String>,
+        doing: &'static str,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         self.play.working(id, Some(doing));
-        let game = serde_json::json!({ "game": format!("#{id}") });
+        let mut game = serde_json::json!({ "game": format!("#{id}") });
+        if let Some(to) = to {
+            game["to"] = to.into();
+        }
         self.call(
             action,
             game,
@@ -907,7 +944,9 @@ pub fn size(bytes: u64) -> String {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     let b = bytes as f64;
     const MB: f64 = 1024.0 * 1024.0;
-    if b >= GB {
+    if b >= 1000.0 * GB {
+        format!("{:.1} TB", b / GB / 1024.0)
+    } else if b >= GB {
         format!("{:.1} GB", b / GB)
     } else if b >= MB {
         format!("{:.0} MB", b / MB)
@@ -947,6 +986,7 @@ mod tests {
         assert_eq!(playtime(20_700), "345 h played");
         assert_eq!(size(110_559_769), "105 MB");
         assert_eq!(size(8_816), "9 KB");
+        assert_eq!(size(1_537_730_912_256), "1.4 TB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
         assert_eq!(date(0), "1 Jan 1970");
         assert_eq!(count(686_177), "686,177");

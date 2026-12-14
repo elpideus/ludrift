@@ -2,7 +2,7 @@
 //! (`nsenter`), the only place where Steam's debugging port exists.
 //!
 //!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
-//!     ludrift-steam-bridge install <app id>                     installs it, no dialog
+//!     ludrift-steam-bridge install <app id> <library folder>    installs it there, no dialog
 //!     ludrift-steam-bridge play <app id>                        starts it, no Steam window
 //!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
 //!     ludrift-steam-bridge verify <app id>                      checks its files, no dialog
@@ -35,7 +35,9 @@ fn main() {
     {
         ["accept-eula", a, id, version] => app(a)
             .and_then(|a| cdp::accept_eula(&page()?, a, id, version).map(|_| "ok".to_string())),
-        ["install", a] => app(a).and_then(|a| cdp::install(&page()?, a).map(|_| "ok".to_string())),
+        ["install", a, folder] => {
+            app(a).and_then(|a| cdp::install(&page()?, a, folder).map(|_| "ok".to_string()))
+        }
         ["play", a] => app(a).and_then(|a| cdp::play(&page()?, a).map(|_| "ok".to_string())),
         ["verify", a] => app(a).and_then(|a| cdp::verify(&page()?, a).map(|_| "ok".to_string())),
         ["verify-state"] => page()
@@ -64,7 +66,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> | play <app> | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> <folder> | play <app> | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

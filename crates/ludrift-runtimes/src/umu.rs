@@ -153,14 +153,21 @@ pub fn update(runtimes: &Path, cache: &Path) -> Result<(PathBuf, String), String
     Ok((result?, tag))
 }
 
+/// Windows programs (setup ones mostly) add themselves to the desktop's application menu through
+/// this part of Wine: Ludrift makes its games' entries itself.
+pub const NO_MENU_ENTRIES: (&str, &str) = ("WINEDLLOVERRIDES", "winemenubuilder.exe=d");
+
 /// umu's environment: where it keeps its files, and for a Proton build whose runtime Ludrift's
-/// Steam has, that copy, kept as Steam's is.
+/// Steam has, that copy, kept as Steam's is. Nothing it runs adds to the application menu.
 pub fn env(runtimes: &Path, proton: Option<&Path>) -> Vec<(String, String)> {
     let folders = runtimes.join("tools");
-    let mut env = vec![(
-        "UMU_FOLDERS_PATH".to_string(),
-        folders.display().to_string(),
-    )];
+    let mut env = vec![
+        (
+            "UMU_FOLDERS_PATH".to_string(),
+            folders.display().to_string(),
+        ),
+        (NO_MENU_ENTRIES.0.into(), NO_MENU_ENTRIES.1.into()),
+    ];
     let steams = proton.and_then(runtime_of).and_then(|(id, name)| {
         ludrift_steam::installed_apps(&crate::ludrift_steam_root())
             .into_iter()

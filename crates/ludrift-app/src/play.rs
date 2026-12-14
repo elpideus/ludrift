@@ -75,6 +75,10 @@ pub fn listen(engine: &ludrift_core::Engine) {
         let Some(name) = e.data["name"].as_str() else {
             return;
         };
+        // a process of its own does that: it goes on without this one
+        if e.data["what"] == "prepare" {
+            return;
+        }
         let mut work = WORK.lock().unwrap_or_else(|e| e.into_inner());
         if n("total") > 0 && n("done") >= n("total") {
             work.remove(name);

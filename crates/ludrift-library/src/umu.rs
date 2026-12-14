@@ -2,6 +2,7 @@
 //! Steam, with Steam's runtime around it. Ludrift fetches its own umu (users install only Ludrift). Each game gets its own prefix in `<main folder>/Prefixes`,
 //! kept apart from the game so uninstalling keeps its saves.
 
+use crate::model::Copy;
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{Context, LaunchCommand};
 use std::collections::BTreeMap;
@@ -94,22 +95,129 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<Stri
     env
 }
 
-/// The first start of a game in a prefix of Ludrift's: it's made from the prepared one (Visual C++
-/// and DirectX are there already). Where that can't be, Proton makes an empty one as it starts.
-pub fn first_start(cx: &Context, name: &str, env: &BTreeMap<String, String>) -> Result<(), String> {
-    let (Some(prefix), Some(proton)) = (env.get("WINEPREFIX"), env.get("PROTONPATH")) else {
+/// What's noted in a prefix once the store's setup ran there.
+const SET_UP: &str = ".ludrift-setup";
+
+/// Makes a game's prefix ready to start in: a new one is made from the prepared one (Visual C++ and
+/// DirectX are there already), then what the store wants done once runs in it. Done already, or a
+/// prefix that isn't Ludrift's: nothing happens. Where one of the two can't be, the game still
+/// starts: the error says what's missing.
+pub fn ready(
+    cx: &Context,
+    copy: &Copy,
+    name: &str,
+    env: &BTreeMap<String, String>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let Some(prefix) = env.get("WINEPREFIX").map(PathBuf::from) else {
         return Ok(());
     };
-    let folder = Path::new(prefix);
-    if folder.exists() || folder.parent() != Some(Prefs::load().prefixes().as_path()) {
+    let prefixes = Prefs::load().prefixes();
+    if prefix.parent() != Some(prefixes.as_path()) {
         return Ok(());
     }
-    cx.call(
-        "prefix.new",
-        serde_json::json!({ "proton": proton, "folder": prefix, "name": name }),
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    let key = cx
+        .engine()
+        .store(&copy.store)
+        .and_then(|s| s.setup_key(&copy.store_id));
+    let set_up = || {
+        key.as_ref().is_none_or(|k| {
+            std::fs::read_to_string(prefix.join(SET_UP)).is_ok_and(|done| done == *k)
+        })
+    };
+    if prefix.exists() && set_up() {
+        return Ok(());
+    }
+    // what an install started in the background is waited for
+    let locks = ludrift_core::dirs::runtime().join("locks");
+    std::fs::create_dir_all(&locks).map_err(|e| format!("{}: {e}", locks.display()))?;
+    let lock = locks.join(format!("prefix-{}", folder_name(name)));
+    let Some(_turn) = ludrift_core::files::lock(&lock, stopped)? else {
+        return Err(ludrift_core::STOPPED.into());
+    };
+    let made = match env.get("PROTONPATH") {
+        Some(proton) if !prefix.exists() => cx
+            .call(
+                "prefix.new",
+                serde_json::json!({ "proton": proton, "folder": prefix, "name": name }),
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        _ => Ok(()),
+    };
+    let done = match &key {
+        Some(key) if !stopped() && !set_up() => {
+            run_setup(cx, copy, name, env, stopped).and_then(|()| {
+                std::fs::write(prefix.join(SET_UP), key)
+                    .map_err(|e| format!("{}: {e}", prefix.display()))
+            })
+        }
+        _ => Ok(()),
+    };
+    made.and(done)
+}
+
+/// Runs the store's setup of a game in its prefix.
+fn run_setup(
+    cx: &Context,
+    copy: &Copy,
+    name: &str,
+    env: &BTreeMap<String, String>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    let at = |done: usize, total: usize| {
+        cx.emit(ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": name, "what": "prepare", "done": done, "total": total }),
+        ));
+    };
+    at(0, 100);
+    let run = || {
+        let store = cx
+            .engine()
+            .store(&copy.store)
+            .ok_or("its store isn't in this Ludrift")?;
+        let steps = store.setup(&copy.store_id)?;
+        let umu = umu(cx, env.get("PROTONPATH").map(String::as_str))?;
+        let file = ludrift_core::dirs::state().join("logs/windows-setup.log");
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let mut log = std::fs::File::create(&file).ok();
+        let count = steps.len();
+        for (i, step) in steps.into_iter().enumerate() {
+            at(i, count);
+            let mut c = std::process::Command::new(&umu.program);
+            c.arg(&step.program)
+                .args(&step.args)
+                .envs(env)
+                .envs(&umu.env)
+                .env("PROTON_VERB", "waitforexitandrun")
+                // Proton's helper for playing menus with a gamepad: nobody is there
+                .env("PROTON_USE_XALIA", "0");
+            if let Some(d) = &step.working_dir {
+                c.current_dir(d);
+            }
+            let started = std::time::Instant::now();
+            // an installer that waits for a click nobody sees
+            let late = || started.elapsed() > std::time::Duration::from_secs(10 * 60);
+            let status = ludrift_core::runner::follow(&mut c, &|| stopped() || late(), |line| {
+                if let Some(f) = &mut log {
+                    let _ = writeln!(f, "{line}");
+                }
+            })
+            .map_err(|e| format!("{}: {e}", umu.program.display()))?;
+            if stopped() {
+                return Err(ludrift_core::STOPPED.to_string());
+            }
+            if let Some(f) = &mut log {
+                let _ = writeln!(f, "ludrift: {} ended: {status}", step.program.display());
+            }
+        }
+        Ok(())
+    };
+    let result = run();
+    at(100, 100);
+    result
 }
 
 /// A Windows game's command, started through umu instead.
@@ -126,7 +234,14 @@ pub fn wrap(
     }
     let umu = umu(cx, env.get("PROTONPATH").map(String::as_str))?;
     for (k, v) in umu.env {
-        env.entry(k).or_insert(v);
+        match env.get_mut(&k) {
+            // overrides of the game's own stand beside Ludrift's
+            Some(own) if k == "WINEDLLOVERRIDES" => *own = format!("{own};{v}"),
+            Some(_) => {}
+            None => {
+                env.insert(k, v);
+            }
+        }
     }
     let working_dir = cmd
         .working_dir

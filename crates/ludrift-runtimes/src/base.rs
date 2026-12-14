@@ -11,8 +11,6 @@ use crate::umu;
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{Context, Event, files, playing};
 use std::fs::File;
-use std::io::Read as _;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -22,46 +20,58 @@ pub const FOLDER: &str = ".base";
 /// In a prepared prefix: what it's made of ([`recipe`]).
 const MARK: &str = ".ludrift-base";
 /// Counted up when what goes in changes.
-const CONTENTS: u32 = 1;
+const CONTENTS: u32 = 2;
 
-/// An installer, and where to get it.
+/// An installer of Microsoft's, and where to get it.
 struct Piece {
-    /// Its place in the redistributables Ludrift's Steam keeps for its games.
-    in_steam: &'static str,
     file: &'static str,
     url: &'static str,
-    /// For a file that never changes: its size in bytes.
-    size: Option<u64>,
-    args: &'static [&'static str],
+    /// The file's SHA-256; none for one Microsoft still renews.
+    sha256: Option<&'static str>,
+    args: &'static str,
 }
 
-const VISUAL_CPP: [Piece; 2] = [
+const fn piece(
+    file: &'static str,
+    url: &'static str,
+    sha256: Option<&'static str>,
+    args: &'static str,
+) -> Piece {
     Piece {
-        in_steam: "vcredist/2022/VC_redist.x64.exe",
-        file: "vc_redist.x64.exe",
-        url: "https://aka.ms/vs/17/release/vc_redist.x64.exe",
-        size: None,
-        args: &["/install", "/quiet", "/norestart"],
-    },
-    Piece {
-        in_steam: "vcredist/2022/VC_redist.x86.exe",
-        file: "vc_redist.x86.exe",
-        url: "https://aka.ms/vs/17/release/vc_redist.x86.exe",
-        size: None,
-        args: &["/install", "/quiet", "/norestart"],
-    },
+        file,
+        url,
+        sha256,
+        args,
+    }
+}
+
+/// Every Visual C++ runtime since 2005 (2022's is also 2015's, 2017's and 2019's), for 32-bit and
+/// 64-bit games.
+#[rustfmt::skip]
+const VISUAL_CPP: [Piece; 12] = [
+    piece("vc2005_x86.exe", "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE", Some("8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd"), "/q"),
+    piece("vc2005_x64.exe", "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.EXE", Some("4487570bd86e2e1aac29db2a1d0a91eb63361fcaac570808eb327cd4e0e2240d"), "/q"),
+    piece("vc2008_x86.exe", "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe", Some("8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92"), "/q"),
+    piece("vc2008_x64.exe", "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe", Some("c5e273a4a16ab4d5471e91c7477719a2f45ddadb76c7f98a38fa5074a6838654"), "/q"),
+    piece("vc2010_x86.exe", "https://download.microsoft.com/download/5/B/C/5BC5DBB3-652D-4DCE-B14A-475AB85EEF6E/vcredist_x86.exe", Some("31d32fa39d52cac9a765a43660431f7a127eee784b54b2f5e2af3e2b763a1af8"), "/q /norestart"),
+    piece("vc2010_x64.exe", "https://download.microsoft.com/download/A/8/0/A80747C3-41BD-45DF-B505-E9710D2744E0/vcredist_x64.exe", Some("2fddbc3aaaab784c16bc673c3bae5f80929d5b372810dbc28649283566d33255"), "/q /norestart"),
+    piece("vc2012_x86.exe", "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe", Some("b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386"), "/install /quiet /norestart"),
+    piece("vc2012_x64.exe", "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe", Some("681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064"), "/install /quiet /norestart"),
+    piece("vc2013_x86.exe", "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x86.exe", Some("89f4e593ea5541d1c53f983923124f9fd061a1c0c967339109e375c661573c17"), "/install /quiet /norestart"),
+    piece("vc2013_x64.exe", "https://download.microsoft.com/download/0/5/6/056dcda9-d667-4e27-8001-8a0c6971d6b1/vcredist_x64.exe", Some("20e2645b7cd5873b1fa3462b99a665ac8d6e14aae83ded9d875fea35ffdd7d7e"), "/install /quiet /norestart"),
+    piece("vc2022_x86.exe", "https://aka.ms/vs/17/release/vc_redist.x86.exe", None, "/install /quiet /norestart"),
+    piece("vc2022_x64.exe", "https://aka.ms/vs/17/release/vc_redist.x64.exe", None, "/install /quiet /norestart"),
 ];
 
-/// The June 2010 DirectX parts: an archive that unpacks itself, and the installer inside.
-const DIRECTX: Piece = Piece {
-    in_steam: "DirectX/Jun2010/DXSETUP.exe",
-    file: "directx_Jun2010_redist.exe",
-    url: "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
-    size: Some(100_275_120),
-    args: &["/silent"],
-};
-/// Where it unpacks, seen from Windows and in the prefix.
-const DIRECTX_TEMP: (&str, &str) = ("C:\\ludrift-directx", "drive_c/ludrift-directx");
+/// The June 2010 DirectX parts: an archive that unpacks itself, with its installer inside.
+const DIRECTX: Piece = piece(
+    "directx_Jun2010_redist.exe",
+    "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+    Some("053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b"),
+    "/silent",
+);
+/// Where the installers stand while they work, seen from Windows and in the prefix.
+const STAGE: (&str, &str) = ("C:\\ludrift-setup", "drive_c/ludrift-setup");
 
 /// Where a build's prepared prefix is.
 pub fn dir_of(prefixes: &Path, proton: &Path) -> PathBuf {
@@ -184,7 +194,7 @@ pub fn prepare(cx: &Context, proton: &Path, name: &str) -> Result<(), String> {
     };
     at(0);
     let result = (|| {
-        let _turn = turn(&dir.with_extension("lock"))?;
+        let _turn = files::lock(&parent.join(".lock"), &stopped)?.ok_or(ludrift_core::STOPPED)?;
         if ready(&prefixes, proton) {
             return Ok(());
         }
@@ -204,29 +214,21 @@ pub fn prepare(cx: &Context, proton: &Path, name: &str) -> Result<(), String> {
     result
 }
 
-/// Holds a lock file until it's dropped.
-fn turn(file: &Path) -> Result<File, String> {
-    let f = File::create(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    // SAFETY: flock takes the open descriptor of `f`
-    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        if stopped() {
-            return Err(ludrift_core::STOPPED.into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    Ok(f)
-}
-
 /// Makes one, in `prefix`.
 fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<(), String> {
-    let steam = steam_redistributables();
+    let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let cache = ludrift_core::dirs::cache().join("redistributables");
-    let get = |p: &Piece| piece(cx, p, steam.as_deref(), &cache);
     // everything is here before anything is made
-    let visual_cpp = [get(&VISUAL_CPP[0])?, get(&VISUAL_CPP[1])?];
-    at(15);
-    let directx = get(&DIRECTX)?;
-    at(40);
+    let steams_directx = steams_directx();
+    let mut pieces: Vec<&Piece> = VISUAL_CPP.iter().collect();
+    if steams_directx.is_none() {
+        pieces.push(&DIRECTX);
+    }
+    let mut files = Vec::new();
+    for (i, p) in pieces.iter().enumerate() {
+        files.push((get(cx, p, &cache)?, p.file));
+        at((i as u64 + 1) * 35 / pieces.len() as u64);
+    }
     let runtimes = crate::runtimes_dir();
     let umu = match umu::find(&runtimes) {
         Some(p) => p,
@@ -240,35 +242,42 @@ fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<
             ("GAMEID", "umu-default".into()),
             ("STORE", "none".into()),
             ("PROTON_VERB", "waitforexitandrun".into()),
+            // Proton's helper for playing menus with a gamepad: nobody is there
+            ("PROTON_USE_XALIA", "0".into()),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .chain(umu::env(&runtimes, Some(proton)))
         .collect(),
     };
-    windows.run("createprefix", &[])?;
+    windows.run("createprefix", &[], &|_| ())?;
     if !prefix.join("system.reg").is_file() {
-        return Err(
-            "Proton didn't make the Windows folder (its log: ".to_string()
-                + &log_file().display().to_string()
-                + ").",
-        );
+        return Err(format!(
+            "Proton didn't make the Windows folder (its log: {}).",
+            log_file().display()
+        ));
     }
-    at(60);
-    for (file, piece) in visual_cpp.iter().zip(&VISUAL_CPP) {
-        windows.run(&file.display().to_string(), piece.args)?;
+    at(45);
+    // the installers run one after the other, from one script: starting Proton for each would take
+    // twice as long
+    let stage = prefix.join(STAGE.1);
+    std::fs::create_dir_all(&stage).map_err(|e| told(&stage, e))?;
+    for (file, name) in &files {
+        files::clone_file(file, &stage.join(name)).map_err(|e| told(file, e))?;
     }
-    at(75);
-    if directx.ends_with("DXSETUP.exe") {
-        windows.run(&directx.display().to_string(), DIRECTX.args)?;
-    } else {
-        let to = format!("/T:{}", DIRECTX_TEMP.0);
-        windows.run(&directx.display().to_string(), &["/Q", &to])?;
-        let setup = prefix.join(DIRECTX_TEMP.1).join("DXSETUP.exe");
-        windows.run(&setup.display().to_string(), DIRECTX.args)?;
-        let _ = std::fs::remove_dir_all(prefix.join(DIRECTX_TEMP.1));
+    if let Some(d) = &steams_directx {
+        files::clone_folder(d, &stage.join("directx"), &|_| false)?;
     }
-    at(95);
+    let script = stage.join("setup.bat");
+    std::fs::write(&script, setup_script(steams_directx.is_none()))
+        .map_err(|e| told(&script, e))?;
+    let shell = "C:\\windows\\system32\\cmd.exe";
+    let steps = stage.join("steps");
+    windows.run(shell, &["/c", &format!("{}\\setup.bat", STAGE.0)], &|_| {
+        let done = std::fs::metadata(&steps).map_or(0, |m| m.len());
+        at(45 + done.min(STEPS) * 50 / STEPS);
+    })?;
+    std::fs::remove_dir_all(&stage).map_err(|e| told(&stage, e))?;
     for (what, file) in [
         ("Visual C++", "mfc140.dll"),
         ("DirectX", "D3DCompiler_43.dll"),
@@ -281,15 +290,39 @@ fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<
         }
     }
     // what the installers leave behind
-    let temp = prefix.join("drive_c/users/steamuser/AppData/Local/Temp");
-    for e in std::fs::read_dir(temp).into_iter().flatten().flatten() {
-        let p = e.path();
-        let _ = match p.is_dir() {
-            true => std::fs::remove_dir_all(p),
-            false => std::fs::remove_file(p),
-        };
+    let local = prefix.join("drive_c/users/steamuser/AppData/Local");
+    let inside = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten();
+    for e in inside(&local.join("Temp")).chain(inside(&local)) {
+        let (p, name) = (e.path(), e.file_name());
+        if p.is_dir() && p.parent() != Some(&local) {
+            let _ = std::fs::remove_dir_all(p);
+        } else if p.is_file()
+            && (p.parent() != Some(&local) || name.to_string_lossy().starts_with("dd_vcredist"))
+        {
+            let _ = std::fs::remove_file(p);
+        }
     }
     Ok(())
+}
+
+/// How many lines the script adds to its `steps` file, one character each.
+const STEPS: u64 = VISUAL_CPP.len() as u64 + 1;
+
+/// The script that runs the installers. `unpack`: DirectX is the archive, else its folder is there.
+fn setup_script(unpack: bool) -> String {
+    let mut lines = vec!["@echo off".to_string(), format!("cd /d {}", STAGE.0)];
+    let step = "<nul set /p=.>>steps".to_string();
+    for p in &VISUAL_CPP {
+        lines.push(format!("start /wait {} {}", p.file, p.args));
+        lines.push(step.clone());
+    }
+    if unpack {
+        let to = format!("{}\\directx", STAGE.0);
+        lines.push(format!("start /wait {} /Q /T:{to}", DIRECTX.file));
+    }
+    lines.push(format!("start /wait directx\\DXSETUP.exe {}", DIRECTX.args));
+    lines.push(step);
+    lines.join("\r\n") + "\r\n"
 }
 
 /// Whether a file is in a folder, its name in any case.
@@ -299,24 +332,27 @@ fn there(dir: &Path, file: &str) -> bool {
     })
 }
 
-/// The redistributables of Ludrift's Steam ("Steamworks Common Redistributables"), when it has them.
-fn steam_redistributables() -> Option<PathBuf> {
+/// The folder of DirectX's installer, when Ludrift's Steam has it for its games ("Steamworks Common
+/// Redistributables").
+fn steams_directx() -> Option<PathBuf> {
     ludrift_steam::installed_apps(&crate::ludrift_steam_root())
         .into_iter()
         .find(|a| a.id == 228980 && a.fully_installed)
-        .map(|a| a.install_dir.join("_CommonRedist"))
+        .map(|a| a.install_dir.join("_CommonRedist/DirectX/Jun2010"))
+        .filter(|d| d.join("DXSETUP.exe").is_file())
 }
 
-/// An installer's file: Steam's, the one kept from before, or downloaded now.
-fn piece(cx: &Context, p: &Piece, steam: Option<&Path>, cache: &Path) -> Result<PathBuf, String> {
-    if let Some(f) = steam.map(|s| s.join(p.in_steam)).filter(|f| f.is_file()) {
-        return Ok(f);
-    }
+/// An installer's file: the one kept from before, or downloaded now.
+fn get(cx: &Context, p: &Piece, cache: &Path) -> Result<PathBuf, String> {
     let file = cache.join(p.file);
     if whole(&file, p) {
         return Ok(file);
     }
+    if stopped() {
+        return Err(ludrift_core::STOPPED.into());
+    }
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    let _ = std::fs::remove_file(&file);
     let got = cx
         .call(
             "downloads.fetch",
@@ -330,10 +366,7 @@ fn piece(cx: &Context, p: &Piece, steam: Option<&Path>, cache: &Path) -> Result<
     };
     if !whole(&got, p) {
         let _ = std::fs::remove_file(&got);
-        return Err(format!(
-            "{} didn't arrive whole from Microsoft. Try again.",
-            p.file
-        ));
+        return Err(format!("{} isn't as Microsoft made it. Try again.", p.file));
     }
     if got != file {
         std::fs::rename(&got, &file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -341,14 +374,19 @@ fn piece(cx: &Context, p: &Piece, steam: Option<&Path>, cache: &Path) -> Result<
     Ok(file)
 }
 
-/// A Windows program, with the size it should have.
+/// The file Microsoft made; for one that's renewed now and then: a Windows program at least.
 fn whole(file: &Path, p: &Piece) -> bool {
-    let mut first = [0u8; 2];
-    let size = std::fs::metadata(file).map_or(0, |m| m.len());
-    File::open(file).is_ok_and(|mut f| f.read_exact(&mut first).is_ok())
-        && &first == b"MZ"
-        && size > 1 << 20
-        && p.size.is_none_or(|s| s == size)
+    use sha2::Digest as _;
+    let Ok(bytes) = std::fs::read(file) else {
+        return false;
+    };
+    match p.sha256 {
+        Some(want) => {
+            let sum = sha2::Sha256::digest(&bytes);
+            sum.iter().map(|b| format!("{b:02x}")).collect::<String>() == want
+        }
+        None => bytes.starts_with(b"MZ") && bytes.len() > 1 << 20,
+    }
 }
 
 /// Without the download engine: one connection, no resuming.
@@ -377,9 +415,9 @@ struct Windows {
 }
 
 impl Windows {
-    /// Runs one to its end. An installer's own failure isn't an error: what it should have
-    /// installed is looked for afterwards.
-    fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
+    /// Runs one to its end; `going` is called now and then meanwhile. The program's own failure isn't
+    /// an error: what it should have made is looked for afterwards.
+    fn run(&self, program: &str, args: &[&str], going: &dyn Fn(Duration)) -> Result<(), String> {
         let log = log_file();
         let _ = log.parent().map(std::fs::create_dir_all);
         // each time from the start: the first program makes the prefix
@@ -419,7 +457,8 @@ impl Windows {
                     false => ludrift_core::STOPPED.into(),
                 });
             }
-            std::thread::sleep(Duration::from_millis(200));
+            going(started.elapsed());
+            std::thread::sleep(Duration::from_millis(250));
         }
     }
 }
@@ -486,15 +525,37 @@ mod tests {
     #[test]
     fn installers_are_checked_before_they_run() {
         let d = tempfile::tempdir().unwrap();
-        let f = d.path().join("vc_redist.x64.exe");
+        let f = d.path().join("x.exe");
+        let newest = VISUAL_CPP.last().unwrap();
         std::fs::write(&f, b"<html>sorry</html>").unwrap();
-        assert!(!whole(&f, &VISUAL_CPP[0]));
+        assert!(!whole(&f, newest));
         let mut program = b"MZ".to_vec();
         program.resize(2 << 20, 0);
         std::fs::write(&f, &program).unwrap();
-        assert!(whole(&f, &VISUAL_CPP[0]));
-        // the DirectX archive never changes: neither does its size
+        assert!(whole(&f, newest));
+        // the others never change: neither does their checksum
         assert!(!whole(&f, &DIRECTX));
+        let known = piece(
+            "x.exe",
+            "",
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            "",
+        );
+        std::fs::write(&f, b"abc").unwrap();
+        assert!(whole(&f, &known));
+        let sums = VISUAL_CPP.iter().chain([&DIRECTX]).filter_map(|p| p.sha256);
+        assert!(sums.into_iter().all(|s| s.len() == 64));
+    }
+
+    #[test]
+    fn one_script_runs_the_installers() {
+        let script = setup_script(false);
+        assert!(script.contains("start /wait vc2005_x86.exe /q\r\n"));
+        assert!(script.contains("start /wait vc2022_x64.exe /install /quiet /norestart\r\n"));
+        assert!(script.ends_with("directx\\DXSETUP.exe /silent\r\n<nul set /p=.>>steps\r\n"));
+        assert!(!script.contains("/T:"));
+        assert!(setup_script(true).contains("/Q /T:C:\\ludrift-setup\\directx\r\n"));
+        assert_eq!(script.matches(">>steps").count() as u64, STEPS);
     }
 
     #[test]

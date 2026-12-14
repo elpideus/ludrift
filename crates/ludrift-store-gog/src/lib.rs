@@ -17,6 +17,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod setup;
+
 const CLIENT_ID: &str = "46899977096215655";
 const CLIENT_SECRET: &str = "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9";
 const REDIRECT: &str = "https://embed.gog.com/on_login_success?origin=client";
@@ -471,13 +473,17 @@ fn task_command(dir: &Path, task: &Value) -> Result<LaunchCommand, String> {
     let file = task["path"]
         .as_str()
         .ok_or("the game's play task has no file")?;
-    let mut cmd = LaunchCommand::new(dir.join(file.replace('\\', "/")));
+    // the names are Windows': upper and lower case may differ from the file's
+    let here = |name: &str| {
+        ludrift_core::files::find(dir, name).unwrap_or_else(|| dir.join(name.replace('\\', "/")))
+    };
+    let mut cmd = LaunchCommand::new(here(file));
     if let Some(args) = task["arguments"].as_str() {
         cmd.args.extend(ludrift_core::text::words(args));
     }
     cmd.working_dir = Some(match task["workingDir"].as_str() {
-        Some(w) => dir.join(w.replace('\\', "/")),
-        None => dir.to_path_buf(),
+        Some(w) if !w.is_empty() => here(w),
+        _ => dir.to_path_buf(),
     });
     cmd.is_game_process = true;
     Ok(cmd)
@@ -535,9 +541,13 @@ pub fn update_for(installed: Option<String>, newest: Option<(String, String)>) -
     (installed? != build).then_some(if version.is_empty() { build } else { version })
 }
 
+fn valid_id(id: &str) -> Result<u64, String> {
+    id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))
+}
+
 /// A GOG id, with Ludrift signed in to GOG.
 fn valid(id: &str) -> Result<u64, String> {
-    let gid = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
+    let gid = valid_id(id)?;
     if !signed_in() {
         return Err("GOG sign-in needed".into());
     }
@@ -611,6 +621,32 @@ fn download(
         return Ok(());
     }
     Err(format!("gogdl: {}", problem.unwrap_or(last)))
+}
+
+/// Downloads GOG's Windows components into `to` (what's there already stays).
+fn components(ids: &[String], to: &Path) -> Result<(), String> {
+    let gogdl = ludrift_runtimes::tools::ensure(
+        &ludrift_runtimes::runtimes_dir(),
+        &ludrift_runtimes::tools::GOGDL,
+    )?;
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    // anyone may have them: gogdl wants a sign-in file, an empty one does
+    let nobody = to.join("nobody.json");
+    std::fs::write(&nobody, "{}").map_err(|e| format!("{}: {e}", nobody.display()))?;
+    let mut last = String::new();
+    let mut command = std::process::Command::new(gogdl);
+    command
+        .env("GOGDL_CONFIG_PATH", gogdl_dir())
+        .arg("--auth-config-path")
+        .arg(&nobody)
+        .args(["redist", "--ids", &ids.join(","), "--path"])
+        .arg(to);
+    let status = ludrift_core::runner::follow(&mut command, &|| false, |l| last = l.to_string())
+        .map_err(|e| format!("can't run gogdl: {e}"))?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(format!("gogdl: {last}")),
+    }
 }
 
 pub struct GogStore;
@@ -689,7 +725,9 @@ impl Store for GogStore {
             .join("heroic_gogdl/manifests")
             .join(id)
             .is_file();
-        download(if known { "repair" } else { "update" }, id, &dir, progress)
+        download(if known { "repair" } else { "update" }, id, &dir, progress)?;
+        setup::again(&dir);
+        Ok(())
     }
 
     /// The game is where its folder is: nothing else keeps its place.
@@ -719,6 +757,16 @@ impl Store for GogStore {
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         let (dir, info) = own_info(id)?;
         command_for(&dir, &info)
+    }
+
+    fn setup_key(&self, id: &str) -> Option<String> {
+        setup::key(&gogdl_dir(), id, &folder_of(valid_id(id).ok()?).ok()?)
+    }
+
+    fn setup(&self, id: &str) -> Result<Vec<LaunchCommand>, String> {
+        let dir = folder_of(valid_id(id)?)?;
+        let tools = ludrift_runtimes::runtimes_dir().join("tools");
+        setup::steps(&gogdl_dir(), id, &dir, &tools, &components)
     }
 
     fn ways(&self, id: &str) -> Vec<ludrift_core::StoreWay> {

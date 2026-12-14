@@ -216,31 +216,33 @@ fn ludrift_program() -> Option<PathBuf> {
     ludrift_core::runner::ludrift_cli()
 }
 
-/// A Windows game outside Steam is here now: what its first start needs is prepared meanwhile, by a
+/// A game from outside Steam is here now: what its first start needs is prepared meanwhile, by a
 /// process of its own (it goes on when this Ludrift ends).
-pub(crate) fn prepare(cx: &Context, copy: &Copy, name: &str) {
-    let Some(ludrift) = ludrift_program().filter(|_| copy.store != "steam") else {
-        return;
-    };
-    let windows = cx
-        .engine()
-        .store(&copy.store)
-        .and_then(|s| s.launch(&copy.store_id).ok())
-        .is_some_and(|c| crate::umu::is_windows_program(&c.program));
-    let env = crate::umu::env_for(cx, name, chosen_runtime(cx, copy, name).as_deref());
-    if !windows
-        || env
-            .get("WINEPREFIX")
-            .is_some_and(|p| PathBuf::from(p).exists())
-    {
-        return;
-    }
-    if let Some(proton) = env.get("PROTONPATH") {
+pub(crate) fn prepare_later(game: i64, copy: &Copy) {
+    if let Some(ludrift) = ludrift_program().filter(|_| copy.store != "steam") {
         let mut c = Command::new(ludrift);
-        let input = serde_json::json!({ "proton": proton });
-        c.args(["--local", "prefix", "prepare", &format!("--input={input}")]);
+        let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store });
+        c.args(["--local", "game", "prepare", &format!("--input={input}")]);
         let _ = spawn_detached(c);
     }
+}
+
+/// Makes an installed game ready to start: for a Windows game outside Steam, its prefix
+/// ([`crate::umu::ready`]). Gives whether it's that kind of game.
+pub fn prepare(cx: &Context, game: i64, store: Option<&str>) -> Result<bool, String> {
+    let (name, copy, cmd) = {
+        let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+        let info = queries::info(&conn, game)?;
+        let copy = pick_copy(&info, store)?;
+        let way = crate::ways::pick(cx, &conn, game, &copy, None)?;
+        let cmd = command_for(cx, &conn, &copy, &way)?;
+        (info.summary.name, copy, cmd)
+    };
+    if copy.store == "steam" || !cmd.env.contains_key("WINEPREFIX") {
+        return Ok(false);
+    }
+    crate::umu::ready(cx, &copy, &name, &cmd.env, &|| false)?;
+    Ok(true)
 }
 
 /// Starts a game and returns at once; in one of its ways ([`crate::ways`]), or as Play does.
@@ -393,10 +395,8 @@ pub fn track(
         serde_json::json!({ "game": game, "store": copy.store }),
     ));
     let log = runs::log_path(game);
-    let first = crate::umu::first_start(cx, &name, &cmd.env);
-    if let Err(e) = &first {
-        eprintln!("ludrift: {name} starts in a plain prefix: {e}");
-    }
+    let stopped = || session_mark.stop_asked();
+    let not_ready = crate::umu::ready(cx, &copy, &name, &cmd.env, &stopped).err();
     let started = std::time::Instant::now();
     let ended = if session_mark.stop_asked() {
         // stopped while its first start was being prepared
@@ -404,6 +404,9 @@ pub fn track(
     } else {
         run(cx, game, &name, &copy, &cmd, &mut session_mark, &log)
     };
+    if let Some(e) = not_ready.filter(|e| e != ludrift_core::STOPPED) {
+        runs::note(&log, &format!("its Windows folder wasn't made ready: {e}"));
+    }
     let ran = started.elapsed();
     let stopped = session_mark.stop_asked();
     drop(session_mark);

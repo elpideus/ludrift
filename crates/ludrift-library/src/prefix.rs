@@ -99,14 +99,13 @@ pub fn command(
     let p = locate(info);
     own(&p)?;
     // the game's own Proton build, as its launches use
-    let runtime = info
-        .copies
-        .iter()
-        .find(|c| c.store != "steam")
-        .and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
+    let copy = info.copies.iter().find(|c| c.store != "steam");
+    let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
     let mut env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
-    if let Err(e) = umu::first_start(cx, &info.summary.name, &env) {
-        eprintln!("ludrift: a plain prefix for {}: {e}", info.summary.name);
+    if let Some(c) = copy
+        && let Err(e) = umu::ready(cx, c, &info.summary.name, &env, &|| false)
+    {
+        eprintln!("ludrift: {}'s prefix: {e}", info.summary.name);
     }
     let umu = umu::umu(cx, env.get("PROTONPATH").map(String::as_str))?;
     env.extend(umu.env);

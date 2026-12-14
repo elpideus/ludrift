@@ -99,34 +99,9 @@ fn name(o: &LaunchOption) -> String {
     .into()
 }
 
-/// A file in a folder by its Windows name: either slash, upper and lower case alike.
+/// A program in a folder by its Windows name.
 pub fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut at = dir.to_path_buf();
-    let mut any = false;
-    for part in name
-        .split(['\\', '/'])
-        .filter(|p| !p.is_empty() && *p != ".")
-    {
-        if part == ".." {
-            return None;
-        }
-        any = true;
-        let exact = at.join(part);
-        at = if exact.exists() {
-            exact
-        } else {
-            std::fs::read_dir(&at)
-                .ok()?
-                .flatten()
-                .find(|e| {
-                    e.file_name()
-                        .to_str()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(part))
-                })?
-                .path()
-        };
-    }
-    (any && at.is_file()).then_some(at)
+    ludrift_core::files::find(dir, name).filter(|p| p.is_file())
 }
 
 #[cfg(test)]

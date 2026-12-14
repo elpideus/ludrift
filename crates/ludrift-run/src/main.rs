@@ -519,7 +519,15 @@ fn run(p: &Plan, dry_run: bool) -> ExitCode {
     if let Some(d) = &p.cwd {
         cmd.current_dir(d);
     }
-    let err = cmd.envs(p.env.iter().map(|(k, v)| (k, v))).exec();
+    for (k, v) in &p.env {
+        // what Ludrift told Wine already stands beside the settings' own
+        let before = std::env::var(k).ok().filter(|b| !b.is_empty());
+        match before {
+            Some(b) if k == "WINEDLLOVERRIDES" => cmd.env(k, format!("{v};{b}")),
+            _ => cmd.env(k, v),
+        };
+    }
+    let err = cmd.exec();
     // exec only returns when it failed
     tell::cant_start("The game didn't start", &format!("{prog}: {err}"));
     ExitCode::from(127)

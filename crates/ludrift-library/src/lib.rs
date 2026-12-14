@@ -510,6 +510,16 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "game.prepare",
+            "Makes an installed Windows game from outside Steam ready for its first start (its Windows folder, its own setup). Ludrift does it by itself after an install, and Play when it's still needed.",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                let windows = launch::prepare(cx, id, g.store.as_deref()).map_err(failed)?;
+                Ok(serde_json::json!({ "ready": true, "windows": windows }))
+            },
+        ));
+        r.action(action(
             "ways.list",
             "Lists the ways a game can be started: its store's, and your own. One is what Play starts.",
             Safety::Reads,

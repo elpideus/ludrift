@@ -22,7 +22,8 @@
     the system's webkit2gtk-4.1 and gtk3 (the setup says when they're missing). Moving games in from
     a Twintail you have: later.
   - **umu-launcher, legendary and gogdl** are Ludrift's own copies in `Runtimes`, fetched when first
-    needed.
+    needed. umu keeps its files there too, not in the folder other launchers share, and gets the Linux
+    runtime Ludrift's Steam already has instead of downloading it (700 MB).
   - **Moving games in:** the setup lists the games your own launchers installed and moves them in only
     when you press "Move them in" (on their own drive: instant, nothing downloaded), then lists each
     to check with Play, then: "Ludrift will take it from here." Nothing has been moved here.
@@ -185,6 +186,30 @@
   - Checked live with Cuphead in an invisible session: its entry valid and launched as the desktop
     does, running 8 s later; launched again while it ran, told so; links opened its page and started
     nothing.
+- **Several ways to start a game** (`ways`): an arrow beside Play when a game has more than one, and ⋯ →
+  Ways to start…, which picks the one Play takes and adds your own: another program (a mod's starter, a
+  tool), other arguments, or both, in the same prefix and with the game's settings.
+  - From the stores: Steam's launch options (the ones that fit this PC and are on the drive; Ludrift
+    answers Steam's question itself), GOG's tasks (the game, its settings program, its editor).
+  - Checked with Ludrift's Cuphead in an invisible session: started with arguments of its own, and as
+    another program in its place.
+- **Windows games share what they have in common** (Settings → Compatibility says how much that saves):
+  - **A prepared Windows folder per Proton build** (`Prefixes/.base`): every Visual C++ runtime since
+    2005 and DirectX's extra parts with XAudio, by Microsoft's own installers (checksums verified) as
+    Steam does for its games; the fonts are Proton's own. A new game outside Steam starts from a copy of
+    it: on btrfs 0.1 s and 4 MB instead of 660 MB. It's made after the first install, or at the first
+    start ("Preparing 45%"), in about half a minute, once per Proton prefix version.
+  - **What's the same is stored once** on btrfs, XFS and bcachefs: the prefixes of Ludrift's games and
+    of its Steam's, Proton and Wine builds, Linux runtimes. The file system compares the bytes itself
+    before it joins two files. At most once a day, when something new came, at the lowest priority,
+    never while a game runs; a game's user folder (saves) is left alone. `prefix share` does it now.
+  - One download cache for all of it, winetricks included.
+  - Checked on full copies of Ludrift's four Steam prefixes and two Proton builds: 4.4 GB became 2.4 GB
+    in 13 s, and all 39,205 files, links, times and modes were as before.
+- **GOG games get their setup** (what Galaxy does when it installs one), once, in their own prefix: GOG's
+  script program or the setup the game brings (settings files, registry values), and the components it
+  needs that aren't there yet (PhysX, XNA, OpenAL…). Without it, old games started and closed at once.
+  Again after an update or a repair. Windows programs never add to the application menu.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
   **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
@@ -249,9 +274,8 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. several ways to start a game; base prefixes shared between games
-2. community profiles (question 6)
-3. translations, full keyboard control, reduced motion, a sync folder
+1. community profiles (question 6)
+2. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

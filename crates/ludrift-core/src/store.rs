@@ -260,6 +260,16 @@ pub trait Store: Send + Sync {
     fn launch_way(&self, id: &str, _way: &str) -> Result<LaunchCommand, String> {
         self.launch(id)
     }
+    /// Something has to run once in an installed Windows game's folder ("prefix") before it starts
+    /// there ([`Store::setup`]): what tells one time from another (the game's build). `None`: nothing.
+    fn setup_key(&self, _id: &str) -> Option<String> {
+        None
+    }
+    /// What has to run there, in its order, each to its end: the game's own setup steps, components
+    /// it needs. They may be downloaded first.
+    fn setup(&self, _id: &str) -> Result<Vec<LaunchCommand>, String> {
+        Ok(Vec::new())
+    }
     /// A page of players' reviews of a game, as the query asks. Empty when the store has none.
     fn reviews(&self, _id: &str, _query: &ReviewQuery) -> Result<ReviewPage, String> {
         Ok(ReviewPage::default())

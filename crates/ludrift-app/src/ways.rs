@@ -298,7 +298,7 @@ impl Render for Ways {
                 .text_sm()
                 .text_color(theme::text_dim())
                 .child(
-                    "Play starts the one you pick here. The others are behind the arrow beside it.",
+                    "Pick the one Play starts. The others are behind its arrow.",
                 )
                 .into_any_element(),
             div()

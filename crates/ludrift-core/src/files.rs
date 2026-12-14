@@ -193,6 +193,51 @@ fn copy(
     .map_err(|e| told(to, e))
 }
 
+/// A file or folder in a folder by its Windows name: either slash, upper and lower case alike.
+pub fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut at = dir.to_path_buf();
+    let mut any = false;
+    for part in name
+        .split(['\\', '/'])
+        .filter(|p| !p.is_empty() && *p != ".")
+    {
+        if part == ".." {
+            return None;
+        }
+        any = true;
+        let exact = at.join(part);
+        at = if exact.exists() {
+            exact
+        } else {
+            fs::read_dir(&at)
+                .ok()?
+                .flatten()
+                .find(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(part))
+                })?
+                .path()
+        };
+    }
+    any.then_some(at)
+}
+
+/// Holds a lock file until what it gives is dropped, so one Ludrift at a time does something.
+/// `None`: `stopped` while another held it.
+pub fn lock(file: &Path, stopped: &dyn Fn() -> bool) -> Result<Option<File>, String> {
+    use std::os::fd::AsRawFd;
+    let f = File::create(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    // SAFETY: flock takes the open descriptor of `f`
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if stopped() {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(Some(f))
+}
+
 /// Whether copies on this folder's file system can share the original's blocks until one of the two
 /// is changed (so they're made at once and take no room).
 pub fn shares_blocks(folder: &Path) -> bool {
@@ -337,6 +382,31 @@ mod tests {
         let m = move_folder(&a, &b, &Progress::new(&at, &|| false)).unwrap();
         m.finish().unwrap();
         assert!(!a.exists() && b.join("game.x86_64").exists());
+    }
+
+    #[test]
+    fn files_are_found_by_their_windows_name() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("DOSBOX")).unwrap();
+        fs::write(d.path().join("DOSBOX/DOSBox.exe"), "").unwrap();
+        let there = Some(d.path().join("DOSBOX/DOSBox.exe"));
+        assert_eq!(find(d.path(), "DOSBOX\\dosbox.exe"), there);
+        assert_eq!(find(d.path(), "./dosbox/DOSBox.exe"), there);
+        assert_eq!(find(d.path(), "DosBox"), Some(d.path().join("DOSBOX")));
+        assert_eq!(find(d.path(), "..\\x.exe"), None);
+        assert_eq!(find(d.path(), ""), None);
+        assert_eq!(find(d.path(), "other.exe"), None);
+    }
+
+    #[test]
+    fn one_at_a_time_holds_a_lock() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("x.lock");
+        let held = lock(&file, &|| false).unwrap();
+        assert!(held.is_some());
+        assert!(lock(&file, &|| true).unwrap().is_none());
+        drop(held);
+        assert!(lock(&file, &|| true).unwrap().is_some());
     }
 
     #[test]

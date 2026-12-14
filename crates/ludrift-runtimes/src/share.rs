@@ -77,6 +77,8 @@ fn extents(file: &File, len: u64) -> std::io::Result<Vec<Extent>> {
         extents: [Raw; 128],
     }
     const FS_IOC_FIEMAP: libc::c_ulong = 0xC020_660B;
+    /// Bytes on their way to the drive get there first.
+    const SYNC: u32 = 0x1;
     const LAST: u32 = 0x1;
     const ENCODED: u32 = 0x8;
     // unknown place, not written yet, inside the file system's own records
@@ -87,7 +89,7 @@ fn extents(file: &File, len: u64) -> std::io::Result<Vec<Extent>> {
         let mut r = Request {
             start,
             length: len - start,
-            flags: 0,
+            flags: SYNC,
             mapped: 0,
             count: 128,
             reserved: 0,
@@ -226,21 +228,30 @@ pub fn share(roots: &[PathBuf], stopped: &dyn Fn() -> bool) -> Shared {
             }
             for mut lots in alike.into_values() {
                 lots.sort_by_key(|l| std::cmp::Reverse(l.len()));
-                let keep = lots[0][0].clone();
-                for lot in &lots[1..] {
-                    let mut all = true;
-                    for path in lot {
-                        if stopped() {
-                            return out;
+                // alike at a glance, not always the same: what differs from the first lot is
+                // compared with the next one
+                while lots.len() > 1 {
+                    let keep = lots.remove(0)[0].clone();
+                    let mut others = Vec::new();
+                    for lot in lots {
+                        let mut joined = 0;
+                        for path in &lot {
+                            if stopped() {
+                                return out;
+                            }
+                            match join(&keep, path, len) {
+                                Ok(true) => joined += 1,
+                                _ => break,
+                            }
                         }
-                        match join(&keep, path, len) {
-                            Ok(true) => out.files += 1,
-                            _ => all = false,
+                        out.files += joined;
+                        if joined == lot.len() as u64 {
+                            out.freed_bytes += len;
+                        } else if joined == 0 {
+                            others.push(lot);
                         }
                     }
-                    if all {
-                        out.freed_bytes += len;
-                    }
+                    lots = others;
                 }
             }
         }
@@ -405,13 +416,6 @@ mod tests {
             .collect()
     }
 
-    fn settle(d: &Path) {
-        // the blocks have their place once they're written
-        for f in walk(&[d.to_path_buf()]) {
-            File::open(f.path).unwrap().sync_all().unwrap();
-        }
-    }
-
     #[test]
     fn the_same_files_are_stored_once() {
         let Some(d) = place() else { return };
@@ -425,24 +429,26 @@ mod tests {
         for p in [&a, &b, &c] {
             std::fs::write(p.join("d3dx9_43.dll"), &dll).unwrap();
         }
-        // as long, another content: only in the middle of a piece nobody glances at
+        // as long, another content, in a place nobody glances at; two of them
         let mut other = dll.clone();
         other[100_000] ^= 1;
         std::fs::write(c.join("other.dll"), &other).unwrap();
+        std::fs::write(a.join("other.dll"), &other).unwrap();
         // a save is left alone
         let users = d.path().join("A/drive_c/users/steamuser");
         std::fs::create_dir_all(&users).unwrap();
         std::fs::write(users.join("save.dat"), &dll).unwrap();
-        settle(d.path());
         let roots = [d.path().to_path_buf()];
         assert_eq!(saved(&roots), 0);
         let done = share(&roots, &|| false);
-        assert_eq!((done.files, done.freed_bytes), (2, 2 * dll.len() as u64));
-        assert!(saved(&roots) >= 2 * dll.len() as u64);
+        assert_eq!((done.files, done.freed_bytes), (3, 3 * dll.len() as u64));
+        assert!(saved(&roots) >= 3 * dll.len() as u64);
         for p in [&a, &b, &c] {
             assert_eq!(std::fs::read(p.join("d3dx9_43.dll")).unwrap(), dll);
         }
-        assert_eq!(std::fs::read(c.join("other.dll")).unwrap(), other);
+        for p in [&a, &c] {
+            assert_eq!(std::fs::read(p.join("other.dll")).unwrap(), other);
+        }
         // once is enough
         assert_eq!(share(&roots, &|| false), Shared::default());
         // a game changes its own file only
@@ -463,7 +469,6 @@ mod tests {
         for n in ["a", "b"] {
             std::fs::write(d.path().join(n), bytes(3, 100_000)).unwrap();
         }
-        settle(d.path());
         let roots = [d.path().to_path_buf()];
         assert_eq!(share(&roots, &|| true), Shared::default());
         assert_eq!(saved(&roots), 0);

@@ -5096,6 +5096,7 @@ dependencies = [
  "ludrift-core",
  "ludrift-ipc",
  "ludrift-settings",
+ "ludrift-steam",
  "serde_json",
 ]
 
@@ -5103,6 +5104,7 @@ dependencies = [
 name = "ludrift-runtimes"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "ludrift-core",
  "ludrift-steam",
  "schemars",

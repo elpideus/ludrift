@@ -156,6 +156,8 @@ pub struct Library {
     pub places: Vec<crate::libraries::Place>,
     /// "Which library?" waiting to be answered.
     pub choice: Option<crate::libraries::Choice>,
+    /// The ways each game looked at can be started.
+    pub ways: HashMap<i64, Vec<crate::ways::Way>>,
     /// What each game is doing: starting, running, installing…
     pub play: crate::play::Play,
     /// A running game waiting for "Stop?" to be answered.
@@ -212,6 +214,7 @@ impl Library {
             choice: None,
             confirm_start: None,
             menu: None,
+            ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -316,6 +319,7 @@ impl Library {
             choice: None,
             confirm_start: None,
             menu: None,
+            ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
             verdict_open: false,
@@ -515,6 +519,15 @@ impl Library {
                 }
             },
         );
+        // asked each time: installing, and the dialog, change them
+        self.call(
+            "ways.list",
+            game.clone(),
+            cx,
+            move |this, result: Result<Vec<crate::ways::Way>, String>, _| {
+                this.ways.insert(id, result.unwrap_or_default());
+            },
+        );
         if !self.reviews.contains_key(&id) {
             self.load_reviews(id, false, cx);
         }
@@ -567,14 +580,20 @@ impl Library {
         }
     }
 
-    /// Starts a game. Its button follows from here; a start that fails says why on its page.
+    /// Starts a game as Play does.
     pub fn launch(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.launch_way(id, None, cx);
+    }
+
+    /// Starts a game in one of its ways. Its button follows from here; a start that fails says why on
+    /// its page.
+    pub fn launch_way(&mut self, id: i64, way: Option<String>, cx: &mut Context<Self>) {
         if self.play.of(id, None) != crate::play::State::Idle {
             return;
         }
         self.notice = None;
         self.play.started(id);
-        let game = serde_json::json!({ "game": format!("#{id}") });
+        let game = serde_json::json!({ "game": format!("#{id}"), "way": way });
         self.call(
             "game.launch",
             game,

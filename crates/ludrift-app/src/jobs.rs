@@ -10,7 +10,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub name: String,
-    /// What is done: "install", "update", "repair", "move", "uninstall"; empty for a plain download.
+    /// What is done: "install", "update", "repair", "move", "uninstall", "prepare"; empty for a plain download.
     pub what: String,
     pub done: u64,
     pub total: u64,
@@ -27,6 +27,8 @@ impl Job {
             "repair" => "Checking files",
             "move" => "Moving",
             "uninstall" => "Uninstalling",
+            // the Windows folder of a game's first start
+            "prepare" => "Preparing",
             "wait" => "Waiting",
             "paused" => "Paused",
             _ => "Downloading",

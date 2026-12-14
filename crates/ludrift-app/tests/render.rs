@@ -10,8 +10,25 @@ use ludrift_app::shell::{Page, Panel};
 use ludrift_app::{WINDOW_SIZE, theme};
 use support::headless::View;
 
+/// Draws a view with Ludrift's folders in a scratch place, so a test never reads the library, the
+/// settings or the games of whoever runs it.
+fn draw(view: View) -> Result<RgbaImage, String> {
+    static SCRATCH: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    SCRATCH.get_or_init(|| {
+        let d = tempfile::tempdir().expect("a temporary folder");
+        for what in ["CONFIG", "DATA", "CACHE", "STATE", "RUNTIME"] {
+            // SAFETY: every test draws through here, so none reads the environment before this
+            unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), d.path().join(what)) };
+        }
+        // SAFETY: as above
+        unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
+        d
+    });
+    support::headless::render(view)
+}
+
 fn render(page: Page, panel: Option<Panel>) -> Option<RgbaImage> {
-    match support::headless::render(View {
+    match draw(View {
         page,
         panel,
         empty: true,
@@ -52,7 +69,7 @@ fn library_page_uses_the_theme() {
 
 #[test]
 fn the_light_colours_apply() {
-    let Ok(image) = support::headless::render(View {
+    let Ok(image) = draw(View {
         empty: true,
         light: true,
         ..View::default()
@@ -72,7 +89,7 @@ fn a_panel_moves_by_its_header() {
     let width = WINDOW_SIZE.0;
     let from = (width - theme::PANEL_WIDTH - 16. + 60., 36.);
     let to = (500., 200.);
-    let Ok(image) = support::headless::render(View {
+    let Ok(image) = draw(View {
         empty: true,
         panel: Some(Panel::Settings),
         drag: Some((from, to)),
@@ -95,7 +112,7 @@ fn the_library_column_resizes_by_its_edge() {
     // the column starts 340 wide after the rail (84) and the paddings (16); its edge strip follows
     let left = theme::RAIL_WIDTH + 16.;
     let edge = left + theme::LIBRARY_WIDTH + 4.;
-    let Ok(image) = support::headless::render(View {
+    let Ok(image) = draw(View {
         empty: true,
         drag: Some(((edge, 400.), (edge + 180., 400.))),
         ..View::default()
@@ -112,7 +129,7 @@ fn the_library_column_resizes_by_its_edge() {
 
 #[test]
 fn the_palette_opens() {
-    if let Err(e) = support::headless::render(View {
+    if let Err(e) = draw(View {
         empty: true,
         palette: true,
         ..View::default()
@@ -123,7 +140,7 @@ fn the_palette_opens() {
 
 #[test]
 fn an_ai_request_shows_the_approval_dialog() {
-    let image = match support::headless::render(View {
+    let image = match draw(View {
         empty: true,
         ai_request: true,
         ..View::default()
@@ -160,7 +177,7 @@ fn every_page_and_panel_renders() {
 #[test]
 fn which_library_is_asked_over_everything() {
     let draw = |choosing, moving| {
-        support::headless::render(View {
+        draw(View {
             empty: true,
             choosing,
             moving,
@@ -185,7 +202,7 @@ fn which_library_is_asked_over_everything() {
 #[test]
 fn the_question_answers_to_clicks() {
     let click = |at: (f32, f32)| {
-        support::headless::render(View {
+        draw(View {
             empty: true,
             choosing: true,
             drag: Some((at, at)),
@@ -211,7 +228,7 @@ fn the_question_answers_to_clicks() {
 #[test]
 fn a_link_asks_before_it_starts_a_game() {
     let draw = |linked| {
-        support::headless::render(View {
+        draw(View {
             empty: true,
             pretend: true,
             linked,
@@ -230,7 +247,7 @@ fn a_link_asks_before_it_starts_a_game() {
 #[test]
 fn downloads_show_and_can_be_added() {
     let draw = |links, adding| {
-        support::headless::render(View {
+        draw(View {
             empty: true,
             panel: Some(Panel::Downloads),
             links,
@@ -254,6 +271,30 @@ fn downloads_show_and_can_be_added() {
 }
 
 #[test]
+fn ways_to_start_show() {
+    let view = |ways, managing| View {
+        empty: true,
+        pretend: true,
+        ways,
+        managing,
+        ..View::default()
+    };
+    let (Ok(one), Ok(several), Ok(dialog)) = (
+        draw(view(false, false)),
+        draw(view(true, false)),
+        draw(view(true, true)),
+    ) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the arrow is there only with more than one way to start
+    assert_ne!(one.as_raw(), several.as_raw());
+    // the dialog darkens the window around it
+    assert_eq!(hex(&several, 4, 4), DARK_GROUND);
+    assert_ne!(hex(&dialog, 4, 4), DARK_GROUND);
+}
+
+#[test]
 fn failures_and_updates_show() {
     let view = View {
         empty: true,
@@ -264,7 +305,7 @@ fn failures_and_updates_show() {
         panel: Some(Panel::Downloads),
         ..View::default()
     };
-    if let Err(e) = support::headless::render(view) {
+    if let Err(e) = draw(view) {
         eprintln!("skipped: no headless renderer here ({e})");
     }
 }

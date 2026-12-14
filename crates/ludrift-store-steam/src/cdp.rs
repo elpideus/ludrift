@@ -242,8 +242,15 @@ if(!mgr) return 'no launch manager';"#;
 /// game launches (in desktop mode it shows a "Starting game" window and its shader step); Ludrift
 /// answers Steam's routine launch steps itself, as the interface's default does, and keeps launch
 /// errors in `window.__ludriftLaunchError`. Then `SteamClient.Apps.RunGame`.
-pub fn play(page: &str, app: u64) -> Result<(), String> {
+///
+/// `way` is which of the game's launch options to take, by its description and its type's number
+/// (none: the first): Steam numbers what it offers on this PC, and asks for that number.
+pub fn play(page: &str, app: u64, way: Option<(&str, u8)>) -> Result<(), String> {
     check_app(app)?;
+    let (said, kind) = way.unwrap_or_default();
+    let wanted = way.is_some();
+    // as a JSON string: nothing else gets into the call
+    let said = serde_json::to_string(said).map_err(|e| e.to_string())?;
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
@@ -259,14 +266,23 @@ if(!window.__ludriftLaunches){{
   window.__ludriftLaunches=true;
   SteamClient.Apps.RegisterForGameActionUserRequest((id,gameid,action,request,details)=>{{
     if(request==='ShowEula'){{ window.__ludriftLaunchError='asks to accept a license'; SteamClient.Apps.CancelGameAction(id); return; }}
-    // a game with several ways to start: its first one
-    SteamClient.Apps.ContinueGameAction(id, request==='ShowLaunchOption'?'0':request);
+    // a game with several ways to start: the one that was chosen
+    SteamClient.Apps.ContinueGameAction(id, request==='ShowLaunchOption'?window.__ludriftWay:request);
   }});
   SteamClient.Apps.RegisterForGameActionShowError((id,gameid,action,error,details)=>{{
     window.__ludriftLaunchError=String(error)+(details?': '+details:'');
   }});
 }}
 window.__ludriftLaunchError='';
+window.__ludriftWay='0';
+if({wanted}){{
+  const all=await SteamClient.Apps.GetLaunchOptionsForApp({app})||[], said={said}, kind={kind};
+  // the words come as they are, or in the name's place where Steam has words of its own
+  const it=(said&&all.find(o=>o.strDescription===said||o.strGameName===said))
+    ||(kind>1&&all.find(o=>o.eType===kind))||(!said&&kind<2&&all[0]);
+  if(!it) return "it doesn't offer this way to start it now";
+  window.__ludriftWay=String(it.nIndex);
+}}
 SteamClient.Apps.RunGame(String({app}),'',-1,100);
 return 'ok';
 }})()"#

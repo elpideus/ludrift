@@ -4,6 +4,7 @@
 
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{Context, LaunchCommand};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A Windows program, by its extension.
@@ -30,19 +31,26 @@ pub fn folder_name(name: &str) -> String {
 
 /// Where a game's prefix is.
 pub fn prefix_dir(name: &str) -> PathBuf {
-    Prefs::load()
-        .folder()
-        .join("Prefixes")
-        .join(folder_name(name))
+    Prefs::load().prefixes().join(folder_name(name))
 }
 
-/// umu-launcher's program: Ludrift's own copy (fetched the first time it's needed, by the runtimes
-/// module), else the system's.
-pub fn umu_program(cx: &Context) -> Result<PathBuf, String> {
-    if let Ok(v) = cx.call("runtimes.umu", serde_json::Value::Null)
+/// umu-launcher, for one Proton build.
+pub struct Umu {
+    /// Ludrift's own copy (fetched the first time it's needed, by the runtimes module), else the
+    /// system's.
+    pub program: PathBuf,
+    /// Where it keeps its files, and which Linux runtime it uses.
+    pub env: BTreeMap<String, String>,
+}
+
+pub fn umu(cx: &Context, proton: Option<&str>) -> Result<Umu, String> {
+    if let Ok(v) = cx.call("runtimes.umu", serde_json::json!({ "proton": proton }))
         && let Some(p) = v["path"].as_str()
     {
-        return Ok(PathBuf::from(p));
+        return Ok(Umu {
+            program: PathBuf::from(p),
+            env: serde_json::from_value(v["env"].clone()).unwrap_or_default(),
+        });
     }
     std::env::var_os("PATH")
         .and_then(|paths| {
@@ -50,22 +58,24 @@ pub fn umu_program(cx: &Context) -> Result<PathBuf, String> {
                 .map(|d| d.join("umu-run"))
                 .find(|p| p.is_file())
         })
+        .map(|program| Umu {
+            program,
+            env: BTreeMap::new(),
+        })
         .ok_or_else(|| "umu-launcher couldn't be fetched. It starts Windows games.".into())
 }
 
-/// The variables umu needs for a game: its prefix, and the default Proton build when there is
-/// one (else umu fetches its own).
 /// umu's environment for a game: its prefix, and its Proton build (`runtime`: the game's choice,
-/// else Ludrift's default).
-pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> Vec<(String, String)> {
-    let mut env = vec![
+/// else Ludrift's default; none: umu fetches its own).
+pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::from([
         (
             "WINEPREFIX".to_string(),
             prefix_dir(name).display().to_string(),
         ),
         ("GAMEID".to_string(), "umu-default".to_string()),
         ("STORE".to_string(), "none".to_string()),
-    ];
+    ]);
     let chosen = runtime.filter(|r| !r.is_empty()).and_then(|wanted| {
         let list = cx.call("runtimes.list", serde_json::Value::Null).ok()?;
         list.as_array()?
@@ -79,9 +89,27 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> Vec<(String, 
             .and_then(|v| v["runtime"]["path"].as_str().map(str::to_string))
     });
     if let Some(path) = path {
-        env.push(("PROTONPATH".to_string(), path));
+        env.insert("PROTONPATH".to_string(), path);
     }
     env
+}
+
+/// The first start of a game in a prefix of Ludrift's: it's made from the prepared one (Visual C++
+/// and DirectX are there already). Where that can't be, Proton makes an empty one as it starts.
+pub fn first_start(cx: &Context, name: &str, env: &BTreeMap<String, String>) -> Result<(), String> {
+    let (Some(prefix), Some(proton)) = (env.get("WINEPREFIX"), env.get("PROTONPATH")) else {
+        return Ok(());
+    };
+    let folder = Path::new(prefix);
+    if folder.exists() || folder.parent() != Some(Prefs::load().prefixes().as_path()) {
+        return Ok(());
+    }
+    cx.call(
+        "prefix.new",
+        serde_json::json!({ "proton": proton, "folder": prefix, "name": name }),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// A Windows game's command, started through umu instead.
@@ -91,14 +119,13 @@ pub fn wrap(
     runtime: Option<&str>,
     cmd: LaunchCommand,
 ) -> Result<LaunchCommand, String> {
-    let umu = umu_program(cx)?;
-    let prefix = prefix_dir(name);
-    if let Some(parent) = prefix.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
     // what the store set stays (a game's own prefix and Proton, from Heroic for example)
     let mut env = cmd.env;
     for (k, v) in env_for(cx, name, runtime) {
+        env.entry(k).or_insert(v);
+    }
+    let umu = umu(cx, env.get("PROTONPATH").map(String::as_str))?;
+    for (k, v) in umu.env {
         env.entry(k).or_insert(v);
     }
     let working_dir = cmd
@@ -107,7 +134,7 @@ pub fn wrap(
     let mut args = vec![cmd.program.display().to_string()];
     args.extend(cmd.args);
     Ok(LaunchCommand {
-        program: umu,
+        program: umu.program,
         args,
         env,
         working_dir,

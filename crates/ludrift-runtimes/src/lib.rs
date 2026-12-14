@@ -5,6 +5,9 @@
 //!
 //! Ludrift's builds go in `<main folder>/Runtimes` (`~/Games/Ludrift/Runtimes` by default). A Proton
 //! build is also linked into Ludrift's own Steam's `compatibilitytools.d`, so its games can use it.
+//!
+//! [`base`] prepares the Windows folder new games start from; [`share`] stores what's the same in
+//! several games' folders once.
 
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{
@@ -17,6 +20,8 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+pub mod base;
+pub mod share;
 pub mod tools;
 pub mod umu;
 
@@ -570,8 +575,63 @@ struct RemoveInput {
     name: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UmuInput {
+    /// The folder of the Proton build it will run, so it gets the Linux runtime that one needs.
+    proton: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrepareInput {
+    /// The Proton build's folder. Left out: the default build.
+    proton: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NewPrefixInput {
+    /// The Proton build's folder.
+    proton: String,
+    /// The folder to make.
+    folder: String,
+    /// What Downloads calls it meanwhile: the game's name.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ShareInput {
+    /// Only when there's something new to share, at most once a day.
+    #[serde(default)]
+    if_new: bool,
+}
+
 fn failed(e: String) -> ActionError {
     ActionError::Failed(e)
+}
+
+/// What Downloads calls the work that belongs to no single game.
+const WINDOWS_FILES: &str = "Windows files";
+
+/// The default Proton build's folder.
+fn default_proton() -> Option<PathBuf> {
+    let prefs = Prefs::load();
+    default_runtime(
+        &installed(&prefs.steam_home(), &runtimes_dir()),
+        prefs.runtime.as_deref(),
+    )
+    .map(|r| r.path)
+}
+
+/// Whether files can be shared here, and the room that saves.
+fn shared() -> Value {
+    let roots = share::roots();
+    serde_json::json!({
+        "possible": ludrift_core::files::shares_blocks(&Prefs::load().folder()),
+        "saved_bytes": share::saved(&roots),
+    })
 }
 
 /// The Proton and Wine manager.
@@ -639,18 +699,76 @@ impl Module for RuntimesModule {
             "runtimes.umu",
             "Gives the umu-launcher to start Windows games with, fetching Ludrift's own copy when there is none.",
             Safety::Changes,
-            |cx, _: NoInput| {
+            |cx, i: UmuInput| {
                 let dir = runtimes_dir();
-                if let Some(path) = umu::find(&dir) {
-                    return Ok(serde_json::json!({ "path": path }));
+                let path = match umu::find(&dir) {
+                    Some(path) => path,
+                    None => {
+                        let cache = ludrift_core::dirs::cache().join("runtimes");
+                        let (path, version) = umu::update(&dir, &cache).map_err(failed)?;
+                        cx.emit(Event::new(
+                            "runtimes.changed",
+                            serde_json::json!({ "installed": format!("umu-launcher {version}") }),
+                        ));
+                        path
+                    }
+                };
+                let env: std::collections::BTreeMap<_, _> =
+                    umu::env(&dir, i.proton.as_deref().map(Path::new)).into_iter().collect();
+                Ok(serde_json::json!({ "path": path, "env": env }))
+            },
+        ));
+        r.action(action(
+            "prefix.prepare",
+            "Prepares the Windows folder new games outside Steam start from (Visual C++, DirectX), for a Proton build. Games do it themselves when they need it.",
+            Safety::Changes,
+            |cx, i: PrepareInput| {
+                let proton = i
+                    .proton
+                    .map(PathBuf::from)
+                    .or_else(default_proton)
+                    .ok_or_else(|| failed("There's no Proton build yet.".into()))?;
+                base::prepare(cx, &proton, WINDOWS_FILES).map_err(failed)?;
+                let dir = base::dir_of(&Prefs::load().prefixes(), &proton);
+                Ok(serde_json::json!({ "proton": proton, "folder": dir }))
+            },
+        ));
+        r.action(action(
+            "prefix.new",
+            "Makes a game's Windows folder from the prepared one, preparing that first when needed.",
+            Safety::NeverForAi,
+            |cx, i: NewPrefixInput| {
+                let folder = PathBuf::from(&i.folder);
+                if folder.parent() != Some(Prefs::load().prefixes().as_path()) {
+                    return Err(ActionError::BadInput("The folder isn't one of Ludrift's.".into()));
                 }
-                let cache = ludrift_core::dirs::cache().join("runtimes");
-                let (path, version) = umu::update(&dir, &cache).map_err(failed)?;
-                cx.emit(Event::new(
-                    "runtimes.changed",
-                    serde_json::json!({ "installed": format!("umu-launcher {version}") }),
-                ));
-                Ok(serde_json::json!({ "path": path, "version": version }))
+                base::start(cx, Path::new(&i.proton), &folder, &i.name).map_err(failed)?;
+                Ok(serde_json::json!({ "folder": folder }))
+            },
+        ));
+        r.action(action(
+            "prefix.shared",
+            "Tells how much room the Windows games' folders save by storing the files they have in common once.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(shared()),
+        ));
+        r.action(action(
+            "prefix.share",
+            "Stores the files that Windows games have in common once (btrfs, XFS and bcachefs). Nothing changes for the games.",
+            Safety::Changes,
+            |_, i: ShareInput| {
+                let roots = share::roots();
+                if i.if_new && (ludrift_core::playing::anyone() || !share::due(&roots)) {
+                    return Ok(share::Shared::default());
+                }
+                if !ludrift_core::files::shares_blocks(&Prefs::load().folder()) {
+                    return Err(failed(
+                        "This drive's file system can't share files. btrfs, XFS and bcachefs can.".into(),
+                    ));
+                }
+                base::tidy(&Prefs::load().prefixes());
+                // a game comes first
+                Ok(share::share_quietly(&roots, &ludrift_core::playing::anyone))
             },
         ));
         r.action(action(

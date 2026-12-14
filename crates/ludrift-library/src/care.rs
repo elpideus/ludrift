@@ -285,6 +285,9 @@ pub fn work(
     }
     // finished either way, and the library knows: it leaves Downloads
     at(1, 1);
+    if result.is_ok() && work == Work::Install {
+        launch::prepare(cx, &copy, &name);
+    }
     if !hold.stopped() {
         tell(cx, &name, &copy, work, &result);
     }

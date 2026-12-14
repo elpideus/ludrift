@@ -228,6 +228,15 @@ pub struct Trailer {
     pub thumbnail: Option<String>,
 }
 
+/// One way a store starts an installed game: the game itself, its editor, another graphics mode.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct StoreWay {
+    /// What the store calls it. No two of a game have the same.
+    pub name: String,
+    /// The program and its arguments, for people.
+    pub detail: String,
+}
+
 /// A store.
 pub trait Store: Send + Sync {
     /// Lowercase id, also used in the library: `steam`, `epic`, `gog`, `twintail`.
@@ -242,6 +251,15 @@ pub trait Store: Send + Sync {
     }
     /// The command that starts one of its games, before the game's settings are applied.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;
+    /// The ways an installed game can be started, the one [`Store::launch`] takes first. Empty: only
+    /// that one.
+    fn ways(&self, _id: &str) -> Vec<StoreWay> {
+        Vec::new()
+    }
+    /// The command that starts a game in one of its [`Store::ways`], by its name.
+    fn launch_way(&self, id: &str, _way: &str) -> Result<LaunchCommand, String> {
+        self.launch(id)
+    }
     /// A page of players' reviews of a game, as the query asks. Empty when the store has none.
     fn reviews(&self, _id: &str, _query: &ReviewQuery) -> Result<ReviewPage, String> {
         Ok(ReviewPage::default())

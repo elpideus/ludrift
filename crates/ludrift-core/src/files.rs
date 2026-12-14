@@ -193,6 +193,59 @@ fn copy(
     .map_err(|e| told(to, e))
 }
 
+/// Whether copies on this folder's file system can share the original's blocks until one of the two
+/// is changed (so they're made at once and take no room).
+pub fn shares_blocks(folder: &Path) -> bool {
+    filesystem(folder).is_some_and(|f| ["btrfs", "xfs", "bcachefs"].contains(&f.as_str()))
+}
+
+/// Copies a file: sharing the original's blocks where the file system can, else byte by byte.
+pub fn clone_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    const FICLONE: libc::c_ulong = 0x4004_9409;
+    let (r, w) = (File::open(from)?, File::create(to)?);
+    // SAFETY: both descriptors are open; the call only reads the number it's given
+    if unsafe { libc::ioctl(w.as_raw_fd(), FICLONE as _, r.as_raw_fd()) } != 0 {
+        std::io::copy(&mut &r, &mut &w)?;
+    }
+    let meta = r.metadata()?;
+    if let Ok(time) = meta.modified() {
+        let _ = w.set_modified(time);
+    }
+    w.set_permissions(meta.permissions())
+}
+
+/// Copies a folder with [`clone_file`], links as they are; `skip` leaves out what it's true for (a
+/// path as seen from the folder).
+pub fn clone_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+    fn walk(from: &Path, to: &Path, at: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+        let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        let (src, dst) = (from.join(at), to.join(at));
+        fs::create_dir_all(&dst).map_err(|e| told(&dst, e))?;
+        for e in fs::read_dir(&src).map_err(|e| told(&src, e))? {
+            let at = at.join(e.map_err(|e| told(&src, e))?.file_name());
+            if skip(&at) {
+                continue;
+            }
+            let (src, dst) = (from.join(&at), to.join(&at));
+            let kind = src.symlink_metadata().map_err(|e| told(&src, e))?;
+            if kind.is_symlink() {
+                fs::read_link(&src)
+                    .and_then(|t| std::os::unix::fs::symlink(t, &dst))
+                    .map_err(|e| told(&dst, e))?;
+            } else if kind.is_dir() {
+                walk(from, to, &at, skip)?;
+            } else if kind.is_file() {
+                clone_file(&src, &dst).map_err(|e| told(&dst, e))?;
+            }
+        }
+        fs::metadata(&src)
+            .and_then(|m| fs::set_permissions(&dst, m.permissions()))
+            .map_err(|e| told(&dst, e))
+    }
+    walk(from, to, Path::new(""), skip)
+}
+
 /// Everything written reaches the drive before the original may go.
 fn settle(folder: &Path) -> Result<(), String> {
     use std::os::fd::AsRawFd;
@@ -284,6 +337,28 @@ mod tests {
         let m = move_folder(&a, &b, &Progress::new(&at, &|| false)).unwrap();
         m.finish().unwrap();
         assert!(!a.exists() && b.join("game.x86_64").exists());
+    }
+
+    #[test]
+    fn folders_are_cloned_without_what_is_left_out() {
+        let d = tempfile::tempdir_in(".").unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        game(&a);
+        fs::write(a.join("data/lock"), b"").unwrap();
+        fs::set_permissions(a.join("data/deep"), fs::Permissions::from_mode(0o500)).unwrap();
+        clone_folder(&a, &b, &|p| p == Path::new("data/lock")).unwrap();
+        fs::write(a.join("data/lock"), b"").unwrap();
+        fs::remove_file(a.join("data/lock")).unwrap();
+        same(&a, &b);
+        let time = |p: &Path| fs::metadata(p.join("game.x86_64")).unwrap().modified();
+        assert_eq!(time(&a).unwrap(), time(&b).unwrap());
+        // a change to one isn't the other's
+        fs::write(b.join("game.x86_64"), b"#!new").unwrap();
+        assert_eq!(fs::read(a.join("game.x86_64")).unwrap(), b"#!run");
+        for p in [&a, &b] {
+            let deep = fs::Permissions::from_mode(0o700);
+            fs::set_permissions(p.join("data/deep"), deep).unwrap();
+        }
     }
 
     #[test]

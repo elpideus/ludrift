@@ -49,6 +49,39 @@ struct Opts {
     version: bool,
 }
 
+/// The program and arguments of one of the user's own ways to start a game (Ludrift's library gives
+/// them along, see its `ways`): in a Steam game's command, as Steam starts those itself. Read once:
+/// what the game starts doesn't get them.
+fn own_way() -> (Option<String>, Vec<String>) {
+    let take = |key: &str| {
+        let v = std::env::var(key).ok().filter(|v| !v.is_empty());
+        // SAFETY: at the very start of main, before any thread exists
+        unsafe { std::env::remove_var(key) };
+        v
+    };
+    let program = take("LUDRIFT_PLAY_PROGRAM");
+    let args = take("LUDRIFT_PLAY_ARGS")
+        .and_then(|a| plan::words(&a).ok())
+        .unwrap_or_default();
+    (program, args)
+}
+
+/// Puts them in: the program where the game's is (Proton's words stay in front of it, the game's
+/// own arguments go), the arguments at the end.
+fn with_own_way(args: &mut Vec<String>, (program, more): (Option<String>, Vec<String>)) {
+    if let Some(p) = program
+        && let (Some(old), _) = ludrift_steam::game_program(args)
+        && let Some(i) = args.iter().position(|a| *a == old)
+    {
+        args.truncate(i);
+        if let Some(dir) = Path::new(&p).parent() {
+            let _ = std::env::set_current_dir(dir);
+        }
+        args.push(p);
+    }
+    args.extend(more);
+}
+
 /// Started by Ludrift's own Steam: the game keeps Steam's private home (Steamworks finds its
 /// client library through `$HOME/.steam`; with the user's own home it would load another Steam's
 /// and the game quits). Only the desktop's message bus goes back (Ludrift's Steam runs on a private
@@ -70,6 +103,7 @@ fn desktop_bus_back() {
 
 fn main() -> ExitCode {
     desktop_bus_back();
+    let way = own_way();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut o = Opts::default();
     // our options come first; the game's command starts at the first word that isn't one
@@ -140,6 +174,7 @@ fn main() -> ExitCode {
             }
         };
     }
+    with_own_way(&mut args, way);
     launch(&paths, &o, args)
 }
 
@@ -682,4 +717,33 @@ fn list(paths: &Paths) -> ExitCode {
         eprintln!("ludrift-run: {p}");
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_own_way_goes_into_steams_command() {
+        let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let steam = words(
+            "/s/reaper SteamLaunch AppId=1 -- /s/_v2-entry-point --verb=waitforexitandrun -- \
+             /s/proton waitforexitandrun /g/Game.exe -own",
+        );
+        let mut args = steam.clone();
+        with_own_way(&mut args, (None, vec!["-skipintro".into()]));
+        assert_eq!(args[..steam.len()], steam[..]);
+        assert_eq!(args.last().unwrap(), "-skipintro");
+        let mut args = steam.clone();
+        with_own_way(
+            &mut args,
+            (Some("/g/mods/x.exe".into()), vec!["-a b".into()]),
+        );
+        assert_eq!(args[..steam.len() - 2], steam[..steam.len() - 2]);
+        assert_eq!(args[steam.len() - 2..], ["/g/mods/x.exe", "-a b"]);
+        // nothing of its own: as it came
+        let mut args = steam.clone();
+        with_own_way(&mut args, (None, Vec::new()));
+        assert_eq!(args, steam);
+    }
 }

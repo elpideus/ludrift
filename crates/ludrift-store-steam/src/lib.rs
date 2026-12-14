@@ -13,6 +13,7 @@ pub mod instance;
 pub mod libraries;
 pub mod notes;
 pub mod private_net;
+pub mod ways;
 
 use instance::Instance;
 
@@ -146,7 +147,9 @@ impl Module for SteamModule {
             "steam.play",
             "Plays a game of Ludrift's Steam: starts that Steam silently when it isn't running, waits for the game to end, then closes it.",
             Safety::NeverForAi,
-            |cx, input: PlayInput| play(cx, input.app_id).map_err(ActionError::Failed),
+            |cx, input: StartInput| {
+                play(cx, input.app_id, input.way.as_deref()).map_err(ActionError::Failed)
+            },
         ));
         r.action(action(
             "steam.status",
@@ -593,6 +596,19 @@ impl Store for SteamStore {
             .arg(format!("app_id={id}")))
     }
 
+    fn ways(&self, id: &str) -> Vec<ludrift_core::StoreWay> {
+        app_id(id)
+            .map(|app| ways_of(&self.root, app))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| w.way)
+            .collect()
+    }
+
+    fn launch_way(&self, id: &str, way: &str) -> Result<LaunchCommand, String> {
+        Ok(self.launch(id)?.arg(format!("way={way}")))
+    }
+
     /// Ludrift's Steam installs it out of sight: its licenses are shown in Ludrift first, then
     /// Steam downloads it into the library, its progress read from the game's manifest. A Steam
     /// Ludrift started for it closes afterwards.
@@ -864,6 +880,35 @@ struct PlayInput {
     app_id: u64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StartInput {
+    /// The game's Steam app id.
+    app_id: u64,
+    /// Which of its ways to start, by its name (`ways list`); left out: the first.
+    way: Option<String>,
+}
+
+/// The ways an installed game can be started, Steam's first one first.
+fn ways_of(root: &std::path::Path, app: u64) -> Vec<ways::Way> {
+    let Some(apps) = libraries::apps_of(root, app) else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))) else {
+        return Vec::new();
+    };
+    let v = ludrift_steam::Vdf::parse(&text);
+    let at = |keys: &[&str]| v.path(keys).and_then(ludrift_steam::Vdf::str).unwrap_or("");
+    let dir = apps.join("common").join(at(&["AppState", "installdir"]));
+    let branch = match at(&["AppState", "UserConfig", "BetaKey"]) {
+        "" => "public",
+        b => b,
+    };
+    ludrift_steam::app_info(root, app)
+        .map(|info| ways::offered(&info.launch, &dir, branch))
+        .unwrap_or_default()
+}
+
 #[derive(Serialize)]
 struct Played {
     app_id: u64,
@@ -914,12 +959,20 @@ fn steam_name_for(root: &std::path::Path, wanted: &str) -> Option<String> {
         .map(|(name, _)| name)
 }
 
-fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
+fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Played, String> {
     use std::time::{Duration, Instant};
     let steam = Instance::ludrift();
     if !steam.installed() {
         return Err("Ludrift's Steam isn't installed. Run: ludrift steam install".into());
     }
+    let way = way
+        .map(|name| {
+            ways_of(&steam.root(), app_id)
+                .into_iter()
+                .find(|w| w.way.name == name)
+                .ok_or_else(|| format!("It can't be started as “{name}” any more."))
+        })
+        .transpose()?;
     if !private_net::available() || bridge_path().is_none() {
         return Err("Playing Steam games needs pasta (the passt package).".into());
     }
@@ -997,7 +1050,13 @@ fn play(cx: &ludrift_core::Context, app_id: u64) -> Result<Played, String> {
             return Err(e);
         }
     };
-    if let Err(e) = bridge(&private, &["play", &app_id.to_string()]) {
+    let id = app_id.to_string();
+    let kind = way.as_ref().map(|w| w.kind.to_string()).unwrap_or_default();
+    let mut start = vec!["play", id.as_str()];
+    if let Some(w) = &way {
+        start.extend([w.said.as_str(), kind.as_str()]);
+    }
+    if let Err(e) = bridge(&private, &start) {
         shutdown();
         return Err(e);
     }

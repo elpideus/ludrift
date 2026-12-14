@@ -80,7 +80,10 @@ pub struct Played {
 }
 
 /// The copy to start: the store asked for, else the preferred one, else an installed one.
-fn pick_copy(info: &crate::model::GameInfo, store: Option<&str>) -> Result<Copy, String> {
+pub(crate) fn pick_copy(
+    info: &crate::model::GameInfo,
+    store: Option<&str>,
+) -> Result<Copy, String> {
     let name = &info.summary.name;
     if let Some(s) = store {
         return info
@@ -104,15 +107,18 @@ fn command_for(
     cx: &Context,
     conn: &rusqlite::Connection,
     copy: &Copy,
+    way: &crate::ways::Way,
 ) -> Result<LaunchCommand, String> {
     let cmd = if copy.store == "custom" {
         queries::custom_command(conn, &copy.store_id)?
     } else {
-        cx.engine()
+        let store = cx
+            .engine()
             .store(&copy.store)
-            .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?
-            .launch(&copy.store_id)?
+            .ok_or_else(|| format!("the {} store isn't part of this Ludrift", copy.store))?;
+        way.command(store.as_ref(), copy)?
     };
+    let cmd = way.apply(cmd, copy)?;
     // Steam's games get their settings from ludrift-run in Ludrift's Steam's launch options; the
     // games Ludrift starts itself get them here
     if copy.store == "steam" {
@@ -210,8 +216,40 @@ fn ludrift_program() -> Option<PathBuf> {
     ludrift_core::runner::ludrift_cli()
 }
 
-/// Starts a game and returns at once.
-pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, String> {
+/// A Windows game outside Steam is here now: what its first start needs is prepared meanwhile, by a
+/// process of its own (it goes on when this Ludrift ends).
+pub(crate) fn prepare(cx: &Context, copy: &Copy, name: &str) {
+    let Some(ludrift) = ludrift_program().filter(|_| copy.store != "steam") else {
+        return;
+    };
+    let windows = cx
+        .engine()
+        .store(&copy.store)
+        .and_then(|s| s.launch(&copy.store_id).ok())
+        .is_some_and(|c| crate::umu::is_windows_program(&c.program));
+    let env = crate::umu::env_for(cx, name, chosen_runtime(cx, copy, name).as_deref());
+    if !windows
+        || env
+            .get("WINEPREFIX")
+            .is_some_and(|p| PathBuf::from(p).exists())
+    {
+        return;
+    }
+    if let Some(proton) = env.get("PROTONPATH") {
+        let mut c = Command::new(ludrift);
+        let input = serde_json::json!({ "proton": proton });
+        c.args(["--local", "prefix", "prepare", &format!("--input={input}")]);
+        let _ = spawn_detached(c);
+    }
+}
+
+/// Starts a game and returns at once; in one of its ways ([`crate::ways`]), or as Play does.
+pub fn launch(
+    cx: &Context,
+    game: i64,
+    store: Option<&str>,
+    way: Option<&str>,
+) -> Result<Launched, String> {
     let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
     let info = queries::info(&conn, game)?;
     let copy = pick_copy(&info, store)?;
@@ -234,9 +272,11 @@ pub fn launch(cx: &Context, game: i64, store: Option<&str>) -> Result<Launched, 
             });
         }
     }
-    let cmd = command_for(cx, &conn, &copy)?;
+    let way = crate::ways::pick(cx, &conn, game, &copy, way)?;
+    let cmd = command_for(cx, &conn, &copy, &way)?;
     let tracked = if let Some(ludrift) = ludrift_program() {
-        let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store });
+        let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store,
+            "way": way.id });
         let mut tracker = Command::new(ludrift);
         // --local: the session is recorded by this tracker's own engine, so it survives the window
         tracker.args(["--local", "game", "track", &format!("--input={input}")]);
@@ -327,12 +367,18 @@ pub fn stop(game: i64, name: &str) -> Result<(), String> {
 }
 
 /// Starts a game, waits until it quits, and records the session.
-pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, String> {
+pub fn track(
+    cx: &Context,
+    game: i64,
+    store: Option<&str>,
+    way: Option<&str>,
+) -> Result<Played, String> {
     let (name, copy, cmd, session) = {
         let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
         let info = queries::info(&conn, game)?;
         let copy = pick_copy(&info, store)?;
-        let cmd = command_for(cx, &conn, &copy)?;
+        let way = crate::ways::pick(cx, &conn, game, &copy, way)?;
+        let cmd = command_for(cx, &conn, &copy, &way)?;
         // Steam records its games' playtime itself
         let session = match cmd.is_game_process {
             true => Some(queries::start_session(&conn, game, &copy.store)?),
@@ -346,9 +392,18 @@ pub fn track(cx: &Context, game: i64, store: Option<&str>) -> Result<Played, Str
         "game.started",
         serde_json::json!({ "game": game, "store": copy.store }),
     ));
-    let started = std::time::Instant::now();
     let log = runs::log_path(game);
-    let ended = run(cx, game, &name, &copy, &cmd, &mut session_mark, &log);
+    let first = crate::umu::first_start(cx, &name, &cmd.env);
+    if let Err(e) = &first {
+        eprintln!("ludrift: {name} starts in a plain prefix: {e}");
+    }
+    let started = std::time::Instant::now();
+    let ended = if session_mark.stop_asked() {
+        // stopped while its first start was being prepared
+        Ok(std::process::ExitStatus::default())
+    } else {
+        run(cx, game, &name, &copy, &cmd, &mut session_mark, &log)
+    };
     let ran = started.elapsed();
     let stopped = session_mark.stop_asked();
     drop(session_mark);

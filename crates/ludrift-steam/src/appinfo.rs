@@ -22,6 +22,8 @@ pub struct AppInfo {
     pub has_eula: bool,
     /// Its licenses: what Steam asks to accept before installing it.
     pub eulas: Vec<Eula>,
+    /// The ways it can be started, as its maker set them up: for every system, branch and DLC.
+    pub launch: Vec<LaunchOption>,
     /// The compatibility tools it lists (Steam Play's manifest app): (name, display name).
     pub compat_tools: Vec<(String, String)>,
 }
@@ -33,6 +35,67 @@ pub struct Eula {
     pub name: String,
     pub url: String,
     pub version: String,
+}
+
+/// One way to start an app, as appinfo lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchOption {
+    /// In the game's folder, with the system's own separators.
+    pub executable: String,
+    pub arguments: String,
+    /// In English; may be empty.
+    pub description: String,
+    /// "default", "none", "option1", "config", "editor", "vr"… (may be empty)
+    pub kind: String,
+    /// The systems it's for: "windows", "linux", "macos"; empty: all.
+    pub systems: String,
+    /// "32" or "64"; empty: any.
+    pub arch: String,
+    /// The branches (betas) it's for; empty: all.
+    pub branches: String,
+}
+
+/// The entry of `appinfo/config/launch/<n>/…` a key belongs to, and the key as `<sub>/<key>`.
+fn launch_entry<'i>(
+    info: &'i mut AppInfo,
+    numbers: &mut Vec<String>,
+    path: &[String],
+    key: &str,
+) -> Option<(&'i mut LaunchOption, String)> {
+    if path.len() < 4 || path[1] != "config" || path[2] != "launch" {
+        return None;
+    }
+    let i = match numbers.iter().position(|n| *n == path[3]) {
+        Some(i) => i,
+        None => {
+            numbers.push(path[3].clone());
+            info.launch.push(LaunchOption::default());
+            numbers.len() - 1
+        }
+    };
+    let name = path[4..]
+        .iter()
+        .map(String::as_str)
+        .chain([key])
+        .collect::<Vec<_>>()
+        .join("/")
+        .to_ascii_lowercase();
+    Some((info.launch.get_mut(i)?, name))
+}
+
+fn set_launch(o: &mut LaunchOption, key: &str, value: &str) {
+    let value = value.trim().to_string();
+    match key {
+        "executable" => o.executable = value,
+        "arguments" => o.arguments = value,
+        "description_loc/english" => o.description = value,
+        "description" if o.description.is_empty() => o.description = value,
+        "type" => o.kind = value.to_ascii_lowercase(),
+        "config/oslist" => o.systems = value.to_ascii_lowercase(),
+        "config/osarch" => o.arch = value,
+        "config/betakey" => o.branches = value,
+        _ => {}
+    }
 }
 
 struct Reader<'a> {
@@ -116,6 +179,7 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
     let mut r = Reader { data: body, at: 0 };
     let mut path: Vec<String> = Vec::new();
     let mut info = AppInfo::default();
+    let mut launches: Vec<String> = Vec::new();
     while let Some(kind) = r.u8() {
         if kind == 0x08 {
             // end of a map
@@ -144,6 +208,9 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
             }
             0x01 => {
                 let Some(value) = r.cstr() else { break };
+                if let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key) {
+                    set_launch(o, &k, value);
+                }
                 // appinfo/common/eulas/<n>/{id,name,url,version}
                 if path.len() == 4 && path[1] == "common" && path[2].eq_ignore_ascii_case("eulas") {
                     let n: usize = path[3].parse().unwrap_or(usize::MAX);
@@ -178,6 +245,12 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
             }
             0x02 | 0x03 | 0x04 | 0x06 => {
                 let Some(raw) = r.take(4) else { break };
+                if kind == 0x02
+                    && let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key)
+                {
+                    let n = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                    set_launch(o, &k, &n.to_string());
+                }
                 // a version may be written as a number
                 if kind == 0x02
                     && path.len() == 4
@@ -325,11 +398,78 @@ mod tests {
                 kind: "game".into(),
                 has_eula: false,
                 eulas: Vec::new(),
+                launch: Vec::new(),
                 compat_tools: Vec::new(),
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
         assert!(parse(b"nope").is_err());
+    }
+
+    #[test]
+    fn ways_to_start_are_read() {
+        // appinfo/config/launch/{0,3}, keys written out (v28)
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let number = |k: &str, v: i32| [&[2u8][..], k.as_bytes(), &[0], &v.to_le_bytes()].concat();
+        let body = [
+            map(
+                "appinfo",
+                vec![
+                    map("common", vec![text("name", "Game"), text("type", "game")]),
+                    map(
+                        "config",
+                        vec![map(
+                            "launch",
+                            vec![
+                                map(
+                                    "0",
+                                    vec![
+                                        text("executable", "bin\\game.exe"),
+                                        map(
+                                            "description_loc",
+                                            vec![
+                                                text("english", "Play it"),
+                                                text("italian", "Gioca"),
+                                            ],
+                                        ),
+                                        text("description", "Other words"),
+                                        map(
+                                            "config",
+                                            vec![text("oslist", "windows"), number("osarch", 64)],
+                                        ),
+                                    ],
+                                ),
+                                map(
+                                    "3",
+                                    vec![
+                                        text("executable", "editor.exe"),
+                                        text("type", "Editor"),
+                                        map("config", vec![text("BetaKey", "staging")]),
+                                    ],
+                                ),
+                            ],
+                        )],
+                    ),
+                ],
+            ),
+            vec![8],
+        ]
+        .concat();
+        let info = read_entry(&body, false, &[]);
+        assert_eq!(info.name, "Game");
+        assert_eq!(info.launch.len(), 2);
+        let first = &info.launch[0];
+        assert_eq!(first.executable, "bin\\game.exe");
+        assert_eq!(
+            (first.description.as_str(), first.arch.as_str()),
+            ("Play it", "64")
+        );
+        assert_eq!(first.systems, "windows");
+        assert_eq!(info.launch[1].kind, "editor");
+        assert_eq!(info.launch[1].branches, "staging");
     }
 
     #[test]

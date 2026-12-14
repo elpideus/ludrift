@@ -106,6 +106,11 @@ impl Prefs {
         }
     }
 
+    /// The Windows folders ("prefixes") of the games outside Steam, one per game.
+    pub fn prefixes(&self) -> PathBuf {
+        self.folder().join("Prefixes")
+    }
+
     /// Ludrift's own Steam: its private home folder (`<main folder>/Launchers/Steam/home`). Its data
     /// is in `.local/share/Steam` under it. Being its own home keeps it apart from any Steam the user
     /// has: the two never see each other (SPEC.md section 2).

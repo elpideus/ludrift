@@ -21,6 +21,7 @@ pub mod queries;
 pub mod report;
 pub mod runs;
 pub mod umu;
+pub mod ways;
 
 use ludrift_core::{
     ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
@@ -153,6 +154,59 @@ struct LaunchInput {
     game: String,
     /// The store copy to start, for a game owned on several stores (`steam`, `custom`…).
     store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlayInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The store copy to start, for a game owned on several stores (`steam`, `custom`…).
+    store: Option<String>,
+    /// Which of its ways to start, by name (see `ways list`). Left out: the one Play takes.
+    way: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WayInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The way, by name or id, as `ways list` shows it.
+    way: String,
+    /// The store copy, for a game owned on several stores.
+    store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NewWayInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// What to call it: "With mods".
+    name: String,
+    /// The program to start instead of the game's own: its full path, or as seen from the game's
+    /// folder. It runs in the game's prefix. Left out: the game itself, with the arguments.
+    program: Option<String>,
+    /// Arguments for it.
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+/// Runs `f` on a game and its copy, then gives its ways as they are now.
+fn with_ways(
+    cx: &Context,
+    reference: &str,
+    store: Option<&str>,
+    f: impl FnOnce(&rusqlite::Connection, i64, &model::Copy) -> Result<bool, String>,
+) -> Result<Vec<ways::Way>, ActionError> {
+    let conn = open()?;
+    let id = queries::find(&conn, reference).map_err(failed)?;
+    let copy = ways::copy_of(&conn, id, store).map_err(failed)?;
+    if f(&conn, id, &copy).map_err(failed)? {
+        changed(cx, Some(id));
+    }
+    ways::list(cx, &conn, id, &copy).map_err(failed)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -448,11 +502,52 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.launch",
-            "Starts a game.",
+            "Starts a game, or one of the other ways it has to start (its editor, another graphics mode).",
             Safety::Changes,
-            |cx, g: LaunchInput| {
+            |cx, g: PlayInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                launch::launch(cx, id, g.store.as_deref()).map_err(failed)
+                launch::launch(cx, id, g.store.as_deref(), g.way.as_deref()).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "ways.list",
+            "Lists the ways a game can be started: its store's, and your own. One is what Play starts.",
+            Safety::Reads,
+            |cx, g: LaunchInput| with_ways(cx, &g.game, g.store.as_deref(), |_, _, _| Ok(false)),
+        ));
+        r.action(action(
+            "ways.add",
+            "Adds a way of your own to start a game: another program (a mod's starter, a tool), other arguments, or both. It runs in the game's prefix, with its settings.",
+            Safety::Changes,
+            |cx, i: NewWayInput| {
+                with_ways(cx, &i.game, None, |conn, id, copy| {
+                    ways::add(conn, id, copy, &i.name, i.program.as_deref(), &i.args)?;
+                    Ok(true)
+                })
+            },
+        ));
+        r.action(action(
+            "ways.default",
+            "Makes one of a game's ways the one Play starts.",
+            Safety::Changes,
+            |cx, i: WayInput| {
+                with_ways(cx, &i.game, i.store.as_deref(), |conn, id, copy| {
+                    let way = ways::pick(cx, conn, id, copy, Some(&i.way))?;
+                    ways::set_default(conn, id, &way)?;
+                    Ok(true)
+                })
+            },
+        ));
+        r.action(action(
+            "ways.remove",
+            "Takes one of your own ways to start a game away.",
+            Safety::Changes,
+            |cx, i: WayInput| {
+                with_ways(cx, &i.game, i.store.as_deref(), |conn, id, copy| {
+                    let way = ways::pick(cx, conn, id, copy, Some(&i.way))?;
+                    ways::remove(conn, id, &way)?;
+                    Ok(true)
+                })
             },
         ));
         r.action(action(
@@ -572,9 +667,10 @@ impl Module for LibraryModule {
             "game.track",
             "Starts a game and stays until it quits, recording the play session (for games Ludrift starts directly).",
             Safety::NeverForAi,
-            |cx, g: LaunchInput| {
+            |cx, g: PlayInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                let played = launch::track(cx, id, g.store.as_deref()).map_err(failed)?;
+                let played =
+                    launch::track(cx, id, g.store.as_deref(), g.way.as_deref()).map_err(failed)?;
                 changed(cx, Some(id));
                 Ok(played)
             },

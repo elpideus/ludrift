@@ -1,6 +1,6 @@
-//! Approving AI changes in the window. While the window is open, its engine serves the terminal and
-//! AI assistants over the socket; with AI access set to `ask`, each change an assistant asks for
-//! waits here until you allow or deny it.
+//! Approving AI changes in Ludrift. While it runs (its window open, or in the tray), its engine
+//! serves the terminal and AI assistants over the socket; with AI access set to `ask`, each change
+//! an assistant asks for waits until you allow or deny it ([`crate::asks`]).
 //!
 //! The engine calls [`WindowApprover::approve`] on the socket's thread, which blocks there; the
 //! request travels to the window over a channel, and your answer travels back over another.
@@ -17,16 +17,22 @@ const WAIT: Duration = Duration::from_secs(300);
 pub struct Pending {
     pub request: ApprovalRequest,
     answer: Sender<bool>,
+    since: std::time::Instant,
 }
 
 impl Pending {
+    /// Nobody waits for the answer any more: it counted as a no.
+    pub fn expired(&self) -> bool {
+        self.since.elapsed() >= WAIT
+    }
+
     /// Answers it: `true` lets the change run.
     pub fn answer(self, allow: bool) {
         self.answer.send(allow).ok();
     }
 }
 
-/// The engine's approver while the window is open.
+/// The engine's approver while Ludrift runs.
 struct WindowApprover {
     queue: Mutex<Sender<Pending>>,
 }
@@ -37,18 +43,19 @@ impl Approver for WindowApprover {
         let pending = Pending {
             request: request.clone(),
             answer,
+            since: std::time::Instant::now(),
         };
         let sent = self
             .queue
             .lock()
             .map(|q| q.send(pending).is_ok())
             .unwrap_or(false);
-        // the window closed: nobody can answer
+        // Ludrift is quitting: nobody can answer
         sent && reply.recv_timeout(WAIT).unwrap_or(false)
     }
 }
 
-/// Makes the window the engine's approver. The window reads the requests from the receiver.
+/// Makes Ludrift's window program the engine's approver; it reads the requests from the receiver.
 pub fn install(engine: &Engine) -> Receiver<Pending> {
     let (queue, requests) = mpsc::channel();
     engine.set_approver(Some(std::sync::Arc::new(WindowApprover {

@@ -4,7 +4,7 @@
 //! **panels**, which float over it (Stats, Downloads, Settings). Only one panel of each kind is open
 //! at a time. See SPEC.md section 7.
 
-use crate::approvals::{self, Pending};
+use crate::asks::Asks;
 use crate::data::Library;
 use crate::game_settings::GameSettings;
 use crate::jobs::{self, Jobs};
@@ -22,9 +22,7 @@ use gpui_kit::{
     Context, Entity, FontWeight, IntoElement, SharedString, Subscription, Window, div, prelude::*,
     px,
 };
-use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Something in the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,20 +133,6 @@ pub const STATUSES: [(&str, &str); 7] = [
 ];
 
 /// The window's root view.
-/// A question an install waits on (event `install.question`).
-#[derive(Clone, Debug, serde::Deserialize)]
-pub struct InstallQuestion {
-    pub id: u64,
-    #[serde(default)]
-    pub game: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub url: String,
-}
-
 pub struct Shell {
     pub(crate) library: Entity<Library>,
     pub(crate) search: Entity<InputState>,
@@ -161,10 +145,8 @@ pub struct Shell {
     game_settings: Option<(Entity<GameSettings>, Subscription)>,
     /// Ludrift's settings panel, while it's open.
     prefs: Option<(Entity<PrefsPanel>, Vec<Subscription>)>,
-    /// AI changes waiting for your answer, oldest first.
-    approvals: VecDeque<Pending>,
-    /// Questions installs wait on (a game's license), oldest first.
-    questions: VecDeque<InstallQuestion>,
+    /// What waits for your answer: AI changes, licenses to accept.
+    asks: Entity<Asks>,
     /// The command palette, while it's open.
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
@@ -206,49 +188,18 @@ impl Shell {
                 }
             },
         );
-        // installs ask here (a game's license to accept): the engine's events come over a channel
-        let (asked, questions) = std::sync::mpsc::channel::<InstallQuestion>();
-        let asked = std::sync::Mutex::new(asked);
-        library
-            .read(cx)
-            .engine()
-            .subscribe("install.question", move |e| {
-                if let Ok(q) = serde_json::from_value::<InstallQuestion>(e.data.clone()) {
-                    let _ = asked.lock().map(|tx| tx.send(q));
-                }
-            });
         // Ludrift's notifications belong to the program (they outlive the window): its list here
         let notices = match cx.try_global::<crate::app::LudriftApp>() {
             Some(app) => app.notices.clone(),
             // drawn alone (tests, pictures): a list of its own, kept nowhere
             None => cx.new(|_| crate::notices::Notices::new(None)),
         };
-        // AI changes wait here for an answer while the window is open
-        let requests = approvals::install(library.read(cx).engine());
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
-                let new: Vec<Pending> = requests.try_iter().collect();
-                let asked: Vec<InstallQuestion> = questions.try_iter().collect();
-                if new.is_empty() && asked.is_empty() {
-                    if this.upgrade().is_none() {
-                        break;
-                    }
-                    continue;
-                }
-                let shown = this.update(cx, |shell, cx| {
-                    shell.approvals.extend(new);
-                    shell.questions.extend(asked);
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        // so do the questions waiting for an answer (AI changes, licenses to accept)
+        let engine = library.read(cx).engine().clone();
+        let asks = match cx.try_global::<crate::app::LudriftApp>() {
+            Some(app) => app.asks.clone(),
+            None => crate::asks::follow(&engine, cx),
+        };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search games…"));
         let labels: Vec<SharedString> = STATUSES
             .iter()
@@ -258,6 +209,7 @@ impl Shell {
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
             cx.observe(&notices, |_, _, cx| cx.notify()),
+            cx.observe(&asks, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if theme::follow_window(window.appearance()) {
                     theme::apply(cx);
@@ -316,8 +268,7 @@ impl Shell {
             panel: None,
             game_settings: None,
             prefs: None,
-            approvals: VecDeque::new(),
-            questions: VecDeque::new(),
+            asks,
             palette: None,
             focus,
             jobs,
@@ -600,7 +551,7 @@ impl Shell {
     /// Answers the oldest AI request.
     /// Answers the oldest install question (accept or decline the license).
     fn answer_question(&mut self, accept: bool, cx: &mut Context<Self>) {
-        let Some(q) = self.questions.pop_front() else {
+        let Some(q) = self.asks.update(cx, |a, _| a.questions.pop_front()) else {
             return;
         };
         let engine = self.library.read(cx).engine().clone();
@@ -708,7 +659,7 @@ impl Shell {
     fn question(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::scroll::ScrollableElement as _;
-        let q = self.questions.front()?;
+        let q = self.asks.read(cx).questions.front()?.clone();
         let text = if q.text.trim().is_empty() {
             format!(
                 "The license text couldn't be loaded. Read it at:\n{}",
@@ -809,8 +760,8 @@ impl Shell {
         )
     }
 
-    fn answer(&mut self, allow: bool) {
-        if let Some(p) = self.approvals.pop_front() {
+    fn answer(&mut self, allow: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self.asks.update(cx, |a, _| a.approvals.pop_front()) {
             p.answer(allow);
         }
     }
@@ -818,10 +769,11 @@ impl Shell {
     /// The oldest AI request, as a dialog over everything.
     fn approval(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
-        let p = self.approvals.front()?;
-        let info = &p.request.action;
-        let lines: Vec<String> = p
-            .request
+        let asks = self.asks.read(cx);
+        let request = asks.approvals.front()?.request.clone();
+        let waiting = asks.approvals.len() - 1;
+        let info = &request.action;
+        let lines: Vec<String> = request
             .input
             .as_object()
             .map(|m| {
@@ -833,7 +785,6 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        let waiting = self.approvals.len() - 1;
         Some(
             div()
                 .absolute()
@@ -909,14 +860,14 @@ impl Shell {
                                 )
                                 .child(Button::new("ai-deny").ghost().label("Reject").on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.answer(false);
+                                        this.answer(false, cx);
                                         cx.notify();
                                     }),
                                 ))
                                 .child(
                                     Button::new("ai-allow").primary().label("Approve").on_click(
                                         cx.listener(|this, _, _, cx| {
-                                            this.answer(true);
+                                            this.answer(true, cx);
                                             cx.notify();
                                         }),
                                     ),

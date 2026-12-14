@@ -250,6 +250,12 @@ pub fn builtin() -> Vec<SettingDef> {
             .choices(&[("steam", "Steam"), ("d3d11", "DX11"), ("d3d12", "DX12"), ("vulkan", "Vulkan")])
             .help("Replaces the one Steam’s launch dialog picks.")
             .when("engine=unity|unreal", "This game picks its own"),
+        // its choices are filled when a page is shown (the cards in this PC)
+        B::new("gpu", "graphics", "Graphics card", Choice, "")
+            .choices(&[("", "Default")])
+            .help("The card this game runs on. Default: the game and the system choose.")
+            .when("gpus>1", "Needs a second graphics card")
+            .local_only(),
         B::new("dlss_preset", "graphics", "DLSS preset", Choice, "game")
             .choices(&[("game", "Game decides"), ("K", "K"), ("J", "J"), ("E", "E")])
             .help("Only does something while DLSS is on in the game.")
@@ -281,8 +287,8 @@ pub fn builtin() -> Vec<SettingDef> {
             .when("mouse=gamescope", "Only with Gamescope"),
         // advanced
         B::new("run_before", "advanced", "Run before", Text, "")
-            .help("Commands in front of the game, such as taskset or gamemoderun. VAR=value words set variables.")
-            .placeholder("gamemoderun")
+            .help("Commands in front of the game, such as taskset. VAR=value words set variables.")
+            .placeholder("taskset -c 0-7")
             .mono()
             .local_only(),
         B::new("game_args", "advanced", "Game arguments", Text, "").placeholder("-skipintro").mono().local_only(),

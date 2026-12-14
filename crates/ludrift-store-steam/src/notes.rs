@@ -5,6 +5,13 @@
 use ludrift_core::Notification;
 use serde_json::Value;
 
+/// The game whose finished download a notification is about.
+pub fn finished_download(n: &Value) -> Option<u64> {
+    (n["cls"] == "CClientNotificationDownloadCompleted")
+        .then(|| n["app"].as_u64())
+        .flatten()
+}
+
 /// One notification as [`crate::cdp::notifications`] describes it, as Ludrift tells it; `None` for
 /// the kinds Ludrift leaves out.
 pub fn to_notification(n: &Value) -> Option<Notification> {
@@ -213,6 +220,10 @@ mod tests {
         .unwrap();
         assert_eq!(n.title, "Cuphead");
         assert_eq!(n.body, "Download complete.");
+        let raw = json!({"cls":"CClientNotificationDownloadCompleted","app":268910});
+        assert_eq!(finished_download(&raw), Some(268910));
+        let chat = json!({"cls":"CClientNotificationFriendMessage","app":268910});
+        assert_eq!(finished_download(&chat), None);
         assert_eq!(n.game.as_deref(), Some("steam:268910"));
 
         let n = note(json!({"kind":"Achievement","cls":"CClientNotificationAchievement","source":1,

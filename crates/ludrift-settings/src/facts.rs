@@ -47,6 +47,31 @@ pub fn gpus(root: &Path) -> Vec<&'static str> {
     out
 }
 
+/// The graphics cards as settings name them, `10de:2504`: their PCI vendor and device ids, which stay
+/// the same when cards are counted in another order.
+pub fn cards(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root.join("sys/class/drm")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with("card") && !name.contains('-')
+        })
+        .filter_map(|e| {
+            let id = |what: &str| {
+                let text = std::fs::read_to_string(e.path().join("device").join(what)).ok()?;
+                Some(text.trim().trim_start_matches("0x").to_lowercase())
+            };
+            Some(format!("{}:{}", id("vendor")?, id("device")?))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The facts for a game whose folder is `dir` (when known).
 pub fn facts(dir: Option<&Path>, gpus: &[&str]) -> BTreeMap<String, Value> {
     let mut f = BTreeMap::new();
@@ -78,10 +103,12 @@ mod tests {
             let p = d.path().join("sys/class/drm").join(card).join("device");
             std::fs::create_dir_all(&p).unwrap();
             std::fs::write(p.join("vendor"), format!("{vendor}\n")).unwrap();
+            std::fs::write(p.join("device"), "0x2504\n").unwrap();
         }
         std::fs::create_dir_all(d.path().join("sys/class/drm/card0-DP-1")).unwrap();
         let g = gpus(d.path());
         assert_eq!(g.len(), 2);
+        assert_eq!(cards(d.path()), ["10de:2504", "8086:2504"]);
         let f = facts(None, &g);
         assert_eq!(
             f["dlss"],

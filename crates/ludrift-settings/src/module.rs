@@ -139,15 +139,17 @@ fn build_order(label: &str) -> (u8, i64, String) {
     (3, 0, lower)
 }
 
-/// Fills the "Proton / Wine" choices of a page: the builds Ludrift offers, and for a Steam game also
+/// Fills the choices of a page that depend on the PC: its graphics cards ([`with_cards`]), and
+/// "Proton / Wine": the builds Ludrift offers, and for a Steam game also
 /// Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when first used),
 /// each build once. Steam can't start a game with plain Wine: Wine builds are left out for Steam
 /// games. "Default" first.
-fn with_runtimes(
+fn with_choices(
     cx: &ludrift_core::Context,
     which: &crate::page::Which,
-    mut page: crate::page::Page,
+    page: crate::page::Page,
 ) -> crate::page::Page {
+    let mut page = with_cards(cx, page);
     use crate::schema::Choice;
     let steam = which.steam_id.is_some() || which.store.as_deref() == Some("steam");
     // (value, label)
@@ -186,6 +188,59 @@ fn with_runtimes(
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
+        }
+    }
+    page
+}
+
+/// Fills the "Graphics card" choices of a page: the cards in this PC by name, "Default" first. A
+/// card chosen earlier that isn't there any more is listed too, so it can be told from the others.
+fn with_cards(cx: &ludrift_core::Context, mut page: crate::page::Page) -> crate::page::Page {
+    use crate::schema::Choice;
+    let info = cx.call("system.info", serde_json::Value::Null).ok();
+    let names: Vec<(String, String)> = info
+        .iter()
+        .flat_map(|i| i["gpus"].as_array().into_iter().flatten())
+        .filter_map(|g| {
+            let device = g["device_id"].as_str()?.trim_start_matches("0x");
+            let vendor = g["vendor"].as_str()?;
+            let name = match g["name"].as_str() {
+                // "GeForce RTX 3060" says whose it is; "UHD Graphics 770" doesn't
+                Some(n) if vendor == "NVIDIA" || n.contains(vendor) => n.to_string(),
+                Some(n) => format!("{vendor} {n}"),
+                None => format!("{vendor} card"),
+            };
+            Some((device.to_lowercase(), name))
+        })
+        .collect();
+    let mut choices = vec![Choice {
+        value: Value::str(""),
+        label: "Default".into(),
+    }];
+    for card in crate::facts::cards(std::path::Path::new("/")) {
+        let device = card.split(':').nth(1).unwrap_or_default();
+        let label = names
+            .iter()
+            .find(|(d, _)| d == device)
+            .map_or_else(|| card.clone(), |(_, n)| n.clone());
+        choices.push(Choice {
+            value: Value::str(&card),
+            label,
+        });
+    }
+    for item in &mut page.settings {
+        if item.def.key == "gpu" {
+            item.def.choices = choices.clone();
+            if let Some(gone) = item
+                .own
+                .as_ref()
+                .filter(|own| !choices.iter().any(|c| c.value.same(own)))
+            {
+                item.def.choices.push(Choice {
+                    value: gone.clone(),
+                    label: "A card that isn't in this PC".into(),
+                });
+            }
         }
     }
     page
@@ -281,7 +336,7 @@ impl Module for SettingsModule {
             Safety::Reads,
             |cx, which: crate::page::Which| {
                 let page = crate::page::view(&Paths::new(), &which).map_err(ActionError::Failed)?;
-                Ok(with_runtimes(cx, &which, page))
+                Ok(with_choices(cx, &which, page))
             },
         ));
         r.action(action(
@@ -299,7 +354,7 @@ impl Module for SettingsModule {
                 };
                 let paths = Paths::new();
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
-                let page = with_runtimes(cx, &which, page);
+                let page = with_choices(cx, &which, page);
                 let keys: Vec<String> = i.values.keys().cloned().collect();
                 crate::page::log_change(&paths, caller(cx), "set", &page.name, &keys);
                 Ok(page)
@@ -322,7 +377,7 @@ impl Module for SettingsModule {
                 let page =
                     crate::page::reset(&paths, &which, &i.keys).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "reset", &page.name, &i.keys);
-                Ok(with_runtimes(cx, &which, page))
+                Ok(with_choices(cx, &which, page))
             },
         ));
         r.action(action(
@@ -351,7 +406,7 @@ impl Module for SettingsModule {
                 let paths = Paths::new();
                 let page = crate::page::undo(&paths, &which).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "undo", &page.name, &[]);
-                Ok(with_runtimes(cx, &which, page))
+                Ok(with_choices(cx, &which, page))
             },
         ));
         r.action(action(

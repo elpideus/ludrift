@@ -101,6 +101,14 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                             .w(gpui_kit::relative(j.fraction())),
                     ),
             )
+            .when(j.what == "paused", |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child("It goes on when the game is closed."),
+                )
+            })
     });
     let finished = jobs.finished.iter().map(|n| {
         div()

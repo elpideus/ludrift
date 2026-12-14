@@ -141,6 +141,23 @@
     installed on the second drive, moved to the first, damaged and repaired there, moved back,
     "unplugged" and plugged in again, uninstalled. Ludrift's Cuphead: a move stopped halfway left
     nothing behind; moved, it started from the second drive with its saves; moved back, unchanged.
+- **While a game runs** (Settings, a switch each, all on): **downloads pause** (installs, updates,
+  repairs and moves wait, shown as "Paused 43%", and go on once the game is closed); the
+  **performance power profile** (not on battery); **Do Not Disturb** for the desktop's other
+  notifications (Ludrift's own still show; needs a desktop with notification inhibitions, like
+  Plasma); Feral's **GameMode** when it's installed. `gaming show` and `gaming set` do the same.
+  - The process that follows the game holds them through its connections to the message buses, so they
+    end with it however it ends; no desktop setting is written. The power service goes back to a
+    default rather than to a profile it restored at boot: Ludrift puts back the one there was.
+  - A download gives way as if stopped and goes on from what it has, so nothing depends on a
+    connection that has to last for hours. So a Steam game starts while another one installs (Steam
+    is closed for it first), which was refused before.
+  - Checked live: Cuphead started 8 s after a GOG install gave way to it (stopped at 254 MB, finished
+    after the game) and 15 s into a Steam one; profile, notifications and GameMode held while it ran
+    and let go after it.
+- **The graphics card per game** (a game's settings → Graphics, with two or more cards): the one
+  chosen is the only one Vulkan shows the game, and the one OpenGL uses. Checked with Cuphead on both
+  cards of this PC, in DXVK's own log.
 - **Games outside Ludrift.** Settings → Application menu puts every installed game in the desktop's
   menu; or add one from its ⋯ menu. An entry starts its game through Ludrift with no window (a toast
   says "Starting…", or why it can't), has the game's cover as its icon and "Open in Ludrift" on a
@@ -192,7 +209,7 @@
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with Libraries, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
+  with Libraries, While a game runs, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
@@ -205,7 +222,7 @@
 
 ## Checks
 
-234 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+238 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -217,11 +234,10 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. while a game runs: downloads pause, the performance power profile, GameMode; the GPU per game
-2. the download engine (aria2): DRM-free installers, pasted links, torrents
-3. several ways to start a game; base prefixes shared between games
-4. community profiles (question 6)
-5. translations, full keyboard control, reduced motion, a sync folder
+1. the download engine (aria2): DRM-free installers, pasted links, torrents
+2. several ways to start a game; base prefixes shared between games
+3. community profiles (question 6)
+4. translations, full keyboard control, reduced motion, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

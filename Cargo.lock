@@ -5011,6 +5011,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+ "zbus 5.19.0",
 ]
 
 [[package]]

@@ -125,6 +125,11 @@ Games go into **libraries**: the main Ludrift folder and the ones on other drive
 `ludrift-library/src/folders.rs` adds, lists and removes them, `ludrift_core::files::move_folder`
 moves a folder between drives without ever risking the original.
 
+Work on a game's files gives way to a running game (`care::giving_way`): the store's `install()` hears
+`progress.stopped()` as for the user's Stop, ends with `STOPPED`, and is called again after the game.
+So a store's work has to go on from what it left. What else a running game changes on the PC is held by
+its tracker (`ludrift-library/src/gaming.rs`).
+
 **Tests never touch the user's folders.** What saves preferences or drives Ludrift's own Steam belongs
 in an action, not in the function a test calls.
 

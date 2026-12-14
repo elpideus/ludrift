@@ -1,16 +1,21 @@
 //! Looking after games on disk: installing, updating, checking and repairing, uninstalling. One
 //! thing at a time per game, and never while it's being played. Each shows in Downloads while it
 //! runs (event `downloads.progress`) and tells how it ended, window open or not.
+//!
+//! While any game runs the work waits ([`Pause`], a preference): a download is stopped as the user
+//! would stop it, and goes on from what it has once the game is closed.
 
 use crate::launch;
 use crate::model::Copy;
 use crate::{db, folders, queries};
+use ludrift_core::prefs::Prefs;
 use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Store, playing};
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What is done to a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -131,6 +136,72 @@ impl Drop for Turn {
     }
 }
 
+/// Whether work waits now because a game runs. It's asked often: the sessions are read once a
+/// second.
+struct Pause {
+    /// This work gives way to games.
+    on: bool,
+    looked: Cell<(Option<Instant>, bool)>,
+    playing: fn() -> bool,
+}
+
+impl Pause {
+    fn of(work: Work) -> Pause {
+        Pause {
+            on: work != Work::Uninstall && Prefs::load().while_playing.pause_downloads,
+            looked: Cell::new((None, false)),
+            playing: playing::anyone,
+        }
+    }
+
+    fn now(&self) -> bool {
+        if !self.on {
+            return false;
+        }
+        let (at, was) = self.looked.get();
+        if at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return was;
+        }
+        let now = (self.playing)();
+        self.looked.set((Some(Instant::now()), now));
+        now
+    }
+
+    /// Waits until no game runs; `told` hears once that it waits. False: `stopped` meanwhile.
+    fn wait(&self, stopped: &dyn Fn() -> bool, told: impl FnOnce()) -> bool {
+        if self.now() {
+            told();
+        }
+        while self.now() {
+            if stopped() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        true
+    }
+}
+
+/// Does a piece of work that gives way to games: `once` runs it until it's done or told to stop,
+/// again after each game.
+fn giving_way(
+    pause: &Pause,
+    stopped: &dyn Fn() -> bool,
+    waits: &dyn Fn(),
+    once: impl Fn(&dyn Fn() -> bool) -> Result<(), String>,
+) -> Result<(), String> {
+    loop {
+        if !pause.wait(stopped, waits) {
+            return Err(STOPPED.into());
+        }
+        let result = once(&|| stopped() || pause.now());
+        // stopped, and not by the user: a game started
+        if stopped() || result.as_ref().err().map(String::as_str) != Some(STOPPED) {
+            return result;
+        }
+    }
+}
+
 /// What was done.
 #[derive(Debug, Serialize)]
 pub struct Done {
@@ -170,13 +241,26 @@ pub fn work(
             serde_json::json!({ "name": name, "what": what, "done": done, "total": total }),
         ));
     };
-    let at = |done: u64, total: u64| show(serde_json::json!(work), done, total);
+    // how far it is, for while it waits
+    let far = Cell::new((0, 0));
+    let at = |done: u64, total: u64| {
+        far.set((done, total));
+        show(serde_json::json!(work), done, total);
+    };
     let stopped = || hold.stopped();
+    let waits = || show("paused".into(), far.get().0, far.get().1);
+    let pause = Pause::of(work);
     let result = match Turn::of(&copy.store, &stopped, || show("wait".into(), 0, 0)) {
-        Some(_turn) => {
+        // a move can't go on from what it has: it waits where it is, between two pieces of a file
+        Some(_turn) if work == Work::Move => {
+            let stop = || !pause.wait(&stopped, waits) || stopped();
             at(0, 0);
-            run(cx, s, &copy, work, &library, &Progress::new(&at, &stopped))
+            run(cx, s, &copy, work, &library, &Progress::new(&at, &stop))
         }
+        Some(_turn) => giving_way(&pause, &stopped, &waits, |stop| {
+            at(far.get().0, far.get().1);
+            run(cx, s, &copy, work, &library, &Progress::new(&at, stop))
+        }),
         None => Err(STOPPED.into()),
     };
     if result.is_ok() && work == Work::Install {
@@ -240,7 +324,7 @@ fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), St
     }
 }
 
-/// How it ended, as a notification. Steam tells its own finished downloads.
+/// How it ended, as a notification.
 fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), String>) {
     let (title, body) = match (result, work) {
         (Err(why), Work::Install) => (format!("{name} isn't installed"), why.clone()),
@@ -248,15 +332,14 @@ fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), S
         (Err(why), Work::Repair) => (format!("{name} isn't repaired"), why.clone()),
         (Err(why), Work::Move) => (format!("{name} isn't moved"), why.clone()),
         (Ok(()), Work::Move) => (name.to_string(), "Moved.".into()),
-        (Ok(()), Work::Install) if copy.store != "steam" => {
-            (name.to_string(), "Download complete.".into())
-        }
-        (Ok(()), Work::Update) if copy.store != "steam" => (name.to_string(), "Updated.".into()),
+        (Ok(()), Work::Install) => (name.to_string(), "Download complete.".into()),
+        (Ok(()), Work::Update) => (name.to_string(), "Updated.".into()),
         (Ok(()), Work::Repair) => (
             name.to_string(),
             "Its files are checked, and damaged ones replaced.".into(),
         ),
-        _ => return,
+        (Ok(()), Work::Uninstall) => return,
+        (Err(why), Work::Uninstall) => (format!("{name} isn't uninstalled"), why.clone()),
     };
     cx.emit(
         Notification {
@@ -289,6 +372,59 @@ mod tests {
         drop(first);
         assert_eq!(rx.recv().unwrap(), "its turn");
         second.join().unwrap();
+    }
+
+    #[test]
+    fn work_gives_way_to_a_game_and_goes_on_after_it() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static PLAYS: AtomicBool = AtomicBool::new(false);
+        let pause = || Pause {
+            on: true,
+            looked: Cell::new((None, false)),
+            playing: || PLAYS.load(Ordering::Relaxed),
+        };
+        let (runs, waited) = (Cell::new(0), Cell::new(0));
+        let waits = || {
+            waited.set(waited.get() + 1);
+            // the game is closed a moment later
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                PLAYS.store(false, Ordering::Relaxed);
+            });
+        };
+        let result = giving_way(&pause(), &|| false, &waits, |stop| {
+            runs.set(runs.get() + 1);
+            if runs.get() == 1 {
+                // a game starts halfway
+                PLAYS.store(true, Ordering::Relaxed);
+                while !stop() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                return Err(STOPPED.into());
+            }
+            Ok(())
+        });
+        assert_eq!((result, runs.get(), waited.get()), (Ok(()), 2, 1));
+        // the user's own stop ends it, also while it waits; a failure isn't tried again
+        PLAYS.store(true, Ordering::Relaxed);
+        let stop = giving_way(&pause(), &|| true, &|| (), |_| panic!("it waits"));
+        assert_eq!(stop, Err(STOPPED.into()));
+        PLAYS.store(false, Ordering::Relaxed);
+        let fails = giving_way(&pause(), &|| false, &|| (), |_| Err("No room.".into()));
+        assert_eq!(fails, Err("No room.".into()));
+        // turned off, games don't matter
+        PLAYS.store(true, Ordering::Relaxed);
+        let off = Pause {
+            on: false,
+            ..pause()
+        };
+        assert!(
+            giving_way(&off, &|| false, &|| panic!("no wait"), |s| {
+                assert!(!s());
+                Ok(())
+            })
+            .is_ok()
+        );
     }
 
     #[test]

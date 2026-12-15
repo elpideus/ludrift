@@ -35,6 +35,14 @@ fn cache_file() -> PathBuf {
     ludrift_core::dirs::cache().join("epic/library.json")
 }
 
+/// A JSON file; Null when it's missing or unreadable.
+fn json_file(file: &Path) -> Value {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
 /// The code at the end of Epic's sign-in: the JSON the page shows, or just the code.
 pub fn code_from(text: &str) -> Option<String> {
     let text = text.trim();
@@ -325,6 +333,96 @@ pub fn details_from(owned: &Value, id: &str) -> Option<GameDetails> {
     })
 }
 
+/// A game's DLC, from Ludrift's copy of the account's list (`legendary list --json`, kept when the
+/// library reads Epic) and legendary's own files; no network. The game's catalog entry lists every
+/// DLC (`dlcItemList`). The account's own: the game's `dlcs` (those with files to install) and
+/// legendary's entitlements. One with files the list doesn't have isn't the account's; one without
+/// files may be (legendary doesn't list those), so it's "can't tell". Epic's prices aren't read.
+pub fn dlc_from(
+    library: &Value,
+    entitlements: &Value,
+    installed: &Value,
+    id: &str,
+) -> Vec<ludrift_core::Dlc> {
+    let Some(game) = library
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|g| g["app_name"].as_str() == Some(id))
+    else {
+        return Vec::new();
+    };
+    // catalog id → legendary's app name, of the account's DLC with files
+    let with_files: HashMap<&str, &str> = game["dlcs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| Some((d["metadata"]["id"].as_str()?, d["app_name"].as_str()?)))
+        .collect();
+    let entitled: Vec<&str> = entitlements
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["catalogItemId"].as_str())
+        .collect();
+    // legendary's installed.json (by app name), or `list-installed --json` (a list)
+    let is_installed = |app: &str| {
+        installed.get(app).is_some()
+            || installed
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i["app_name"].as_str() == Some(app)))
+    };
+    let game_installed = is_installed(id);
+    let mut items: Vec<&Value> = game["metadata"]["dlcItemList"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    // the newest first: the catalog's dates stand in for the release
+    items.sort_by(|a, b| b["creationDate"].as_str().cmp(&a["creationDate"].as_str()));
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let cid = item["id"].as_str()?;
+            let name = item["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())?;
+            let files = with_files.get(cid);
+            let owned = if files.is_some() || entitled.contains(&cid) {
+                Some(true)
+            } else if item["entitlementType"].as_str() == Some("EXECUTABLE") {
+                Some(false)
+            } else {
+                None
+            };
+            let sold = item["unsearchable"].as_bool() != Some(true)
+                && item["status"].as_str().is_none_or(|s| s == "ACTIVE");
+            if !sold && owned != Some(true) {
+                return None;
+            }
+            let installed = match (owned, files) {
+                (Some(true), Some(app)) => Some(is_installed(app)),
+                // nothing to install: it's there with the game
+                (Some(true), None) => Some(game_installed),
+                (Some(false), _) => Some(false),
+                (None, _) => None,
+            };
+            Some(ludrift_core::Dlc {
+                store: "epic".into(),
+                id: cid.to_string(),
+                name: name.to_string(),
+                picture: image(item, "DieselGameBox")
+                    .or_else(|| image(item, "DieselGameBoxWide"))
+                    .or_else(|| image(item, "OfferImageWide")),
+                owned,
+                installed,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 /// The command in legendary's launch JSON: the game's file in its folder, with the game's, Epic's
 /// and the user's parameters.
 pub fn launch_from(v: &Value) -> Result<LaunchCommand, String> {
@@ -382,11 +480,17 @@ impl Store for EpicStore {
     }
 
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
-        let owned: Value = std::fs::read_to_string(cache_file())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
-        Ok(details_from(&owned, id))
+        Ok(details_from(&json_file(&cache_file()), id))
+    }
+
+    /// From the account's list as the library last read it, and legendary's files.
+    fn dlc(&self, id: &str) -> Result<Vec<ludrift_core::Dlc>, String> {
+        Ok(dlc_from(
+            &json_file(&cache_file()),
+            &json_file(&config_dir().join("entitlements.json")),
+            &json_file(&config_dir().join("installed.json")),
+            id,
+        ))
     }
 
     /// legendary downloads it into `PC_Games/Epic`, telling its progress.
@@ -587,6 +691,54 @@ mod tests {
     }
 
     #[test]
+    fn dlc_from_the_catalog_and_the_accounts_list() {
+        let item = |id: &str, title: &str, kind: &str, date: &str| {
+            json!({"id": id, "title": title, "entitlementType": kind, "creationDate": date,
+                "status": "ACTIVE", "unsearchable": false,
+                "keyImages": [{"type": "DieselGameBox", "url": format!("https://img/{id}")}]})
+        };
+        let mut withdrawn = item("c5", "Gone", "EXECUTABLE", "2020-01-01");
+        withdrawn["unsearchable"] = true.into();
+        let library = json!([{
+            "app_name": "Game",
+            "metadata": {"dlcItemList": [
+                item("c1", "Expansion", "EXECUTABLE", "2024-05-01"),
+                item("c2", "Skins", "AUDIENCE", "2023-01-01"),
+                item("c3", "Other expansion", "EXECUTABLE", "2025-01-01"),
+                item("c4", "Coins", "ENTITLEMENT", "2022-01-01"),
+                withdrawn,
+                item("c6", "Owned withdrawn", "AUDIENCE", "2019-01-01"),
+            ]},
+            "dlcs": [{"app_name": "GameDlc1", "metadata": {"id": "c1"}}],
+        }]);
+        let entitlements = json!([{"catalogItemId": "c4"}, {"catalogItemId": "c6"}]);
+        let installed = json!({"Game": {}, "GameDlc1": {}});
+        let list = dlc_from(&library, &entitlements, &installed, "Game");
+        let row: Vec<_> = list
+            .iter()
+            .map(|d| (d.id.as_str(), d.owned, d.installed))
+            .collect();
+        // newest first; the withdrawn one only when owned
+        assert_eq!(
+            row,
+            [
+                ("c3", Some(false), Some(false)),
+                ("c1", Some(true), Some(true)),
+                ("c2", None, None),
+                ("c4", Some(true), Some(true)),
+                ("c6", Some(true), Some(true)),
+            ]
+        );
+        assert_eq!(list[0].picture.as_deref(), Some("https://img/c3"));
+        assert!(list.iter().all(|d| d.store == "epic" && d.price.is_none()));
+        // the game not installed: neither is its DLC
+        let list = dlc_from(&library, &entitlements, &json!({}), "Game");
+        assert!(list.iter().all(|d| d.installed != Some(true)));
+        assert!(dlc_from(&library, &entitlements, &installed, "Other").is_empty());
+        assert!(dlc_from(&Value::Null, &Value::Null, &Value::Null, "Game").is_empty());
+    }
+
+    #[test]
     fn install_progress_lines() {
         assert_eq!(
             install_line("[cli] INFO: Download size: 30.00 GiB (Compression savings: 25.0%)"),
@@ -640,5 +792,36 @@ mod tests {
         assert_eq!(cmd.args, ["-epicapp=Sugar", "-AUTH_PASSWORD=x"]);
         assert!(cmd.is_game_process);
         assert!(EpicStore.launch("a b").is_err());
+    }
+}
+
+#[cfg(test)]
+mod real {
+    /// Reads a real copy of the account's list and legendary's folder, read-only:
+    /// LUDRIFT_EPIC_LIST=…/library.json LUDRIFT_EPIC_LEGENDARY=…/legendary \
+    ///   cargo test -p ludrift-store-epic real_dlc -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_dlc() {
+        let var = |v: &str| std::path::PathBuf::from(std::env::var(v).unwrap());
+        let library = super::json_file(&var("LUDRIFT_EPIC_LIST"));
+        let legendary = var("LUDRIFT_EPIC_LEGENDARY");
+        let entitlements = super::json_file(&legendary.join("entitlements.json"));
+        let installed = super::json_file(&legendary.join("installed.json"));
+        for game in library.as_array().unwrap() {
+            let id = game["app_name"].as_str().unwrap();
+            let list = super::dlc_from(&library, &entitlements, &installed, id);
+            if list.iter().any(|d| d.owned == Some(true)) {
+                let count = |o: Option<bool>| list.iter().filter(|d| d.owned == o).count();
+                println!(
+                    "{}: {} DLC, owned {}, not owned {}, can't tell {}",
+                    game["app_title"].as_str().unwrap_or(id),
+                    list.len(),
+                    count(Some(true)),
+                    count(Some(false)),
+                    count(None)
+                );
+            }
+        }
     }
 }

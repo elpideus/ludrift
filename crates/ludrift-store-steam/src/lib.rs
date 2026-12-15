@@ -8,6 +8,7 @@
 
 pub mod cdp;
 mod details;
+mod dlc;
 pub mod hidden;
 pub mod instance;
 pub mod libraries;
@@ -614,6 +615,16 @@ impl Store for SteamStore {
 
     fn news(&self, id: &str) -> Result<Vec<ludrift_core::News>, String> {
         details::news(id, &dirs::cache().join("steam/appdetails"))
+    }
+
+    /// From the store (kept a day), owned and installed as Ludrift's Steam's files tell.
+    fn dlc(&self, id: &str) -> Result<Vec<ludrift_core::Dlc>, String> {
+        dlc::dlc(
+            id,
+            &self.root,
+            &storefront::cache(),
+            &dirs::cache().join("steam/appdetails"),
+        )
     }
 
     /// Through `ludrift steam play`, which starts Ludrift's Steam silently only for the game and

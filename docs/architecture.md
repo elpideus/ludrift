@@ -113,8 +113,9 @@ passes its events on to an open window with `ludrift_ipc::forward_events`, which
 
 ## Stores
 
-A store module implements `ludrift_core::Store` (`games()`, `details()`, `launch()`; `install()`,
-`update()`, `repair()`, `move_to()`, `uninstall()` when Ludrift looks after its files) and registers
+A store module implements `ludrift_core::Store` (`games()`, `details()`, `launch()`; `dlc()` for a
+game's DLC, owned or not; `install()`, `update()`, `repair()`, `move_to()`, `uninstall()` when
+Ludrift looks after its files) and registers
 it with `r.store(…)` in its `register()`. The library module reads every registered store through
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.
@@ -192,12 +193,12 @@ only where they're shown.
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos), `buying` (players, videos, scores and price history for deciding on a purchase) |
+| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`, `Dlc`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos), `buying` (players, videos, scores and price history for deciding on a purchase) |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
-| `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
-| `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB; Steam's shop window for the Store page (`storefront.rs`) |
-| `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in |
-| `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`) |
+| `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions; the `game.*` actions that ask a game's stores (`game.details`, `game.reviews`, `game.news`, `game.dlc`) |
+| `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB; Steam's shop window for the Store page (`storefront.rs`); a game's DLC (`dlc.rs`: the store's list and prices, owned from its Steam's package cache, installed from the game's manifest) |
+| `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in; a game's DLC from the account's list as the library last read it (no prices) |
+| `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`); a game's DLC from GOG's public product and price APIs, owned from the account's list (`dlc.rs`) |
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
 | `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary and gogdl (`umu.rs`, `tools.rs`); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
@@ -207,7 +208,7 @@ only where they're shown.
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
 | `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck; `protondb.reports`: the players' ProtonDB reports for a Steam game, 40 to a page (`protondb.rs`: the site has no API, so the page's file name is its own hash of the app id, `/data/counts.json` and the page, ported from its JavaScript; types in `ludrift_core::protondb`) |
 | `ludrift-buying` | core | Buying help for the Store's game page: how many play a game (Steam, SteamCharts), YouTube videos about it (before you buy, trailers, gameplay, reviews), Steam's and Metacritic's scores. Its types are `ludrift_core::buying` |
-| `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
+| `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests (also a game's DLC depots and the DLC turned off), users, playtime, artwork, shortcuts, the app cache (`appinfo.rs`: also a game's DLC and which have files), the package cache (`packages.rs`: the apps the account has) |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module; `community.rs` downloads the community's signed profiles and shares yours |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |
 | `ludrift-detect` | core | `system.info`; later, game file scanning |

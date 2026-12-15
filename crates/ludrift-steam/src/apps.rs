@@ -114,6 +114,43 @@ fn read_manifest(file: &Path, library: &Path) -> Option<InstalledApp> {
     })
 }
 
+/// What an installed game's manifest says about its DLC.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManifestDlc {
+    /// Its installed depots: (depot, the DLC it belongs to, when the manifest says).
+    pub depots: Vec<(u64, Option<u64>)>,
+    /// The DLC the user turned off for it (`DisabledDLC`).
+    pub disabled: Vec<u64>,
+}
+
+/// The DLC side of an installed game's `appmanifest_<id>.acf`, from the first library that has it.
+/// None: not installed.
+pub fn manifest_dlc(steam_root: &Path, id: u64) -> Option<ManifestDlc> {
+    libraries(steam_root).into_iter().find_map(|library| {
+        let file = library
+            .join("steamapps")
+            .join(format!("appmanifest_{id}.acf"));
+        let text = std::fs::read_to_string(file).ok()?;
+        let state = Vdf::parse(&text).get("AppState")?.clone();
+        let number = |v: Option<&Vdf>| v.and_then(Vdf::str)?.trim().parse::<u64>().ok();
+        let depots = state
+            .get("InstalledDepots")
+            .map(Vdf::entries)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(depot, d)| Some((depot.parse().ok()?, number(d.get("dlcappid")))))
+            .collect();
+        let mut disabled: Vec<u64> = ["UserConfig", "MountedConfig"]
+            .iter()
+            .filter_map(|c| state.path(&[c, "DisabledDLC"]).and_then(Vdf::str))
+            .flat_map(|list| list.split(',').filter_map(|n| n.trim().parse().ok()))
+            .collect();
+        disabled.sort_unstable();
+        disabled.dedup();
+        Some(ManifestDlc { depots, disabled })
+    })
+}
+
 /// The signed-in Steam user's account id: the name of their `userdata/` folder.
 ///
 /// From Steam's registry (`~/.steam/registry.vdf`): the user of the running Steam, else the one it
@@ -369,6 +406,25 @@ mod tests {
             ost.install_dir,
             root.path().join("steamapps/music/Game Soundtrack")
         );
+    }
+
+    #[test]
+    fn a_games_manifest_tells_its_dlc() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(manifest_dlc(root.path(), 268910), None, "not installed");
+        write(
+            &root.path().join("steamapps/appmanifest_268910.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"268910\"\n\t\"InstalledDepots\"\n\t{\n\t\t\"268911\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"1\"\n\t\t\t\"size\"\t\t\"2\"\n\t\t}\n\t\t\"1117850\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"3\"\n\t\t\t\"dlcappid\"\t\t\"1117850\"\n\t\t}\n\t}\n\t\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"english\"\n\t\t\"DisabledDLC\"\t\t\"5,4\"\n\t}\n\t\"MountedConfig\"\n\t{\n\t\t\"DisabledDLC\"\t\t\"4\"\n\t}\n}\n",
+        );
+        let dlc = manifest_dlc(root.path(), 268910).unwrap();
+        assert_eq!(dlc.depots, [(268911, None), (1117850, Some(1117850))]);
+        assert_eq!(dlc.disabled, [4, 5]);
+        // nothing turned off, nothing beyond the game
+        write(
+            &root.path().join("steamapps/appmanifest_620.acf"),
+            &manifest(620, "Portal 2", "Portal 2", 4),
+        );
+        assert_eq!(manifest_dlc(root.path(), 620), Some(ManifestDlc::default()));
     }
 
     #[test]

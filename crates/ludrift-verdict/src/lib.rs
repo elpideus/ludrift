@@ -9,9 +9,12 @@
 //!   **Steam Deck** rating.
 //!
 //! The lists from the web are kept a week; an older copy is used offline.
+//!
+//! `protondb.reports` gives the players' own reports behind ProtonDB's tier ([`protondb`]).
 
 pub mod gpus;
 pub mod needs;
+pub mod protondb;
 
 use ludrift_core::{ActionError, GameDetails, Module, ModuleInfo, Registrar, Safety, action};
 use needs::Needs;
@@ -469,12 +472,7 @@ fn cached_json(url: &str, file: &Path) -> Option<Value> {
     if fresh && old.is_some() {
         return old;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent(USER_AGENT)
-        .build()
-        .into();
-    let fetched = agent
+    let fetched = agent()
         .get(url)
         .call()
         .ok()
@@ -498,8 +496,28 @@ fn cached_json(url: &str, file: &Path) -> Option<Value> {
     }
 }
 
+/// The web, as this module asks it: a plain name, a time limit.
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent(USER_AGENT)
+        .build()
+        .into()
+}
+
 fn cache_dir() -> PathBuf {
     ludrift_core::dirs::cache().join("verdict")
+}
+
+/// The Steam app id in `game.copies`'s answer.
+fn steam_id(copies: &Value) -> Option<String> {
+    copies["copies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c[0] == "steam")
+        .and_then(|c| c[1].as_str())
+        .map(str::to_string)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -507,6 +525,15 @@ fn cache_dir() -> PathBuf {
 struct VerdictInput {
     /// The game: `#12`, its name, or a store id (`steam:46500`).
     game: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReportsInput {
+    /// The game: `#12`, its name, or a store id (`steam:46500`). It needs a Steam copy.
+    game: String,
+    /// Which page of 40, from 0 (the newest).
+    page: Option<u32>,
 }
 
 pub struct VerdictModule;
@@ -529,13 +556,7 @@ impl Module for VerdictModule {
                 // a library game, or one in the Store (steam:46500)
                 let info = cx.call("game.copies", json!({ "game": i.game }))?;
                 let name = info["name"].as_str().unwrap_or(&i.game).to_string();
-                let steam_id = info["copies"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|c| c[0] == "steam")
-                    .and_then(|c| c[1].as_str())
-                    .map(str::to_string);
+                let steam_id = steam_id(&info);
                 let details: GameDetails = cx
                     .call("game.details", json!({ "game": i.game }))
                     .ok()
@@ -564,6 +585,26 @@ impl Module for VerdictModule {
                     anticheat,
                     deck,
                 ))
+            },
+        ));
+        r.action(action(
+            "protondb.reports",
+            "Shows what Linux players report on ProtonDB for a Steam game: how it ran, what they changed, newest first, 40 to a page (may use the network).",
+            Safety::Reads,
+            |cx, i: ReportsInput| {
+                // a library game, or one in the Store (steam:46500)
+                let info = cx.call("game.copies", json!({ "game": i.game }))?;
+                let name = info["name"].as_str().unwrap_or(&i.game);
+                let Some(id) = steam_id(&info) else {
+                    return Err(ActionError::failed(format!(
+                        "{name} has no Steam copy. ProtonDB lists Steam games only."
+                    )));
+                };
+                let app: u64 = id.parse().map_err(|_| {
+                    ActionError::failed(format!("Steam id {id} is not an app number."))
+                })?;
+                protondb::reports(app, i.page.unwrap_or(0), &cache_dir())
+                    .map_err(ActionError::failed)
             },
         ));
     }

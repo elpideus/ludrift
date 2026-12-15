@@ -205,7 +205,7 @@ only where they're shown.
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
 | `ludrift-downloads` | core | Links, torrents, a store's installers, through aria2; the window program hosts the loop (`downloads.host`) |
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
-| `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck |
+| `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck; `protondb.reports`: the players' ProtonDB reports for a Steam game, 40 to a page (`protondb.rs`: the site has no API, so the page's file name is its own hash of the app id, `/data/counts.json` and the page, ported from its JavaScript; types in `ludrift_core::protondb`) |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module; `community.rs` downloads the community's signed profiles and shares yours |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |

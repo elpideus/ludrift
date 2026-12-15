@@ -91,6 +91,7 @@ pub fn set_motion(motion: Motion, save: bool, cx: &mut gpui_kit::App) -> Result<
 pub fn set_language(code: Option<&str>, cx: &mut gpui_kit::App) -> Result<(), String> {
     crate::i18n::set_language(code);
     cx.refresh_windows();
+    crate::tray::refresh();
     let mut looks = Looks::load();
     looks.language = code.map(str::to_string);
     looks.save()

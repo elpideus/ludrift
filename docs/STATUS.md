@@ -253,6 +253,8 @@
   Steam's "Proton Experimental"). Steam games leave out plain Wine. For Steam games Ludrift writes
   Steam's name for the build to its `CompatToolMapping` before Play; other Windows games get it as
   umu's `PROTONPATH` (prefix tools too). Default: Ludrift's default build.
+- **Changed** (a game's settings, beside Undo): only what differs from Ludrift's defaults, each with
+  its reset button.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:
   presets picked by hand (per game, or a global quick switch); **smart filtering** (settings the game
   or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change

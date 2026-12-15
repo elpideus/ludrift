@@ -11,7 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, FontWeight,
     IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div,
@@ -143,6 +143,8 @@ pub struct GameSettings {
     position: drag::Position,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
+    /// Only what differs from Ludrift's defaults (the Changed view).
+    changed_only: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -188,6 +190,7 @@ impl GameSettings {
             texts: HashMap::new(),
             position: drag::Position::default(),
             popped: false,
+            changed_only: false,
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -589,6 +592,29 @@ impl Render for GameSettings {
                             }),
                     ),
             )
+            // only what differs from Ludrift's defaults, each with its reset
+            .when_some(
+                self.page.as_ref().map(|p| {
+                    p.settings
+                        .iter()
+                        .filter(|s| s.source.kind != "default")
+                        .count()
+                }),
+                |d, changed| {
+                    d.child(
+                        Button::new("game-settings-changed")
+                            .ghost()
+                            .small()
+                            .label(tf("game-settings-changed", &[("count", changed.into())]))
+                            .selected(self.changed_only)
+                            .tooltip(t("game-settings-changed-hint"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.changed_only = !this.changed_only;
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             // undo the last change (a settings file exists once something was changed)
             .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
                 d.child(
@@ -665,6 +691,7 @@ impl Render for GameSettings {
                     .settings
                     .iter()
                     .filter(|s| s.group == group.id)
+                    .filter(|s| !self.changed_only || s.source.kind != "default")
                     .collect();
                 if settings.is_empty() {
                     continue;
@@ -684,6 +711,21 @@ impl Render for GameSettings {
             }
         }
 
+        if self.changed_only
+            && self
+                .page
+                .as_ref()
+                .is_some_and(|p| p.settings.iter().all(|s| s.source.kind == "default"))
+        {
+            body.push(
+                div()
+                    .pt_3()
+                    .text_sm()
+                    .text_color(theme::text_dim())
+                    .child(t("game-settings-nothing-changed"))
+                    .into_any_element(),
+            );
+        }
         let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
         let root = div()
             .map(|d| match self.popped {

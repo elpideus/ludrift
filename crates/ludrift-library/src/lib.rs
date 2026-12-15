@@ -12,6 +12,7 @@
 pub mod art;
 pub mod care;
 pub mod db;
+pub mod favicon;
 pub mod folders;
 pub mod gaming;
 pub mod griddb;
@@ -128,6 +129,13 @@ struct RestoreInput {
 #[serde(deny_unknown_fields)]
 struct ArtInput {
     /// The picture's https address, as a game's art lists it.
+    url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FaviconInput {
+    /// Any address on the site (http or https): a link, a seller's home page.
     url: String,
 }
 
@@ -529,6 +537,16 @@ impl Module for LibraryModule {
             Safety::Reads,
             |_, input: ArtInput| {
                 art::fetch(&input.url)
+                    .map(|p| serde_json::json!({ "path": p.display().to_string() }))
+                    .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.favicon",
+            "Fetches a website's icon from the site itself into Ludrift's cache (kept 30 days) and gives its local path: a PNG, or an SVG when the site has no other.",
+            Safety::Reads,
+            |_, input: FaviconInput| {
+                favicon::fetch(&input.url)
                     .map(|p| serde_json::json!({ "path": p.display().to_string() }))
                     .map_err(failed)
             },

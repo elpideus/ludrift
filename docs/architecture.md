@@ -201,7 +201,7 @@ only where they're shown.
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
 | `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary and gogdl (`umu.rs`, `tools.rs`); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
-| `ludrift-prices` | core | Store comparison: AllKeyShop (schema.org data in its pages), CheapShark as the fallback |
+| `ludrift-prices` | core | Store comparison: AllKeyShop (the offer list in its pages), CheapShark as the fallback; the sellers' sites and which are official stores |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
 | `ludrift-downloads` | core | Links, torrents, a store's installers, through aria2; the window program hosts the loop (`downloads.host`) |
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |

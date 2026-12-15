@@ -5126,6 +5126,7 @@ dependencies = [
 name = "ludrift-library"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libc",
  "ludrift-core",
  "ludrift-settings",

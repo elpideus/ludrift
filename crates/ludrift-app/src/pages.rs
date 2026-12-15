@@ -15,8 +15,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
+    AnyElement, App, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
     SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    relative,
 };
 use ludrift_core::GameDetails;
 use std::path::PathBuf;
@@ -74,7 +75,15 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         ))
         .child(drag::column_handle("library-edge", cx))
     };
-    page.child(details(shell, cx))
+    // the room the game page's left column has (less the right column and the paddings)
+    let main = f32::from(window.viewport_size().width)
+        - theme::RAIL_WIDTH
+        - if folded { 0. } else { width + 8. }
+        - 16.
+        - 300.
+        - 16.
+        - 32.;
+    page.child(details(shell, main, cx))
 }
 
 // ---- the library column ----
@@ -658,7 +667,7 @@ fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Any
 
 // ---- the details area ----
 
-fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl IntoElement {
     let folded = shell.library.read(cx).folded;
     let area = div()
         .relative()
@@ -764,6 +773,15 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         )
         .into_any_element()
     };
+    let news_cards = news_section(game.id, &news, main_width, shell.library.downgrade(), cx);
+    let about_card = about(game.id, store.as_ref(), shell.library.downgrade(), cx);
+    let links = links_row(
+        &game,
+        info.as_ref(),
+        store.as_ref().and_then(|d| d.as_ref()),
+        cx,
+    );
+    let prices_card = prices_card(prices.as_ref());
     let top_bar = stuck.then(|| bar(cx, false));
     let main_bar = bar(cx, true);
     area.bg(ground)
@@ -794,9 +812,9 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .flex_col()
                                 .gap_4()
                                 .children(media(&items, shot, ratio, shell.library.downgrade()))
-                                .children(about(store.as_ref()))
+                                .children(about_card)
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
-                                .children(news_card(&news))
+                                .children(news_cards)
                                 .children(reviews_card(
                                     game.id,
                                     &reviews,
@@ -820,8 +838,9 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                     &game,
                                     info.as_ref(),
                                     store.as_ref().and_then(|d| d.as_ref()),
+                                    links,
                                 ))
-                                .children(prices_card(prices.as_ref())),
+                                .children(prices_card),
                         ),
                 ),
         )
@@ -1727,52 +1746,496 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     )
 }
 
-/// News: the newest posts about the game (shown only when there are some). A post opens in the
-/// browser.
-fn news_card(news: &[ludrift_core::News]) -> Option<gpui_kit::Div> {
+/// Which posts a news filter keeps: "steam" (the game's own announcements on Steam), "all", or
+/// one site's name.
+fn news_kept(n: &ludrift_core::News, filter: &str) -> bool {
+    match filter {
+        "all" => true,
+        "steam" => n.official,
+        site => !n.official && n.source == site,
+    }
+}
+
+/// The filter a game's news start with: Steam's own posts when there are some, else all.
+pub fn news_first(news: &[ludrift_core::News]) -> &'static str {
+    if news.iter().any(|n| n.official) {
+        "steam"
+    } else {
+        "all"
+    }
+}
+
+/// How many news cards show before "More".
+const NEWS_FIRST: usize = 6;
+/// A news card's narrowest width; the cards stand in as many columns as fit.
+const NEWS_CARD_MIN: f32 = 220.;
+
+/// News: cards with the post's picture, its title and the start of it, in columns (each card goes
+/// under the shortest). Filters: Steam's own posts (first, when there are some), each site, all. A
+/// card opens the whole post over the window.
+fn news_section(
+    game: i64,
+    news: &[ludrift_core::News],
+    width: f32,
+    library: WeakEntity<Library>,
+    cx: &mut Context<Shell>,
+) -> Option<gpui_kit::Div> {
     if news.is_empty() {
         return None;
     }
-    let items: Vec<_> = news
+    let (filter, all) = library
+        .upgrade()
+        .map(|l| {
+            let l = l.read(cx);
+            (
+                l.news_filter.get(&game).cloned(),
+                l.news_all.contains(&game),
+            )
+        })
+        .unwrap_or_default();
+    let filter = filter.unwrap_or_else(|| news_first(news).to_string());
+
+    // the filters: Steam, each site (most posts first), all
+    let official = news.iter().filter(|n| n.official).count();
+    let mut sites: Vec<(String, usize)> = Vec::new();
+    for n in news.iter().filter(|n| !n.official) {
+        match sites.iter_mut().find(|(s, _)| *s == n.source) {
+            Some((_, c)) => *c += 1,
+            None => sites.push((n.source.clone(), 1)),
+        }
+    }
+    sites.sort_by_key(|s| std::cmp::Reverse(s.1));
+    let mut choices: Vec<(String, String)> = Vec::new();
+    if official > 0 {
+        choices.push((
+            "steam".into(),
+            tf("pages-news-steam", &[("count", official.into())]),
+        ));
+    }
+    for (site, count) in sites.iter().take(5) {
+        choices.push((site.clone(), format!("{site} {count}")));
+    }
+    if choices.len() > 1 {
+        choices.push((
+            "all".into(),
+            tf("pages-news-all", &[("count", news.len().into())]),
+        ));
+    }
+    let chips = choices.into_iter().enumerate().map(|(i, (key, label))| {
+        let on = key == filter;
+        let library = library.clone();
+        div()
+            .id(("news-filter", i))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py(px(2.))
+            .rounded_full()
+            .border_1()
+            .text_xs()
+            .cursor_pointer()
+            .border_color(if on { theme::accent() } else { theme::edge() })
+            .text_color(if on {
+                theme::accent()
+            } else {
+                theme::text_dim()
+            })
+            .hover(|s| s.bg(theme::hover()))
+            .when(key == "steam", |d| {
+                d.child(Icon::new(Lucide::BadgeCheck).size(px(12.)))
+            })
+            .child(label)
+            .on_click(move |_, _, cx| {
+                library
+                    .update(cx, |l, cx| {
+                        l.news_filter.insert(game, key.clone());
+                        l.news_all.remove(&game);
+                        cx.notify();
+                    })
+                    .ok();
+            })
+    });
+
+    let kept: Vec<(usize, &ludrift_core::News)> = news
         .iter()
-        .take(5)
         .enumerate()
-        .map(|(i, n)| {
-            let url = n.url.clone();
-            let meta = match n.date {
-                Some(d) => format!("{} · {}", data::date(d), n.source),
-                None => n.source.clone(),
-            };
+        .filter(|(_, n)| news_kept(n, &filter))
+        .collect();
+    let count = kept.len();
+    let shown = if all { count } else { NEWS_FIRST.min(count) };
+
+    // columns: each card under the shortest one (by its likely height)
+    let gap = 12.;
+    let columns = (((width + gap) / (NEWS_CARD_MIN + gap)).floor() as usize).clamp(1, 3);
+    let column_width = (width - gap * (columns as f32 - 1.)) / columns as f32;
+    let mut stacks: Vec<(f32, Vec<AnyElement>)> = (0..columns).map(|_| (0., Vec::new())).collect();
+    for (index, n) in kept.into_iter().take(shown) {
+        let pic = n
+            .image
+            .as_deref()
+            .and_then(|u| crate::remote::picture(u, cx));
+        let ratio = pic
+            .as_ref()
+            .and_then(crate::remote::Picture::ratio)
+            .unwrap_or(16. / 9.)
+            .clamp(1.0, 2.4);
+        let height = news_height(n, column_width, ratio);
+        let card = news_tile(index, n, pic, ratio, library.clone());
+        let shortest = stacks
+            .iter_mut()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("one column at least");
+        shortest.0 += height + gap;
+        shortest.1.push(card);
+    }
+    let more = (count > shown || (all && count > NEWS_FIRST)).then(|| {
+        let library = library.clone();
+        Button::new("news-more")
+            .ghost()
+            .small()
+            .label(if all {
+                t("pages-news-fewer").to_string()
+            } else {
+                tf("pages-news-more", &[("count", (count - shown).into())])
+            })
+            .on_click(move |_, _, cx| {
+                library
+                    .update(cx, |l, cx| {
+                        if !l.news_all.remove(&game) {
+                            l.news_all.insert(game);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            })
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(Lucide::Newspaper)
+                                    .size(px(16.))
+                                    .text_color(theme::accent()),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t("pages-news")),
+                            ),
+                    )
+                    .child(div().flex().flex_wrap().gap_1p5().children(chips)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(gap))
+                    .children(stacks.into_iter().map(|(_, cards)| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(gap))
+                            .children(cards)
+                    })),
+            )
+            .children(more.map(|b| div().flex().justify_center().child(b))),
+    )
+}
+
+/// About how tall a news card stands in a column (to put the next card under the shortest).
+fn news_height(n: &ludrift_core::News, width: f32, ratio: f32) -> f32 {
+    let lines = |chars: usize, px_per_char: f32, most: f32| {
+        ((chars as f32 * px_per_char) / (width - 28.).max(40.))
+            .ceil()
+            .min(most)
+    };
+    let picture = if n.image.is_some() { width / ratio } else { 0. };
+    let title = lines(n.title.chars().count(), 8.5, 3.) * 22.;
+    let summary = if n.summary.is_empty() {
+        0.
+    } else {
+        lines(n.summary.chars().count(), 6.5, 3.) * 17.
+    };
+    picture + title + summary + 76.
+}
+
+/// One news card: its picture, who posted it and when, its title, the start of it, Read more.
+fn news_tile(
+    index: usize,
+    n: &ludrift_core::News,
+    pic: Option<crate::remote::Picture>,
+    ratio: f32,
+    library: WeakEntity<Library>,
+) -> AnyElement {
+    let date = n.date.map(data::date);
+    let has_body = !n.body.is_empty();
+    let url = n.url.clone();
+    let read = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+        if has_body {
+            library
+                .update(cx, |l, cx| {
+                    l.reading = Some(index);
+                    cx.notify();
+                })
+                .ok();
+        } else {
+            open(&url);
+        }
+    };
+    let who = news_who(n);
+    div()
+        .id(("news-card", index))
+        .flex()
+        .flex_col()
+        .rounded_xl()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
+        .cursor_pointer()
+        .hover(|s| s.border_color(theme::accent()))
+        .on_click(read)
+        .when(n.image.is_some(), |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .aspect_ratio(ratio)
+                    .rounded_t_xl()
+                    .bg(theme::control())
+                    .children(pic.map(|p| {
+                        img(PathBuf::from(p.path))
+                            .size_full()
+                            .rounded_t_xl()
+                            .object_fit(ObjectFit::Cover)
+                    })),
+            )
+        })
+        .child(
             div()
-                .id(("news", i))
                 .flex()
                 .flex_col()
-                .gap_1()
-                .mx(px(-8.))
-                .px_2()
-                .py_2()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::hover()))
-                .on_click(move |_, _, _| open(&url))
-                .child(div().text_xs().text_color(theme::text_dim()).child(meta))
+                .gap_1p5()
+                .px_3p5()
+                .pt_3()
+                .pb_3()
                 .child(
                     div()
-                        .text_sm()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(who)
+                        .children(date.map(|d| div().child(format!("· {d}")))),
+                )
+                .child(
+                    div()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(relative(1.3))
+                        .line_clamp(3)
+                        .text_ellipsis()
                         .child(n.title.clone()),
                 )
                 .when(!n.summary.is_empty(), |d| {
                     d.child(
                         div()
                             .text_xs()
+                            .line_height(relative(1.45))
                             .text_color(theme::text_dim())
+                            .line_clamp(3)
+                            .text_ellipsis()
                             .child(n.summary.clone()),
                     )
                 })
+                .child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::accent())
+                        .child(if has_body {
+                            t("pages-news-read")
+                        } else {
+                            t("pages-news-open")
+                        })
+                        .child(
+                            Icon::new(if has_body {
+                                IconName::ArrowRight
+                            } else {
+                                IconName::ExternalLink
+                            })
+                            .size(px(12.)),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Who posted: Steam's mark for the game's own posts, else the site's name.
+fn news_who(n: &ludrift_core::News) -> gpui_kit::Div {
+    let d = div().flex().items_center().gap_1().min_w_0();
+    if n.official {
+        d.text_color(theme::accent())
+            .child(Icon::new(Lucide::BadgeCheck).size(px(12.)))
+            .child(t("pages-news-from-steam"))
+    } else {
+        d.child(div().truncate().child(n.source.clone()))
+    }
+}
+
+/// A news post, whole, over the window: its picture, title and words; the site's page a click
+/// away.
+pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let library = shell.library.read(cx);
+    let index = library.reading?;
+    let id = library.selected?;
+    let n = library.news.get(&id)?.get(index)?.clone();
+    let close = |this: &mut Shell, cx: &mut Context<Shell>| {
+        this.library.update(cx, |l, cx| {
+            l.reading = None;
+            cx.notify();
         })
-        .collect();
-    Some(card(t("pages-news")).gap_1().children(items))
+    };
+    // the post's picture on top, unless its words show it anyway
+    let shown_below = n
+        .image
+        .as_ref()
+        .is_some_and(|i| crate::rich::pictures(&n.body).any(|p| p == i));
+    let pic = n
+        .image
+        .as_deref()
+        .filter(|_| !shown_below)
+        .and_then(|u| crate::remote::picture(u, cx));
+    let ratio = pic
+        .as_ref()
+        .and_then(crate::remote::Picture::ratio)
+        .unwrap_or(16. / 9.);
+    let body = crate::rich::render("news-body", &n.body, &mut |_, _, _| None, cx);
+    let url = n.url.clone();
+    let date = n.date.map(data::date);
+    Some(
+        div()
+            .id("news-reader")
+            .track_focus(&shell.lightbox_focus)
+            .on_key_down(cx.listener(move |this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    close(this, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .py_6()
+            .bg(Rgba {
+                a: 0.72,
+                ..gpui_kit::rgb(0x000000)
+            })
+            .occlude()
+            .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
+            .child(
+                div()
+                    .id("news-reader-panel")
+                    .w(px(760.))
+                    .max_w(relative(0.92))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .rounded_xl()
+                    .bg(theme::flyout())
+                    .border_1()
+                    .border_color(theme::edge())
+                    .shadow_lg()
+                    // a click inside keeps it open
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_4()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(theme::edge())
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(news_who(&n))
+                            .children(date.map(|d| div().child(format!("· {d}"))))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("news-reader-site")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::ExternalLink)
+                                    .label(t("pages-news-site"))
+                                    .on_click(move |_, _, _| open(&url)),
+                            )
+                            .child(
+                                Button::new("news-reader-close")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(Lucide::X))
+                                    .tooltip(t("pages-close"))
+                                    .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("news-reader-body", index))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .px_6()
+                                    .pt_5()
+                                    .pb_8()
+                                    .children(pic.map(|p| {
+                                        div().w_full().aspect_ratio(ratio).rounded_lg().child(
+                                            img(PathBuf::from(p.path))
+                                                .size_full()
+                                                .rounded_lg()
+                                                .object_fit(ObjectFit::Cover),
+                                        )
+                                    }))
+                                    .child(
+                                        div()
+                                            .pt_1()
+                                            .text_2xl()
+                                            .font_weight(FontWeight::BOLD)
+                                            .line_height(relative(1.2))
+                                            .child(n.title.clone()),
+                                    )
+                                    .children(body),
+                            ),
+                    ),
+            )
+            .into_any_element(),
+    )
 }
 
 /// A filter of the Reviews card: a small pill, accent when on.
@@ -1982,13 +2445,55 @@ fn reviews_card(
 }
 
 /// About: the store's description, a paragraph per block.
-fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
-    let text = match store {
+fn about(
+    game: i64,
+    store: Option<&Option<GameDetails>>,
+    library: WeakEntity<Library>,
+    cx: &mut App,
+) -> Option<gpui_kit::Div> {
+    let d = match store {
         // still asking the store
-        None => t("pages-loading-description").to_string(),
+        None => {
+            return Some(
+                card(t("pages-about")).child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::text_dim())
+                        .child(t("pages-loading-description")),
+                ),
+            );
+        }
         Some(None) => return None,
-        Some(Some(d)) => d.description.clone()?,
+        Some(Some(d)) => d,
     };
+    if !d.about.is_empty() {
+        let open = library
+            .upgrade()
+            .is_some_and(|l| l.read(cx).about_open.contains(&game));
+        let shown = if open {
+            d.about.len()
+        } else {
+            crate::rich::fold(&d.about)
+        };
+        let blocks = crate::rich::render("about", &d.about[..shown], &mut |_, _, _| None, cx);
+        let more = (shown < d.about.len()).then(|| {
+            read_more("about-more", move |cx| {
+                library
+                    .update(cx, |l, cx| {
+                        l.about_open.insert(game);
+                        cx.notify();
+                    })
+                    .ok();
+            })
+        });
+        return Some(
+            card(t("pages-about"))
+                .gap_3()
+                .children(blocks)
+                .children(more),
+        );
+    }
+    let text = d.description.clone()?;
     let paragraphs: Vec<_> = text
         .split("\n\n")
         .map(str::trim)
@@ -2001,6 +2506,35 @@ fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
         })
         .collect();
     Some(card(t("pages-about")).gap_2().children(paragraphs))
+}
+
+/// "Read more" under a folded text, over a fade.
+pub fn read_more(id: &'static str, open: impl Fn(&mut App) + 'static) -> AnyElement {
+    div()
+        .relative()
+        .mt(px(-56.))
+        .pt(px(40.))
+        .flex()
+        .justify_center()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(
+                Rgba {
+                    a: 0.,
+                    ..theme::card()
+                },
+                0.,
+            ),
+            linear_color_stop(theme::card(), 0.55),
+        ))
+        .child(
+            Button::new(id)
+                .small()
+                .icon(IconName::ChevronDown)
+                .label(t("pages-read-more"))
+                .on_click(move |_, _, cx| open(cx)),
+        )
+        .into_any_element()
 }
 
 /// System requirements, as the store lists them.
@@ -2043,6 +2577,7 @@ fn info_card(
     game: &Game,
     info: Option<&data::GameInfo>,
     store: Option<&GameDetails>,
+    links: Option<gpui_kit::Div>,
 ) -> impl IntoElement {
     let mut rows: Vec<(&'static str, String)> = Vec::new();
     rows.push((
@@ -2140,7 +2675,7 @@ fn info_card(
                 )
                 .child(div().flex_1().min_w_0().text_xs().child(value))
         }))
-        .children(links_row(game, info, store))
+        .children(links)
 }
 
 /// The game elsewhere: its store page, PCGamingWiki, ProtonDB, its website.
@@ -2148,6 +2683,7 @@ fn links_row(
     game: &Game,
     info: Option<&data::GameInfo>,
     store: Option<&GameDetails>,
+    cx: &mut App,
 ) -> Option<gpui_kit::Div> {
     let steam = info
         .and_then(|i| i.copies.iter().find(|c| c.store == "steam"))
@@ -2207,16 +2743,35 @@ fn links_row(
                     .min_w_0()
                     .flex()
                     .flex_wrap()
-                    .gap_x_3()
-                    .gap_y_1()
+                    .gap_1p5()
                     .children(links.into_iter().map(|(key, label, url)| {
+                        // the site's own icon (from the site itself), once here
+                        let icon = crate::remote::favicon(&url, cx);
                         div()
                             .id(SharedString::from(format!("link-{key}")))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .pl_1()
+                            .pr_2()
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme::edge())
                             .text_xs()
-                            .text_color(theme::accent())
                             .cursor_pointer()
-                            .hover(|s| s.underline())
+                            .hover(|s| s.bg(theme::hover()).border_color(theme::accent()))
                             .on_click(move |_, _, _| open(&url))
+                            .child(match icon {
+                                Some(p) => img(PathBuf::from(p))
+                                    .size(px(14.))
+                                    .rounded_sm()
+                                    .into_any_element(),
+                                None => Icon::new(IconName::Globe)
+                                    .size(px(14.))
+                                    .text_color(theme::text_dim())
+                                    .into_any_element(),
+                            })
                             .child(label)
                     })),
             ),
@@ -2578,82 +3133,7 @@ fn prices_card(
     if p.offers.is_empty() {
         return Some(card(t("pages-prices")).child(note(t("pages-no-offers").into())));
     }
-    Some(card(t("pages-prices")).gap_1().child(offers(p, MAX_OFFERS)))
-}
-
-/// A price list: up to `max` sellers, cheapest first (each row opens its offer), the lowest price
-/// ever when known, and a link to the source's page. Also used by the Store page.
-pub fn offers(p: &ludrift_core::Prices, max: usize) -> gpui_kit::Div {
-    let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
-    let rows = p.offers.iter().take(max).enumerate().map(|(i, o)| {
-        let url = o.url.clone();
-        let discount = o
-            .regular
-            .filter(|r| *r > 0.0)
-            .map(|r| format!("−{:.0}%", (1.0 - o.price / r) * 100.0));
-        div()
-            .id(("offer", i))
-            .flex()
-            .items_center()
-            .gap_2()
-            .mx(px(-8.))
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::hover()))
-            .on_click(move |_, _, _| open(&url))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .truncate()
-                    .child(o.seller.clone()),
-            )
-            .children(discount.map(|d| div().text_xs().text_color(theme::text_dim()).child(d)))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(i == 0, |d| d.text_color(theme::accent()))
-                    .child(data::money(o.price, &p.currency)),
-            )
-    });
-    let source = match p.source.as_str() {
-        "AllKeyShop" if p.offers.len() > max => {
-            tf("pages-all-sellers", &[("count", p.offers.len().into())])
-        }
-        "AllKeyShop" => t("pages-prices-from").to_string(),
-        other => tf("pages-official-stores", &[("source", other.into())]),
-    };
-    let page = p.page.clone();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .children(rows)
-        .children(p.lowest_ever.map(|l| {
-            note(tf(
-                "pages-lowest-ever",
-                &[("price", data::money(l, &p.currency).into())],
-            ))
-        }))
-        .child(
-            div()
-                .id("offers-source")
-                .pt_2()
-                .flex()
-                .items_center()
-                .gap_1()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .cursor_pointer()
-                .hover(|s| s.text_color(theme::text()))
-                .on_click(move |_, _, _| open(&page))
-                .child(source)
-                .child(Icon::new(IconName::ExternalLink).xsmall()),
-        )
+    Some(card(t("pages-prices")).child(crate::offers::Offers::new("game-offers", p, MAX_OFFERS)))
 }
 
 /// A store's id as people say it.

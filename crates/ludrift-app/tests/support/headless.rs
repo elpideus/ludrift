@@ -301,6 +301,23 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
+    if let Some(((x, y), down)) = view.scroll {
+        use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
+        let event = PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .ok();
+        for _ in 0..4 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
+    }
     if let Some((from, to)) = view.drag {
         use gpui_kit::{
             MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
@@ -337,23 +354,6 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             click_count: 1,
             ..Default::default()
         }));
-    }
-    if let Some(((x, y), down)) = view.scroll {
-        use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
-        let event = PlatformInput::Scroll(ScrollEvent {
-            position: point(px(x), px(y)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
-            ..Default::default()
-        });
-        cx.update_window(window.into(), |_, w, cx| {
-            w.dispatch_event(event, cx);
-        })
-        .ok();
-        for _ in 0..4 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(50));
-            cx.advance_clock(Duration::from_millis(250));
-        }
     }
     if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
         cx.update_window(window.into(), |_, _, cx| {

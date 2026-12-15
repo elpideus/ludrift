@@ -400,12 +400,18 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
     }
     let d = entry.get("data")?;
     let requirements = &d["pc_requirements"];
-    let about = [&d["about_the_game"], &d["short_description"]]
-        .into_iter()
-        .filter_map(Value::as_str)
-        .map(blocks_from_html)
-        .find(|b| !b.is_empty())
-        .unwrap_or_default();
+    // what the store's page shows: the detailed description (any section above "About This
+    // Game", with its pictures, then that), else the about, else the short one
+    let about = [
+        &d["detailed_description"],
+        &d["about_the_game"],
+        &d["short_description"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .map(blocks_from_html)
+    .find(|b| !b.is_empty())
+    .unwrap_or_default();
     Some(GameDetails {
         kind: d["type"].as_str().map(str::to_string),
         description: text(&d["about_the_game"]).or_else(|| text(&d["short_description"])),

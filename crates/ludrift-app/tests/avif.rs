@@ -2,8 +2,11 @@
 
 #[test]
 fn the_window_reads_avif() {
-    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dot.avif"))
-        .expect("the fixture");
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/dot.avif"
+    ))
+    .expect("the fixture");
     // what gpui's image loader does with a picture's bytes
     let format = image::guess_format(&bytes).expect("a known format");
     assert_eq!(format, image::ImageFormat::Avif);

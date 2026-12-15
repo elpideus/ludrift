@@ -146,3 +146,23 @@ pages-prefix-backups = Windows folder backups…
 pages-change-pictures = Change pictures…
 pages-deck = Deck: { $rating }
 pages-close = Close
+
+# A price list (a game's page, the Store).
+offers-cheapest = Cheapest
+offers-every = All { $count }
+offers-officials = Official stores { $count }
+offers-all = All { $count } sellers
+offers-fewer = Fewer
+offers-official-tip = Official store: the publisher's own, or one it authorizes.
+offers-code-tip = A code to enter at the seller; the price counts it. Click to copy.
+
+# News on a game's page.
+pages-news-steam = Steam { $count }
+pages-news-all = All { $count }
+pages-news-more = { $count } more
+pages-news-fewer = Fewer
+pages-news-read = Read more
+pages-news-open = Open the post
+pages-news-from-steam = Steam
+pages-news-site = Open the post
+pages-read-more = Read more

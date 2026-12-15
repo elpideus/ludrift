@@ -214,6 +214,9 @@ impl Shell {
         if theme::follow_window(window.appearance()) {
             theme::apply(cx);
         }
+        // pictures and site icons from the web, kept for the whole program
+        crate::remote::init(library.read(cx).engine().clone(), cx);
+        crate::remote::follow(cx);
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
         let links = crate::downloads::follow(&library.read(cx).engine().clone(), cx);
         // the first-start setup, when it isn't done
@@ -1229,7 +1232,12 @@ impl Shell {
                 || l.confirm_start.is_some()
                 || l.choice.is_some()
         };
-        if self.library.read(cx).lightbox.is_some() {
+        if self.library.read(cx).reading.is_some() {
+            self.library.update(cx, |l, cx| {
+                l.reading = None;
+                cx.notify();
+            });
+        } else if self.library.read(cx).lightbox.is_some() {
             self.library.update(cx, |l, cx| {
                 l.lightbox = None;
                 cx.notify();
@@ -1268,7 +1276,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        let view = pages::lightbox(self, cx)?;
+        let view = pages::news_reader(self, cx).or_else(|| pages::lightbox(self, cx))?;
         if !self.lightbox_focus.contains_focused(window, cx) {
             self.lightbox_focus.focus(window, cx);
         }

@@ -84,6 +84,8 @@ pub struct StorePage {
     feature_hover: bool,
     /// The screenshot shown on a game's page.
     shot: usize,
+    /// Games whose description shows whole (by app id).
+    about_open: std::collections::HashSet<String>,
     /// Each move to another view, to start it scrolled to the top.
     moves: usize,
     /// A Steam action running (its button waits), and what went wrong.
@@ -110,6 +112,8 @@ impl StorePage {
                 }
             }
         });
+        // site icons and pictures of the price lists and descriptions
+        crate::remote::follow(cx);
         // the featured games move on by themselves
         cx.spawn(async move |this, cx| {
             loop {
@@ -138,6 +142,7 @@ impl StorePage {
             feature_since: Instant::now(),
             feature_hover: false,
             shot: 0,
+            about_open: Default::default(),
             moves: 0,
             opening: false,
             error: None,
@@ -917,28 +922,34 @@ impl StorePage {
 
         // the pictures and the words at the left; buying and the facts at the right
         let left = self.game_media(details.as_ref(), cx);
-        let about = details
-            .as_ref()
-            .and_then(|d| d.description.clone())
-            .map(|text| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(heading(IconName::BookOpen.into(), t("store-about")))
-                    .children(
-                        text.split("\n\n")
-                            .filter(|p| !p.trim().is_empty())
-                            .map(|p| {
-                                div()
-                                    .text_sm()
-                                    .line_height(relative(1.5))
-                                    .text_color(theme::text())
-                                    .child(p.trim().to_string())
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+        let about = details.as_ref().filter(|d| !d.about.is_empty()).map(|d| {
+            let open = self.about_open.contains(&item.app_id);
+            let shown = if open {
+                d.about.len()
+            } else {
+                crate::rich::fold(&d.about)
+            };
+            let blocks =
+                crate::rich::render("store-about", &d.about[..shown], &mut |_, _, _| None, cx);
+            let app_id = item.app_id.clone();
+            let this = cx.entity().downgrade();
+            let more = (shown < d.about.len()).then(|| {
+                crate::pages::read_more("store-about-more", move |cx| {
+                    this.update(cx, |s, cx| {
+                        s.about_open.insert(app_id.clone());
+                        cx.notify();
+                    })
+                    .ok();
+                })
             });
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(heading(IconName::BookOpen.into(), t("store-about")))
+                .children(blocks)
+                .children(more)
+        });
         let buy = self.buy_card(item, owned, cx);
         let facts = facts_card(item, details.as_ref());
         let wide = window.viewport_size().width > px(1100.);
@@ -1144,7 +1155,9 @@ impl StorePage {
                 .text_color(theme::text_dim())
                 .child(t("store-no-offers"))
                 .into_any_element(),
-            Some(Some(Ok(p))) => crate::pages::offers(p, MAX_OFFERS).into_any_element(),
+            Some(Some(Ok(p))) => {
+                crate::offers::Offers::new("store-offers", p, MAX_OFFERS).into_any_element()
+            }
         };
         div()
             .flex()

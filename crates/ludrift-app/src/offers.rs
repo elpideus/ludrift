@@ -1,0 +1,404 @@
+//! A price list: the cheapest offer large, then every seller with its site's icon, cheapest first.
+//! Official stores carry a badge and can be shown alone; a seller's edition, region and code are
+//! under its name (a click on the code copies it). A row opens its offer in the browser. Used on a
+//! game's page and in the Store.
+
+use crate::data;
+use crate::i18n::{t, tf};
+use crate::remote;
+use crate::theme;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div, img, prelude::*, px,
+};
+use ludrift_core::{Offer, Prices};
+use std::path::PathBuf;
+
+#[derive(IntoElement)]
+pub struct Offers {
+    /// Makes the list's ids and its remembered choices unique on the page.
+    key: SharedString,
+    prices: Prices,
+    /// How many rows before "All n".
+    max: usize,
+}
+
+impl Offers {
+    pub fn new(key: impl Into<SharedString>, prices: &Prices, max: usize) -> Offers {
+        Offers {
+            key: key.into(),
+            prices: prices.clone(),
+            max,
+        }
+    }
+}
+
+impl RenderOnce for Offers {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.key.clone();
+        let official_only = window.use_keyed_state(format!("{key}-official"), cx, |_, _| false);
+        let all = window.use_keyed_state(format!("{key}-all"), cx, |_, _| false);
+        let p = &self.prices;
+        let officials = p.offers.iter().filter(|o| o.official).count();
+        let only = *official_only.read(cx) && officials > 0;
+        let shown: Vec<&Offer> = p.offers.iter().filter(|o| !only || o.official).collect();
+        let count = shown.len();
+        let take = if *all.read(cx) { count } else { self.max };
+
+        let best = shown.first().map(|o| best(o, &p.currency, cx));
+        let rows: Vec<AnyElement> = shown
+            .iter()
+            .take(take)
+            .enumerate()
+            .map(|(i, o)| row(&key, i, o, &p.currency, cx))
+            .collect();
+
+        // All / Official, when there's a choice
+        let choice = (officials > 0 && officials < p.offers.len()).then(|| {
+            let pill = |id: &str, label: String, on: bool, to: bool| {
+                let state = official_only.clone();
+                div()
+                    .id(SharedString::from(format!("{key}-{id}")))
+                    .px_2()
+                    .py(px(2.))
+                    .rounded_full()
+                    .border_1()
+                    .text_xs()
+                    .cursor_pointer()
+                    .border_color(if on { theme::accent() } else { theme::edge() })
+                    .text_color(if on {
+                        theme::accent()
+                    } else {
+                        theme::text_dim()
+                    })
+                    .hover(|s| s.bg(theme::hover()))
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |v, cx| {
+                            *v = to;
+                            cx.notify();
+                        })
+                    })
+            };
+            div()
+                .flex()
+                .gap_1p5()
+                .child(pill(
+                    "every",
+                    tf("offers-every", &[("count", p.offers.len().into())]),
+                    !only,
+                    false,
+                ))
+                .child(pill(
+                    "officials",
+                    tf("offers-officials", &[("count", officials.into())]),
+                    only,
+                    true,
+                ))
+        });
+
+        let more = (count > self.max).then(|| {
+            let state = all.clone();
+            let open = *all.read(cx);
+            div()
+                .id(SharedString::from(format!("{key}-more")))
+                .py_1()
+                .text_xs()
+                .text_color(theme::accent())
+                .cursor_pointer()
+                .hover(|s| s.underline())
+                .child(if open {
+                    t("offers-fewer").to_string()
+                } else {
+                    tf("offers-all", &[("count", count.into())])
+                })
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |v, cx| {
+                        *v = !*v;
+                        cx.notify();
+                    })
+                })
+        });
+
+        let source = match p.source.as_str() {
+            "AllKeyShop" => t("pages-prices-from").to_string(),
+            other => tf("pages-official-stores", &[("source", other.into())]),
+        };
+        let page = p.page.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(best)
+            .children(choice)
+            .child(div().flex().flex_col().children(rows))
+            .children(more)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .children(p.lowest_ever.map(|l| {
+                        div().flex_1().child(tf(
+                            "pages-lowest-ever",
+                            &[("price", data::money(l, &p.currency).into())],
+                        ))
+                    }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{key}-source")))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::text()))
+                            .on_click(move |_, _, _| crate::pages::open(&page))
+                            .child(source)
+                            .child(Icon::new(IconName::ExternalLink).xsmall()),
+                    ),
+            )
+    }
+}
+
+/// A seller's icon: its site's own, or a plain mark until it's here.
+fn icon(o: &Offer, size: f32, cx: &mut App) -> AnyElement {
+    let path = o
+        .site
+        .as_deref()
+        .or(Some(o.url.as_str()))
+        .and_then(|s| remote::favicon(s, cx));
+    let frame = div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(size * 0.25))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center();
+    match path {
+        Some(p) => frame
+            .child(img(PathBuf::from(p)).size_full().rounded(px(size * 0.25)))
+            .into_any_element(),
+        None => frame
+            .bg(theme::control())
+            .text_color(theme::text_dim())
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .child(o.seller.chars().next().unwrap_or('?').to_string())
+            .into_any_element(),
+    }
+}
+
+/// What a seller's offer is: its edition, its region.
+fn kind(o: &Offer) -> Option<String> {
+    let parts: Vec<&str> = [o.edition.as_deref(), o.region.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn discount(o: &Offer) -> Option<u32> {
+    let r = o.regular.filter(|r| *r > o.price && *r > 0.0)?;
+    let d = ((1.0 - o.price / r) * 100.0).round() as u32;
+    (d > 0).then_some(d)
+}
+
+/// The cheapest offer, large.
+fn best(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
+    let url = o.url.clone();
+    div()
+        .id("offers-best")
+        .flex()
+        .items_center()
+        .gap_3()
+        .p_3()
+        .rounded_lg()
+        .bg(theme::control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
+        .on_click(move |_, _, _| crate::pages::open(&url))
+        .child(icon(o, 28., cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("offers-cheapest")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().text_sm().truncate().child(o.seller.clone()))
+                        .when(o.official, |d| d.child(badge())),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::accent())
+                        .child(data::money(o.price, currency)),
+                )
+                .children(discount(o).map(|d| {
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(format!("−{d}%"))
+                })),
+        )
+        .into_any_element()
+}
+
+fn badge() -> AnyElement {
+    crate::help::hover(
+        div().id("official").flex_none().child(
+            Icon::new(IconName::BadgeCheck)
+                .size(px(13.))
+                .text_color(theme::accent()),
+        ),
+        t("offers-official-tip"),
+    )
+    .into_any_element()
+}
+
+/// One seller: icon, name and what it sells; discount and price.
+fn row(key: &str, i: usize, o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
+    let url = o.url.clone();
+    let code = o.coupon.clone().filter(|c| !c.is_empty());
+    let what = kind(o);
+    div()
+        .id(ElementId::from(SharedString::from(format!(
+            "{key}-offer-{i}"
+        ))))
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .mx(px(-8.))
+        .px_2()
+        .py_1p5()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
+        .on_click(move |_, _, _| crate::pages::open(&url))
+        .child(icon(o, 20., cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().text_xs().truncate().child(o.seller.clone()))
+                        .when(o.official, |d| d.child(badge())),
+                )
+                .when(what.is_some() || code.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_color(theme::text_dim())
+                            .text_size(px(11.))
+                            .children(what.map(|w| div().min_w_0().truncate().child(w)))
+                            .children(code.map(|c| coupon(key, i, c))),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(i == 0, |d| d.text_color(theme::accent()))
+                        .child(data::money(o.price, currency)),
+                )
+                .children(discount(o).map(|d| {
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_dim())
+                        .child(format!("−{d}%"))
+                })),
+        )
+        .into_any_element()
+}
+
+/// A code the price counts: a click copies it.
+fn coupon(key: &str, i: usize, code: String) -> AnyElement {
+    let copy = code.clone();
+    let chip = div()
+        .id(ElementId::from(SharedString::from(format!(
+            "{key}-code-{i}"
+        ))))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(theme::edge())
+        .hover(|s| s.border_color(theme::accent()))
+        .child(Icon::new(IconName::Copy).size(px(10.)))
+        .child(code)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+        });
+    crate::help::hover(chip, t("offers-code-tip")).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discounts_round_and_need_a_higher_regular_price() {
+        let o = |price, regular| Offer {
+            seller: "S".into(),
+            price,
+            regular,
+            ..Default::default()
+        };
+        assert_eq!(discount(&o(15.0, Some(60.0))), Some(75));
+        assert_eq!(discount(&o(15.0, Some(15.0))), None);
+        assert_eq!(discount(&o(15.0, None)), None);
+    }
+
+    #[test]
+    fn what_is_sold_joins_edition_and_region() {
+        let o = Offer {
+            edition: Some("Deluxe".into()),
+            region: Some("Steam Gift EU".into()),
+            ..Default::default()
+        };
+        assert_eq!(kind(&o).as_deref(), Some("Deluxe · Steam Gift EU"));
+        assert_eq!(kind(&Offer::default()), None);
+    }
+}

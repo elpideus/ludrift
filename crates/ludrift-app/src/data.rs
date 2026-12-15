@@ -232,6 +232,14 @@ pub struct Library {
     pub screenshot: usize,
     /// The media item shown over the whole window.
     pub lightbox: Option<usize>,
+    /// The selected game's news shown: which posts ("steam", "all" or a site's name; none: the
+    /// first choice), and whether all of them.
+    pub news_filter: HashMap<i64, String>,
+    pub news_all: std::collections::HashSet<i64>,
+    /// The news post read over the window (its index in the game's news).
+    pub reading: Option<usize>,
+    /// Games whose store description shows whole ("Read more" was clicked).
+    pub about_open: std::collections::HashSet<i64>,
     /// The pointer is on the media: it doesn't move on by itself.
     pub media_hover: bool,
     /// A video plays in the media: it doesn't move on by itself.
@@ -296,6 +304,10 @@ impl Library {
             confirm_stop: None,
             screenshot: 0,
             lightbox: None,
+            news_filter: HashMap::new(),
+            news_all: Default::default(),
+            reading: None,
+            about_open: Default::default(),
             media_hover: false,
             media_playing: false,
             media_moved: std::time::Instant::now(),
@@ -410,6 +422,10 @@ impl Library {
             confirm_stop: None,
             screenshot: 0,
             lightbox: None,
+            news_filter: HashMap::new(),
+            news_all: Default::default(),
+            reading: None,
+            about_open: Default::default(),
             media_hover: false,
             media_playing: false,
             media_moved: std::time::Instant::now(),
@@ -640,6 +656,7 @@ impl Library {
         if self.selected != Some(id) {
             self.screenshot = 0;
             self.lightbox = None;
+            self.reading = None;
             self.media_playing = false;
             self.media_moved = std::time::Instant::now();
             // it was about the game that was open
@@ -674,9 +691,12 @@ impl Library {
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
             e.insert(Vec::new());
+            // whole posts: read in the window
+            let mut input = game.clone();
+            input["body"] = serde_json::json!(true);
             self.call(
                 "game.news",
-                game.clone(),
+                input,
                 cx,
                 move |this, result: Result<Vec<News>, String>, _| {
                     this.news.insert(id, result.unwrap_or_default());

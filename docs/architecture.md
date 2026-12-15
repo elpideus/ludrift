@@ -192,7 +192,7 @@ only where they're shown.
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos) |
+| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos), `buying` (players, videos, scores and price history for deciding on a purchase) |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
 | `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB; Steam's shop window for the Store page (`storefront.rs`) |
@@ -201,11 +201,12 @@ only where they're shown.
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
 | `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary and gogdl (`umu.rs`, `tools.rs`); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
-| `ludrift-prices` | core | Store comparison: AllKeyShop (the offer list in its pages), CheapShark as the fallback; the sellers' sites and which are official stores |
+| `ludrift-prices` | core | Store comparison: AllKeyShop (the offer list in its pages), CheapShark as the fallback; the sellers' sites and which are official stores; the price over time (`history.rs`: AllKeyShop's own history, CheapShark's lowest price) |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
 | `ludrift-downloads` | core | Links, torrents, a store's installers, through aria2; the window program hosts the loop (`downloads.host`) |
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
 | `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck; `protondb.reports`: the players' ProtonDB reports for a Steam game, 40 to a page (`protondb.rs`: the site has no API, so the page's file name is its own hash of the app id, `/data/counts.json` and the page, ported from its JavaScript; types in `ludrift_core::protondb`) |
+| `ludrift-buying` | core | Buying help for the Store's game page: how many play a game (Steam, SteamCharts), YouTube videos about it (before you buy, trailers, gameplay, reviews), Steam's and Metacritic's scores. Its types are `ludrift_core::buying` |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module; `community.rs` downloads the community's signed profiles and shares yours |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |

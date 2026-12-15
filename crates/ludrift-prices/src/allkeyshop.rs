@@ -5,31 +5,216 @@
 //! and coupon. That is what Ludrift reads, not the page's layout; older pages listed the offers in
 //! the schema.org data. Its search runs in the browser, so the page address is built from the title,
 //! and the page's product name must match it.
+//!
+//! The price history comes from what the page's chart reads (`historyChartConfig`): an address of
+//! AllKeyShop's own, given the page's product id, that lists every offer's price over time.
 
 use crate::{Get, sellers};
-use ludrift_core::{Offer, Prices};
+use ludrift_core::{Offer, PriceHistory, PricePoint, Prices};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const SOURCE: &str = "AllKeyShop";
 
 /// The game's prices, or `None` when AllKeyShop has no page for it.
 pub fn find(title: &str, steam_id: Option<&str>, get: &Get<'_>) -> Result<Option<Prices>, String> {
+    Ok(page(title, steam_id, get)?.map(|p| p.prices))
+}
+
+/// A game's page at AllKeyShop.
+pub struct Page {
+    pub url: String,
+    pub html: String,
+    pub prices: Prices,
+}
+
+/// The game's page, or `None` when AllKeyShop has none for it.
+pub fn page(title: &str, steam_id: Option<&str>, get: &Get<'_>) -> Result<Option<Page>, String> {
     let wanted: Vec<String> = names_for(title).iter().map(|n| slug(n)).collect();
     for name in names_for(title) {
         let s = slug(&name);
         if s.is_empty() {
             continue;
         }
-        let page = format!("https://www.allkeyshop.com/blog/buy-{s}-cd-key-compare-prices/");
-        let Some(html) = get(&page)? else { continue };
-        if let Some(prices) = parse(&html, &page, steam_id)
+        let url = format!("https://www.allkeyshop.com/blog/buy-{s}-cd-key-compare-prices/");
+        let Some(html) = get(&url)? else { continue };
+        if let Some(prices) = parse(&html, &url, steam_id)
             && wanted.contains(&slug(&prices.title))
         {
-            return Ok(Some(prices));
+            return Ok(Some(Page { url, html, prices }));
         }
     }
     Ok(None)
+}
+
+/// The game's price over time, or `None` when AllKeyShop has no page for it.
+pub fn history(
+    title: &str,
+    steam_id: Option<&str>,
+    get: &Get<'_>,
+) -> Result<Option<PriceHistory>, String> {
+    let Some(page) = page(title, steam_id, get)? else {
+        return Ok(None);
+    };
+    let Some(id) = product_id(&page.html) else {
+        return Ok(None);
+    };
+    let url = format!(
+        "https://www.allkeyshop.com/api/price_history_api.php?normalised_name={id}&currency=EUR&database=allkeyshop.com&v2=1"
+    );
+    let Some(text) = get(&url)? else {
+        return Ok(None);
+    };
+    let data: Value =
+        serde_json::from_str(&text).map_err(|_| "AllKeyShop sent no price history.".to_string())?;
+    Ok(Some(parse_history(&data, &page.url)))
+}
+
+/// The page's product id: its own script's (`"productId":"10539"`), else its schema.org `sku`.
+pub fn product_id(html: &str) -> Option<String> {
+    let own = html.find("\"productId\":\"").and_then(|at| {
+        let rest = &html[at + "\"productId\":\"".len()..];
+        rest.split('"').next().map(str::to_string)
+    });
+    own.or_else(|| {
+        structured_data(html)
+            .into_iter()
+            .find(|v| is_type(v, "Product"))
+            .and_then(|p| match &p["sku"] {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+    })
+    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// AllKeyShop's price history as two step lines, the cheapest official store and the cheapest key
+/// shop of each day, as its own chart draws them: each offer's price (its coupon counted) over the
+/// days it was seen; a day nobody was seen keeps the day before's price. The standard edition only,
+/// when the game has one, so a bundle or a deluxe edition doesn't stand for the game.
+pub fn parse_history(data: &Value, page: &str) -> PriceHistory {
+    let official: HashSet<String> = data["officialMerchants"]
+        .as_str()
+        .unwrap_or("")
+        .split(',')
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    let lines: Vec<&Value> = data["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l.is_object())
+        .collect();
+    let standard = data["editions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find(|(_, e)| {
+            e["name"]
+                .as_str()
+                .is_some_and(|n| n.to_lowercase().starts_with("standard"))
+        })
+        .map(|(id, _)| id.clone())
+        .filter(|id| lines.iter().any(|l| key(&l["edition"]) == *id));
+    // the cheapest of each day: [key shops, official stores], day → (price, merchant)
+    let mut days: [BTreeMap<i64, (f64, String)>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    for line in lines {
+        if standard
+            .as_ref()
+            .is_some_and(|s| key(&line["edition"]) != *s)
+        {
+            continue;
+        }
+        let Some(price) = number(&line["min_discount_price"]).filter(|p| *p > 0.02) else {
+            continue;
+        };
+        let price = (price * 100.0).round() / 100.0;
+        let (Some(start), Some(end)) = (day(&line["start"]), day(&line["end"])) else {
+            continue;
+        };
+        let merchant = key(&line["merchant_id"]);
+        let series = &mut days[usize::from(official.contains(&merchant))];
+        // a span of years at most
+        for d in start..=end.min(start + 5000) {
+            match series.get(&d) {
+                Some((p, _)) if *p <= price => {}
+                _ => {
+                    series.insert(d, (price, merchant.clone()));
+                }
+            }
+        }
+    }
+    let shop = |merchant: &str| {
+        data["merchants"][merchant]["name"]
+            .as_str()
+            .map(|n| n.trim().to_string())
+    };
+    let point = |d: i64, (price, merchant): &(f64, String), official: bool| PricePoint {
+        at: d * 86_400,
+        price: *price,
+        shop: shop(merchant),
+        official,
+    };
+    let mut points = Vec::new();
+    let mut lowest: [Option<PricePoint>; 2] = [None, None];
+    for (kind, series) in days.iter().enumerate() {
+        let official = kind == 1;
+        let mut last: Option<f64> = None;
+        for (&d, entry) in series {
+            if last.is_none_or(|p| (p - entry.0).abs() > 0.001) {
+                points.push(point(d, entry, official));
+                last = Some(entry.0);
+            }
+            if lowest[kind].as_ref().is_none_or(|l| entry.0 < l.price) {
+                lowest[kind] = Some(point(d, entry, official));
+            }
+        }
+    }
+    points.sort_by_key(|p| (p.at, !p.official));
+    let [keyshop, official] = lowest;
+    let lowest_ever = match (&keyshop, &official) {
+        (Some(k), Some(o)) if o.price <= k.price => official.clone(),
+        (Some(_), _) => keyshop,
+        (None, _) => official.clone(),
+    };
+    PriceHistory {
+        points,
+        currency: "EUR".to_string(),
+        lowest_ever,
+        lowest_official: official,
+        source: SOURCE.to_string(),
+        url: Some(page.to_string()),
+    }
+}
+
+/// `"2026-12-14 00:12:20"` → days since 1970-01-01.
+fn day(v: &Value) -> Option<i64> {
+    let date = v.as_str()?.split([' ', 'T']).next()?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// An id as text, whether the data has it as text or as a number.
+fn key(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
 }
 
 /// The title, then the title without its edition (`… Game of the Year Edition`).

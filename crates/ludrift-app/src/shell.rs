@@ -208,6 +208,8 @@ pub struct Shell {
     pub(crate) notices: Entity<crate::notices::Notices>,
     /// The trailer playing in the game page's media, while that item is shown.
     pub(crate) trailer: Option<Trailer>,
+    /// A YouTube video playing over the window.
+    pub(crate) watching: Option<crate::watch::Watching>,
     /// The clips of the game page's texts (store description, a news post) by address, and
     /// whether this drawing used them: those it didn't are dropped after it (they stop).
     pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
@@ -362,6 +364,7 @@ impl Shell {
             clips: None,
             store: None,
             trailer: None,
+            watching: None,
             clip_players: Default::default(),
             notices,
             _subscriptions: subscriptions,
@@ -1406,7 +1409,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        let view = pages::news_reader(self, cx).or_else(|| pages::lightbox(self, cx))?;
+        let view = crate::watch::overlay(self, cx)
+            .or_else(|| pages::news_reader(self, cx))
+            .or_else(|| pages::lightbox(self, cx))?;
         if !self.lightbox_focus.contains_focused(window, cx) {
             self.lightbox_focus.focus(window, cx);
         }

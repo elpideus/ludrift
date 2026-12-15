@@ -77,8 +77,15 @@ pages-reviews-bombs = Include review bombs
 pages-reviews-only-language = Only { $language ->
        *[other] { $name }
     }
-# $playtime: "41 min"; $helpful: how many found it helpful
-pages-review-meta = { $playtime } at review · { $helpful } helpful
+pages-reviews-all-time = All time
+pages-reviews-recent = Last 30 days
+pages-review-recommended = Recommended
+pages-review-not-recommended = Not recommended
+# $playtime: "41 min", how long they had played when they wrote it
+pages-review-played = { $playtime } played
+# $helpful: how many found it helpful
+pages-review-helpful = { $helpful } found it helpful
+pages-review-less = Show less
 pages-no-reviews-match = No reviews match.
 pages-more-reviews = More reviews
 pages-about = About
@@ -98,10 +105,6 @@ pages-released = Released
 pages-developer = Developer
 pages-publisher = Publisher
 pages-genres = Genres
-pages-players = Players
-pages-rating = { $stars } ★ · { $reviews } reviews
-# $summary: the store's own words ("Very Positive")
-pages-rating-summary = { $stars } ★ · { $summary } · { $reviews } reviews
 pages-links = Links
 pages-website = Website
 
@@ -123,7 +126,8 @@ pages-cant-tell = Can't tell.
 pages-check-tip = { $how } Needs: { $need }.
 pages-native-linux = Native Linux
 pages-native-tip = A native Linux version: no Proton needed.
-pages-protondb-tip = ProtonDB: { $tier }. How well it runs through Proton, by players' reports. Click for the reports.
+pages-protondb-tip = ProtonDB: { $tier }. How well it runs through Proton, by players' reports.
+pages-protondb-reports = Reports
 pages-anticheat = Anti-cheat
 pages-anticheat-works = works on Linux
 pages-anticheat-blocks = blocks Linux

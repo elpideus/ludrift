@@ -5276,7 +5276,9 @@ dependencies = [
 name = "ludrift-buying"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "ludrift-core",
+ "ludrift-runtimes",
  "schemars",
  "serde",
  "serde_json",
@@ -5581,6 +5583,7 @@ dependencies = [
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",
+ "ludrift-buying",
  "ludrift-core",
  "tempfile",
 ]

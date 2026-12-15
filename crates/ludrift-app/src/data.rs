@@ -206,6 +206,8 @@ pub struct Library {
     pub has_reviews: HashSet<i64>,
     /// Why a game's reviews couldn't be read, for the filters in use.
     pub review_error: HashMap<i64, String>,
+    /// The reviews read whole (their place in the list); the rest show their start.
+    pub review_open: std::collections::HashSet<usize>,
     /// What each game costs in every store; `None` inside: still asking.
     pub prices: HashMap<i64, Option<Result<Prices, String>>>,
     /// A game waiting for "Uninstall?" to be answered.
@@ -293,8 +295,53 @@ pub struct Buying {
     pub history: HashMap<i64, Asked<ludrift_core::PriceHistory>>,
     /// The players chart shows the last 30 days (else every month).
     pub recent_players: bool,
-    /// The kind of video shown ("before_you_buy", "trailer"…; none: the first there is).
+    /// The kind of video shown ("before_you_buy", "trailer"…; none: the page's first choice).
+    /// Back to none with another game.
     pub video_kind: Option<String>,
+    /// How far back the price history goes.
+    pub history_span: Span,
+    /// A game's DLC (`game.dlc`), owned or not.
+    pub dlc: HashMap<i64, Asked<Vec<ludrift_core::Dlc>>>,
+    /// Which DLC the card shows; back to all with another game.
+    pub dlc_shown: DlcShown,
+    /// The DLC card shows them all (else the first few); back to a few with another game.
+    pub dlc_all: bool,
+}
+
+/// Which of a game's DLC its card shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DlcShown {
+    #[default]
+    All,
+    Owned,
+    /// Not owned yet.
+    ToGet,
+}
+
+/// How far back a chart goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Span {
+    Month,
+    HalfYear,
+    Year,
+    /// From the first price known (about when it came out).
+    #[default]
+    All,
+}
+
+impl Span {
+    pub const ALL: [Span; 4] = [Span::Month, Span::HalfYear, Span::Year, Span::All];
+
+    /// How many seconds back from now it goes (`None`: all of it).
+    pub fn seconds(self) -> Option<i64> {
+        const DAY: i64 = 86_400;
+        match self {
+            Span::Month => Some(30 * DAY),
+            Span::HalfYear => Some(182 * DAY),
+            Span::Year => Some(365 * DAY),
+            Span::All => None,
+        }
+    }
 }
 
 /// The game as the engine names it: `#12` in the library, `steam:46500` for a Store game (its
@@ -329,6 +376,7 @@ impl Library {
             review_cursor: HashMap::new(),
             has_reviews: HashSet::new(),
             review_error: HashMap::new(),
+            review_open: Default::default(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
@@ -450,6 +498,7 @@ impl Library {
             review_cursor: HashMap::new(),
             has_reviews: HashSet::new(),
             review_error: HashMap::new(),
+            review_open: Default::default(),
             prices: HashMap::new(),
             verdicts: HashMap::new(),
             news: HashMap::new(),
@@ -512,6 +561,7 @@ impl Library {
         } else {
             self.reviews.insert(id, Vec::new());
             self.review_cursor.remove(&id);
+            self.review_open.clear();
         }
         let mut input = serde_json::to_value(&q).unwrap_or_default();
         input["game"] = Value::String(reference(id));
@@ -556,7 +606,8 @@ impl Library {
         self.review_query = q;
         self.reviews.clear();
         self.review_cursor.clear();
-        if let Some(id) = self.selected {
+        // the page on screen: a Store game's, else the library's
+        if let Some(id) = self.current() {
             self.load_reviews(id, false, cx);
         }
         cx.notify();
@@ -698,6 +749,10 @@ impl Library {
     /// Selects a game and loads its info, then its store details (once per game).
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
+            self.buying.video_kind = None;
+            self.buying.dlc_shown = DlcShown::All;
+            self.buying.dlc_all = false;
+            self.review_open.clear();
             self.screenshot = 0;
             self.lightbox = None;
             self.reading = None;
@@ -783,12 +838,37 @@ impl Library {
         if !self.details.contains_key(&id) {
             self.call(
                 "game.details",
-                game,
+                game.clone(),
                 cx,
                 move |this, result: Result<Option<GameDetails>, String>, _| {
                     this.details.insert(id, result.ok().flatten());
                 },
             );
+        }
+        // how many play it, what players and critics think, videos about it
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.players.entry(id) {
+            e.insert(None);
+            self.call("game.players", game.clone(), cx, move |this, r, _| {
+                this.buying.players.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.videos.entry(id) {
+            e.insert(None);
+            self.call("game.videos", game.clone(), cx, move |this, r, _| {
+                this.buying.videos.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.critics.entry(id) {
+            e.insert(None);
+            self.call("game.critics", game.clone(), cx, move |this, r, _| {
+                this.buying.critics.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.dlc.entry(id) {
+            e.insert(None);
+            self.call("game.dlc", game, cx, move |this, r, _| {
+                this.buying.dlc.insert(id, Some(r));
+            });
         }
     }
 
@@ -815,6 +895,10 @@ impl Library {
             return;
         }
         // another game's page: its media from the start
+        self.buying.video_kind = None;
+        self.buying.dlc_shown = DlcShown::All;
+        self.buying.dlc_all = false;
+        self.review_open.clear();
         self.screenshot = 0;
         self.lightbox = None;
         self.reading = None;
@@ -824,24 +908,6 @@ impl Library {
         let Some((id, _)) = game else { return };
         self.load_page(id, cx);
         let game = serde_json::json!({ "game": reference(id) });
-        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.players.entry(id) {
-            e.insert(None);
-            self.call("game.players", game.clone(), cx, move |this, r, _| {
-                this.buying.players.insert(id, Some(r));
-            });
-        }
-        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.videos.entry(id) {
-            e.insert(None);
-            self.call("game.videos", game.clone(), cx, move |this, r, _| {
-                this.buying.videos.insert(id, Some(r));
-            });
-        }
-        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.critics.entry(id) {
-            e.insert(None);
-            self.call("game.critics", game.clone(), cx, move |this, r, _| {
-                this.buying.critics.insert(id, Some(r));
-            });
-        }
         if let std::collections::hash_map::Entry::Vacant(e) = self.buying.history.entry(id) {
             e.insert(None);
             self.call("prices.history", game, cx, move |this, r, _| {

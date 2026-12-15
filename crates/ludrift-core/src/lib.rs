@@ -34,7 +34,7 @@ pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
 pub use buying::{
-    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video,
+    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video, VideoStream,
 };
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
@@ -43,7 +43,7 @@ pub use protondb::{ProtonFault, ProtonNote, ProtonReport, ProtonReports, ProtonS
 pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{
-    Art, GameDetails, LogoSpot, News, Offer, Prices, Progress, Question, Rating, Review,
+    Art, Dlc, GameDetails, LogoSpot, News, Offer, Prices, Progress, Question, Rating, Review,
     ReviewPage, ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
 };
 pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

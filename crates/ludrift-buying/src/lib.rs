@@ -2,14 +2,15 @@
 //!
 //! - `game.players`: how many play it now and over its life (Steam, SteamCharts).
 //! - `game.videos`: "before you buy" videos, trailers, gameplay and reviews (YouTube's search page).
+//! - `videos.stream`: what Ludrift's own player plays for one of them (yt-dlp, Ludrift's own copy).
 //! - `game.critics`: Steam's players' score, all time and recent, and Metacritic's critics' and
 //!   users' scores.
 //!
 //! The price over time is `prices.history`, in `ludrift-prices`.
 //!
-//! None of these sources needs a key. Requests carry only the game's name or Steam app id and
-//! Ludrift's neutral User-Agent. Every answer is kept in Ludrift's cache; when a source doesn't
-//! answer, the older answer is used.
+//! None of these sources needs a key. Requests carry only the game's name, its Steam app id or a
+//! video's id, and Ludrift's neutral User-Agent. Every answer is kept in Ludrift's cache; when a
+//! source doesn't answer, the older answer is used (not a video's streams: they expire).
 //!
 //! Left out: OpenCritic (its data comes only through an API that needs a RapidAPI key) and
 //! HowLongToBeat (its search refuses plain requests; reaching it means copying a token out of its
@@ -17,6 +18,7 @@
 
 mod critics;
 mod players;
+mod stream;
 mod videos;
 
 use ludrift_core::{ActionError, Context, Module, ModuleInfo, Registrar, Safety, action};
@@ -29,6 +31,7 @@ use std::time::{Duration, SystemTime};
 
 pub use critics::critics;
 pub use players::players;
+pub use stream::stream;
 pub use videos::videos;
 
 /// Sent with every request: names the program, nothing about the user.
@@ -255,6 +258,16 @@ struct GameInput {
     game: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StreamInput {
+    /// The video: its YouTube address (`https://www.youtube.com/watch?v=…`, `youtu.be/…`) or its id.
+    url: String,
+    /// Ask YouTube again, not the answer kept from the last hour (when the player failed on it).
+    #[serde(default)]
+    fresh: bool,
+}
+
 pub struct BuyingModule;
 
 impl Module for BuyingModule {
@@ -286,6 +299,15 @@ impl Module for BuyingModule {
             |cx, i: GameInput| {
                 let g = game(cx, &i.game)?;
                 videos(&g.name, &cache_dir()).map_err(ActionError::failed)
+            },
+        ));
+        r.action(action(
+            "videos.stream",
+            "Finds what Ludrift's player plays for a YouTube video: its best stream up to 1080p, with its sound (uses the network; fetches Ludrift's own yt-dlp the first time).",
+            Safety::Reads,
+            |_, i: StreamInput| {
+                stream(&i.url, i.fresh, &cache_dir(), &ludrift_runtimes::runtimes_dir())
+                    .map_err(ActionError::failed)
             },
         ));
         r.action(action(

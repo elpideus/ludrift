@@ -28,6 +28,13 @@ pub struct AppInfo {
     pub compat_tools: Vec<(String, String)>,
     /// Where its library logo sits on its library hero, as its maker placed it.
     pub logo: Option<LogoSpot>,
+    /// The game a DLC belongs to (`common/parent`).
+    pub parent: Option<u64>,
+    /// Its DLC, as Steam lists them (`extended/listofdlc`): sold, free and withdrawn alike.
+    pub dlc: Vec<u64>,
+    /// Its depots that belong to a DLC (`depots/<depot>/dlcappid`): (depot, DLC). A DLC without
+    /// one has no files of its own: it only unlocks what the game has.
+    pub dlc_depots: Vec<(u64, u64)>,
 }
 
 /// Where a game's logo sits on its wide library art (`common/library_assets/logo_position`): the
@@ -111,30 +118,52 @@ fn set_launch(o: &mut LaunchOption, key: &str, value: &str) {
     }
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    at: usize,
+/// A DLC's parent, a game's DLC and its DLC's depots. Steam writes a lone number as a number, a
+/// list as text (`"1117850"` or `"370000,370001"`).
+fn set_dlc(info: &mut AppInfo, path: &[String], key: &str, value: &str) {
+    let ids = || {
+        value
+            .split(',')
+            .filter_map(|n| n.trim().parse::<u64>().ok())
+            .filter(|n| *n > 0)
+    };
+    if path.len() == 2 && path[1] == "common" && key.eq_ignore_ascii_case("parent") {
+        info.parent = ids().next();
+    } else if path.len() == 2 && path[1] == "extended" && key.eq_ignore_ascii_case("listofdlc") {
+        info.dlc = ids().collect();
+    } else if path.len() == 3
+        && path[1] == "depots"
+        && key.eq_ignore_ascii_case("dlcappid")
+        && let (Ok(depot), Some(dlc)) = (path[2].parse::<u64>(), ids().next())
+    {
+        info.dlc_depots.push((depot, dlc));
+    }
+}
+
+pub(crate) struct Reader<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) at: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.at.checked_add(n)?;
         let s = self.data.get(self.at..end)?;
         self.at = end;
         Some(s)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub(crate) fn u32(&mut self) -> Option<u32> {
         self.take(4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
-    fn i64(&mut self) -> Option<i64> {
+    pub(crate) fn i64(&mut self) -> Option<i64> {
         self.take(8)
             .map(|b| i64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
     }
-    fn cstr(&mut self) -> Option<&'a str> {
+    pub(crate) fn cstr(&mut self) -> Option<&'a str> {
         let rest = self.data.get(self.at..)?;
         let len = rest.iter().position(|&b| b == 0)?;
         let s = std::str::from_utf8(&rest[..len]).ok();
@@ -145,6 +174,11 @@ impl<'a> Reader<'a> {
 
 /// Reads the whole cache: app id → name and type. Apps without a name are left out.
 pub fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
+    parse_some(data, |_| true)
+}
+
+/// Reads the apps `want` picks; the others are skipped unread.
+fn parse_some(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, AppInfo>, String> {
     let mut r = Reader { data, at: 0 };
     let magic = r.u32().ok_or("appinfo.vdf is empty")?;
     if magic != V28 && magic != V29 {
@@ -173,6 +207,10 @@ pub fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
         let header = 4 + 4 + 8 + 20 + 4 + 20;
         if size < header {
             return Err("appinfo.vdf: an entry is too small".into());
+        }
+        if !want(id) {
+            r.at = start + size;
+            continue;
         }
         let body = data
             .get(start + header..start + size)
@@ -221,6 +259,7 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
             }
             0x01 => {
                 let Some(value) = r.cstr() else { break };
+                set_dlc(&mut info, &path, &key, value);
                 if let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key) {
                     set_launch(o, &k, value);
                 }
@@ -292,11 +331,12 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
                         _ => {}
                     }
                 }
-                if kind == 0x02
-                    && let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key)
-                {
+                if kind == 0x02 {
                     let n = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-                    set_launch(o, &k, &n.to_string());
+                    set_dlc(&mut info, &path, &key, &n.to_string());
+                    if let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key) {
+                        set_launch(o, &k, &n.to_string());
+                    }
                 }
                 // a version may be written as a number
                 if kind == 0x02
@@ -326,9 +366,24 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
     info
 }
 
-/// What the app cache says about one app.
+/// What the app cache says about one app (only its entry is read).
 pub fn app_info(steam_root: &Path, id: u64) -> Option<AppInfo> {
-    read(steam_root).ok()?.remove(&u32::try_from(id).ok()?)
+    let id = u32::try_from(id).ok()?;
+    let data = std::fs::read(steam_root.join("appcache/appinfo.vdf")).ok()?;
+    parse_some(&data, |i| i == id).ok()?.remove(&id)
+}
+
+/// What the app cache says about some apps (only their entries are read). Apps it doesn't know are
+/// left out.
+pub fn apps_info(steam_root: &Path, ids: &[u64]) -> BTreeMap<u64, AppInfo> {
+    let Ok(data) = std::fs::read(steam_root.join("appcache/appinfo.vdf")) else {
+        return BTreeMap::new();
+    };
+    parse_some(&data, |i| ids.contains(&u64::from(i)))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, info)| (u64::from(id), info))
+        .collect()
 }
 
 /// Where a game's logo sits on its wide art, as the app cache says. The cache is read once and
@@ -475,6 +530,9 @@ mod tests {
                 launch: Vec::new(),
                 compat_tools: Vec::new(),
                 logo: None,
+                parent: None,
+                dlc: Vec::new(),
+                dlc_depots: Vec::new(),
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
@@ -579,6 +637,78 @@ mod tests {
                 height_pct: 60.,
             })
         );
+    }
+
+    #[test]
+    fn dlc_lists_parents_and_depots_are_read() {
+        // v28: keys written out; one DLC as a number, several as text
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let number = |k: &str, v: i32| [&[2u8][..], k.as_bytes(), &[0], &v.to_le_bytes()].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let game = |listofdlc: Vec<u8>| {
+            let depots = map(
+                "depots",
+                vec![
+                    map(
+                        "268911",
+                        vec![map("config", vec![text("oslist", "windows")])],
+                    ),
+                    map("1117850", vec![text("dlcappid", "1117850")]),
+                    map("1117851", vec![number("dlcappid", 1117850)]),
+                    map("branches", vec![map("public", vec![text("buildid", "1")])]),
+                ],
+            );
+            let body = map(
+                "appinfo",
+                vec![
+                    map(
+                        "common",
+                        vec![text("name", "Cuphead"), text("type", "Game")],
+                    ),
+                    map("extended", vec![listofdlc]),
+                    depots,
+                ],
+            );
+            read_entry(&[body, vec![8]].concat(), false, &[])
+        };
+        let one = game(number("listofdlc", 1117850));
+        assert_eq!(one.dlc, [1117850]);
+        assert_eq!(one.dlc_depots, [(1117850, 1117850), (1117851, 1117850)]);
+        assert_eq!(one.parent, None);
+        assert_eq!(
+            game(text("listofdlc", "370000, 370001,x")).dlc,
+            [370000, 370001]
+        );
+        let dlc = map(
+            "appinfo",
+            vec![map(
+                "common",
+                vec![
+                    text("name", "The Delicious Last Course"),
+                    text("type", "DLC"),
+                    number("parent", 268910),
+                ],
+            )],
+        );
+        let dlc = read_entry(&[dlc, vec![8]].concat(), false, &[]);
+        assert_eq!((dlc.kind.as_str(), dlc.parent), ("dlc", Some(268910)));
+    }
+
+    #[test]
+    fn one_app_is_read_alone() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("appcache")).unwrap();
+        std::fs::write(
+            d.path().join("appcache/appinfo.vdf"),
+            file(&[(620, "Portal 2", "Game"), (440, "Team Fortress 2", "Game")]),
+        )
+        .unwrap();
+        assert_eq!(app_info(d.path(), 440).unwrap().name, "Team Fortress 2");
+        assert_eq!(app_info(d.path(), 7), None);
+        let some = apps_info(d.path(), &[620, 7]);
+        assert_eq!(some.keys().collect::<Vec<_>>(), [&620]);
     }
 
     #[test]

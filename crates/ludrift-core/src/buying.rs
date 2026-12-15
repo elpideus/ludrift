@@ -1,6 +1,6 @@
 //! What helps decide whether a game is worth buying: how many people play it (`game.players`),
-//! videos about it (`game.videos`), what critics and players think (`game.critics`), and its price
-//! over time (`prices.history`).
+//! videos about it (`game.videos`, played through `videos.stream`), what critics and players think
+//! (`game.critics`), and its price over time (`prices.history`).
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +60,29 @@ pub struct Video {
     pub thumbnail: String,
     /// Opens it on YouTube.
     pub url: String,
+}
+
+/// What Ludrift's own player plays for a YouTube video (`videos.stream`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VideoStream {
+    /// YouTube's id for the video.
+    pub id: String,
+    /// What the player opens (`ludrift_video::Player::open`): Ludrift's HLS playlist of the video,
+    /// a file in its cache (`file://…`) naming YouTube's streams of the picture and of the sound.
+    /// Rarely YouTube's own file, picture and sound in one (`https://…`).
+    pub url: String,
+    /// The best picture's size, in pixels; smaller ones are there for a slow connection.
+    pub width: u32,
+    pub height: u32,
+    /// Its frames a second.
+    pub fps: Option<f64>,
+    /// It has sound.
+    pub sound: bool,
+    /// How long it lasts, in seconds.
+    pub duration_secs: Option<f64>,
+    /// When YouTube's addresses in it stop working (Unix seconds); ask again after that.
+    pub expires: Option<i64>,
 }
 
 /// What reviewers and players think of a game (`game.critics`).

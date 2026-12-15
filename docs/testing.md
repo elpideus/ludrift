@@ -10,6 +10,7 @@ the PC.
 | Video tests | `cargo test -p ludrift-video` | Clips made on the spot play, pause, seek, loop and end; always without sound |
 | Window video tests | `cargo test -p ludrift-app --test video` | The window's video view: a clip fills its place, a trailer shows its still and plays on a click, the seek bar moves it, a missing file says so; always without sound |
 | Video probe | `cargo run -p ludrift-video --example probe -- URL [seconds] [--loop] [--width N] [--seek S]` | A real trailer or clip, without sound: first frame time, size, frames, errors |
+| YouTube check | `cargo test -p ludrift-video --test youtube -- --ignored` | Uses the network: a real YouTube video found by Ludrift's own yt-dlp (fetched into a temporary folder) plays and seeks, without sound |
 | Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings\|game\|none] [empty] [palette] [ai]` | A picture of the window, to look at |
 | Compositor check | `scripts/bench.sh` | The window really opens under a real Wayland compositor |
 | Style | `cargo clippy --workspace --all-targets` and `cargo fmt --all -- --check` | Lints and formatting |

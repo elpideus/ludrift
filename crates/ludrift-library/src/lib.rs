@@ -253,6 +253,15 @@ struct NewsInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DlcInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Only this store's DLC (`steam`…).
+    store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlayInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -414,6 +423,12 @@ struct Subject {
     preferred_store: Option<String>,
     /// Its copies: (store, the store's id).
     copies: Vec<(String, String)>,
+}
+
+/// The account's DLC first, then what it may not have; each store's order kept.
+fn owned_first(mut list: Vec<ludrift_core::Dlc>) -> Vec<ludrift_core::Dlc> {
+    list.sort_by_key(|d| d.owned != Some(true));
+    list
 }
 
 /// The game a reference names: in the library, else a store's id for a game outside it.
@@ -802,6 +817,39 @@ impl Module for LibraryModule {
                     Some(e) => Err(failed(e)),
                     None => Ok(Vec::new()),
                 }
+            },
+        ));
+        r.action(action(
+            "game.dlc",
+            "Lists a game's DLC in its stores, each marked owned or not and installed or not when the store can tell; owned first (may use the network). Also for games outside the library, by a store's id (steam:46500).",
+            Safety::Reads,
+            |cx, g: DlcInput| {
+                let info = subject(cx, &g.game)?;
+                let mut copies: Vec<&(String, String)> = info
+                    .copies
+                    .iter()
+                    .filter(|(c, _)| g.store.as_deref().is_none_or(|s| s == c))
+                    .collect();
+                // your pick first
+                copies.sort_by_key(|(c, _)| info.preferred_store.as_deref() != Some(c.as_str()));
+                let mut list = Vec::new();
+                let mut last_error = None;
+                let mut answered = false;
+                for (store, store_id) in copies {
+                    if let Some(store) = cx.engine().store(store) {
+                        match store.dlc(store_id) {
+                            Ok(dlc) => {
+                                answered = true;
+                                list.extend(dlc);
+                            }
+                            Err(e) => last_error = Some(e),
+                        }
+                    }
+                }
+                if let (false, Some(e)) = (answered, last_error) {
+                    return Err(failed(e));
+                }
+                Ok(owned_first(list))
             },
         ));
         r.action(action(
@@ -1210,5 +1258,30 @@ impl Module for LibraryModule {
                 Ok(true)
             },
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_dlc_comes_first_in_each_stores_order() {
+        let dlc = |store: &str, id: &str, owned: Option<bool>| ludrift_core::Dlc {
+            store: store.into(),
+            id: id.into(),
+            owned,
+            ..Default::default()
+        };
+        let list = owned_first(vec![
+            dlc("steam", "1", Some(false)),
+            dlc("steam", "2", Some(true)),
+            dlc("steam", "3", None),
+            dlc("gog", "4", Some(true)),
+            dlc("gog", "5", Some(false)),
+            dlc("steam", "6", Some(true)),
+        ]);
+        let ids: Vec<_> = list.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["2", "4", "6", "1", "3", "5"]);
     }
 }

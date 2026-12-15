@@ -13,6 +13,22 @@ use std::time::{Duration, SystemTime};
 const FRESH_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub fn details(id: &str, cache_dir: &Path) -> Result<Option<GameDetails>, String> {
+    Ok(parse(&entry(id, cache_dir)?))
+}
+
+/// The DLC the store's page lists for a game (`dlc`), from the same answer as its details.
+pub fn dlc_ids(id: &str, cache_dir: &Path) -> Result<Vec<u64>, String> {
+    let entry = entry(id, cache_dir)?;
+    Ok(entry["data"]["dlc"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect())
+}
+
+/// The store API's answer for an app, kept a week; offline, the older copy.
+fn entry(id: &str, cache_dir: &Path) -> Result<Value, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err(format!("“{id}” isn't a Steam app id"));
     }
@@ -26,18 +42,15 @@ pub fn details(id: &str, cache_dir: &Path) -> Result<Option<GameDetails>, String
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age < FRESH_FOR);
     if let (true, Some(data)) = (fresh, &cached) {
-        return Ok(parse(data));
+        return Ok(data.clone());
     }
     match fetch(id) {
         Ok(data) => {
             let _ = std::fs::create_dir_all(cache_dir);
             let _ = std::fs::write(&file, data.to_string());
-            Ok(parse(&data))
+            Ok(data)
         }
-        Err(e) => match cached {
-            Some(data) => Ok(parse(&data)),
-            None => Err(e),
-        },
+        Err(e) => cached.ok_or(e),
     }
 }
 
@@ -55,12 +68,26 @@ pub fn cached_json(url: &str, file: &Path, fresh_for: Duration) -> Result<Value,
     if let (true, Some(v)) = (fresh, &cached) {
         return Ok(v.clone());
     }
+    match get_json(url) {
+        Ok(v) => {
+            if let Some(dir) = file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(file, v.to_string());
+            Ok(v)
+        }
+        Err(e) => cached.ok_or(e),
+    }
+}
+
+/// A JSON answer from the web, not kept.
+pub fn get_json(url: &str) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .build()
         .into();
     let host = url.split('/').nth(2).unwrap_or(url);
-    let fetched = agent
+    agent
         .get(url)
         .call()
         .map_err(|e| format!("{host} didn't answer: {e}"))
@@ -72,17 +99,7 @@ pub fn cached_json(url: &str, file: &Path, fresh_for: Duration) -> Result<Value,
         .and_then(|t| {
             serde_json::from_str::<Value>(&t)
                 .map_err(|_| format!("{host} answered with a web page, not data"))
-        });
-    match fetched {
-        Ok(v) => {
-            if let Some(dir) = file.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(file, v.to_string());
-            Ok(v)
-        }
-        Err(e) => cached.ok_or(e),
-    }
+        })
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -375,6 +392,21 @@ pub fn logo_spot(id: &str, cache_dir: &Path) -> Option<ludrift_core::LogoSpot> {
 /// Steam's app info on the web (steamcmd.net, kept a month).
 pub fn logo(id: &str, cache_dir: &Path) -> Option<String> {
     logo_in(id, &app_info(id, cache_dir)?)
+}
+
+/// The DLC Steam's app info lists for a game (`extended/listofdlc`), from steamcmd.net's copy.
+pub fn web_dlc_ids(id: &str, cache_dir: &Path) -> Option<Vec<u64>> {
+    let app = app_info(id, cache_dir)?;
+    let list = &app["extended"]["listofdlc"];
+    let text = list
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| list.as_u64().map(|n| n.to_string()))?;
+    Some(
+        text.split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect(),
+    )
 }
 
 /// A copy of Steam's app info for an app, from steamcmd.net (kept a month).

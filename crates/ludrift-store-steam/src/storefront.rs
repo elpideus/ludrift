@@ -38,10 +38,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FEATURED: &str = "https://store.steampowered.com/api/featured?l=english";
-const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
+pub(crate) const ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
 /// Content descriptors Steam hides from visitors who aren't signed in: adult-only sexual content,
 /// frequent nudity or sexual content.
-const HIDDEN: [u64; 2] = [3, 4];
+pub(crate) const HIDDEN: [u64; 2] = [3, 4];
 /// The query sort that puts the top sellers first.
 const TOP_SELLERS: u32 = 10;
 /// Games in a row of the front page.
@@ -129,7 +129,7 @@ struct AppInput {
     app_id: String,
 }
 
-fn cache() -> PathBuf {
+pub(crate) fn cache() -> PathBuf {
     dirs::cache().join("steam/storefront")
 }
 
@@ -348,15 +348,15 @@ fn featured_ids(v: &Value) -> Vec<u64> {
 
 /// Where the user shops, as Steam tells from their address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Region {
+pub(crate) struct Region {
     /// ISO 3166 code: IT.
-    country: String,
+    pub(crate) country: String,
     /// ISO 4217 code: EUR.
-    currency: Option<String>,
+    pub(crate) currency: Option<String>,
 }
 
 /// The region, kept a day; the older copy when Steam can't be asked.
-fn region(dir: &Path) -> Result<Region, String> {
+pub(crate) fn region(dir: &Path) -> Result<Region, String> {
     let file = dir.join("region.json");
     let old: Option<Region> = std::fs::read_to_string(&file)
         .ok()
@@ -430,7 +430,7 @@ fn currency_in(featured: &Value) -> Option<String> {
     .map(str::to_string)
 }
 
-fn context(region: &Region) -> Value {
+pub(crate) fn context(region: &Region) -> Value {
     json!({ "language": "english", "country_code": region.country })
 }
 
@@ -457,7 +457,7 @@ fn charts_url(region: &Region) -> String {
 }
 
 /// A Steam web service's address, its input as JSON.
-fn service_url(method: &str, input: &Value) -> String {
+pub(crate) fn service_url(method: &str, input: &Value) -> String {
     format!(
         "https://api.steampowered.com/{method}/v1/?input_json={}",
         encode(&input.to_string())
@@ -524,12 +524,57 @@ fn item(i: &Value, currency: Option<&str>, dlc: bool) -> Option<StoreItem> {
         .as_str()
         .map(str::trim)
         .filter(|n| !n.is_empty())?;
+    let picture = |key: &str| picture(i, key);
+    let cost = cost(i);
+    let platforms = &i["platforms"];
+    Some(StoreItem {
+        app_id: id.to_string(),
+        name: name.to_string(),
+        header: picture("header"),
+        capsule: picture("main_capsule"),
+        // the plain one is 300×450
+        portrait: picture("library_capsule_2x").or_else(|| picture("library_capsule")),
+        hero: picture("library_hero"),
+        price: cost.price,
+        regular: cost.regular,
+        discount: cost.discount,
+        currency: currency
+            .filter(|_| cost.price.is_some())
+            .map(str::to_string),
+        free: cost.free,
+        coming_soon: i["release"]["is_coming_soon"].as_bool().unwrap_or(false),
+        release: release(&i["release"]),
+        linux: platforms["steamos_linux"].as_bool().unwrap_or(false),
+        windows: platforms["windows"].as_bool().unwrap_or(false),
+        deck: match platforms["steam_deck_compat_category"].as_u64() {
+            Some(3) => Some("Verified".into()),
+            Some(2) => Some("Playable".into()),
+            Some(1) => Some("Unsupported".into()),
+            _ => None,
+        },
+        dlc: is_dlc,
+    })
+}
+
+/// One of an item's pictures (`assets`), by its key: `header`, `main_capsule`…
+pub(crate) fn picture(i: &Value, key: &str) -> Option<String> {
     let assets = &i["assets"];
-    let picture = |key: &str| -> Option<String> {
-        let format = assets["asset_url_format"].as_str()?;
-        let file = assets[key].as_str().filter(|f| !f.is_empty())?;
-        Some(format!("{ASSETS}{}", format.replace("${FILENAME}", file)))
-    };
+    let format = assets["asset_url_format"].as_str()?;
+    let file = assets[key].as_str().filter(|f| !f.is_empty())?;
+    Some(format!("{ASSETS}{}", format.replace("${FILENAME}", file)))
+}
+
+/// What an item costs, from its best purchase option.
+pub(crate) struct Cost {
+    /// None: free, or no price.
+    pub(crate) price: Option<f64>,
+    /// None: no discount.
+    pub(crate) regular: Option<f64>,
+    pub(crate) discount: u8,
+    pub(crate) free: bool,
+}
+
+pub(crate) fn cost(i: &Value) -> Cost {
     let buy = &i["best_purchase_option"];
     // int64 comes as text
     let cents = |key: &str| -> Option<f64> {
@@ -546,32 +591,12 @@ fn item(i: &Value, currency: Option<&str>, dlc: bool) -> Option<StoreItem> {
         .filter(|_| price.is_some())
         .unwrap_or(0)
         .min(100) as u8;
-    let platforms = &i["platforms"];
-    Some(StoreItem {
-        app_id: id.to_string(),
-        name: name.to_string(),
-        header: picture("header"),
-        capsule: picture("main_capsule"),
-        // the plain one is 300×450
-        portrait: picture("library_capsule_2x").or_else(|| picture("library_capsule")),
-        hero: picture("library_hero"),
+    Cost {
         price,
         regular: cents("original_price_in_cents").filter(|_| discount > 0),
         discount,
-        currency: currency.filter(|_| price.is_some()).map(str::to_string),
         free,
-        coming_soon: i["release"]["is_coming_soon"].as_bool().unwrap_or(false),
-        release: release(&i["release"]),
-        linux: platforms["steamos_linux"].as_bool().unwrap_or(false),
-        windows: platforms["windows"].as_bool().unwrap_or(false),
-        deck: match platforms["steam_deck_compat_category"].as_u64() {
-            Some(3) => Some("Verified".into()),
-            Some(2) => Some("Playable".into()),
-            Some(1) => Some("Unsupported".into()),
-            _ => None,
-        },
-        dlc: is_dlc,
-    })
+    }
 }
 
 const MONTHS: [&str; 12] = [
@@ -591,7 +616,7 @@ const MONTHS: [&str; 12] = [
 
 /// The release as the store writes it: "3 Sep, 2019", "April 2027", "Q2 2027", "2027",
 /// "To be announced".
-fn release(r: &Value) -> Option<String> {
+pub(crate) fn release(r: &Value) -> Option<String> {
     let message = r["custom_release_date_message"]
         .as_str()
         .map(str::trim)

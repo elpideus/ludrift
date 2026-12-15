@@ -259,12 +259,16 @@ fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool
     no_wider(width, shape)
 }
 
-/// A shaped box, never wider than `width`. Two boxes: one that keeps the shape and also has a
-/// maximum width is laid out as tall as it would be at full width, leaving empty space under it.
+/// The widest a text's picture or clip gets, on a wide page or before its size is known.
+const WIDEST: f32 = 800.;
+
+/// A shaped box, never wider than `width` nor [`WIDEST`]. Two boxes: one that keeps the shape and
+/// also has a maximum width is laid out as tall as it would be at full width, leaving empty space
+/// under it.
 fn no_wider(width: Option<f32>, shape: impl IntoElement) -> AnyElement {
     div()
         .w_full()
-        .when_some(width, |d, w| d.max_w(px(w)))
+        .max_w(px(width.map_or(WIDEST, |w| w.min(WIDEST))))
         .child(shape)
         .into_any_element()
 }

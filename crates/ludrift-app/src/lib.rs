@@ -40,12 +40,14 @@ pub mod clips;
 pub mod data;
 pub mod downloads;
 pub mod drag;
+pub mod game_cards;
 pub mod game_settings;
 pub mod goto;
 pub mod help;
 pub mod i18n;
 pub mod jobs;
 pub mod keys;
+pub mod layout;
 pub mod libraries;
 pub mod looks;
 pub mod more_settings;
@@ -70,6 +72,7 @@ pub mod theme;
 pub mod tint;
 pub mod tray;
 pub mod video;
+pub mod watch;
 pub mod ways;
 
 /// The window's starting size, in logical pixels.

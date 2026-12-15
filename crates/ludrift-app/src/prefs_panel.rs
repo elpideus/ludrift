@@ -801,6 +801,46 @@ impl PrefsPanel {
         out
     }
 
+    /// How much the window moves: as the desktop asks, less, or full.
+    fn motion(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        use crate::looks::Motion;
+        let now = crate::looks::motion();
+        let choice = |motion: Motion, label: &'static str| {
+            Button::new(SharedString::from(format!("motion-{label}")))
+                .small()
+                .label(label)
+                .when(now == motion, |b| b.primary())
+                .when(now != motion, |b| b.ghost())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(e) = crate::looks::set_motion(motion, true, cx) {
+                        this.error = Some(format!("not saved: {e}"));
+                    }
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_none()
+                    .text_color(theme::text_dim())
+                    .child("Motion"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(choice(Motion::Desktop, "Like the desktop"))
+                    .child(choice(Motion::Less, "Less"))
+                    .child(choice(Motion::Full, "Full")),
+            )
+            .into_any_element()
+    }
+
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
         data::call(
             &self.engine,
@@ -1000,6 +1040,7 @@ impl Render for PrefsPanel {
                                 "Mode",
                                 "Follows the desktop: dark or light, and its accent colour.",
                             ))
+                            .child(self.motion(cx))
                             .child(section("About"))
                             .child(line("Version", self.version.clone()))
                             .child(line(

@@ -295,6 +295,76 @@ fn ways_to_start_show() {
 }
 
 #[test]
+fn the_window_answers_the_keyboard() {
+    let pretend = |focus_games, select, keys, panel| View {
+        empty: true,
+        pretend: true,
+        focus_games,
+        select,
+        keys,
+        panel,
+        ..View::default()
+    };
+    let draw_all = || -> Result<Vec<RgbaImage>, String> {
+        Ok(vec![
+            // an arrow in the games chooses the next one (from the first, or back from the last)
+            draw(pretend(true, None, &["right"], None))?,
+            draw(pretend(true, Some(3), &["left"], None))?,
+            draw(pretend(false, None, &[], None))?,
+            // Ctrl+J opens Downloads, Escape closes it again
+            draw(pretend(false, None, &["ctrl-j"], None))?,
+            draw(pretend(false, None, &[], Some(Panel::Downloads)))?,
+            draw(pretend(false, None, &["ctrl-j", "escape"], None))?,
+        ])
+    };
+    let shots = match draw_all() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("skipped: no headless renderer here ({e})");
+            return;
+        }
+    };
+    if let Ok(dir) = std::env::var("KEYS_SHOTS") {
+        for (i, s) in shots.iter().enumerate() {
+            s.save(format!("{dir}/keys-{i}.png")).unwrap();
+        }
+    }
+    // only what the keys change: the games, and the top of the panels' place (the game's
+    // details below load from the network, at their own pace)
+    let scale = shots[0].width() / WINDOW_SIZE.0 as u32;
+    let part = |i: usize, (x0, y0, x1, y1): (f32, f32, f32, f32)| {
+        let img = &shots[i];
+        let mut out = Vec::new();
+        for y in (y0 as u32 * scale)..(y1 as u32 * scale) {
+            for x in (x0 as u32 * scale)..(x1 as u32 * scale) {
+                out.extend(img.get_pixel(x, y).0);
+            }
+        }
+        out
+    };
+    let games = (
+        theme::RAIL_WIDTH + 16.,
+        0.,
+        theme::RAIL_WIDTH + 16. + theme::LIBRARY_WIDTH,
+        500.,
+    );
+    let panel = (
+        WINDOW_SIZE.0 - theme::PANEL_WIDTH,
+        16.,
+        WINDOW_SIZE.0 - 24.,
+        120.,
+    );
+    assert!(
+        part(0, games) == part(1, games),
+        "Right and Left chose the second game"
+    );
+    assert!(part(0, games) != part(2, games));
+    assert!(part(3, panel) == part(4, panel), "Ctrl+J opened Downloads");
+    assert!(part(3, panel) != part(2, panel));
+    assert!(part(5, panel) == part(2, panel), "Escape closed it");
+}
+
+#[test]
 fn failures_and_updates_show() {
     let view = View {
         empty: true,

@@ -25,6 +25,7 @@ ludrift-ipc.workspace = true
 ludrift-modules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 # Ludrift's tray icon (StatusNotifierItem, over the same zbus GPUI Kit's portals use), and its icon
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

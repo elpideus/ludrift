@@ -53,8 +53,16 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                 });
             },
         ));
+    shell.per_row.set(theme::covers_per_row(room));
+    // the games show that the keyboard is on them
+    let keyed = shell.games_focus.is_focused(window) && window.last_input_was_keyboard();
     if grid {
-        return page.child(library_column(shell, None, theme::covers_per_row(room), cx));
+        return page.child(library_column(
+            shell,
+            None,
+            (theme::covers_per_row(room), keyed),
+            cx,
+        ));
     }
     let page = if folded {
         page
@@ -62,7 +70,7 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         page.child(library_column(
             shell,
             Some(width),
-            theme::covers_per_row(room),
+            (theme::covers_per_row(room), keyed),
             cx,
         ))
         .child(drag::column_handle("library-edge", cx))
@@ -76,7 +84,7 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
 fn library_column(
     shell: &Shell,
     width: Option<f32>,
-    per_row: usize,
+    (per_row, keyed): (usize, bool),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let library = shell.library.read(cx);
@@ -93,10 +101,50 @@ fn library_column(
     } else if count == 0 {
         message("No matches", "")
     } else {
-        match library.layout {
-            Layout::Covers | Layout::Grid => cover_grid(count, per_row, cx).into_any_element(),
-            Layout::List => game_list(count, cx).into_any_element(),
-        }
+        let scroll = shell.games_scroll.clone();
+        let list = match library.layout {
+            Layout::Covers | Layout::Grid => {
+                cover_grid(count, per_row, &scroll, cx).into_any_element()
+            }
+            Layout::List => game_list(count, &scroll, cx).into_any_element(),
+        };
+        // one stop of Tab: the arrows choose among them (crate::keys)
+        div()
+            .id("games")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .track_focus(&shell.games_focus)
+            .key_context(crate::keys::GAMES)
+            .rounded_lg()
+            .border_2()
+            .border_color(if keyed {
+                theme::accent().into()
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .on_action(cx.listener(|this, _: &crate::keys::Up, _, cx| {
+                this.move_in_games(crate::keys::Move::Up, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::Down, _, cx| {
+                this.move_in_games(crate::keys::Move::Down, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::Left, _, cx| {
+                this.move_in_games(crate::keys::Move::Left, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::Right, _, cx| {
+                this.move_in_games(crate::keys::Move::Right, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::First, _, cx| {
+                this.move_in_games(crate::keys::Move::First, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::Last, _, cx| {
+                this.move_in_games(crate::keys::Move::Last, cx)
+            }))
+            .on_action(cx.listener(Shell::go_to_play))
+            .child(list)
+            .into_any_element()
     };
     let summary = if count == total {
         format!("{total} games")
@@ -236,7 +284,12 @@ fn toggle(
 }
 
 /// The covers, a row at a time. Only the rows on screen are built, so big libraries stay fast.
-fn cover_grid(count: usize, per_row: usize, cx: &mut Context<Shell>) -> impl IntoElement {
+fn cover_grid(
+    count: usize,
+    per_row: usize,
+    scroll: &gpui_kit::UniformListScrollHandle,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let rows = count.div_ceil(per_row);
     uniform_list(
         "covers",
@@ -285,12 +338,17 @@ fn cover_grid(count: usize, per_row: usize, cx: &mut Context<Shell>) -> impl Int
             out
         }),
     )
+    .track_scroll(scroll)
     .flex_1()
     .min_h_0()
 }
 
 /// The list: one line per game. Only the lines on screen are built.
-fn game_list(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
+fn game_list(
+    count: usize,
+    scroll: &gpui_kit::UniformListScrollHandle,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     uniform_list(
         "game-list",
         count,
@@ -316,6 +374,7 @@ fn game_list(count: usize, cx: &mut Context<Shell>) -> impl IntoElement {
             rows
         }),
     )
+    .track_scroll(scroll)
     .flex_1()
     .min_h_0()
 }
@@ -398,7 +457,8 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
                     .text_color(theme::accent()),
             )
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.games_focus, cx);
             this.library.update(cx, |l, cx| l.select(id, cx));
         }))
 }
@@ -472,7 +532,8 @@ fn cover(
                 .group_hover(group, |s| s.text_color(theme::text_dim()))
                 .child(name),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.games_focus, cx);
             this.library.update(cx, |l, cx| {
                 // in Grid, a click shows the game's details
                 if l.layout == Layout::Grid {
@@ -602,7 +663,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
             info.as_ref(),
             &state,
             notice,
-            shell.library.downgrade(),
+            (shell.library.downgrade(), &shell.play_focus),
             cx,
         ))
         .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
@@ -727,7 +788,7 @@ fn play_bar(
     info: Option<&data::GameInfo>,
     state: &State,
     notice: Option<String>,
-    library: WeakEntity<Library>,
+    (library, play_focus): (WeakEntity<Library>, &gpui_kit::FocusHandle),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
@@ -780,6 +841,8 @@ fn play_bar(
         .border_color(theme::edge())
         .child(
             Button::new("play")
+                // where Enter in the games leads
+                .track_focus(play_focus)
                 // Play invites; Stop doesn't
                 .map(|b| match state {
                     State::Running(_) => b.outline(),

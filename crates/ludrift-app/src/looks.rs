@@ -1,0 +1,133 @@
+//! The window's own preferences, apart from the engine's: how much it moves (and later its
+//! language). `~/.config/ludrift/window.toml`, editable by hand.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+/// How much the window moves: dialogs and menus that slide in, loading shimmers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    /// As the desktop asks (its "reduce animations" setting, through the XDG settings portal).
+    #[default]
+    Desktop,
+    /// Things appear at once.
+    Less,
+    /// Always moving, whatever the desktop asks.
+    Full,
+}
+
+/// The window's preferences file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Looks {
+    pub motion: Motion,
+}
+
+fn path() -> PathBuf {
+    ludrift_core::dirs::config().join("window.toml")
+}
+
+impl Looks {
+    /// The saved preferences; a missing or broken file gives the defaults.
+    pub fn load() -> Looks {
+        std::fs::read_to_string(path())
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let file = path();
+        let text = toml::to_string(self).map_err(|e| e.to_string())?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
+    }
+}
+
+/// The desktop asks for less motion.
+static DESKTOP_LESS: AtomicBool = AtomicBool::new(false);
+/// The choice in use: 0 desktop, 1 less, 2 full.
+static CHOSEN: AtomicU8 = AtomicU8::new(0);
+
+/// Whether the window moves less, for this choice and what the desktop asks.
+pub fn less(motion: Motion, desktop_less: bool) -> bool {
+    match motion {
+        Motion::Desktop => desktop_less,
+        Motion::Less => true,
+        Motion::Full => false,
+    }
+}
+
+/// The choice in use.
+pub fn motion() -> Motion {
+    match CHOSEN.load(Ordering::Relaxed) {
+        1 => Motion::Less,
+        2 => Motion::Full,
+        _ => Motion::Desktop,
+    }
+}
+
+/// Uses a choice (and saves it with `save`), for every window of the program.
+pub fn set_motion(motion: Motion, save: bool, cx: &mut gpui_kit::App) -> Result<(), String> {
+    CHOSEN.store(motion as u8, Ordering::Relaxed);
+    cx.set_reduce_motion(less(motion, DESKTOP_LESS.load(Ordering::Relaxed)));
+    if save {
+        let mut looks = Looks::load();
+        looks.motion = motion;
+        looks.save()?;
+    }
+    Ok(())
+}
+
+/// Takes the saved choice, and follows the desktop's setting through the XDG settings portal (KDE
+/// and GNOME both tell it). Without a portal, the desktop asks for nothing.
+pub fn follow(cx: &mut gpui_kit::App) {
+    use futures::StreamExt as _;
+    let _ = set_motion(Looks::load().motion, false, cx);
+    let take = |m: ashpd::desktop::settings::ReducedMotion, cx: &mut gpui_kit::App| {
+        let less = m == ashpd::desktop::settings::ReducedMotion::ReducedMotion;
+        DESKTOP_LESS.store(less, Ordering::Relaxed);
+        let _ = set_motion(motion(), false, cx);
+    };
+    cx.spawn(async move |cx| {
+        let settings = ashpd::desktop::settings::Settings::new().await.ok()?;
+        if let Ok(m) = settings.reduced_motion().await {
+            cx.update(|cx| take(m, cx));
+        }
+        let mut changes = settings.receive_reduced_motion_changed().await.ok()?;
+        while let Some(m) = changes.next().await {
+            cx.update(|cx| take(m, cx));
+        }
+        Some(())
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_decides_unless_the_user_did() {
+        assert!(less(Motion::Desktop, true));
+        assert!(!less(Motion::Desktop, false));
+        assert!(less(Motion::Less, false));
+        assert!(!less(Motion::Full, true));
+        let text = toml::to_string(&Looks {
+            motion: Motion::Less,
+        })
+        .unwrap();
+        assert_eq!(text.trim(), "motion = \"less\"");
+        assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
+        assert_eq!(
+            toml::from_str::<Looks>("motion = \"full\"\nother = 1")
+                .unwrap()
+                .motion,
+            Motion::Full
+        );
+    }
+}

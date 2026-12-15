@@ -104,6 +104,8 @@ pub struct PrefsPanel {
     menu: Option<data::Menu>,
     gaming: Option<Gaming>,
     downloads: Entity<crate::downloads::DownloadSettings>,
+    sync: Entity<crate::more_settings::SyncSettings>,
+    pictures: Entity<crate::more_settings::PictureSettings>,
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
@@ -137,9 +139,13 @@ impl PrefsPanel {
     pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> PrefsPanel {
         let subscriptions = vec![cx.observe(&jobs, |_, _, cx| cx.notify())];
         let downloads = cx.new(|cx| crate::downloads::DownloadSettings::new(engine.clone(), cx));
+        let sync = cx.new(|cx| crate::more_settings::SyncSettings::new(engine.clone(), cx));
+        let pictures = cx.new(|cx| crate::more_settings::PictureSettings::new(engine.clone(), cx));
         let panel = PrefsPanel {
             engine,
             downloads,
+            sync,
+            pictures,
             places: Vec::new(),
             menu: None,
             gaming: None,
@@ -1025,6 +1031,8 @@ impl Render for PrefsPanel {
                     .child(
                         div()
                             .flex_1()
+                            // a long meaning wraps inside the card
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .child(div().text_sm().child(t(label)))
@@ -1124,6 +1132,10 @@ impl Render for PrefsPanel {
                             })
                             .child(section(t("prefs-panel-downloads")))
                             .child(self.downloads.clone())
+                            .child(section(t("more-settings-sync-title")))
+                            .child(self.sync.clone())
+                            .child(section(t("more-settings-pictures-title")))
+                            .child(self.pictures.clone())
                             .when_some(menu, |d, menu| {
                                 d.child(section(t("prefs-panel-application-menu")))
                                     .child(menu)

@@ -8,6 +8,8 @@
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
 //! SHOT_LANGUAGE=it draws it in that language (else English).
+//! SHOT_DIALOG=pictures|backups opens that dialog of the selected game.
+//! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -70,6 +72,15 @@ fn main() {
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
         focus_games: false,
+        hero: std::env::var("SHOT_HERO").ok().map(|h| {
+            let mut parts = h
+                .splitn(2, ',')
+                .map(|p| &*Box::leak(p.to_string().into_boxed_str()));
+            (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+        }),
+        dialog: std::env::var("SHOT_DIALOG")
+            .ok()
+            .map(|d| &*Box::leak(d.into_boxed_str())),
         select: None,
         keys: std::env::var("SHOT_KEYS").map_or(&[][..], |k| {
             let words: Vec<&'static str> = k

@@ -20,6 +20,7 @@ pub fn label(doing: &str) -> &'static str {
         "prepare" => t("jobs-preparing"),
         "wait" => t("jobs-waiting"),
         "paused" => t("jobs-paused-plain"),
+        "art" => t("jobs-pictures"),
         _ => t("jobs-downloading"),
     }
 }
@@ -49,6 +50,8 @@ impl Job {
             "prepare" => "prepare",
             "wait" => "wait",
             "paused" => "paused",
+            // pictures from SteamGridDB
+            "art" => "art",
             _ => "download",
         }
     }

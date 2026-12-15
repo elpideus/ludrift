@@ -33,6 +33,8 @@ const IDLE: Duration = Duration::from_secs(5);
 
 /// How often the stores are asked again (new games, updates) while Ludrift runs, window open or not.
 const ASK_STORES: Duration = Duration::from_secs(6 * 3600);
+/// How often the library syncs with the other computers, when a sync folder is set.
+const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// What the program keeps besides its windows.
 pub struct LudriftApp {
@@ -171,6 +173,29 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
                         "prefix.share",
                         serde_json::json!({ "if_new": true }),
                     );
+                })
+                .await;
+        }
+    })
+    .detach();
+    // the library and the other computers, through the sync folder: soon after the start, then now and
+    // then (nothing happens without a folder)
+    let syncing = engine.clone();
+    cx.spawn(async move |cx| {
+        let mut wait = Duration::from_secs(20);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = SYNC_EVERY;
+            let engine = syncing.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(e) = engine.call(
+                        ludrift_core::Caller::Window,
+                        "sync.now",
+                        serde_json::Value::Null,
+                    ) {
+                        log::warn!("sync: {e}");
+                    }
                 })
                 .await;
         }

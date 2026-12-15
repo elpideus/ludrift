@@ -12,3 +12,4 @@ jobs-paused = In pausa { $percent }%
 jobs-stop = Ferma (quanto scaricato resta)
 jobs-stop-move = Ferma (resta dov'era)
 jobs-stop-wait = Non aspettare
+jobs-pictures = Scaricamento delle immagini

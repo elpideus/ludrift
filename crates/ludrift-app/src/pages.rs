@@ -677,22 +677,43 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
     }
 
-    area.child(hero(&game))
-        .child(play_bar(
+    // the page takes the colour at the bottom of its background picture
+    let tint = game.art.hero.as_ref().and_then(|p| {
+        if !shell.library.read(cx).tints.contains_key(p) {
+            let p = p.clone();
+            shell.library.update(cx, |l, cx| l.want_tint(p, cx));
+        }
+        shell.library.read(cx).tints.get(p).copied().flatten()
+    });
+    let ground = crate::tint::page(theme::island(), tint, theme::is_light());
+    // scrolled past the background picture: the Play bar stays at the top
+    let stuck = f32::from(shell.details_scroll.offset().y) < -HERO_HEIGHT;
+    let bar = |cx: &mut Context<Shell>, main: bool| {
+        play_bar(
             &game,
             info.as_ref(),
             &state,
-            notice,
-            (shell.library.downgrade(), &shell.play_focus),
+            if main { notice.clone() } else { None },
+            (shell.library.downgrade(), main.then_some(&shell.play_focus)),
             cx,
-        ))
-        .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
+        )
+        .into_any_element()
+    };
+    let top_bar = stuck.then(|| bar(cx, false));
+    let main_bar = bar(cx, true);
+    area.bg(ground)
         .child(
             div()
                 .id("details-body")
                 .flex_1()
                 .min_h_0()
+                .track_scroll(&shell.details_scroll)
                 .overflow_y_scrollbar()
+                // whether the Play bar sticks changes as it scrolls
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(hero(&game, ground))
+                .child(main_bar)
+                .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
                 .child(
                     div()
                         .flex()
@@ -747,10 +768,25 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                         ),
                 ),
         )
+        .children(top_bar.map(|b| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .pt_3()
+                .bg(ground)
+                .border_b_1()
+                .border_color(theme::edge())
+                .child(b)
+        }))
 }
 
+/// How tall the background picture at the top of a game's page is.
+const HERO_HEIGHT: f32 = 260.;
+
 /// The top of the page: the game's wide art fading into the page, with its logo (or name) on it.
-fn hero(game: &Game) -> impl IntoElement {
+fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
     let background = match &game.art.hero {
         Some(path) => img(PathBuf::from(path))
             .absolute()
@@ -784,20 +820,15 @@ fn hero(game: &Game) -> impl IntoElement {
     div()
         .relative()
         .w_full()
-        .h(px(260.))
+        .h(px(HERO_HEIGHT))
         .flex_none()
         .overflow_hidden()
         .child(background)
+        // into the page, its colour
         .child(div().absolute().inset_0().bg(linear_gradient(
             180.,
-            linear_color_stop(
-                Rgba {
-                    a: 0.,
-                    ..theme::island()
-                },
-                0.35,
-            ),
-            linear_color_stop(theme::island(), 1.),
+            linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
+            linear_color_stop(ground, 1.),
         )))
         .child(div().absolute().left(px(24.)).bottom(px(12.)).child(title))
 }
@@ -808,7 +839,7 @@ fn play_bar(
     info: Option<&data::GameInfo>,
     state: &State,
     notice: Option<String>,
-    (library, play_focus): (WeakEntity<Library>, &gpui_kit::FocusHandle),
+    (library, play_focus): (WeakEntity<Library>, Option<&gpui_kit::FocusHandle>),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
@@ -866,7 +897,7 @@ fn play_bar(
         .child(
             Button::new("play")
                 // where Enter in the games leads
-                .track_focus(play_focus)
+                .when_some(play_focus, |b, f| b.track_focus(f))
                 // Play invites; Stop doesn't
                 .map(|b| match state {
                     State::Running(_) => b.outline(),
@@ -1142,6 +1173,30 @@ fn more_menu(
                         .icon(IconName::FolderClosed)
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.open_prefix(id, cx)).ok();
+                        }),
+                );
+            }
+            {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-prefix-backups"))
+                        .icon(Icon::new(Lucide::ArchiveRestore))
+                        .on_click(move |_, _, cx| {
+                            shell
+                                .update(cx, |s, cx| s.backups(id, name.clone(), cx))
+                                .ok();
+                        }),
+                );
+            }
+            {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-change-pictures"))
+                        .icon(Icon::new(Lucide::Image))
+                        .on_click(move |_, _, cx| {
+                            shell
+                                .update(cx, |s, cx| s.pictures(id, name.clone(), cx))
+                                .ok();
                         }),
                 );
             }

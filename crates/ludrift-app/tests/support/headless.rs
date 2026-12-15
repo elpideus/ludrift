@@ -60,6 +60,10 @@ pub struct View {
     pub focus_games: bool,
     /// The pretend game selected (by its id: 1, 2, 3), instead of the first.
     pub select: Option<i64>,
+    /// The pretend games' background picture and logo (files).
+    pub hero: Option<(&'static str, &'static str)>,
+    /// A dialog of the selected pretend game: "pictures" or "backups".
+    pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
 }
@@ -180,8 +184,11 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 for (id, name) in ["Cuphead", "Syberia", "Warframe"].into_iter().enumerate() {
-                    let game = serde_json::json!({ "id": id + 1, "name": name,
+                    let mut game = serde_json::json!({ "id": id + 1, "name": name,
                         "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
+                    if let Some((hero, logo)) = view.hero {
+                        game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
+                    }
                     l.games.extend(serde_json::from_value(game));
                 }
                 l.selected = Some(view.select.unwrap_or(1));
@@ -337,6 +344,19 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
             cx.advance_clock(Duration::from_millis(250));
+        }
+    }
+    if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
+        cx.update_window(window.into(), |_, _, cx| {
+            shell.update(cx, |s, cx| match d {
+                "pictures" => s.pictures(1, "Cuphead".into(), cx),
+                _ => s.backups(1, "Cuphead".into(), cx),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+        for _ in 0..4 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     if let (true, Some(shell)) = (view.focus_games, &shell_entity) {

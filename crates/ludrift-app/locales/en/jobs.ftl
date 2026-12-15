@@ -12,3 +12,4 @@ jobs-paused = Paused { $percent }%
 jobs-stop = Stop (what was downloaded stays)
 jobs-stop-move = Stop (it stays where it was)
 jobs-stop-wait = Don't wait
+jobs-pictures = Fetching pictures

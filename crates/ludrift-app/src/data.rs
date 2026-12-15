@@ -189,6 +189,8 @@ pub struct Library {
     pub folded: bool,
     /// Web pictures being fetched (or that failed: not asked again this session).
     fetching: HashSet<String>,
+    /// Each background picture's colour, for the page's tint (none: it doesn't read).
+    pub tints: HashMap<String, Option<u32>>,
 }
 
 impl Library {
@@ -230,6 +232,7 @@ impl Library {
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
             fetching: HashSet::new(),
+            tints: HashMap::new(),
         };
         library.reload(true, cx);
         library.ask_playing(cx);
@@ -335,6 +338,7 @@ impl Library {
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
             fetching: HashSet::new(),
+            tints: HashMap::new(),
         }
     }
 
@@ -679,6 +683,27 @@ impl Library {
 
     /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
     /// shows the local copies. Each address is asked once.
+    /// Takes a background picture's colour, off the window's thread (decoding takes a moment).
+    pub fn want_tint(&mut self, path: String, cx: &mut Context<Self>) {
+        if path.starts_with("https://") || self.tints.contains_key(&path) {
+            return;
+        }
+        self.tints.insert(path.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let colour = cx
+                .background_executor()
+                .spawn(async move { crate::tint::of(std::path::Path::new(&file)) })
+                .await;
+            this.update(cx, |l, cx| {
+                l.tints.insert(path, colour);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn want_art(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         #[derive(Deserialize)]
         struct Fetched {

@@ -23,8 +23,6 @@ pub enum Motion {
 #[serde(default)]
 pub struct Looks {
     pub motion: Motion,
-    /// The window's language (`it`); unset: the desktop's.
-    pub language: Option<String>,
     /// Covers and lines closer together, smaller.
     pub compact: bool,
 }
@@ -87,16 +85,6 @@ pub fn set_motion(motion: Motion, save: bool, cx: &mut gpui_kit::App) -> Result<
     Ok(())
 }
 
-/// Uses a language (`None`: the desktop's) and saves it; every window shows it at once.
-pub fn set_language(code: Option<&str>, cx: &mut gpui_kit::App) -> Result<(), String> {
-    crate::i18n::set_language(code);
-    cx.refresh_windows();
-    crate::tray::refresh();
-    let mut looks = Looks::load();
-    looks.language = code.map(str::to_string);
-    looks.save()
-}
-
 /// Uses the compact density (or the comfortable one) and saves it.
 pub fn set_compact(compact: bool, cx: &mut gpui_kit::App) -> Result<(), String> {
     crate::theme::set_dense(compact);
@@ -144,7 +132,6 @@ mod tests {
         assert!(!less(Motion::Full, true));
         let text = toml::to_string(&Looks {
             motion: Motion::Less,
-            language: None,
             compact: false,
         })
         .unwrap();

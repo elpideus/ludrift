@@ -285,14 +285,11 @@
   to its Play button; Escape closes what's on top (the palette, a dialog, a question, a panel); Ctrl+F
   searches, Ctrl+1, 2, 3 open the Library, Store and Clips, Ctrl+, Settings, Ctrl+J Downloads, Ctrl+K
   the palette, F5 reads the library again.
-- **In your language** (Settings → Theme → Language): English and Italian, through Fluent
-  (`crates/ludrift-app/locales/<language>/*.ftl`, one file per part of the window); the desktop's
-  language by default, English for one Ludrift doesn't speak, and for a message a language lacks. A
-  change shows at once, everywhere.
-  Tests check that every language has every message with the same values, and that every message the
-  window asks for exists. What the engine writes (its errors, the stores' words) stays English for
-  now; why a download waits comes from the engine as a kind ("game", "until 01:00"), put in words by
-  the window.
+- **English only, for now** (the user's choice, 15 December): every word the window says is in
+  Fluent files (`crates/ludrift-app/locales/en/*.ftl`, one file per part of the window), none in the
+  code, so other languages can come later as folders beside it. A test checks that every message the
+  window asks for exists. The Italian translation made earlier, the language choice and the live
+  language switch were taken out (they're in the history, up to `014d6cd`).
 - **Density** (Settings → Theme): comfortable, or compact (smaller covers, closer lines).
 - **Panels in a window of their own:** the button beside Close puts Settings, a game's settings,
   Downloads or Alerts in a window of its own (Wayland lets the desktop place it).
@@ -329,7 +326,7 @@
 
 ## Checks
 
-305 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+304 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -342,7 +339,6 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. the engine's own words in other languages (its errors, the stores' messages)
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

@@ -67,8 +67,6 @@ pub struct View {
     pub popped: Option<&'static str>,
     /// A dialog of the selected pretend game: "pictures" or "backups".
     pub dialog: Option<&'static str>,
-    /// The language changes to this one while the window is open (back to English after).
-    pub switch_to: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
 }
@@ -382,15 +380,6 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.advance_clock(Duration::from_millis(250));
         cx.run_until_parked();
     }
-    if let Some(code) = view.switch_to {
-        ludrift_app::i18n::set_language(Some(code));
-        cx.update(|cx| cx.refresh_windows());
-        for _ in 0..3 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(50));
-            cx.advance_clock(Duration::from_millis(250));
-        }
-    }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {
             window.dispatch_action(Box::new(ludrift_app::palette::TogglePalette), cx)
@@ -419,11 +408,6 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             .ok_or("no window of its own")?;
         return cx.capture_screenshot(other).map_err(|e| e.to_string());
     }
-    let picture = cx
-        .capture_screenshot(window.into())
-        .map_err(|e| e.to_string());
-    if view.switch_to.is_some() {
-        ludrift_app::i18n::set_language(Some("en"));
-    }
-    picture
+    cx.capture_screenshot(window.into())
+        .map_err(|e| e.to_string())
 }

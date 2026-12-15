@@ -182,9 +182,10 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 
 Everything the window shows goes through `ludrift_app::i18n`: `t("pages-play")` for plain words,
 `tf("pages-games-count", &[("count", n.into())])` for words with values. Each source file has its
-Fluent file in `crates/ludrift-app/locales/<language>/`, named after it, its ids starting with that
-name; `build.rs` builds every file in. A new language is a new folder and an entry in
-`i18n::LANGUAGES`. Words that are also keys (a job's kind, a status) keep a key, and are put in words
+Fluent file in `crates/ludrift-app/locales/en/`, named after it, its ids starting with that name;
+`build.rs` builds every file in. Ludrift speaks English for now; another language would be a folder
+beside `en/` and a way to pick it (the earlier Italian one is in the history, up to `014d6cd`). Words
+that are also keys (a job's kind, a status) keep a key, and are put in words
 only where they're shown.
 
 ## The crates

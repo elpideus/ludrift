@@ -1,10 +1,9 @@
-//! The window's words in the user's language (SPEC.md section 7: translations through Fluent).
+//! The window's words (SPEC.md section 7: through Fluent). Ludrift speaks English for now.
 //!
-//! Each language has its folder of Fluent files, `locales/<language>/*.ftl`, one per part of the
-//! window (`jobs.ftl`…), built into the program. Code asks for a message by its id: [`t`] for plain
-//! words, [`tf`] for words with values in them. What a language lacks comes in English.
-//!
-//! The language: the one picked in Settings (`window.toml`), else the desktop's, else English.
+//! Every word the window says is in `locales/en/*.ftl`, one file per part of the window (`jobs.ftl`…),
+//! built into the program: none is written in the code, so another language can come later as a
+//! folder beside it. Code asks for a message by its id: [`t`] for plain words, [`tf`] for words with
+//! values in them.
 //!
 //! Messages are ids in kebab case, starting with their file's name (`jobs-installing`). The words
 //! follow Ludrift's voice: short and quiet, the exact problem, no filler.
@@ -16,112 +15,64 @@ use std::sync::{LazyLock, RwLock};
 
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
-/// The languages there are: code and own name, English first.
-pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("it", "Italiano")];
+/// The language the window speaks.
+const LANGUAGE: &str = "en";
 
 type Bundle = FluentBundle<FluentResource>;
 
-/// Each language's messages.
-static BUNDLES: LazyLock<HashMap<&'static str, Bundle>> = LazyLock::new(|| {
-    let mut out = HashMap::new();
-    for (code, _) in LANGUAGES {
-        let id: unic_langid::LanguageIdentifier = code.parse().expect("a language code");
-        let mut bundle = Bundle::new_concurrent(vec![id]);
-        // no invisible direction marks around values: these languages all read left to right
-        bundle.set_use_isolating(false);
-        for (_, text) in FILES.iter().filter(|(c, _)| *c == code) {
-            match FluentResource::try_new(text.to_string()) {
-                Ok(r) => {
-                    if let Err(e) = bundle.add_resource(r) {
-                        log::warn!("translations ({code}): {e:?}");
-                    }
-                }
-                Err((r, e)) => {
-                    log::warn!("translations ({code}): {e:?}");
-                    let _ = bundle.add_resource(r);
+/// The messages.
+static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
+    let id: unic_langid::LanguageIdentifier = LANGUAGE.parse().expect("a language code");
+    let mut bundle = Bundle::new_concurrent(vec![id]);
+    // no invisible direction marks around values: English reads left to right
+    bundle.set_use_isolating(false);
+    for (_, text) in FILES.iter().filter(|(c, _)| *c == LANGUAGE) {
+        match FluentResource::try_new(text.to_string()) {
+            Ok(r) => {
+                if let Err(e) = bundle.add_resource(r) {
+                    log::warn!("the window's words: {e:?}");
                 }
             }
+            Err((r, e)) => {
+                log::warn!("the window's words: {e:?}");
+                let _ = bundle.add_resource(r);
+            }
         }
-        out.insert(code, bundle);
     }
-    out
+    bundle
 });
 
-/// The language in use (its code).
-static LANGUAGE: RwLock<&'static str> = RwLock::new("en");
-/// Plain messages already put in words, per language: they're given out as `&'static str`.
-static WORDS: LazyLock<RwLock<HashMap<(&'static str, &'static str), &'static str>>> =
+/// Plain messages already put in words: they're given out as `&'static str`.
+static WORDS: LazyLock<RwLock<HashMap<&'static str, &'static str>>> =
     LazyLock::new(Default::default);
 
-/// The language in use.
-pub fn language() -> &'static str {
-    *LANGUAGE.read().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Uses a language, by its code; `None`: the desktop's (English when Ludrift doesn't speak it).
-pub fn set_language(code: Option<&str>) {
-    let found = pick(
-        code.map(str::to_string)
-            .or_else(desktop_language)
-            .as_deref(),
-    );
-    *LANGUAGE.write().unwrap_or_else(|e| e.into_inner()) = found;
-}
-
-/// The language Ludrift speaks for a wanted one (`it_IT.UTF-8`, `it`…): English when it speaks none.
-fn pick(wanted: Option<&str>) -> &'static str {
-    wanted
-        .and_then(|w| {
-            let w = w.split(['-', '_', '.']).next().unwrap_or(w).to_lowercase();
-            LANGUAGES.iter().find(|(c, _)| *c == w)
-        })
-        .map_or("en", |(c, _)| *c)
-}
-
-/// The desktop's language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`.
-fn desktop_language() -> Option<String> {
-    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .map(|v| v.split(':').next().unwrap_or_default().to_string())
-        .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
-}
-
-/// A message, in a language's words; `None` when that language lacks it.
-fn words(code: &str, id: &str, args: Option<&FluentArgs>) -> Option<String> {
-    let bundle = BUNDLES.get(code)?;
-    let pattern = bundle.get_message(id)?.value()?;
+/// A message in words; `None` when there's no such message.
+fn words(id: &str, args: Option<&FluentArgs>) -> Option<String> {
+    let pattern = BUNDLE.get_message(id)?.value()?;
     let mut errors = Vec::new();
-    let text = bundle.format_pattern(pattern, args, &mut errors);
+    let text = BUNDLE.format_pattern(pattern, args, &mut errors);
     if !errors.is_empty() {
-        log::warn!("translation {id} ({code}): {errors:?}");
+        log::warn!("the window's words, {id}: {errors:?}");
     }
     Some(text.into_owned())
 }
 
-/// A plain message (no values in it), in the user's language.
+/// A plain message (no values in it).
 pub fn t(id: &'static str) -> &'static str {
-    let code = language();
-    if let Some(w) = WORDS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&(code, id))
-    {
+    if let Some(w) = WORDS.read().unwrap_or_else(|e| e.into_inner()).get(id) {
         return w;
     }
-    let text = words(code, id, None)
-        .or_else(|| words("en", id, None))
-        .unwrap_or_else(|| id.to_string());
-    // a few hundred messages at most, once per language
+    let text = words(id, None).unwrap_or_else(|| id.to_string());
+    // a few hundred messages at most, once each
     let text: &'static str = Box::leak(text.into_boxed_str());
     WORDS
         .write()
         .unwrap_or_else(|e| e.into_inner())
-        .insert((code, id), text);
+        .insert(id, text);
     text
 }
 
-/// A message with values in it (`{ $name }`), in the user's language.
+/// A message with values in it (`{ $name }`).
 pub fn tf(id: &str, values: &[(&str, Value)]) -> String {
     let mut args = FluentArgs::new();
     for (k, v) in values {
@@ -130,10 +81,7 @@ pub fn tf(id: &str, values: &[(&str, Value)]) -> String {
             Value::Number(n) => args.set(*k, FluentValue::from(*n)),
         }
     }
-    let code = language();
-    words(code, id, Some(&args))
-        .or_else(|| words("en", id, Some(&args)))
-        .unwrap_or_else(|| id.to_string())
+    words(id, Some(&args)).unwrap_or_else(|| id.to_string())
 }
 
 /// A value in a message.
@@ -226,19 +174,8 @@ mod tests {
     }
 
     #[test]
-    fn every_language_says_everything_with_the_same_values() {
-        let english = messages("en");
-        assert!(!english.is_empty());
-        for (code, _) in &LANGUAGES[1..] {
-            let other = messages(code);
-            for (id, values) in &english {
-                let theirs = other.get(id).unwrap_or_else(|| panic!("{code} lacks {id}"));
-                assert_eq!(theirs, values, "{code}: {id} has other values");
-            }
-            for id in other.keys() {
-                assert!(english.contains_key(id), "{code} has {id}, English doesn't");
-            }
-        }
+    fn every_message_is_there_once() {
+        assert!(!messages("en").is_empty());
     }
 
     #[test]
@@ -285,21 +222,9 @@ mod tests {
     }
 
     #[test]
-    fn words_come_in_the_chosen_language_else_in_english() {
-        // (the language in use is the program's: tests only read it, others run meanwhile)
-        assert_eq!(words("en", "jobs-installing", None).unwrap(), "Installing");
-        assert_ne!(words("it", "jobs-installing", None).unwrap(), "Installing");
-        assert_eq!(pick(Some("it_IT.UTF-8")), "it");
-        assert_eq!(pick(Some("it")), "it");
-        assert_eq!(pick(Some("fr")), "en", "a language Ludrift doesn't speak");
-        assert_eq!(pick(None), "en");
+    fn messages_come_in_words() {
+        assert_eq!(words("jobs-installing", None).unwrap(), "Installing");
         assert_eq!(t("no-such-message"), "no-such-message");
-        let mut args = FluentArgs::new();
-        args.set("percent", FluentValue::from(43));
-        assert_eq!(
-            words("en", "jobs-paused", Some(&args)).unwrap(),
-            "Paused 43%"
-        );
         assert_eq!(tf("jobs-paused", &[("percent", 43.into())]), "Paused 43%");
     }
 }

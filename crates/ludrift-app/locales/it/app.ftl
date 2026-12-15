@@ -1,3 +1,0 @@
-# Il programma nel suo insieme: cosa dicono i suoi messaggi quando un gioco si avvia da fuori della finestra.
-app-starting = Avvio…
-app-not-started = Non avviato

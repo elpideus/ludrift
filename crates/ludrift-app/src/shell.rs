@@ -1099,6 +1099,9 @@ impl Shell {
                     } else {
                         theme::text_dim()
                     })
+                    // one line: a long word in another language is a little smaller instead
+                    .whitespace_nowrap()
+                    .when(item.label().chars().count() > 10, |d| d.text_size(px(10.)))
                     .child(item.label()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)))

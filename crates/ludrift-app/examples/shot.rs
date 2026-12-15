@@ -7,6 +7,7 @@
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
+//! SHOT_LANGUAGE=it draws it in that language (else English).
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -16,6 +17,9 @@ mod headless;
 use ludrift_app::shell::{Page, Panel};
 
 fn main() {
+    ludrift_app::i18n::set_language(Some(
+        std::env::var("SHOT_LANGUAGE").as_deref().unwrap_or("en"),
+    ));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = args
         .first()

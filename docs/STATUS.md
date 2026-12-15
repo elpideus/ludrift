@@ -330,7 +330,7 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. the engine's own words in other languages (its errors, why a download waits)
+2. the engine's own words in other languages (its errors, the stores' messages)
 3. Downloads and Alerts in a window of their own too
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,

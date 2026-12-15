@@ -264,6 +264,17 @@
   the palette, F5 reads the library again.
 - **Motion** (Settings → Theme): like the desktop (its "reduce animations" setting, through the XDG
   portal, followed as it changes), less, or full. Kept in `~/.config/ludrift/window.toml`.
+- **Your library on several computers** (`sync set folder=…`): through a folder a sync program keeps
+  the same on each (Syncthing, Nextcloud…). Each computer writes only its own file there
+  (`Ludrift/computers/<id>.json`), so the sync program never sees two versions of one: what you said
+  about games and collections, each change with its time (the newest wins), and its own play sessions
+  (playtime adds up). Games' settings files follow the newest copy (`Ludrift/settings`). Never the
+  database. The first sync notes what's already set: older values elsewhere give way, what only the
+  others have comes in; a game one computer doesn't have yet takes what was said about it when it
+  comes. Games match by a store copy (`steam:268910`), your own games by name.
+  - Checked with two scratch libraries, from the terminal and in tests: statuses, notes, favourites,
+    collections made, filled and deleted, an hour played on each counting as two, a settings file
+    changed on either side.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.
@@ -286,7 +297,7 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. translations, a sync folder
+2. translations
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

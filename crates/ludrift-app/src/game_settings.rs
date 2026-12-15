@@ -12,7 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, FontWeight,
     IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div,
@@ -221,6 +221,71 @@ impl drag::Movable for GameSettings {
 }
 
 impl GameSettings {
+    /// Under Compatibility: what players change to make the game run, on ProtonDB (a Steam game).
+    fn reports_link(&self) -> AnyElement {
+        let game = match self.which["steam_id"].as_u64() {
+            Some(id) => format!("steam:{id}"),
+            None => self.name.clone(),
+        };
+        let name = self.name.clone();
+        div()
+            .id("game-settings-reports")
+            .flex()
+            .items_center()
+            .gap_3()
+            .p_3()
+            .rounded_xl()
+            .border_1()
+            .border_color(gpui_kit::Rgba {
+                a: 0.45,
+                ..theme::accent()
+            })
+            .bg(gpui_kit::Rgba {
+                a: 0.08,
+                ..theme::accent()
+            })
+            .cursor_pointer()
+            .hover(|d| {
+                d.bg(gpui_kit::Rgba {
+                    a: 0.16,
+                    ..theme::accent()
+                })
+            })
+            .on_click(move |_, window, cx| {
+                crate::proton::open(game.clone(), name.clone(), window, cx)
+            })
+            .child(div().flex_none().child(
+                Icon::new(gpui_kit::assets::IconName::UsersRound).text_color(theme::accent()),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::accent())
+                            .child(t("game-settings-reports")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(t("game-settings-reports-more")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .child(Icon::new(IconName::ChevronRight).text_color(theme::accent())),
+            )
+            .into_any_element()
+    }
+
     /// Opens the settings of a game, as `game.info` describes it.
     pub fn new(engine: Arc<Engine>, info: &GameInfo, cx: &mut Context<Self>) -> GameSettings {
         let name = info.game.name.clone();
@@ -1246,6 +1311,9 @@ impl Render for GameSettings {
                     .child(help::rows().children(rows))
                     .into_any_element(),
             );
+            if g.id == "compat" {
+                body.push(self.reports_link());
+            }
         }
 
         let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);

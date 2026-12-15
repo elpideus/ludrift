@@ -1507,7 +1507,10 @@ fn facts_card(item: &StoreItem, details: Option<&GameDetails>) -> AnyElement {
         chips.push(small_chip(t("store-linux")));
     }
     if let Some(tier) = details.and_then(|d| d.protondb_tier.clone()) {
-        chips.push(crate::pages::protondb_chip(&tier));
+        chips.push(crate::pages::protondb_chip(
+            &tier,
+            (format!("steam:{}", item.app_id), item.name.clone()),
+        ));
     }
     crate::help::card()
         .p_4()

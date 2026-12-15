@@ -62,6 +62,8 @@ pub struct View {
     pub scroll: Option<((f32, f32), f32)>,
     /// Scrolls again after the click and the keys.
     pub then_scroll: Option<((f32, f32), f32)>,
+    /// Clicks again (logical pixels) after the first click has had its answer.
+    pub then_click: Option<(f32, f32)>,
     /// The games have the keyboard's focus (as after a click on one).
     pub focus_games: bool,
     /// The pretend game selected (by its id: 1, 2, 3), instead of the first.
@@ -359,7 +361,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let Some(s) = view.scroll {
         scroll(&mut cx, s);
     }
-    if let Some((from, to)) = view.drag {
+    let drag = |cx: &mut HeadlessAppContext, (from, to): ((f32, f32), (f32, f32))| {
         use gpui_kit::{
             MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
         };
@@ -395,6 +397,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             click_count: 1,
             ..Default::default()
         }));
+    };
+    if let Some(d) = view.drag {
+        drag(&mut cx, d);
     }
     if let (true, Some(shell)) = (view.focus_games, &shell_entity) {
         cx.update_window(window.into(), |_, window, cx| {
@@ -416,6 +421,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     }
     // what a click or a key asked for comes from the network too
     if view.wait > 0. && (view.drag.is_some() || !view.keys.is_empty()) {
+        for _ in 0..rounds {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
+    }
+    if let Some(p) = view.then_click {
+        drag(&mut cx, (p, p));
         for _ in 0..rounds {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));

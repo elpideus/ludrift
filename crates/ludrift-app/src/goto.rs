@@ -78,6 +78,11 @@ pub fn init(shell: WeakEntity<Shell>, cx: &mut App) {
     cx.set_global(Opener(shell));
 }
 
+/// The window's shell, for anything that opens something over it.
+pub fn shell(cx: &App) -> Option<WeakEntity<Shell>> {
+    cx.try_global::<Opener>().map(|o| o.0.clone())
+}
+
 /// Opens Settings on a place (closing a dialog that asked).
 pub fn open(to: Goto, window: &mut Window, cx: &mut App) {
     let Some(shell) = cx.try_global::<Opener>().map(|o| o.0.clone()) else {

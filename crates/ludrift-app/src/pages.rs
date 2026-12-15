@@ -853,7 +853,10 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                                 .flex()
                                 .flex_col()
                                 .gap_4()
-                                .children(verdict_card(verdict.as_ref()))
+                                .children(verdict_card(
+                                    verdict.as_ref(),
+                                    (format!("#{}", game.id), game.name.clone()),
+                                ))
                                 .child(info_card(
                                     shell,
                                     &game,
@@ -2929,7 +2932,10 @@ fn query(text: &str) -> String {
 
 /// "Will it run here?": the verdict as a badge, this PC part by part as ticks, and what else it
 /// rests on as chips (ProtonDB's medal, anti-cheat, Steam Deck). Always open.
-fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div> {
+fn verdict_card(
+    verdict: Option<&Option<data::Verdict>>,
+    game: (String, String),
+) -> Option<gpui_kit::Div> {
     let v = match verdict? {
         None => {
             return Some(
@@ -3095,7 +3101,7 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
             t("pages-native-tip").into(),
         ));
     } else if let Some(tier) = v.protondb.as_deref() {
-        chips.push(protondb_chip(tier));
+        chips.push(protondb_chip(tier, game));
     }
     match &v.anticheat {
         Some(a) => {
@@ -3227,18 +3233,16 @@ fn chip(
 }
 
 /// ProtonDB's tier as its medal: the tier's own colour, as ProtonDB shows it.
-pub(crate) fn protondb_chip(tier: &str) -> AnyElement {
-    let medal = match tier {
-        "platinum" => gpui_kit::rgb(0xb4c7dc),
-        "gold" => gpui_kit::rgb(0xcfb53b),
-        "silver" => gpui_kit::rgb(0xa6a6a6),
-        "bronze" => gpui_kit::rgb(0xcd7f32),
-        "borked" => gpui_kit::rgb(0xff5c5c),
-        _ => theme::text_dim(),
-    };
+/// A click opens what players report (`game`: the game as the engine names it, and its name).
+pub(crate) fn protondb_chip(tier: &str, game: (String, String)) -> AnyElement {
+    let medal = crate::proton::medal(tier);
     let tip = tf("pages-protondb-tip", &[("tier", capitalised(tier).into())]);
     div()
         .id("chip-protondb")
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            crate::proton::open(game.0.clone(), game.1.clone(), window, cx)
+        })
         .flex()
         .items_center()
         .rounded_full()

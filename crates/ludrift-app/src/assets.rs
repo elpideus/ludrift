@@ -69,7 +69,15 @@ gpui_kit::assets::icon_assets!(
         Gauge,
         Zap,
         Film,
-        MonitorPlay
+        MonitorPlay,
+        Laptop,
+        ThumbsUp,
+        ThumbsDown,
+        SquareTerminal,
+        Cpu,
+        ChartLine,
+        ChartArea,
+        UsersRound,
     ]
 );
 

@@ -610,6 +610,13 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// What players report on ProtonDB about a game (`#12`, `steam:46500`).
+    pub fn proton_reports(&mut self, game: String, name: String, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| crate::proton::ProtonDb::new(engine, game, name, cx));
+        self.show_dialog(dialog, cx);
+    }
+
     /// A game's Windows folder: its backups, and making it new.
     pub fn backups(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();

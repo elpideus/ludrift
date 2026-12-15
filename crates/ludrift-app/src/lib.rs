@@ -54,6 +54,7 @@ pub mod setup;
 pub mod shell;
 pub mod store;
 pub mod theme;
+pub mod tint;
 pub mod tray;
 pub mod ways;
 

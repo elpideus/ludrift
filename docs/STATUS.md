@@ -262,6 +262,14 @@
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
+- **The game page** takes the colour at the bottom of its background picture: the page behind the cards
+  is tinted with it (dark enough, or light enough, to read; the buttons keep the accent), and the
+  picture fades into that colour. Scrolled past the picture, the Play bar stays at the top.
+- **The window's parts** for syncing (Settings → Sync: a folder, stop, the other computers), pictures
+  (Settings → Pictures: a SteamGridDB key, the kinds that come from it first, fetch now; a game's ⋯ →
+  Change pictures…: SteamGridDB's choices, a file, the store's again) and the Windows folder (⋯ →
+  Windows folder backups…: back up, put back, make it new with saves kept). The window syncs every
+  five minutes.
 - **The window by keyboard alone:** Tab and Shift+Tab go from control to control with a ring on the one
   in focus (Enter or Space presses it); in the games the arrows, Home and End choose one and Enter goes
   to its Play button; Escape closes what's on top (the palette, a dialog, a question, a panel); Ctrl+F
@@ -301,7 +309,7 @@
 
 ## Checks
 
-289 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+292 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -314,10 +322,8 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. the game page's background (blurred, tinted) and a Play bar that sticks to the top; panels that pop
-   out into a window of their own; density
-3. the window's parts for syncing and pictures (Settings rows, choosing a picture) and for prefix
-   backups
+2. panels that pop out into a window of their own; density
+3. the engine's own words in other languages (its errors, why a download waits)
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

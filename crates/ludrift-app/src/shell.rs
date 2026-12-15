@@ -172,6 +172,8 @@ pub struct Shell {
     pub(crate) play_focus: gpui_kit::FocusHandle,
     /// Each item of the rail, a stop of Tab.
     rail_focus: Vec<(RailItem, gpui_kit::FocusHandle)>,
+    /// The game page's scroll: past its background picture, the Play bar stays at the top.
+    pub(crate) details_scroll: gpui_kit::ScrollHandle,
     /// Scrolls the games to the one chosen by the arrows.
     pub(crate) games_scroll: gpui_kit::UniformListScrollHandle,
     /// How many covers a row holds, as last drawn.
@@ -318,6 +320,7 @@ impl Shell {
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
             games_scroll: gpui_kit::UniformListScrollHandle::new(),
+            details_scroll: gpui_kit::ScrollHandle::new(),
             per_row: std::cell::Cell::new(1),
             jobs,
             links,

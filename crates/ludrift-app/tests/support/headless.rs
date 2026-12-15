@@ -60,6 +60,8 @@ pub struct View {
     pub focus_games: bool,
     /// The pretend game selected (by its id: 1, 2, 3), instead of the first.
     pub select: Option<i64>,
+    /// The pretend games' background picture and logo (files).
+    pub hero: Option<(&'static str, &'static str)>,
     /// A dialog of the selected pretend game: "pictures" or "backups".
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
@@ -182,8 +184,11 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 for (id, name) in ["Cuphead", "Syberia", "Warframe"].into_iter().enumerate() {
-                    let game = serde_json::json!({ "id": id + 1, "name": name,
+                    let mut game = serde_json::json!({ "id": id + 1, "name": name,
                         "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
+                    if let Some((hero, logo)) = view.hero {
+                        game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
+                    }
                     l.games.extend(serde_json::from_value(game));
                 }
                 l.selected = Some(view.select.unwrap_or(1));

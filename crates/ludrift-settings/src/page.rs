@@ -56,17 +56,46 @@ pub struct Item {
     pub suggestion: Option<Suggestion>,
 }
 
+/// A preset the game can use: yours, or one its community profile offers.
+#[derive(Debug, Serialize)]
+pub struct PresetInfo {
+    pub id: String,
+    pub name: String,
+    pub help: String,
+    /// offered by the game's community profile
+    pub profile: bool,
+}
+
+/// A newer version of the game's community profile, waiting for you to take it.
+#[derive(Debug, Serialize)]
+pub struct ProfileUpdate {
+    pub version: u32,
+    pub changes: Vec<crate::profile::Change>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Page {
     /// The settings file's key, once the game has one.
     pub key: Option<String>,
     pub name: String,
     pub file: Option<PathBuf>,
-    /// The community profile describing the game.
+    /// The community profile describing the game: its id, name and version.
     pub profile: Option<String>,
+    pub profile_name: Option<String>,
+    pub profile_version: Option<u32>,
+    /// The Proton the profile's suggestions were tried with.
+    pub proton: Option<String>,
     pub notes: Vec<String>,
+    /// A newer version of the profile that waits for you (see `profiles take`).
+    pub update: Option<ProfileUpdate>,
+    /// The profile was updated and `profiles undo` can bring the one before back.
+    pub undo_update: bool,
     /// The preset in use (picked by hand, or none).
     pub preset: Option<String>,
+    /// The preset this game picked (else the one for every game applies).
+    pub pinned: Option<String>,
+    /// The presets this game can pick.
+    pub presets: Vec<PresetInfo>,
     pub groups: Vec<Group>,
     pub settings: Vec<Item>,
 }
@@ -76,7 +105,7 @@ fn profiles(paths: &Paths) -> Profiles {
 }
 
 /// The game's settings file, if it has one.
-fn existing(paths: &Paths, which: &Which) -> Result<Option<GameConfig>, String> {
+pub fn existing_game(paths: &Paths, which: &Which) -> Result<Option<GameConfig>, String> {
     if let Some(id) = which.steam_id {
         return Ok(config::game_for_steam(paths, id).0);
     }
@@ -132,19 +161,24 @@ fn new_game(
         key = format!("{base}-{n}");
         n += 1;
     }
+    let profile = profiles.for_store(store, id);
     let info = GameInfo {
         name,
-        engine: which
-            .dir
-            .as_deref()
-            .and_then(|d| ludrift_steam::engine_of(std::path::Path::new(d))),
+        profile: profile.map(|p| p.id.clone()),
+        engine: profile.and_then(|p| p.engine.clone()).or_else(|| {
+            which
+                .dir
+                .as_deref()
+                .and_then(|d| ludrift_steam::engine_of(std::path::Path::new(d)))
+        }),
         via: Some(store.clone()),
         store: Some(store.clone()),
         store_id: Some(id.clone()),
         ..Default::default()
     };
     let mut game = GameConfig::new(paths, &key, info);
-    for (k, v) in resolve::start_values(None, app.new_games) {
+    let pc = crate::facts::of_pc(crate::facts::Pc::here());
+    for (k, v) in resolve::start_values(profile, app.new_games, &pc) {
         game.set(&k, Some(v));
     }
     Ok(game)
@@ -152,7 +186,7 @@ fn new_game(
 
 /// A game's settings file key, making (and saving) the file the first time, as a first launch does.
 pub fn key(paths: &Paths, which: &Which) -> Result<String, String> {
-    if let Some(game) = existing(paths, which)? {
+    if let Some(game) = existing_game(paths, which)? {
         return Ok(game.key);
     }
     let app = AppConfig::load(paths)?;
@@ -204,18 +238,24 @@ fn new_steam_game(
         ..Default::default()
     };
     let mut game = GameConfig::new(paths, &key, info);
-    for (k, v) in resolve::start_values(profile, app.new_games) {
+    let pc = crate::facts::of_pc(crate::facts::Pc::here());
+    for (k, v) in resolve::start_values(profile, app.new_games, &pc) {
         game.set(&k, Some(v));
     }
     game
 }
 
-fn profile_of<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profile> {
+/// The community profile describing a game: the one its settings name, else one with its store id.
+pub fn profile_for<'a>(profiles: &'a Profiles, game: &GameConfig) -> Option<&'a Profile> {
     game.info
         .profile
         .as_deref()
         .and_then(|p| profiles.get(p))
         .or_else(|| game.info.steam.and_then(|s| profiles.for_steam(s)))
+        .or_else(|| match (&game.info.store, &game.info.store_id) {
+            (Some(store), Some(id)) => profiles.for_store(store, id),
+            _ => None,
+        })
 }
 
 /// A Steam game's install folder, from Steam's manifests.
@@ -235,20 +275,21 @@ fn page_of(
     saved: bool,
     dir: Option<&str>,
 ) -> Page {
-    let profile = profile_of(profiles, game);
+    let profile = profile_for(profiles, game);
     let schema = Schema::of(profile, Runner::of(&game.info));
     // the game's own pick, else the global quick switch
     let preset = game.pinned.as_deref().or(app.preset.as_deref());
-    let resolved = resolve::resolve(&schema, app, game, preset);
-    let open = resolve::open_suggestions(&schema, profile, game, &resolved);
+    let resolved = resolve::resolve(&schema, app, game, profile, preset);
     // what the game's folder and the PC allow (smart filtering): for the page only
-    let mut known = resolved.values.clone();
-    known.extend(crate::facts::facts(
+    let facts = crate::facts::facts(
         install_dir(game)
             .or_else(|| dir.map(PathBuf::from))
             .as_deref(),
-        &crate::facts::gpus(std::path::Path::new("/")),
-    ));
+        crate::facts::Pc::here(),
+    );
+    let open = resolve::open_suggestions(&schema, profile, game, &resolved, &facts);
+    let mut known = resolved.values.clone();
+    known.extend(facts);
     let settings = schema
         .settings
         .iter()
@@ -277,8 +318,36 @@ fn page_of(
         name: game.info.name.clone(),
         file: saved.then(|| game.path.clone()),
         profile: profile.map(|p| p.id.clone()),
+        profile_name: profile.map(|p| p.name.clone()),
+        profile_version: profile.map(|p| p.version),
+        proton: profile.and_then(|p| p.proton.clone()),
         notes: profile.map(|p| p.notes.clone()).unwrap_or_default(),
+        update: None,
+        undo_update: false,
         preset: resolved.preset,
+        pinned: game.pinned.clone(),
+        presets: app
+            .presets
+            .iter()
+            .map(|p| PresetInfo {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                help: String::new(),
+                profile: false,
+            })
+            .chain(
+                profile
+                    .into_iter()
+                    .flat_map(|p| &p.presets)
+                    .filter(|(id, _)| app.preset(id).is_none())
+                    .map(|(id, p)| PresetInfo {
+                        id: id.clone(),
+                        name: p.name.clone(),
+                        help: p.help.clone(),
+                        profile: true,
+                    }),
+            )
+            .collect(),
         groups: GROUPS.to_vec(),
         settings,
     }
@@ -289,13 +358,32 @@ fn page_of(
 pub fn view(paths: &Paths, which: &Which) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
-    match existing(paths, which)? {
-        Some(game) => Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref())),
+    let mut page = match existing_game(paths, which)? {
+        Some(game) => page_of(&app, &profiles, &game, true, which.dir.as_deref()),
         None => {
             let game = new_game(paths, &app, &profiles, which)?;
-            Ok(page_of(&app, &profiles, &game, false, which.dir.as_deref()))
+            page_of(&app, &profiles, &game, false, which.dir.as_deref())
         }
+    };
+    if let Some(id) = page.profile.clone() {
+        let current = profiles.get(&id);
+        // what changes on this PC: not suggestions for other PCs
+        let pc = crate::facts::of_pc(crate::facts::Pc::here());
+        page.update = profile::pending(paths, &id, current).map(|new| {
+            let here: Vec<&String> = new.suggestions_for(&pc).map(|(k, _)| k).collect();
+            let mut changes = current.map(|c| profile::diff(c, &new)).unwrap_or_default();
+            changes.retain(|c| match c {
+                profile::Change::Suggestion { key, .. } => here.contains(&key),
+                _ => true,
+            });
+            ProfileUpdate {
+                version: new.version,
+                changes,
+            }
+        });
+        page.undo_update = crate::community::can_undo(paths, &id);
     }
+    Ok(page)
 }
 
 /// Sets (or, with `null`, removes) some of a game's own values, then saves. Unknown settings are
@@ -307,11 +395,11 @@ pub fn set(
 ) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
-    let mut game = match existing(paths, which)? {
+    let mut game = match existing_game(paths, which)? {
         Some(g) => g,
         None => new_game(paths, &app, &profiles, which)?,
     };
-    let schema = Schema::of(profile_of(&profiles, &game), Runner::of(&game.info));
+    let schema = Schema::of(profile_for(&profiles, &game), Runner::of(&game.info));
     for (key, v) in values {
         if schema.get(key).is_none() {
             return Err(format!(
@@ -335,7 +423,7 @@ pub fn set(
 pub fn reset(paths: &Paths, which: &Which, keys: &[String]) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
-    let Some(mut game) = existing(paths, which)? else {
+    let Some(mut game) = existing_game(paths, which)? else {
         return view(paths, which);
     };
     let keys: Vec<String> = if keys.is_empty() {
@@ -469,7 +557,7 @@ fn backups_of(game: &GameConfig) -> Vec<PathBuf> {
 pub fn undo(paths: &Paths, which: &Which) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
-    let Some(game) = existing(paths, which)? else {
+    let Some(game) = existing_game(paths, which)? else {
         return Err("no settings yet: nothing to undo".into());
     };
     let Some(newest) = backups_of(&game).into_iter().next() else {
@@ -484,7 +572,7 @@ pub fn undo(paths: &Paths, which: &Which) -> Result<Page, String> {
     std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &game.path).map_err(|e| format!("{}: {e}", game.path.display()))?;
     std::fs::remove_file(&newest).ok();
-    let game = existing(paths, which)?.ok_or("the game's settings went missing")?;
+    let game = existing_game(paths, which)?.ok_or("the game's settings went missing")?;
     Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
 }
 

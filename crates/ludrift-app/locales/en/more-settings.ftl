@@ -25,3 +25,20 @@ more-settings-logos = Logos
 more-settings-icons = Icons
 more-settings-fetch-now = Fetch them now
 more-settings-fetched = Fetched.
+more-settings-profiles-title = Game profiles
+more-settings-profiles = Community profiles
+more-settings-profiles-count = { $count ->
+    [one] One profile. Downloaded { $ago }.
+   *[other] { $count } profiles. Downloaded { $ago }.
+}
+more-settings-profiles-never = Not downloaded yet.
+more-settings-profiles-update = Update now
+more-settings-profiles-current = Up to date.
+more-settings-profiles-got = { $new } new, { $updates } updated.
+more-settings-profiles-auto = Take updates automatically
+more-settings-profiles-auto-what = They change suggestions, never your values.
+more-settings-profiles-just = just now
+more-settings-profiles-waiting = Updates wait for you: { $names }. Each game's settings shows what changes.
+more-settings-profiles-share = Share yours
+more-settings-profiles-share-how = From a game's settings: Share.
+more-settings-profiles-open = Open the repository

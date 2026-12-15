@@ -97,6 +97,35 @@ struct UndoInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ProfileRef {
+    /// The profile's id (as `profiles list` shows it).
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OnInput {
+    on: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExportInput {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The file to write the profile to (it's replaced if it's there).
+    file: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PinInput {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The preset's id (`settings view` lists the game's), or null: the one for every game applies.
+    preset: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ChangesInput {
     /// Only this game's changes (its name).
     game: Option<String>,
@@ -418,6 +447,83 @@ impl Module for SettingsModule {
             },
         ));
         r.action(action(
+            "settings.preset",
+            "Picks a preset for one game (yours, or one its community profile offers; null: the preset for every game applies again).",
+            Safety::Changes,
+            |_, i: PinInput| {
+                crate::community::pin(&Paths::new(), &i.which, i.preset.as_deref())
+                    .map_err(ActionError::Failed)?;
+                Ok(serde_json::json!({ "preset": i.preset }))
+            },
+        ));
+        r.action(action(
+            "profiles.update",
+            "Downloads the community's game profiles (signed; never while a game starts): new ones go in, newer versions wait for you unless updates are automatic.",
+            Safety::Changes,
+            |_, _: NoInput| crate::community::update(&Paths::new()).map_err(ActionError::Failed),
+        ));
+        r.action(action(
+            "profiles.list",
+            "Lists the game profiles Ludrift knows, the updates waiting for you with what each changes, and when the community's were last downloaded.",
+            Safety::Reads,
+            |_, _: NoInput| crate::community::list(&Paths::new()).map_err(ActionError::Failed),
+        ));
+        r.action(action(
+            "profiles.take",
+            "Takes a profile update that waits (it changes what the game's page shows and suggests, never your values).",
+            Safety::Changes,
+            |_, i: ProfileRef| {
+                crate::community::take(&Paths::new(), &i.id).map_err(ActionError::Failed)?;
+                Ok(serde_json::json!({ "taken": i.id }))
+            },
+        ));
+        r.action(action(
+            "profiles.undo",
+            "Puts back the profile an update replaced (within a week); the update waits again.",
+            Safety::Changes,
+            |_, i: ProfileRef| {
+                crate::community::undo(&Paths::new(), &i.id).map_err(ActionError::Failed)?;
+                Ok(serde_json::json!({ "undone": i.id }))
+            },
+        ));
+        r.action(action(
+            "profiles.automatic",
+            "Turns automatic profile updates on or off (off: newer versions wait for you to take them).",
+            Safety::Changes,
+            |_, i: OnInput| {
+                let paths = Paths::new();
+                let mut app = config::AppConfig::load(&paths).map_err(ActionError::Failed)?;
+                app.set_option("auto_profile_updates", Value::Bool(i.on));
+                app.save().map_err(ActionError::Failed)?;
+                Ok(serde_json::json!({ "automatic": i.on }))
+            },
+        ));
+        r.action(action(
+            "profiles.export",
+            "Writes a profile made from one game's settings (see profiles draft) to a file.",
+            Safety::Changes,
+            |_, i: ExportInput| {
+                let paths = Paths::new();
+                let game =
+                    crate::community::game_of(&paths, &i.which).map_err(ActionError::Failed)?;
+                let d = crate::community::draft(&paths, &game).map_err(ActionError::Failed)?;
+                let file = paths.expand(&i.file);
+                std::fs::write(&file, &d.text)
+                    .map_err(|e| ActionError::failed(format!("{}: {e}", file.display())))?;
+                Ok(serde_json::json!({ "file": file, "id": d.id }))
+            },
+        ));
+        r.action(action(
+            "profiles.draft",
+            "Makes a game profile from one game's settings, to share: its text, its file in the community repository, and the page that submits it.",
+            Safety::Reads,
+            |_, which: crate::page::Which| {
+                let paths = Paths::new();
+                let game = crate::community::game_of(&paths, &which).map_err(ActionError::Failed)?;
+                crate::community::draft(&paths, &game).map_err(ActionError::Failed)
+            },
+        ));
+        r.action(action(
             "settings.paths",
             "Shows where the settings, the community profiles and the launch log are kept.",
             Safety::Reads,
@@ -437,6 +543,20 @@ impl Module for SettingsModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_preset_pick_reads_with_its_game() {
+        let i: super::PinInput = serde_json::from_value(
+            serde_json::json!({ "steam_id": 892970, "preset": "steam-deck" }),
+        )
+        .unwrap();
+        assert_eq!(i.which.steam_id, Some(892970));
+        assert_eq!(i.preset.as_deref(), Some("steam-deck"));
+        let i: super::PinInput =
+            serde_json::from_value(serde_json::json!({ "game": "valheim", "preset": null }))
+                .unwrap();
+        assert_eq!(i.preset, None);
+    }
+
     #[test]
     fn proton_builds_match_and_order() {
         assert_eq!(

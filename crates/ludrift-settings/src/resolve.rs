@@ -54,10 +54,22 @@ impl Resolved {
     }
 }
 
+/// A preset's values: yours (settings.toml) first, else one the game's profile offers.
+pub fn preset_values<'a>(
+    app: &'a AppConfig,
+    profile: Option<&'a Profile>,
+    id: &str,
+) -> Option<&'a BTreeMap<String, Value>> {
+    app.preset(id)
+        .map(|p| &p.values)
+        .or_else(|| profile.and_then(|p| p.presets.get(id)).map(|p| &p.values))
+}
+
 pub fn resolve(
     schema: &Schema,
     app: &AppConfig,
     game: &GameConfig,
+    profile: Option<&Profile>,
     preset: Option<&str>,
 ) -> Resolved {
     let mut values = BTreeMap::new();
@@ -73,9 +85,9 @@ pub fn resolve(
     put(&game.values, Source::Game);
     let mut used = None;
     if let Some(id) = preset
-        && let Some(p) = app.preset(id)
+        && let Some(p) = preset_values(app, profile, id)
     {
-        put(&p.values, Source::Preset(id.into()));
+        put(p, Source::Preset(id.into()));
         if let Some(own) = game.presets.get(id) {
             put(own, Source::GamePreset(id.into()));
         }
@@ -116,18 +128,20 @@ pub enum PresetWhy {
 pub fn pick_preset(
     app: &AppConfig,
     game: &GameConfig,
+    profile: Option<&Profile>,
     asked: Option<&str>,
 ) -> (Option<String>, PresetWhy) {
+    let known = |id: &str| preset_values(app, profile, id).is_some();
     if let Some(a) = asked {
         if a == "none" || a.is_empty() {
             return (None, PresetWhy::Asked);
         }
-        if app.preset(a).is_some() {
+        if known(a) {
             return (Some(a.into()), PresetWhy::Asked);
         }
     }
     if let Some(p) = &game.pinned
-        && app.preset(p).is_some()
+        && known(p)
     {
         return (Some(p.clone()), PresetWhy::Pinned);
     }
@@ -139,28 +153,33 @@ pub fn pick_preset(
     (None, PresetWhy::None)
 }
 
-/// The values a game starts with the first time Ludrift meets it.
-pub fn start_values(profile: Option<&Profile>, new_games: NewGames) -> BTreeMap<String, Value> {
+/// The values a game starts with the first time Ludrift meets it: its profile's suggestions that
+/// hold on this PC (`facts`), when you start new games from them.
+pub fn start_values(
+    profile: Option<&Profile>,
+    new_games: NewGames,
+    facts: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Value> {
     match (profile, new_games) {
         (Some(p), NewGames::Suggested) => p
-            .suggest
-            .iter()
+            .suggestions_for(facts)
             .map(|(k, s)| (k.clone(), s.value.clone()))
             .collect(),
         _ => BTreeMap::new(),
     }
 }
 
-/// Suggestions that differ from the game's value and that you haven't hidden.
+/// Suggestions that hold on this PC (`facts`), differ from the game's value and that you haven't
+/// hidden.
 pub fn open_suggestions(
     schema: &Schema,
     profile: Option<&Profile>,
     game: &GameConfig,
     base: &Resolved,
+    facts: &BTreeMap<String, Value>,
 ) -> Vec<String> {
     let Some(p) = profile else { return Vec::new() };
-    p.suggest
-        .iter()
+    p.suggestions_for(facts)
         .filter(|(k, s)| {
             schema.get(k).is_some_and(|d| !d.hidden)
                 && !base.values.get(*k).is_some_and(|v| v.same(&s.value))
@@ -211,7 +230,7 @@ mod tests {
         game.set_preset("work", "render_scale", Some(Value::Int(100)));
         let schema = Schema::for_game(None);
 
-        let base = resolve(&schema, &app, &game, None);
+        let base = resolve(&schema, &app, &game, None, None);
         assert_eq!(base.get("mangohud"), Value::Bool(true));
         assert_eq!(base.source["mangohud"], Source::AllGames);
         assert_eq!(base.get("render_scale"), Value::Int(75));
@@ -219,12 +238,15 @@ mod tests {
         assert_eq!(base.get("engine"), Value::str("unreal"));
 
         // nothing picked: no preset
-        assert_eq!(pick_preset(&app, &game, None), (None, PresetWhy::None));
+        assert_eq!(
+            pick_preset(&app, &game, None, None),
+            (None, PresetWhy::None)
+        );
         // the global quick switch
         app.set_global_preset(Some("work"));
-        let (p, why) = pick_preset(&app, &game, None);
+        let (p, why) = pick_preset(&app, &game, None, None);
         assert_eq!((p.as_deref(), why), (Some("work"), PresetWhy::Global));
-        let work = resolve(&schema, &app, &game, p.as_deref());
+        let work = resolve(&schema, &app, &game, None, p.as_deref());
         assert_eq!(work.get("frame_cap"), Value::Int(60));
         assert_eq!(work.get("render_scale"), Value::Int(100));
         assert_eq!(
@@ -232,15 +254,15 @@ mod tests {
             Source::GamePreset("work".into())
         );
         // asked for beats everything; "none" means none
-        assert_eq!(pick_preset(&app, &game, Some("none")).0, None);
+        assert_eq!(pick_preset(&app, &game, None, Some("none")).0, None);
         app.set_global_preset(None);
         assert_eq!(
-            pick_preset(&app, &game, Some("work")).0.as_deref(),
+            pick_preset(&app, &game, None, Some("work")).0.as_deref(),
             Some("work")
         );
         game.pin(Some("work"));
         assert_eq!(
-            pick_preset(&app, &game, None),
+            pick_preset(&app, &game, None, None),
             (Some("work".into()), PresetWhy::Pinned)
         );
     }
@@ -255,22 +277,35 @@ mod tests {
         .unwrap();
         let schema = Schema::for_game(Some(&profile));
         let mut game = GameConfig::new(&paths, "g", GameInfo::default());
-        for (k, v) in start_values(Some(&profile), crate::config::NewGames::Suggested) {
+        for (k, v) in start_values(
+            Some(&profile),
+            crate::config::NewGames::Suggested,
+            &BTreeMap::new(),
+        ) {
             game.set(&k, Some(v));
         }
         game.set("render_scale", Some(Value::Int(75)));
-        let base = resolve(&schema, &app, &game, None);
+        let base = resolve(&schema, &app, &game, None, None);
         assert_eq!(
             base.get("render_scale"),
             Value::Int(75),
             "your value, not the suggestion"
         );
         assert_eq!(
-            open_suggestions(&schema, Some(&profile), &game, &base),
+            open_suggestions(&schema, Some(&profile), &game, &base, &BTreeMap::new()),
             vec!["render_scale".to_string()]
         );
         game.dismiss("render_scale", Some(Value::Int(67)));
-        assert!(open_suggestions(&schema, Some(&profile), &game, &base).is_empty());
-        assert!(start_values(Some(&profile), crate::config::NewGames::Defaults).is_empty());
+        assert!(
+            open_suggestions(&schema, Some(&profile), &game, &base, &BTreeMap::new()).is_empty()
+        );
+        assert!(
+            start_values(
+                Some(&profile),
+                crate::config::NewGames::Defaults,
+                &BTreeMap::new()
+            )
+            .is_empty()
+        );
     }
 }

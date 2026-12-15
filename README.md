@@ -85,4 +85,5 @@ history.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). Community profile data will be CC BY-SA 4.0.
+GPL-3.0-or-later. See [LICENSE](LICENSE). The community's game profiles live in
+[ludrift-profiles](https://github.com/elpideus/ludrift-profiles), under CC BY-SA 4.0.

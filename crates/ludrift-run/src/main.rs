@@ -32,6 +32,8 @@ ludrift-run: game launch settings
   ludrift-run --list                       the games Ludrift knows
   ludrift-run --check-profiles=DIR         check a folder of game profiles as the profiles repository does
   ludrift-run --bundle-profiles=DIR        print the bundle of a folder of profiles (JSON), as Ludrift downloads it
+  ludrift-run --sign=FILE                  sign FILE (the bundle) into FILE.sig, with the key in LUDRIFT_PROFILES_KEY
+  ludrift-run --new-profiles-key=DIR       make a key to sign bundles with: DIR/profiles.key (secret) and .pub
   ludrift-run --version
 
 Settings: ~/.config/ludrift/ (settings.toml, games/*.toml). Log: ~/.local/state/ludrift/launch.log
@@ -45,6 +47,8 @@ struct Opts {
     list: bool,
     check_profiles: Option<String>,
     bundle_profiles: Option<String>,
+    sign: Option<String>,
+    new_key: Option<String>,
     help: bool,
     version: bool,
 }
@@ -127,6 +131,10 @@ fn main() -> ExitCode {
             _ if a.starts_with("--bundle-profiles=") => {
                 o.bundle_profiles = Some(a["--bundle-profiles=".len()..].to_string())
             }
+            _ if a.starts_with("--sign=") => o.sign = Some(a["--sign=".len()..].to_string()),
+            _ if a.starts_with("--new-profiles-key=") => {
+                o.new_key = Some(a["--new-profiles-key=".len()..].to_string())
+            }
             _ => break,
         }
         args.remove(0);
@@ -174,8 +182,92 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(file) = &o.sign {
+        return match sign(&paths.expand(file)) {
+            Ok(sig) => {
+                println!("{}", sig.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if let Some(dir) = &o.new_key {
+        return match new_key(&paths.expand(dir)) {
+            Ok(public) => {
+                println!("{public}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     with_own_way(&mut args, way);
     launch(&paths, &o, args)
+}
+
+// ------------------------------------------------------------------------------------------ signing
+
+/// Signs a file (the profile bundle) with the secret key in LUDRIFT_PROFILES_KEY (the text of a
+/// profiles.key): the signature goes beside it, FILE.sig. Gives the signature's path.
+fn sign(file: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let key = std::env::var("LUDRIFT_PROFILES_KEY")
+        .map_err(|_| "LUDRIFT_PROFILES_KEY isn't set (the text of profiles.key)".to_string())?;
+    let sk = minisign::SecretKeyBox::from_string(key.trim())
+        .and_then(|b| b.into_unencrypted_secret_key())
+        .map_err(|e| format!("LUDRIFT_PROFILES_KEY: {e}"))?;
+    let data = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("bundle");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let sig = minisign::sign(
+        None,
+        &sk,
+        std::io::Cursor::new(data),
+        Some(&format!("timestamp:{now}\tfile:{name}")),
+        Some("signed by the Ludrift profiles repository"),
+    )
+    .map_err(|e| e.to_string())?;
+    let out = std::path::PathBuf::from(format!("{}.sig", file.display()));
+    std::fs::write(&out, sig.into_string()).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
+}
+
+/// Makes the key pair bundles are signed with: DIR/profiles.key, secret (only you can read it), and
+/// DIR/profiles.pub. Gives the public key as Ludrift's code holds it. Never replaces a key.
+fn new_key(dir: &std::path::Path) -> Result<String, String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let secret = dir.join("profiles.key");
+    if secret.exists() {
+        return Err(format!("{} is already there", secret.display()));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+        .map_err(|e| e.to_string())?;
+    let sk = pair
+        .sk
+        .to_box(Some("Ludrift profiles: secret key"))
+        .map_err(|e| e.to_string())?
+        .into_string();
+    let pk = pair.pk.to_box().map_err(|e| e.to_string())?.into_string();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&secret)
+        .and_then(|mut f| f.write_all(sk.as_bytes()))
+        .map_err(|e| format!("{}: {e}", secret.display()))?;
+    std::fs::write(dir.join("profiles.pub"), &pk).map_err(|e| e.to_string())?;
+    Ok(pair.pk.to_base64())
 }
 
 // ------------------------------------------------------------------------------------------ launch
@@ -285,11 +377,19 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         return start_as_is(paths, o, &args, &why);
     }
 
-    let profile = game.info.profile.as_deref().and_then(|id| profiles.get(id));
+    let profile = game
+        .info
+        .profile
+        .as_deref()
+        .and_then(|id| profiles.get(id))
+        .or_else(|| match (&game.info.store, &game.info.store_id) {
+            (Some(store), Some(id)) => profiles.for_store(store, id),
+            _ => None,
+        });
     let schema = Schema::of(profile, runner);
     let screens = screen::screens();
-    let (preset, why) = resolve::pick_preset(&app, &game, o.preset.as_deref());
-    let values = resolve::resolve(&schema, &app, &game, preset.as_deref());
+    let (preset, why) = resolve::pick_preset(&app, &game, profile, o.preset.as_deref());
+    let values = resolve::resolve(&schema, &app, &game, profile, preset.as_deref());
     let host = Host::detect(paths);
     let p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
     let preset_text = match (&preset, &why) {

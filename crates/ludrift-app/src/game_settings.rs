@@ -34,12 +34,65 @@ pub struct SettingsPage {
     pub key: Option<String>,
     pub profile: Option<String>,
     #[serde(default)]
+    pub profile_name: Option<String>,
+    #[serde(default)]
+    pub profile_version: Option<u32>,
+    /// The Proton the profile's suggestions were tried with.
+    #[serde(default)]
+    pub proton: Option<String>,
+    /// A newer version of the profile, waiting.
+    #[serde(default)]
+    pub update: Option<ProfileUpdate>,
+    /// An update was taken lately: Undo puts the profile before it back.
+    #[serde(default)]
+    pub undo_update: bool,
+    /// The preset this game picked (else the one for every game, `preset`, applies).
+    #[serde(default)]
+    pub pinned: Option<String>,
+    #[serde(default)]
+    pub presets: Vec<PresetInfo>,
+    #[serde(default)]
     pub notes: Vec<String>,
     pub preset: Option<String>,
     #[serde(default)]
     pub groups: Vec<GroupInfo>,
     #[serde(default)]
     pub settings: Vec<Setting>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PresetInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub help: String,
+    /// offered by the game's community profile
+    #[serde(default)]
+    pub profile: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ProfileUpdate {
+    pub version: u32,
+    /// What it changes (`profile::Change`, tagged by `type`).
+    #[serde(default)]
+    pub changes: Vec<Value>,
+}
+
+/// A profile made from the game's settings (`profiles draft`).
+#[derive(Clone, Debug, Deserialize)]
+struct Draft {
+    id: String,
+    text: String,
+    submit: String,
+}
+
+/// What Share does with the game's settings as a profile.
+#[derive(Clone, Copy, PartialEq)]
+enum Share {
+    Copy,
+    Save,
+    Submit,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -145,6 +198,8 @@ pub struct GameSettings {
     pub popped: bool,
     /// Only what differs from Ludrift's defaults (the Changed view).
     changed_only: bool,
+    /// What the last Share, preset or update did.
+    note: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -191,6 +246,7 @@ impl GameSettings {
             position: drag::Position::default(),
             popped: false,
             changed_only: false,
+            note: None,
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -245,6 +301,327 @@ impl GameSettings {
         let input = self.input(json!({ "values": values }));
         self.load("settings.set", input, cx);
         cx.notify();
+    }
+
+    /// Picks a preset for this game (None: the one for every game applies).
+    fn pick_preset(&mut self, preset: Option<String>, cx: &mut Context<Self>) {
+        self.saving = true;
+        self.note = None;
+        data::call(
+            &self.engine,
+            "settings.preset",
+            self.input(json!({ "preset": preset })),
+            cx,
+            |this: &mut GameSettings, r: Result<Value, String>, cx| {
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load("settings.view", this.which.clone(), cx);
+            },
+        );
+        cx.notify();
+    }
+
+    /// Takes the profile update that waits, or undoes the last one taken.
+    fn profile_update(&mut self, take: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.page.as_ref().and_then(|p| p.profile.clone()) else {
+            return;
+        };
+        self.saving = true;
+        self.note = None;
+        data::call(
+            &self.engine,
+            if take {
+                "profiles.take"
+            } else {
+                "profiles.undo"
+            },
+            json!({ "id": id }),
+            cx,
+            |this: &mut GameSettings, r: Result<Value, String>, cx| {
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load("settings.view", this.which.clone(), cx);
+            },
+        );
+        cx.notify();
+    }
+
+    /// The game's settings as a profile: copied, saved to a file, or opened in the browser to
+    /// submit to the community's repository.
+    fn share(&mut self, how: Share, cx: &mut Context<Self>) {
+        self.note = None;
+        self.error = None;
+        data::call(
+            &self.engine,
+            "profiles.draft",
+            self.input(json!({})),
+            cx,
+            move |this: &mut GameSettings, r: Result<Draft, String>, cx| match r {
+                Err(e) => this.error = Some(e),
+                Ok(d) => match how {
+                    Share::Copy => {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(d.text));
+                        this.note = Some(t("game-settings-copied").into());
+                    }
+                    Share::Submit => {
+                        crate::pages::open(&d.submit);
+                        this.note = Some(t("game-settings-submitted").into());
+                    }
+                    Share::Save => this.save_as(&d.id, cx),
+                },
+            },
+        );
+        cx.notify();
+    }
+
+    /// Asks where to save the profile, then writes it there (`profiles export`).
+    fn save_as(&mut self, id: &str, cx: &mut Context<Self>) {
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let asked = cx.prompt_for_new_path(&home, Some(&format!("{id}.toml")));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(file))) = asked.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let file = file.display().to_string();
+                data::call(
+                    &this.engine,
+                    "profiles.export",
+                    this.input(json!({ "file": file })),
+                    cx,
+                    move |this: &mut GameSettings, r: Result<Value, String>, _| match r {
+                        Ok(_) => {
+                            this.note = Some(
+                                tf("game-settings-saved", &[("file", file.clone().into())]).into(),
+                            )
+                        }
+                        Err(e) => this.error = Some(e),
+                    },
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One change a profile update makes, in words.
+    fn change_text(&self, c: &Value) -> String {
+        let s = |k: &str| c[k].as_str().unwrap_or_default().to_string();
+        let label = s("label");
+        match c["type"].as_str().unwrap_or_default() {
+            "new_setting" => tf("game-settings-change-new", &[("label", label.into())]),
+            "removed_setting" => tf(
+                "game-settings-change-removed",
+                &[("label", label.into()), ("why", s("why").into())],
+            ),
+            "suggestion" => {
+                let value = self
+                    .page
+                    .as_ref()
+                    .and_then(|p| p.settings.iter().find(|x| x.key == s("key")))
+                    .map(|x| x.show(&c["value"]))
+                    .unwrap_or_else(|| c["value"].to_string());
+                tf(
+                    "game-settings-change-suggests",
+                    &[
+                        ("label", label.into()),
+                        ("value", value.into()),
+                        ("why", s("why").into()),
+                    ],
+                )
+            }
+            "dropped_suggestion" => tf("game-settings-change-dropped", &[("label", label.into())]),
+            "new_choice" => tf(
+                "game-settings-change-choice",
+                &[("label", label.into()), ("choice", s("choice").into())],
+            ),
+            "new_preset" => tf("game-settings-change-preset", &[("name", s("name").into())]),
+            "notes" => t("game-settings-change-notes").into(),
+            "name" => tf("game-settings-change-name", &[("name", s("name").into())]),
+            _ => String::new(),
+        }
+    }
+
+    /// The row under the header: the preset this game uses, and Share.
+    fn tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let page = self.page.as_ref()?;
+        let name_of = |id: &str| {
+            page.presets
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(|| id.to_string(), |p| p.name.clone())
+        };
+        let every = page
+            .preset
+            .as_deref()
+            .filter(|_| page.pinned.is_none())
+            .map(name_of);
+        let label = match (&page.pinned, &every) {
+            (Some(p), _) => name_of(p),
+            (None, Some(e)) => tf(
+                "game-settings-preset-every",
+                &[("preset", e.as_str().into())],
+            ),
+            (None, None) => t("game-settings-preset-none").into(),
+        };
+        let entity = cx.entity().downgrade();
+        let presets = page.presets.clone();
+        let pinned = page.pinned.clone();
+        let picker = (!presets.is_empty()).then(|| {
+            let none = match &every {
+                Some(e) => tf(
+                    "game-settings-preset-every",
+                    &[("preset", e.as_str().into())],
+                ),
+                None => t("game-settings-preset-none").into(),
+            };
+            Button::new("game-settings-preset")
+                .outline()
+                .small()
+                .label(tf(
+                    "game-settings-preset-button",
+                    &[("preset", label.into())],
+                ))
+                .dropdown_menu(move |mut menu, _, _| {
+                    let pick = |preset: Option<String>| {
+                        let entity = entity.clone();
+                        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                            entity
+                                .update(cx, |p, cx| p.pick_preset(preset.clone(), cx))
+                                .ok();
+                        }
+                    };
+                    menu = menu.item(
+                        PopupMenuItem::new(none.clone())
+                            .checked(pinned.is_none())
+                            .on_click(pick(None)),
+                    );
+                    for p in &presets {
+                        let label = if p.profile {
+                            tf(
+                                "game-settings-preset-profile",
+                                &[("preset", p.name.as_str().into())],
+                            )
+                        } else {
+                            p.name.clone()
+                        };
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(pinned.as_deref() == Some(p.id.as_str()))
+                                .on_click(pick(Some(p.id.clone()))),
+                        );
+                    }
+                    menu
+                })
+        });
+        let entity = cx.entity().downgrade();
+        let share = page.key.is_some().then(|| {
+            Button::new("game-settings-share")
+                .ghost()
+                .small()
+                .label(t("game-settings-share"))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (how, words) in [
+                        (Share::Copy, "game-settings-share-copy"),
+                        (Share::Save, "game-settings-share-save"),
+                        (Share::Submit, "game-settings-share-submit"),
+                    ] {
+                        let entity = entity.clone();
+                        menu = menu.item(PopupMenuItem::new(t(words)).on_click(move |_, _, cx| {
+                            entity.update(cx, |p, cx| p.share(how, cx)).ok();
+                        }));
+                    }
+                    menu
+                })
+        });
+        if picker.is_none() && share.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(picker)
+                .child(div().flex_1())
+                .children(share)
+                .into_any_element(),
+        )
+    }
+
+    /// The card for a profile update that waits (with what it changes), or Undo after one.
+    fn update_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let page = self.page.as_ref()?;
+        if let Some(u) = &page.update {
+            let lines: Vec<String> = u
+                .changes
+                .iter()
+                .map(|c| self.change_text(c))
+                .filter(|l| !l.is_empty())
+                .collect();
+            return Some(
+                div()
+                    .mb_2()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(theme::card())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tf(
+                                        "game-settings-update",
+                                        &[("version", u.version.into())],
+                                    )),
+                            )
+                            .child(
+                                Button::new("game-settings-update-take")
+                                    .small()
+                                    .label(t("game-settings-update-take"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.profile_update(true, cx)),
+                                    ),
+                            ),
+                    )
+                    .children(
+                        lines
+                            .into_iter()
+                            .map(|l| div().text_xs().text_color(theme::text_dim()).child(l)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        page.undo_update.then(|| {
+            div()
+                .mb_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(div().flex_1().child(t("game-settings-updated")))
+                .child(
+                    Button::new("game-settings-update-undo")
+                        .ghost()
+                        .small()
+                        .label(t("game-settings-update-undo"))
+                        .on_click(cx.listener(|this, _, _, cx| this.profile_update(false, cx))),
+                )
+                .into_any_element()
+        })
     }
 
     /// Puts the settings back as they were before the last change.
@@ -582,11 +959,15 @@ impl Render for GameSettings {
                                 Some(p) if p.key.is_none() => {
                                     t("game-settings-defaults").to_string()
                                 }
-                                Some(p) => match &p.profile {
-                                    Some(profile) => {
-                                        tf("game-settings-profile", &[("profile", profile.into())])
-                                    }
-                                    None => t("game-settings-no-profile").into(),
+                                Some(p) => match (&p.profile_name, p.profile_version) {
+                                    (Some(profile), Some(version)) => tf(
+                                        "game-settings-profile",
+                                        &[
+                                            ("profile", profile.as_str().into()),
+                                            ("version", version.into()),
+                                        ],
+                                    ),
+                                    _ => t("game-settings-no-profile").into(),
                                 },
                                 None => t("game-settings-loading").into(),
                             }),
@@ -661,7 +1042,18 @@ impl Render for GameSettings {
                     })),
             );
 
+        let tools = self.tools(cx);
         let mut body: Vec<AnyElement> = Vec::new();
+        if let Some(n) = &self.note {
+            body.push(
+                div()
+                    .text_xs()
+                    .text_color(theme::accent())
+                    .child(n.clone())
+                    .into_any_element(),
+            );
+        }
+        body.extend(self.update_card(cx));
         if let Some(e) = &self.error {
             body.push(
                 div()
@@ -674,15 +1066,29 @@ impl Render for GameSettings {
             );
         }
         if let Some(page) = self.page.clone() {
-            for note in &page.notes {
+            // the profile's notes, and the Proton its suggestions were tried with
+            let lines: Vec<String> = page
+                .notes
+                .iter()
+                .cloned()
+                .chain(
+                    page.proton
+                        .as_ref()
+                        .map(|p| tf("game-settings-proton", &[("proton", p.as_str().into())])),
+                )
+                .collect();
+            if !lines.is_empty() {
                 body.push(
                     div()
                         .p_3()
                         .rounded_lg()
                         .bg(theme::card())
+                        .flex()
+                        .flex_col()
+                        .gap_1()
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child(note.clone())
+                        .children(lines.into_iter().map(|l| div().child(l)))
                         .into_any_element(),
                 );
             }
@@ -751,6 +1157,7 @@ impl Render for GameSettings {
             .text_color(theme::text())
             .occlude()
             .child(header)
+            .children(tools)
             .child(
                 div()
                     .id("game-settings-body")

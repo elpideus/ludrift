@@ -947,6 +947,14 @@ mod tests {
         assert_eq!(plain_error(&dropped, true, &[]), "Video unreachable.");
     }
 
+    /// The window can keep a player anywhere, and hand frames to other threads.
+    #[test]
+    fn players_and_frames_cross_threads() {
+        fn send_sync<T: Send + Sync>() {}
+        send_sync::<Player>();
+        send_sync::<Frame>();
+    }
+
     #[test]
     fn addresses_and_paths() {
         assert_eq!(

@@ -1,6 +1,7 @@
 //! The command palette (Ctrl+K): one search box over the window's commands and every game.
 
 use crate::data::Library;
+use crate::i18n::{t, tf};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName};
 
@@ -30,6 +31,11 @@ pub struct Entry {
     pub keywords: Vec<String>,
 }
 
+/// More words the search matches, from a message that lists them with spaces between.
+fn keywords(words: &str) -> Vec<String> {
+    words.split_whitespace().map(str::to_string).collect()
+}
+
 fn entry(cmd: Cmd, label: impl Into<String>, icon: impl Into<Icon>) -> Entry {
     Entry {
         cmd,
@@ -45,33 +51,45 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
     let mut commands = Vec::new();
     if let Some(g) = library.selected_game() {
         if g.installed {
-            let mut play = entry(Cmd::Play(g.id), format!("Play {}", g.name), IconName::Play);
-            play.keywords = vec!["launch".into(), "start".into()];
+            let mut play = entry(
+                Cmd::Play(g.id),
+                tf("palette-play", &[("game", g.name.as_str().into())]),
+                IconName::Play,
+            );
+            play.keywords = keywords(t("palette-play-keywords"));
             commands.push(play);
         }
         commands.push(entry(
             Cmd::GameSettings,
-            format!("{} settings", g.name),
+            tf("palette-game-settings", &[("game", g.name.as_str().into())]),
             IconName::Settings2,
         ));
     }
-    let mut refresh = entry(Cmd::Refresh, "Refresh library", IconName::RefreshCw);
-    refresh.keywords = vec!["reload".into(), "scan".into()];
+    let mut refresh = entry(Cmd::Refresh, t("palette-refresh"), IconName::RefreshCw);
+    refresh.keywords = keywords(t("palette-refresh-keywords"));
     commands.push(refresh);
-    let mut installed = entry(Cmd::InstalledOnly, "Installed only", Lucide::HardDrive);
+    let mut installed = entry(
+        Cmd::InstalledOnly,
+        t("palette-installed-only"),
+        Lucide::HardDrive,
+    );
     installed.checked = library.installed_only;
-    installed.keywords = vec!["filter".into()];
+    installed.keywords = keywords(t("palette-filter-keywords"));
     commands.push(installed);
-    let mut favorites = entry(Cmd::FavoritesOnly, "Favourites only", IconName::Star);
+    let mut favorites = entry(
+        Cmd::FavoritesOnly,
+        t("palette-favourites-only"),
+        IconName::Star,
+    );
     favorites.checked = library.favorites_only;
-    favorites.keywords = vec!["filter".into()];
+    favorites.keywords = keywords(t("palette-filter-keywords"));
     commands.push(favorites);
     let column = entry(
         Cmd::ToggleColumn,
         if library.folded {
-            "Show library"
+            t("palette-show-library")
         } else {
-            "Hide library"
+            t("palette-hide-library")
         },
         if library.folded {
             IconName::PanelLeftOpen
@@ -80,8 +98,8 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
         },
     );
     commands.push(column);
-    let mut settings = entry(Cmd::Settings, "Settings", IconName::Settings);
-    settings.keywords = vec!["ai".into(), "preferences".into()];
+    let mut settings = entry(Cmd::Settings, t("palette-settings"), IconName::Settings);
+    settings.keywords = keywords(t("palette-settings-keywords"));
     commands.push(settings);
 
     let mut games: Vec<Entry> = library

@@ -2,6 +2,7 @@
 //! which one Play takes and adds one's own: another program, other arguments.
 
 use crate::data;
+use crate::i18n::{t, tf};
 use crate::panels::{modal, radio};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -58,8 +59,9 @@ impl Ways {
         let mut input =
             |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let (new_name, program, args) = (
-            input("With mods"),
-            input("The game itself"),
+            input(t("ways-name-hint")),
+            input(t("ways-program-hint")),
+            // an argument, as typed
             input("-skipintro"),
         );
         let dialog = Ways {
@@ -126,7 +128,7 @@ impl Ways {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(t("ways-choose-prompt").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = picked.await else { return };
@@ -152,7 +154,10 @@ impl Ways {
                         }
                     }
                     Ok(None) => {}
-                    Err(e) => this.error = Some(format!("The file picker didn't open: {e}")),
+                    Err(e) => {
+                        this.error =
+                            Some(tf("ways-picker-failed", &[("error", e.to_string().into())]))
+                    }
                 }
                 cx.notify();
             })
@@ -205,7 +210,7 @@ impl Ways {
                         .ghost()
                         .small()
                         .icon(IconName::Delete)
-                        .tooltip("Remove")
+                        .tooltip(t("ways-remove"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.ask("ways.remove", json!({ "way": gone }), false, cx)
@@ -244,24 +249,24 @@ impl Ways {
             .border_1()
             .border_color(theme::edge())
             .child(line(
-                "Name",
+                t("ways-name"),
                 Input::new(&self.new_name).small().into_any_element(),
             ))
             .child(
                 line(
-                    "Program",
+                    t("ways-program"),
                     Input::new(&self.program).small().into_any_element(),
                 )
                 .child(
                     Button::new("way-choose")
                         .ghost()
                         .small()
-                        .label("Choose…")
+                        .label(t("ways-choose"))
                         .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx))),
                 ),
             )
             .child(line(
-                "Arguments",
+                t("ways-arguments"),
                 Input::new(&self.args).small().into_any_element(),
             ))
             .child(
@@ -274,12 +279,12 @@ impl Ways {
                             .flex_1()
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child("It runs with the game's Proton, files and settings."),
+                            .child(t("ways-runs-with")),
                     )
                     .child(
                         Button::new("way-add")
                             .small()
-                            .label("Add")
+                            .label(t("ways-add"))
                             .loading(self.busy)
                             .disabled(self.busy || self.new_name.read(cx).value().trim().is_empty())
                             .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
@@ -297,7 +302,7 @@ impl Render for Ways {
             div()
                 .text_sm()
                 .text_color(theme::text_dim())
-                .child("Pick the one Play starts. The others are behind its arrow.")
+                .child(t("ways-pick"))
                 .into_any_element(),
             div()
                 .id("ways-list")
@@ -318,7 +323,7 @@ impl Render for Ways {
         }));
         modal(
             520.,
-            format!("Ways to start {}", self.name),
+            tf("ways-title", &[("game", self.name.as_str().into())]),
             body,
             div()
                 .flex()
@@ -327,7 +332,7 @@ impl Render for Ways {
                     Button::new("way-new")
                         .ghost()
                         .icon(IconName::Plus)
-                        .label("Add your own")
+                        .label(t("ways-add-own"))
                         .disabled(self.adding)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.adding = true;
@@ -339,7 +344,7 @@ impl Render for Ways {
                 .child(
                     Button::new("ways-done")
                         .primary()
-                        .label("Done")
+                        .label(t("ways-done"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .into_any_element(),

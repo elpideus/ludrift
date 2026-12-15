@@ -2,6 +2,7 @@
 //! is moved, and when one is installed while there's more than one library to choose from.
 
 use crate::data::{self, Library};
+use crate::i18n::{t, tf};
 use crate::shell::Shell;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -117,7 +118,7 @@ impl Library {
                             size,
                         })
                     }
-                    None if moving => this.notice = Some("There's no other library.".into()),
+                    None if moving => this.notice = Some(t("libraries-none-other").into()),
                     _ => this.install_to(id, None, cx),
                 }
             },
@@ -145,14 +146,23 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         .iter()
         .find(|g| g.id == choice.game)
         .map(|g| g.name.clone())
-        .unwrap_or_else(|| "this game".into());
-    let verb = if choice.moving { "Move" } else { "Install" };
+        .unwrap_or_else(|| t("libraries-this-game").into());
+    let (title, verb) = if choice.moving {
+        (
+            tf("libraries-move-title", &[("game", name.into())]),
+            t("libraries-move"),
+        )
+    } else {
+        (
+            tf("libraries-install-title", &[("game", name.into())]),
+            t("libraries-install"),
+        )
+    };
     let text = match choice.size {
-        Some(size) if choice.moving => format!(
-            "{}. To another drive it takes a while; you can stop it.",
-            data::size(size)
-        ),
-        _ => "Which library?".into(),
+        Some(size) if choice.moving => {
+            tf("libraries-move-text", &[("size", data::size(size).into())])
+        }
+        _ => t("libraries-which").into(),
     };
     let rows: Vec<_> = choice
         .places
@@ -194,7 +204,7 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                         } else {
                             theme::text_dim()
                         })
-                        .child(format!("{} free", data::size(p.free))),
+                        .child(tf("libraries-free", &[("size", data::size(p.free).into())])),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.library.update(cx, |l, cx| {
@@ -232,12 +242,7 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .border_1()
                     .border_color(theme::edge())
                     .shadow_lg()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child(format!("{verb} {name}")),
-                    )
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
                     .child(div().text_sm().text_color(theme::text_dim()).child(text))
                     .child(div().flex().flex_col().gap_2().children(rows))
                     .child(
@@ -248,7 +253,7 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .child(
                                 Button::new("choice-cancel")
                                     .ghost()
-                                    .label("Cancel")
+                                    .label(t("libraries-cancel"))
                                     .on_click(answer(false)),
                             )
                             .child(

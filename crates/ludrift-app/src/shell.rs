@@ -158,7 +158,7 @@ pub struct Shell {
     page: Page,
     panel: Option<Panel>,
     /// The game settings panel, while it's open.
-    game_settings: Option<(Entity<GameSettings>, Subscription)>,
+    game_settings: Option<(Entity<GameSettings>, Vec<Subscription>)>,
     /// Ludrift's settings panel, while it's open.
     prefs: Option<(Entity<PrefsPanel>, Vec<Subscription>)>,
     /// What waits for your answer: AI changes, licenses to accept.
@@ -341,7 +341,7 @@ impl Shell {
         let panel = self.prefs(cx);
         self.panel = None;
         self.prefs = None;
-        pop_out(panel, cx);
+        pop_out(panel, crate::i18n::t("prefs-panel-window-title").into(), cx);
         cx.notify();
     }
 
@@ -477,13 +477,26 @@ impl Shell {
         let library = self.library.read(cx);
         let info = library.info.clone()?;
         let engine = library.engine().clone();
+        let name = info.game.name.clone();
         let panel = cx.new(|cx| GameSettings::new(engine, &info, cx));
-        let sub = cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
-            this.panel = None;
-            this.game_settings = None;
-            cx.notify();
-        });
-        self.game_settings = Some((panel.clone(), sub));
+        let subs = vec![
+            cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
+                this.panel = None;
+                this.game_settings = None;
+                cx.notify();
+            }),
+            // into a window of its own
+            cx.subscribe(
+                &panel,
+                move |this, panel, _: &crate::prefs_panel::PopOut, cx| {
+                    this.panel = None;
+                    this.game_settings = None;
+                    pop_out(panel, name.clone(), cx);
+                    cx.notify();
+                },
+            ),
+        ];
+        self.game_settings = Some((panel.clone(), subs));
         Some(panel)
     }
 
@@ -561,7 +574,7 @@ impl Shell {
             cx.subscribe(&panel, |this, panel, _: &crate::prefs_panel::PopOut, cx| {
                 this.panel = None;
                 this.prefs = None;
-                pop_out(panel, cx);
+                pop_out(panel, crate::i18n::t("prefs-panel-window-title").into(), cx);
                 cx.notify();
             }),
             // Settings → Launchers → "Set up launchers": the setup again
@@ -1607,15 +1620,32 @@ impl Render for Shell {
     }
 }
 
-/// Puts Ludrift's Settings into a window of its own (Wayland doesn't let a program say where).
-fn pop_out(panel: Entity<PrefsPanel>, cx: &mut gpui_kit::App) {
+/// A panel that can go into a window of its own.
+trait Poppable: gpui_kit::Render {
+    fn set_popped(&mut self);
+}
+
+impl Poppable for PrefsPanel {
+    fn set_popped(&mut self) {
+        self.popped = true;
+    }
+}
+
+impl Poppable for GameSettings {
+    fn set_popped(&mut self) {
+        self.popped = true;
+    }
+}
+
+/// Puts a panel into a window of its own (Wayland doesn't let a program say where), titled `title`.
+fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui_kit::App) {
     use gpui_kit::{TitlebarOptions, WindowOptions, size};
     let bounds = gpui_kit::Bounds::centered(None, size(px(480.), px(760.)), cx);
     gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some(crate::i18n::t("prefs-panel-window-title").into()),
+                title: Some(title.into()),
                 ..Default::default()
             }),
             app_id: Some("ludrift".into()),
@@ -1625,7 +1655,7 @@ fn pop_out(panel: Entity<PrefsPanel>, cx: &mut gpui_kit::App) {
         cx,
         move |_, cx| {
             panel.update(cx, |p, cx| {
-                p.popped = true;
+                p.set_popped();
                 cx.notify();
             });
             panel

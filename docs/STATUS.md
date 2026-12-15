@@ -284,8 +284,9 @@
   window asks for exists. What the engine writes (its errors, the stores' words, why a download
   waits) stays English for now.
 - **Density** (Settings → Theme): comfortable, or compact (smaller covers, closer lines).
-- **Settings in a window of their own:** the button beside Close puts the panel in a window of its own
-  (Wayland lets the desktop place it). Downloads and Alerts stay inside Ludrift's window for now.
+- **Settings, and a game's settings, in a window of their own:** the button beside Close puts the panel
+  in a window of its own (Wayland lets the desktop place it). Downloads and Alerts stay inside
+  Ludrift's window for now.
 - **Motion** (Settings → Theme): like the desktop (its "reduce animations" setting, through the XDG
   portal, followed as it changes), less, or full. Kept in `~/.config/ludrift/window.toml`.
 - **Your library on several computers** (`sync set folder=…`): through a folder a sync program keeps
@@ -327,7 +328,7 @@ What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
 2. the engine's own words in other languages (its errors, why a download waits)
-3. Downloads, Alerts and a game's settings in a window of their own too
+3. Downloads and Alerts in a window of their own too
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

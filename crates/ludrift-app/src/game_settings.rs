@@ -141,10 +141,13 @@ pub struct GameSettings {
     /// The text boxes, by setting, with the value last put in each.
     texts: HashMap<String, (Entity<InputState>, String)>,
     position: drag::Position,
+    /// In a window of its own (it fills it), not floating in Ludrift's.
+    pub popped: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for GameSettings {}
+impl EventEmitter<crate::prefs_panel::PopOut> for GameSettings {}
 
 impl drag::Movable for GameSettings {
     fn position(&mut self) -> &mut drag::Position {
@@ -184,6 +187,7 @@ impl GameSettings {
             saving: false,
             texts: HashMap::new(),
             position: drag::Position::default(),
+            popped: false,
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -548,28 +552,30 @@ fn choice_item(
 impl Render for GameSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let at = drag::place(&self.position, WIDTH, window);
-        let header =
-            div()
-                .id("game-settings-header")
-                .cursor_grab()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::BOLD)
-                                .truncate()
-                                .child(self.name.clone()),
-                        )
-                        .child(div().text_xs().text_color(theme::text_dim()).child(
-                            match &self.page {
+        let header = div()
+            .id("game-settings-header")
+            .cursor_grab()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .truncate()
+                            .child(self.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(match &self.page {
                                 Some(p) if p.key.is_none() => {
                                     t("game-settings-defaults").to_string()
                                 }
@@ -580,36 +586,54 @@ impl Render for GameSettings {
                                     None => t("game-settings-no-profile").into(),
                                 },
                                 None => t("game-settings-loading").into(),
-                            },
-                        )),
-                )
-                // undo the last change (a settings file exists once something was changed)
-                .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
-                    d.child(
-                        Button::new("game-settings-undo")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Undo2)
-                            .tooltip(t("game-settings-undo"))
-                            .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-                    )
-                })
-                .when(self.saving, |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(t("game-settings-saving")),
-                    )
-                })
-                .child(
-                    Button::new("game-settings-close")
+                            }),
+                    ),
+            )
+            // undo the last change (a settings file exists once something was changed)
+            .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
+                d.child(
+                    Button::new("game-settings-undo")
                         .ghost()
                         .small()
-                        .icon(IconName::Close)
-                        .tooltip(t("game-settings-close"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                );
+                        .icon(IconName::Undo2)
+                        .tooltip(t("game-settings-undo"))
+                        .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                )
+            })
+            .when(self.saving, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("game-settings-saving")),
+                )
+            })
+            .when(!self.popped, |d| {
+                d.child(
+                    Button::new("game-settings-pop-out")
+                        .ghost()
+                        .small()
+                        .icon(gpui_kit::component::Icon::new(
+                            gpui_kit::assets::IconName::ExternalLink,
+                        ))
+                        .tooltip(t("prefs-panel-pop-out"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut))),
+                )
+            })
+            .child(
+                Button::new("game-settings-close")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .tooltip(t("game-settings-close"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.popped {
+                            window.remove_window();
+                        } else {
+                            cx.emit(DismissEvent)
+                        }
+                    })),
+            );
 
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(e) = &self.error {
@@ -662,20 +686,27 @@ impl Render for GameSettings {
 
         let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
         let root = div()
-            .absolute()
-            .left(at.x)
-            .top(px(16.))
-            .bottom(px(16.))
-            .w(px(WIDTH))
+            .map(|d| match self.popped {
+                // its own window: it fills it
+                true => d.size_full(),
+                false => d
+                    .absolute()
+                    .left(at.x)
+                    .top(px(16.))
+                    .bottom(px(16.))
+                    .w(px(WIDTH))
+                    .rounded_2xl()
+                    .border_1()
+                    .border_color(theme::edge())
+                    .shadow_lg(),
+            })
             .flex()
             .flex_col()
             .gap_2()
             .p_4()
-            .rounded_2xl()
             .bg(theme::flyout())
-            .border_1()
-            .border_color(theme::edge())
-            .shadow_lg()
+            .font_family(theme::ui_font())
+            .text_color(theme::text())
             .occlude()
             .child(header)
             .child(

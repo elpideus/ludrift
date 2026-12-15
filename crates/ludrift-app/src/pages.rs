@@ -713,21 +713,34 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let verdict = library.verdicts.get(&game.id).cloned();
     let news = library.news.get(&game.id).cloned().unwrap_or_default();
     let shot = library.screenshot;
-    let shots: Vec<String> = store
+    let items = store
         .as_ref()
         .and_then(|d| d.as_ref())
-        .map(|d| d.screenshots.iter().take(MAX_SHOTS).cloned().collect())
+        .map(media_items)
         .unwrap_or_default();
+    let pictures: Vec<String> = items.iter().filter_map(|i| i.picture().cloned()).collect();
     let wanted: Vec<String> = [&game.art.hero, &game.art.logo]
         .into_iter()
         .flatten()
-        .chain(shots.iter())
+        .chain(pictures.iter())
         .filter(|u| u.starts_with("https://"))
         .cloned()
         .collect();
     if !wanted.is_empty() {
         shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
     }
+    let shape = items
+        .get(shot.min(items.len().saturating_sub(1)))
+        .and_then(|i| i.picture())
+        .filter(|p| !p.starts_with("https://"))
+        .cloned();
+    let ratio = shape.as_ref().and_then(|p| {
+        if !shell.library.read(cx).sizes.contains_key(p) {
+            let p = p.clone();
+            shell.library.update(cx, |l, cx| l.want_size(p, cx));
+        }
+        shell.library.read(cx).sizes.get(p).copied().flatten()
+    });
 
     // the page takes the colour at the bottom of its background picture
     let tint = game.art.hero.as_ref().and_then(|p| {
@@ -780,11 +793,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .flex()
                                 .flex_col()
                                 .gap_4()
-                                .children(media(
-                                    store.as_ref().and_then(|d| d.as_ref()),
-                                    shot,
-                                    shell.library.downgrade(),
-                                ))
+                                .children(media(&items, shot, ratio, shell.library.downgrade()))
                                 .children(about(store.as_ref()))
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
                                 .children(news_card(&news))
@@ -1350,40 +1359,113 @@ pub fn open(target: &str) {
         .ok();
 }
 
-/// How many screenshots the Media card shows.
-const MAX_SHOTS: usize = 8;
+/// One thing in the Media card: a trailer or a screenshot.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MediaItem {
+    /// A trailer (its index in the store's list), shown by its picture until it plays.
+    Video {
+        index: usize,
+        name: String,
+        thumbnail: Option<String>,
+    },
+    Picture(String),
+}
 
-/// Media: the store's screenshots, one big and the others as thumbnails. (Trailers come later.)
-fn media(
-    store: Option<&GameDetails>,
-    shown: usize,
-    library: WeakEntity<Library>,
-) -> Option<gpui_kit::Div> {
-    let shots: Vec<String> = store?.screenshots.iter().take(MAX_SHOTS).cloned().collect();
-    if shots.is_empty() {
-        return None;
-    }
-    let shown = shown.min(shots.len() - 1);
-    // a web address means the picture is still being fetched
-    let picture = |path: &str| -> AnyElement {
-        if path.starts_with("https://") {
-            div().size_full().bg(theme::control()).into_any_element()
-        } else {
-            img(PathBuf::from(path))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .into_any_element()
+impl MediaItem {
+    /// The picture that stands for it.
+    pub fn picture(&self) -> Option<&String> {
+        match self {
+            MediaItem::Video { thumbnail, .. } => thumbnail.as_ref(),
+            MediaItem::Picture(p) => Some(p),
         }
-    };
-    let thumbs: Vec<_> = shots
+    }
+}
+
+/// A game's media, as the store's page has them: trailers first, then screenshots.
+pub fn media_items(d: &GameDetails) -> Vec<MediaItem> {
+    d.trailers
         .iter()
         .enumerate()
-        .map(|(i, path)| {
+        .map(|(index, t)| MediaItem::Video {
+            index,
+            name: t.name.clone(),
+            thumbnail: t.thumbnail.clone(),
+        })
+        .chain(
+            d.screenshots
+                .iter()
+                .take(data::MAX_SHOTS)
+                .cloned()
+                .map(MediaItem::Picture),
+        )
+        .collect()
+}
+
+/// A picture that may still be on its way (a web address): a plain area until it's here.
+fn picture(path: &str, fit: ObjectFit) -> AnyElement {
+    if path.starts_with("https://") {
+        div().size_full().bg(theme::control()).into_any_element()
+    } else {
+        img(PathBuf::from(path))
+            .size_full()
+            .object_fit(fit)
+            .into_any_element()
+    }
+}
+
+/// The round play mark on a trailer's picture.
+fn play_mark(size: f32) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(size))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(Rgba {
+                    a: 0.65,
+                    ..gpui_kit::rgb(0x000000)
+                })
+                .child(
+                    Icon::new(IconName::Play)
+                        .size(px(size * 0.45))
+                        .text_color(gpui_kit::rgb(0xffffff)),
+                ),
+        )
+}
+
+/// Media: trailers and screenshots, one big (in its own shape, 16:9 until known) and all as
+/// thumbnails. It moves on by itself (`Library::tick_media`); a picture opens over the window.
+fn media(
+    items: &[MediaItem],
+    shown: usize,
+    size: Option<(u32, u32)>,
+    library: WeakEntity<Library>,
+) -> Option<gpui_kit::Div> {
+    if items.is_empty() {
+        return None;
+    }
+    let shown = shown.min(items.len() - 1);
+    // very tall or very wide pictures are kept to a sensible frame
+    let ratio = size
+        .filter(|(w, h)| *w > 0 && *h > 0)
+        .map_or(16. / 9., |(w, h)| (w as f32 / h as f32).clamp(1.0, 2.4));
+    let thumbs: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
             let library = library.clone();
             div()
                 .id(ElementId::from(("shot", i as u64)))
-                .w(px(96.))
-                .h(px(54.))
+                .relative()
+                .w(px(112.))
+                .h(px(63.))
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
@@ -1396,36 +1478,252 @@ fn media(
                         ..theme::accent()
                     }
                 })
+                .bg(theme::control())
                 .cursor_pointer()
-                .child(picture(path))
+                .when(i != shown, |d| d.opacity(0.7).hover(|s| s.opacity(1.)))
+                .children(item.picture().map(|p| picture(p, ObjectFit::Cover)))
+                .when(matches!(item, MediaItem::Video { .. }), |d| {
+                    d.child(play_mark(24.))
+                })
                 .on_click(move |_, _, cx| {
-                    library
-                        .update(cx, |l, cx| {
-                            l.screenshot = i;
-                            cx.notify();
-                        })
-                        .ok();
+                    library.update(cx, |l, cx| l.show_media(i, cx)).ok();
                 })
         })
         .collect();
+    let item = &items[shown];
+    let count = items.len();
+    let (hover, open, prev, next) = (
+        library.clone(),
+        library.clone(),
+        library.clone(),
+        library.clone(),
+    );
+    let arrow = |id: &'static str, icon: IconName, left: bool, lib: WeakEntity<Library>| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .when(left, |d| d.left(px(8.)))
+            .when(!left, |d| d.right(px(8.)))
+            .flex()
+            .items_center()
+            .invisible()
+            .group_hover("media-main", |s| s.visible())
+            .child(Button::new(id).icon(icon).on_click(move |_, _, cx| {
+                lib.update(cx, |l, cx| {
+                    let to = if left {
+                        l.screenshot + count - 1
+                    } else {
+                        l.screenshot + 1
+                    };
+                    l.show_media(to, cx)
+                })
+                .ok();
+            }))
+    };
+    let main = div()
+        .id("media-main")
+        .group("media-main")
+        .relative()
+        .w_full()
+        .aspect_ratio(ratio)
+        .rounded_lg()
+        .overflow_hidden()
+        .bg(gpui_kit::rgb(0x000000))
+        .cursor_pointer()
+        .on_hover(move |on: &bool, _, cx| {
+            let on = *on;
+            hover.update(cx, |l, _| l.media_hover = on).ok();
+        })
+        .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+        .when(matches!(item, MediaItem::Video { .. }), |d| {
+            d.child(play_mark(64.))
+        })
+        .on_click(move |_, _, cx| {
+            open.update(cx, |l, cx| {
+                l.lightbox = Some(shown);
+                cx.notify();
+            })
+            .ok();
+        })
+        .when(count > 1, |d| {
+            d.child(arrow("media-prev", IconName::ChevronLeft, true, prev))
+                .child(arrow("media-next", IconName::ChevronRight, false, next))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(10.))
+                        .bottom(px(10.))
+                        .px_2()
+                        .rounded_full()
+                        .bg(Rgba {
+                            a: 0.6,
+                            ..gpui_kit::rgb(0x000000)
+                        })
+                        .text_xs()
+                        .text_color(gpui_kit::rgb(0xffffff))
+                        .child(format!("{} / {count}", shown + 1)),
+                )
+        });
     Some(
-        card(t("pages-media"))
+        card(t("pages-media")).child(main).child(
+            div()
+                .id("shots")
+                .flex()
+                .gap_2()
+                .overflow_x_scroll()
+                .children(thumbs),
+        ),
+    )
+}
+
+/// The selected game's media item over the whole window: ← → move, Esc or a click outside closes.
+pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let library = shell.library.read(cx);
+    let shown = library.lightbox?;
+    let id = library.selected?;
+    let items = library
+        .details
+        .get(&id)
+        .and_then(|d| d.as_ref())
+        .map(media_items)
+        .unwrap_or_default();
+    let item = items.get(shown)?.clone();
+    let count = items.len();
+    let name = library
+        .selected_game()
+        .map(|g| g.name.clone())
+        .unwrap_or_default();
+    let step = |forward: bool| {
+        move |this: &mut Shell,
+              _: &gpui_kit::ClickEvent,
+              _: &mut Window,
+              cx: &mut Context<Shell>| {
+            this.library.update(cx, |l, cx| {
+                let to = if forward {
+                    shown + 1
+                } else {
+                    shown + count - 1
+                };
+                l.show_media(to, cx);
+            })
+        }
+    };
+    let close = |this: &mut Shell, cx: &mut Context<Shell>| {
+        this.library.update(cx, |l, cx| {
+            l.lightbox = None;
+            cx.notify();
+        })
+    };
+    Some(
+        div()
+            .id("lightbox")
+            .track_focus(&shell.lightbox_focus)
+            .on_key_down(cx.listener(move |this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                match e.keystroke.key.as_str() {
+                    "escape" => close(this, cx),
+                    "left" => this
+                        .library
+                        .update(cx, |l, cx| l.show_media(l.screenshot + count - 1, cx)),
+                    "right" => this
+                        .library
+                        .update(cx, |l, cx| l.show_media(l.screenshot + 1, cx)),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .bg(Rgba {
+                a: 0.92,
+                ..gpui_kit::rgb(0x000000)
+            })
+            .text_color(gpui_kit::rgb(0xffffff))
+            .occlude()
+            .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
             .child(
                 div()
-                    .w_full()
-                    .h(px(300.))
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .child(picture(&shots[shown])),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(gpui_kit::rgb(0xb0b0b0))
+                            .child(format!("{} / {count}", shown + 1)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("lightbox-close")
+                            .ghost()
+                            .icon(Icon::new(Lucide::X))
+                            .tooltip(t("pages-close"))
+                            .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                    ),
             )
             .child(
                 div()
-                    .id("shots")
+                    .flex_1()
+                    .min_h_0()
                     .flex()
-                    .gap_2()
-                    .overflow_x_scroll()
-                    .children(thumbs),
-            ),
+                    .items_center()
+                    .pb_6()
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .flex()
+                            .justify_center()
+                            .when(count > 1, |d| {
+                                d.child(
+                                    Button::new("lightbox-prev")
+                                        .ghost()
+                                        .large()
+                                        .icon(IconName::ChevronLeft)
+                                        .on_click(cx.listener(step(false))),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("lightbox-picture")
+                            .relative()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            // a click on the picture itself keeps it open
+                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                            .when(matches!(item, MediaItem::Video { .. }), |d| {
+                                d.child(play_mark(80.))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .flex()
+                            .justify_center()
+                            .when(count > 1, |d| {
+                                d.child(
+                                    Button::new("lightbox-next")
+                                        .ghost()
+                                        .large()
+                                        .icon(IconName::ChevronRight)
+                                        .on_click(cx.listener(step(true))),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element(),
     )
 }
 
@@ -2036,11 +2334,7 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                 .gap_2()
                 .py(px(3.))
                 .child(Icon::new(icon).small().text_color(tint))
-                .child(
-                    Icon::new(part_icon)
-                        .xsmall()
-                        .text_color(theme::text_dim()),
-                )
+                .child(Icon::new(part_icon).xsmall().text_color(theme::text_dim()))
                 .child(
                     div()
                         .w(px(92.))
@@ -2076,9 +2370,11 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                     theme::accent(),
                     t("pages-anticheat-works"),
                 ),
-                "Broken" | "Denied" => {
-                    (Lucide::ShieldX, theme::danger(), t("pages-anticheat-blocks"))
-                }
+                "Broken" | "Denied" => (
+                    Lucide::ShieldX,
+                    theme::danger(),
+                    t("pages-anticheat-blocks"),
+                ),
                 _ => (
                     Lucide::ShieldAlert,
                     theme::warning(),
@@ -2188,10 +2484,7 @@ fn protondb_chip(tier: &str) -> AnyElement {
         "borked" => gpui_kit::rgb(0xff5c5c),
         _ => theme::text_dim(),
     };
-    let tip = tf(
-        "pages-protondb-tip",
-        &[("tier", capitalised(tier).into())],
-    );
+    let tip = tf("pages-protondb-tip", &[("tier", capitalised(tier).into())]);
     div()
         .id("chip-protondb")
         .flex()

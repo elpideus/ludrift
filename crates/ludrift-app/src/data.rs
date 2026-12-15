@@ -174,6 +174,12 @@ pub enum Row {
     Games(Vec<i64>),
 }
 
+/// How long a media item shows before the next comes by itself.
+pub const MEDIA_EVERY: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// How many screenshots the Media card shows.
+pub const MAX_SHOTS: usize = 20;
+
 /// The stores in the order the Store grouping lists them.
 const STORE_ORDER: [&str; 5] = ["steam", "epic", "gog", "twintail", "custom"];
 
@@ -222,8 +228,18 @@ pub struct Library {
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
     pub verdicts: HashMap<i64, Option<Verdict>>,
-    /// The screenshot shown big in the selected game's Media card.
+    /// The item shown big in the selected game's Media card (trailers first, then screenshots).
     pub screenshot: usize,
+    /// The media item shown over the whole window.
+    pub lightbox: Option<usize>,
+    /// The pointer is on the media: it doesn't move on by itself.
+    pub media_hover: bool,
+    /// A video plays in the media: it doesn't move on by itself.
+    pub media_playing: bool,
+    /// When the media last moved, by itself or by hand: it moves on [`MEDIA_EVERY`] after.
+    pub media_moved: std::time::Instant,
+    /// Pictures' sizes (width, height), for the media's shape; none: unreadable.
+    pub sizes: HashMap<String, Option<(u32, u32)>>,
     /// The search box's text.
     pub search: String,
     /// The last thing that happened, for the status line ("Started Syberia").
@@ -279,6 +295,11 @@ impl Library {
             play: Default::default(),
             confirm_stop: None,
             screenshot: 0,
+            lightbox: None,
+            media_hover: false,
+            media_playing: false,
+            media_moved: std::time::Instant::now(),
+            sizes: HashMap::new(),
             search: String::new(),
             notice: None,
             sort: view.sort,
@@ -321,6 +342,7 @@ impl Library {
                 // a game's time moves on, and a session that was killed tells nothing
                 let due = looked.elapsed() > std::time::Duration::from_secs(10);
                 let Ok(()) = this.update(cx, |l, cx| {
+                    l.tick_media(cx);
                     if !news {
                         if due && l.play.anything() {
                             l.ask_playing(cx);
@@ -387,6 +409,11 @@ impl Library {
             play: Default::default(),
             confirm_stop: None,
             screenshot: 0,
+            lightbox: None,
+            media_hover: false,
+            media_playing: false,
+            media_moved: std::time::Instant::now(),
+            sizes: HashMap::new(),
             search: String::new(),
             notice: None,
             sort: view.sort,
@@ -612,6 +639,9 @@ impl Library {
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.screenshot = 0;
+            self.lightbox = None;
+            self.media_playing = false;
+            self.media_moved = std::time::Instant::now();
             // it was about the game that was open
             self.notice = None;
         }
@@ -789,6 +819,75 @@ impl Library {
 
     /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
     /// shows the local copies. Each address is asked once.
+    /// How many media items the selected game has (trailers, then screenshots).
+    pub fn media_count(&self) -> usize {
+        self.selected
+            .and_then(|id| self.details.get(&id))
+            .and_then(|d| d.as_ref())
+            .map_or(0, |d| d.trailers.len() + d.screenshots.len().min(MAX_SHOTS))
+    }
+
+    /// Shows another media item (by hand): the media waits its time again before moving on.
+    pub fn show_media(&mut self, index: usize, cx: &mut Context<Self>) {
+        let n = self.media_count();
+        if n == 0 {
+            return;
+        }
+        self.screenshot = index % n;
+        self.media_moved = std::time::Instant::now();
+        if let Some(l) = &mut self.lightbox {
+            *l = self.screenshot;
+        }
+        cx.notify();
+    }
+
+    /// The media moves on by itself, unless it's pointed at, a video plays, it's shown big, or the
+    /// desktop asks for less motion.
+    fn tick_media(&mut self, cx: &mut Context<Self>) {
+        if self.media_hover
+            || self.media_playing
+            || self.lightbox.is_some()
+            || cx.reduce_motion()
+            || self.media_moved.elapsed() < MEDIA_EVERY
+        {
+            return;
+        }
+        let n = self.media_count();
+        if n > 1 {
+            self.screenshot = (self.screenshot + 1) % n;
+            cx.notify();
+        }
+        self.media_moved = std::time::Instant::now();
+    }
+
+    /// Reads a picture's size, off the window's thread.
+    pub fn want_size(&mut self, path: String, cx: &mut Context<Self>) {
+        if path.starts_with("https://") || self.sizes.contains_key(&path) {
+            return;
+        }
+        self.sizes.insert(path.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let size = cx
+                .background_executor()
+                .spawn(async move {
+                    image::ImageReader::open(&file)
+                        .ok()?
+                        .with_guessed_format()
+                        .ok()?
+                        .into_dimensions()
+                        .ok()
+                })
+                .await;
+            this.update(cx, |l, cx| {
+                l.sizes.insert(path, size);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Takes a background picture's colour, off the window's thread (decoding takes a moment).
     pub fn want_tint(&mut self, path: String, cx: &mut Context<Self>) {
         if path.starts_with("https://") || self.tints.contains_key(&path) {
@@ -846,6 +945,9 @@ impl Library {
                             if shot == &url {
                                 *shot = f.path.clone();
                             }
+                        }
+                        for trailer in &mut d.trailers {
+                            swap(&mut trailer.thumbnail);
                         }
                     }
                 },

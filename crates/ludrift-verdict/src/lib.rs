@@ -166,25 +166,27 @@ fn checks(hw: &Hardware, min: Option<&Needs>, rec: Option<&Needs>) -> Vec<Check>
         gb,
         hw.memory_gib.map(gb),
     ));
-    out.extend(part(
-        "graphics",
-        hw.gpu_score.map(f64::from),
-        min.and_then(|n| n.gpu_score).map(f64::from),
-        rec.and_then(|n| n.gpu_score).map(f64::from),
-        |h, n| h >= n * 0.9,
-        |_| String::new(),
-        hw.gpu.clone(),
-    )
-    .map(|mut c| {
-        let name = |n: Option<&Needs>| n.and_then(|n| n.gpu.as_deref()).map(card_name);
-        c.need = match (name(min), name(rec)) {
-            (Some(m), Some(r)) if m != r => format!("{m}, {r} recommended"),
-            (Some(m), _) => m,
-            (None, Some(r)) => format!("{r} recommended"),
-            (None, None) => String::new(),
-        };
-        c
-    }));
+    out.extend(
+        part(
+            "graphics",
+            hw.gpu_score.map(f64::from),
+            min.and_then(|n| n.gpu_score).map(f64::from),
+            rec.and_then(|n| n.gpu_score).map(f64::from),
+            |h, n| h >= n * 0.9,
+            |_| String::new(),
+            hw.gpu.clone(),
+        )
+        .map(|mut c| {
+            let name = |n: Option<&Needs>| n.and_then(|n| n.gpu.as_deref()).map(card_name);
+            c.need = match (name(min), name(rec)) {
+                (Some(m), Some(r)) if m != r => format!("{m}, {r} recommended"),
+                (Some(m), _) => m,
+                (None, Some(r)) => format!("{r} recommended"),
+                (None, None) => String::new(),
+            };
+            c
+        }),
+    );
     out.extend(part(
         "video_memory",
         hw.vram_gib,
@@ -629,9 +631,11 @@ mod tests {
                 ("video_memory", "short")
             ]
         );
-        assert!(judge(pc("x", 8.0, 2.0), None, None, None, false, None, None)
-            .checks
-            .is_empty());
+        assert!(
+            judge(pc("x", 8.0, 2.0), None, None, None, false, None, None)
+                .checks
+                .is_empty()
+        );
     }
 
     #[test]

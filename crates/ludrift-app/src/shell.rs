@@ -174,6 +174,8 @@ pub struct Shell {
     rail_focus: Vec<(RailItem, gpui_kit::FocusHandle)>,
     /// The game page's scroll: past its background picture, the Play bar stays at the top.
     pub(crate) details_scroll: gpui_kit::ScrollHandle,
+    /// The picture shown over the window, for its keys.
+    pub(crate) lightbox_focus: gpui_kit::FocusHandle,
     /// The games' list (its scroll, the heights of its lines): scrolls to the one chosen by the
     /// arrows.
     pub(crate) games_list: gpui_kit::ListState,
@@ -320,6 +322,7 @@ impl Shell {
                 .chain(RAIL_BOTTOM.iter())
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
+            lightbox_focus: cx.focus_handle(),
             games_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
             game_rows: Default::default(),
             rows_shape: Default::default(),
@@ -1211,7 +1214,12 @@ impl Shell {
                 || l.confirm_start.is_some()
                 || l.choice.is_some()
         };
-        if self.palette.is_some() {
+        if self.library.read(cx).lightbox.is_some() {
+            self.library.update(cx, |l, cx| {
+                l.lightbox = None;
+                cx.notify();
+            });
+        } else if self.palette.is_some() {
             self.close_palette(window, cx);
         } else if self.dialog.is_some() {
             self.dialog = None;
@@ -1239,6 +1247,19 @@ impl Shell {
     }
 
     /// The arrows, Home and End in the games.
+    /// The media item shown over the window, with the keys on it.
+    fn lightbox_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let view = pages::lightbox(self, cx)?;
+        if !self.lightbox_focus.contains_focused(window, cx) {
+            self.lightbox_focus.focus(window, cx);
+        }
+        Some(view)
+    }
+
     pub(crate) fn move_in_games(&mut self, key: keys::Move, cx: &mut Context<Self>) {
         let rows = self.game_rows.borrow().clone();
         let selected = self.library.read(cx).selected;
@@ -1647,6 +1668,7 @@ impl Render for Shell {
             .child(self.rail(window, cx))
             .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
+            .children(self.lightbox_view(window, cx))
             .children(self.palette_view(cx))
             .children(self.setup_view(window, cx))
             .children(self.confirm(cx))

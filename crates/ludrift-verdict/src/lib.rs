@@ -94,6 +94,116 @@ pub struct Verdict {
     pub anticheat: Option<AntiCheat>,
     /// Verified, Playable, Unsupported.
     pub deck: Option<String>,
+    /// This PC against the requirements, part by part (only the parts the store names).
+    pub checks: Vec<Check>,
+}
+
+/// One part of this PC against the game's requirements.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Check {
+    /// memory, graphics, video_memory or storage.
+    pub part: &'static str,
+    /// What this PC has: "16 GB", "GeForce RTX 3060".
+    pub have: String,
+    /// recommended (meets it), minimum (meets only that), short (below the minimum), unknown.
+    pub meets: &'static str,
+    /// What the requirements ask: "8 GB, 16 GB recommended".
+    pub need: String,
+}
+
+/// Each part of this PC against the minimum and recommended requirements.
+fn checks(hw: &Hardware, min: Option<&Needs>, rec: Option<&Needs>) -> Vec<Check> {
+    // (have, needed) → met; the same allowances as `meets`
+    fn part(
+        name: &'static str,
+        have: Option<f64>,
+        min: Option<f64>,
+        rec: Option<f64>,
+        fits: impl Fn(f64, f64) -> bool,
+        shown: impl Fn(f64) -> String,
+        have_text: Option<String>,
+    ) -> Option<Check> {
+        if min.is_none() && rec.is_none() {
+            return None;
+        }
+        let need = match (min, rec) {
+            (Some(m), Some(r)) if shown(m) != shown(r) => {
+                format!("{}, {} recommended", shown(m), shown(r))
+            }
+            (Some(m), _) => shown(m),
+            (None, Some(r)) => format!("{} recommended", shown(r)),
+            (None, None) => String::new(),
+        };
+        let meets = match have {
+            None => "unknown",
+            Some(h) if rec.is_some_and(|r| fits(h, r)) => "recommended",
+            Some(h) if min.is_some_and(|m| fits(h, m)) => {
+                if rec.is_some() {
+                    "minimum"
+                } else {
+                    "recommended"
+                }
+            }
+            Some(_) if min.is_some() => "short",
+            // only a recommended level, not met
+            Some(_) => "minimum",
+        };
+        Some(Check {
+            part: name,
+            have: have_text.unwrap_or_else(|| "–".into()),
+            meets,
+            need,
+        })
+    }
+    let gb = |v: f64| format!("{} GB", gib(v));
+    let mut out = Vec::new();
+    out.extend(part(
+        "memory",
+        hw.memory_gib,
+        min.and_then(|n| n.memory_gib),
+        rec.and_then(|n| n.memory_gib),
+        |h, n| h + 0.6 >= n,
+        gb,
+        hw.memory_gib.map(gb),
+    ));
+    out.extend(part(
+        "graphics",
+        hw.gpu_score.map(f64::from),
+        min.and_then(|n| n.gpu_score).map(f64::from),
+        rec.and_then(|n| n.gpu_score).map(f64::from),
+        |h, n| h >= n * 0.9,
+        |_| String::new(),
+        hw.gpu.clone(),
+    )
+    .map(|mut c| {
+        let name = |n: Option<&Needs>| n.and_then(|n| n.gpu.as_deref()).map(card_name);
+        c.need = match (name(min), name(rec)) {
+            (Some(m), Some(r)) if m != r => format!("{m}, {r} recommended"),
+            (Some(m), _) => m,
+            (None, Some(r)) => format!("{r} recommended"),
+            (None, None) => String::new(),
+        };
+        c
+    }));
+    out.extend(part(
+        "video_memory",
+        hw.vram_gib,
+        min.and_then(|n| n.vram_gib),
+        rec.and_then(|n| n.vram_gib),
+        |h, n| h + 0.2 >= n,
+        gb,
+        hw.vram_gib.map(gb),
+    ));
+    out.extend(part(
+        "storage",
+        hw.free_gib,
+        min.and_then(|n| n.storage_gib),
+        None,
+        |h, n| h >= n,
+        gb,
+        hw.free_gib.map(|f| format!("{} free", gb(f))),
+    ));
+    out
 }
 
 /// How a PC compares with one level of requirements: Some(true) meets it, Some(false) falls
@@ -246,6 +356,7 @@ pub fn judge(
         ));
     }
     Verdict {
+        checks: checks(&hardware, minimum.as_ref(), recommended.as_ref()),
         label: level.map_or("Not enough information".into(), |l| l.label().into()),
         level,
         reasons,
@@ -488,6 +599,39 @@ mod tests {
         assert_eq!(v.level, Some(Level::Great));
         assert_eq!(v.label, "Runs great here");
         assert!(v.reasons.iter().any(|r| r.contains("recommended")));
+        let memory = &v.checks[0];
+        assert_eq!(
+            (memory.part, memory.meets, memory.need.as_str()),
+            ("memory", "recommended", "8 GB, 16 GB recommended")
+        );
+        assert_eq!(v.checks[1].part, "graphics");
+        assert_eq!(v.checks[1].meets, "recommended");
+        assert_eq!(v.checks[1].need, "GTX 970, GTX 1660 Super recommended");
+    }
+
+    #[test]
+    fn each_part_says_how_far_it_reaches() {
+        let v = judge(
+            pc("GeForce GTX 1050", 8.0, 2.0),
+            needs("Memory: 8 GB RAM\nGraphics: GTX 970, 4 GB"),
+            needs("Memory: 16 GB RAM\nGraphics: GTX 1660 Super, 6 GB"),
+            None,
+            false,
+            None,
+            None,
+        );
+        let meets: Vec<_> = v.checks.iter().map(|c| (c.part, c.meets)).collect();
+        assert_eq!(
+            meets,
+            [
+                ("memory", "minimum"),
+                ("graphics", "short"),
+                ("video_memory", "short")
+            ]
+        );
+        assert!(judge(pc("x", 8.0, 2.0), None, None, None, false, None, None)
+            .checks
+            .is_empty());
     }
 
     #[test]

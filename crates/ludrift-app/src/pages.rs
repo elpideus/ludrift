@@ -712,7 +712,6 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let prices = library.prices.get(&game.id).cloned();
     let verdict = library.verdicts.get(&game.id).cloned();
     let news = library.news.get(&game.id).cloned().unwrap_or_default();
-    let verdict_open = library.verdict_open;
     let shot = library.screenshot;
     let shots: Vec<String> = store
         .as_ref()
@@ -806,11 +805,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                                 .flex()
                                 .flex_col()
                                 .gap_4()
-                                .children(verdict_card(
-                                    verdict.as_ref(),
-                                    verdict_open,
-                                    shell.library.downgrade(),
-                                ))
+                                .children(verdict_card(verdict.as_ref()))
                                 .child(info_card(
                                     shell,
                                     &game,
@@ -1942,25 +1937,28 @@ fn query(text: &str) -> String {
         .collect()
 }
 
-/// "Will it run here?": the verdict, why, and (opened) this PC next to the requirements.
-fn verdict_card(
-    verdict: Option<&Option<data::Verdict>>,
-    open: bool,
-    library: WeakEntity<Library>,
-) -> Option<gpui_kit::Div> {
-    let dim = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
+/// "Will it run here?": the verdict as a badge, this PC part by part as ticks, and what else it
+/// rests on as chips (ProtonDB's medal, anti-cheat, Steam Deck). Always open.
+fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div> {
     let v = match verdict? {
         None => {
-            return Some(card(t("pages-will-it-run")).child(dim(t("pages-checking").into())));
+            return Some(
+                card(t("pages-will-it-run")).child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("pages-checking")),
+                ),
+            );
         }
         Some(v) if v.level.is_none() => return None,
         Some(v) => v,
     };
-    let colour = match v.level.as_deref() {
-        Some("great") => theme::accent(),
-        Some("struggle") => theme::warning(),
-        Some("wont") => theme::danger(),
-        _ => theme::text(),
+    let (colour, icon) = match v.level.as_deref() {
+        Some("great") => (theme::accent(), Lucide::BadgeCheck),
+        Some("struggle") => (theme::warning(), Lucide::TriangleAlert),
+        Some("wont") => (theme::danger(), Lucide::CircleX),
+        _ => (theme::accent(), Lucide::CircleCheck),
     };
     // the engine's level, in the user's words
     let label = match v.level.as_deref() {
@@ -1970,179 +1968,280 @@ fn verdict_card(
         Some("wont") => t("pages-verdict-wont"),
         _ => v.label.as_str(),
     };
-    let headline = div()
+    let why = v.reasons.join("\n");
+    let badge = div()
+        .id("verdict-badge")
         .flex()
         .items_center()
         .gap_2()
-        .child(div().size(px(8.)).rounded_full().bg(colour))
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .bg(Rgba { a: 0.12, ..colour })
+        .border_1()
+        .border_color(Rgba { a: 0.45, ..colour })
+        .child(Icon::new(icon).text_color(colour))
         .child(
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colour)
                 .child(label.to_string()),
-        );
-    let toggle = div()
-        .id("verdict-details")
-        .text_xs()
-        .text_color(theme::text_dim())
-        .cursor_pointer()
-        .hover(|s| s.text_color(theme::text()))
-        .child(if open {
-            t("pages-hide-details")
-        } else {
-            t("pages-details")
-        })
-        .on_click(move |_, _, cx| {
-            library
-                .update(cx, |l, cx| {
-                    l.verdict_open = !l.verdict_open;
-                    cx.notify();
-                })
-                .ok();
+        )
+        .when(!why.is_empty(), |d| {
+            d.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(why.clone()).build(window, cx)
+            })
         });
-    let mut c = card(t("pages-will-it-run"))
-        .gap_2()
-        .child(headline)
-        .children(v.reasons.iter().map(|r| dim(r.clone())))
-        .child(toggle);
-    if open {
-        let gpu = |n: &Option<String>| n.as_deref().map(short_card).unwrap_or_else(|| "–".into());
-        let gb = |g: Option<f64>| {
-            g.map(|g| format!("{} GB", trim_gb(g)))
-                .unwrap_or_else(|| "–".into())
-        };
-        let min = v.minimum.clone().unwrap_or_default();
-        let rec = v.recommended.clone().unwrap_or_default();
-        let row = |label: &'static str, cells: [String; 3], head: bool| {
-            let cell = |t: String| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(head, |d| d.text_color(theme::text_dim()))
-                    .child(t)
+    let checks: Vec<_> = v
+        .checks
+        .iter()
+        .map(|c| {
+            let (icon, tint) = match c.meets.as_str() {
+                "recommended" => (Lucide::CircleCheck, theme::accent()),
+                "minimum" => (Lucide::CircleCheck, theme::warning()),
+                "short" => (Lucide::CircleX, theme::danger()),
+                _ => (Lucide::CircleQuestionMark, theme::text_dim()),
             };
-            let [a, b, c3] = cells;
+            let (part, part_icon) = match c.part.as_str() {
+                "memory" => (t("pages-memory"), Lucide::MemoryStick),
+                "graphics" => (t("pages-graphics"), Lucide::Gpu),
+                "video_memory" => (t("pages-video-memory"), Lucide::Monitor),
+                _ => (t("pages-storage"), Lucide::HardDrive),
+            };
+            let have = if c.part == "graphics" {
+                short_card(&c.have)
+            } else {
+                c.have.clone()
+            };
+            let need = c.need.clone();
+            let how = match c.meets.as_str() {
+                "recommended" => t("pages-meets-recommended"),
+                "minimum" => t("pages-meets-minimum"),
+                "short" => t("pages-below-minimum"),
+                _ => t("pages-cant-tell"),
+            };
+            let tip = if need.is_empty() {
+                how.to_string()
+            } else {
+                tf(
+                    "pages-check-tip",
+                    &[("how", how.into()), ("need", need.into())],
+                )
+            };
             div()
+                .id(SharedString::from(format!("check-{}", c.part)))
                 .flex()
+                .items_center()
                 .gap_2()
-                .text_xs()
+                .py(px(3.))
+                .child(Icon::new(icon).small().text_color(tint))
+                .child(
+                    Icon::new(part_icon)
+                        .xsmall()
+                        .text_color(theme::text_dim()),
+                )
                 .child(
                     div()
-                        .w(px(72.))
+                        .w(px(92.))
                         .flex_none()
-                        .whitespace_nowrap()
+                        .text_xs()
                         .text_color(theme::text_dim())
-                        .child(label),
+                        .child(part),
                 )
-                .child(cell(a))
-                .child(cell(b))
-                .child(cell(c3))
-        };
-        let anticheat = match &v.anticheat {
-            None => t("pages-none-known").to_string(),
-            Some(a) => {
-                let names = if a.names.is_empty() {
-                    String::new()
-                } else {
-                    format!("{}: ", a.names.join(", "))
-                };
-                let how = match a.status.as_str() {
-                    "Supported" | "Running" => t("pages-anticheat-works"),
-                    "Broken" | "Denied" => t("pages-anticheat-blocks"),
-                    _ => t("pages-anticheat-unsettled"),
-                };
-                format!("{names}{how}")
-            }
-        };
-        let fact = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .gap_2()
-                .text_xs()
-                .child(
-                    div()
-                        .w(px(72.))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_color(theme::text_dim())
-                        .child(label),
-                )
-                .child(div().flex_1().min_w_0().child(value))
-        };
-        let capital = |s: &str| {
-            let mut c = s.chars();
-            c.next()
-                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                .unwrap_or_default()
-        };
-        c = c
-            .child(
-                div()
-                    .pt_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(row(
-                        "",
-                        [
-                            t("pages-this-pc").into(),
-                            t("pages-min").into(),
-                            t("pages-rec").into(),
-                        ],
-                        true,
-                    ))
-                    .child(row(
-                        t("pages-graphics"),
-                        [gpu(&v.hardware.gpu), gpu(&min.gpu), gpu(&rec.gpu)],
-                        false,
-                    ))
-                    .child(row(
-                        t("pages-memory"),
-                        [
-                            gb(v.hardware.memory_gib),
-                            gb(min.memory_gib),
-                            gb(rec.memory_gib),
-                        ],
-                        false,
-                    ))
-                    .child(row(
-                        "VRAM",
-                        [gb(v.hardware.vram_gib), gb(min.vram_gib), gb(rec.vram_gib)],
-                        false,
-                    )),
-            )
-            .child(
-                div()
-                    .pt_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(fact(
-                        "Linux",
-                        if v.native {
-                            t("pages-native").into()
-                        } else {
-                            t("pages-through-proton").into()
-                        },
-                    ))
-                    .child(fact(
-                        "ProtonDB",
-                        v.protondb
-                            .as_deref()
-                            .map(capital)
-                            .unwrap_or_else(|| "–".into()),
-                    ))
-                    .child(fact(t("pages-anticheat"), anticheat))
-                    .child(fact(
-                        "Steam Deck",
-                        v.deck.clone().unwrap_or_else(|| "–".into()),
-                    )),
-            )
-            .child(dim(t("pages-hardware-estimate").into()));
+                .child(div().flex_1().min_w_0().text_xs().truncate().child(have))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+        })
+        .collect();
+    let mut chips: Vec<AnyElement> = Vec::new();
+    if v.native {
+        chips.push(chip(
+            "chip-native",
+            Lucide::Monitor,
+            theme::accent(),
+            t("pages-native-linux").into(),
+            None,
+            t("pages-native-tip").into(),
+        ));
+    } else if let Some(tier) = v.protondb.as_deref() {
+        chips.push(protondb_chip(tier));
     }
-    Some(c)
+    match &v.anticheat {
+        Some(a) => {
+            let (icon, tint, how) = match a.status.as_str() {
+                "Supported" | "Running" => (
+                    Lucide::ShieldCheck,
+                    theme::accent(),
+                    t("pages-anticheat-works"),
+                ),
+                "Broken" | "Denied" => {
+                    (Lucide::ShieldX, theme::danger(), t("pages-anticheat-blocks"))
+                }
+                _ => (
+                    Lucide::ShieldAlert,
+                    theme::warning(),
+                    t("pages-anticheat-unsettled"),
+                ),
+            };
+            let names = if a.names.is_empty() {
+                t("pages-anticheat").to_string()
+            } else {
+                a.names
+                    .iter()
+                    .map(|n| anticheat_short(n))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            };
+            chips.push(chip(
+                "chip-anticheat",
+                icon,
+                tint,
+                names,
+                None,
+                tf(
+                    "pages-anticheat-tip",
+                    &[("names", a.names.join(", ").into()), ("how", how.into())],
+                ),
+            ));
+        }
+        None => chips.push(chip(
+            "chip-anticheat",
+            Lucide::Shield,
+            theme::text_dim(),
+            t("pages-no-anticheat").into(),
+            None,
+            t("pages-no-anticheat-tip").into(),
+        )),
+    }
+    if let Some(deck) = &v.deck {
+        let tint = match deck.as_str() {
+            "Verified" => theme::accent(),
+            "Playable" => theme::warning(),
+            "Unsupported" => theme::danger(),
+            _ => theme::text_dim(),
+        };
+        chips.push(chip(
+            "chip-deck",
+            Lucide::Gamepad2,
+            tint,
+            tf("pages-deck", &[("rating", deck.as_str().into())]),
+            None,
+            tf("pages-deck-tip", &[("rating", deck.as_str().into())]),
+        ));
+    }
+    Some(
+        card(t("pages-will-it-run"))
+            .gap_3()
+            .child(badge)
+            .when(!checks.is_empty(), |d| {
+                d.child(div().flex().flex_col().children(checks))
+            })
+            .child(div().flex().flex_wrap().gap_1p5().children(chips))
+            .when(!v.checks.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("pages-hardware-estimate")),
+                )
+            }),
+    )
+}
+
+/// A small pill: an icon in its colour, a word, and a tooltip saying more.
+fn chip(
+    id: &'static str,
+    icon: Lucide,
+    tint: Rgba,
+    text: String,
+    fill: Option<Rgba>,
+    tip: String,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py(px(3.))
+        .rounded_full()
+        .border_1()
+        .border_color(Rgba { a: 0.4, ..tint })
+        .bg(fill.unwrap_or(Rgba { a: 0.08, ..tint }))
+        .child(Icon::new(icon).xsmall().text_color(tint))
+        .child(div().text_xs().child(text))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .into_any_element()
+}
+
+/// ProtonDB's tier as its medal: the tier's own colour, as ProtonDB shows it.
+fn protondb_chip(tier: &str) -> AnyElement {
+    let medal = match tier {
+        "platinum" => gpui_kit::rgb(0xb4c7dc),
+        "gold" => gpui_kit::rgb(0xcfb53b),
+        "silver" => gpui_kit::rgb(0xa6a6a6),
+        "bronze" => gpui_kit::rgb(0xcd7f32),
+        "borked" => gpui_kit::rgb(0xff5c5c),
+        _ => theme::text_dim(),
+    };
+    let tip = tf(
+        "pages-protondb-tip",
+        &[("tier", capitalised(tier).into())],
+    );
+    div()
+        .id("chip-protondb")
+        .flex()
+        .items_center()
+        .rounded_full()
+        .overflow_hidden()
+        .border_1()
+        .border_color(medal)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pl_2()
+                .pr_1p5()
+                .py(px(3.))
+                .child(Icon::new(Lucide::Atom).xsmall().text_color(medal))
+                .child(div().text_xs().child("Proton")),
+        )
+        .child(
+            div()
+                .px_2()
+                .py(px(3.))
+                .rounded_r_full()
+                .bg(medal)
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui_kit::rgb(0x161616))
+                .child(tier.to_uppercase()),
+        )
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .into_any_element()
+}
+
+/// An anti-cheat's name as players say it: "Easy Anti-Cheat" → "EAC".
+fn anticheat_short(name: &str) -> String {
+    match name.to_lowercase().as_str() {
+        "easy anti-cheat" | "easyanticheat" | "easy anticheat" => "EAC".into(),
+        "battleye" => "BattlEye".into(),
+        _ => name.to_string(),
+    }
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// A card's name, short: "GeForce RTX 3060" → "RTX 3060", "gtx 970" → "GTX 970".
@@ -2165,14 +2264,6 @@ fn short_card(name: &str) -> String {
             .join(" ")
     } else {
         name.to_string()
-    }
-}
-
-fn trim_gb(g: f64) -> String {
-    if g >= 10.0 || g.fract() < 0.05 {
-        format!("{:.0}", g.round())
-    } else {
-        format!("{g:.1}")
     }
 }
 

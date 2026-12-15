@@ -222,8 +222,6 @@ pub struct Library {
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
     pub verdicts: HashMap<i64, Option<Verdict>>,
-    /// The verdict's details are open.
-    pub verdict_open: bool,
     /// The screenshot shown big in the selected game's Media card.
     pub screenshot: usize,
     /// The search box's text.
@@ -280,7 +278,6 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
-            verdict_open: false,
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -389,7 +386,6 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
-            verdict_open: false,
             screenshot: 0,
             search: String::new(),
             notice: None,
@@ -1160,6 +1156,20 @@ pub struct Verdict {
     pub native: bool,
     pub anticheat: Option<VerdictAntiCheat>,
     pub deck: Option<String>,
+    /// This PC against the requirements, part by part.
+    pub checks: Vec<VerdictCheck>,
+}
+
+/// One part of this PC against the game's requirements.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VerdictCheck {
+    /// memory, graphics, video_memory, storage
+    pub part: String,
+    pub have: String,
+    /// recommended, minimum, short, unknown
+    pub meets: String,
+    pub need: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

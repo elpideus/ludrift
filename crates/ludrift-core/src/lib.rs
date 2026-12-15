@@ -24,6 +24,7 @@ pub mod files;
 pub mod module;
 pub mod playing;
 pub mod prefs;
+pub mod protondb;
 pub mod rich;
 pub mod runner;
 pub mod store;
@@ -34,6 +35,7 @@ pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safe
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
 pub use module::{Module, ModuleInfo, Registrar};
+pub use protondb::{ProtonFault, ProtonNote, ProtonReport, ProtonReports, ProtonSummary};
 pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{

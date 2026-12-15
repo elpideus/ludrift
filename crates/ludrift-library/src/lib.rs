@@ -73,6 +73,15 @@ struct Winetricks {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct RestoreInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The backup's file, as `prefix backups` lists it.
+    backup: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ArtInput {
     /// The picture's https address, as a game's art lists it.
     url: String,
@@ -408,6 +417,44 @@ impl Module for LibraryModule {
                 launch::spawn_detached(launch::build(&cmd))
                     .map_err(|e| failed(format!("can't start winetricks: {e}")))?;
                 Ok(serde_json::json!({ "installing": input.verbs }))
+            },
+        ));
+        r.action(action(
+            "prefix.backup",
+            "Backs up a game's Wine prefix (its saves, its settings, what was installed in it) into Ludrift's Backups folder.",
+            Safety::Changes,
+            |_, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                prefix::backup(&info).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "prefix.backups",
+            "Lists a game's prefix backups, newest first.",
+            Safety::Reads,
+            |_, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                Ok(prefix::backups(&info))
+            },
+        ));
+        r.action(action(
+            "prefix.restore",
+            "Puts one of a game's prefix backups back in its place. What's there now is backed up first.",
+            Safety::Changes,
+            |_, i: RestoreInput| {
+                let info = with_game(&i.game, queries::info)?;
+                let before = prefix::restore(&info, std::path::Path::new(&i.backup)).map_err(failed)?;
+                Ok(serde_json::json!({ "restored": i.backup, "backup_of_before": before }))
+            },
+        ));
+        r.action(action(
+            "prefix.reset",
+            "Makes a game's Wine prefix new, as a fresh install would have it, keeping its saves (the user folder in it). What's there now is backed up first. Ludrift's prefixes only.",
+            Safety::Changes,
+            |cx, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                let before = prefix::reset(cx, &info).map_err(failed)?;
+                Ok(serde_json::json!({ "reset": info.summary.name, "backup": before }))
             },
         ));
         r.action(action(

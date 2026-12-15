@@ -240,7 +240,12 @@
   `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam), remove them; a default build for Windows
   games.
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
-  winetricks inside Ludrift's prefixes, delete one.
+  winetricks inside Ludrift's prefixes, delete one; **back one up** and **restore** it (`prefix backup`,
+  `backups`, `restore`: `Backups/Prefixes/<game>/<date>.tar.zst`, the newest five kept, what's there
+  backed up before a restore); **reset** one (`prefix reset`: made new from the prepared prefix, the
+  user folder with its saves kept, the old one backed up first). Checked with the GOG test game: a save
+  and a broken file; after the reset the save was there and the broken file gone; the restore brought
+  the backup back.
 - **Proton per game:** each game's settings start with Compatibility → "Proton / Wine": the builds
   Ludrift offers, and for a Steam game also Steam's own tools it doesn't have (every Valve Proton,
   fetched by Steam when first used), each build once (matched by name: "Proton - Experimental" is

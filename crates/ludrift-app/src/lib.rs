@@ -72,6 +72,7 @@ pub mod theme;
 pub mod tint;
 pub mod tray;
 pub mod video;
+pub mod watch;
 pub mod ways;
 
 /// The window's starting size, in logical pixels.

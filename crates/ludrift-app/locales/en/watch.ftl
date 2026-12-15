@@ -1,0 +1,3 @@
+# A YouTube video playing over the window.
+watch-asking = Getting the video from YouTube…
+watch-on-youtube = Open on YouTube

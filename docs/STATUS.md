@@ -1,6 +1,6 @@
 # Where development stands
 
-15 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** Today's work, from your second review of 15 December: the Store's game page now looks like the library's and helps decide on buying (price history, players, scores, YouTube videos); ProtonDB reports in a window; one click to any setting a message asks for; "Will it run here?" as "this PC / the game"; no empty space after descriptions; the banner's logo where the game's art leaves room. See
+15 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** Today's work, from your third review of 15 December: game pages that fit every window, from small to ultrawide (one column, two, or three), media as a low mosaic, the price history by month, 6 months, year or since release, YouTube videos played inside Ludrift, every score out of 100, scores, players and videos on the library page too, reviews redone, each game's DLC (owned or not), and a ProtonDB button that looks like one. See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -367,6 +367,21 @@
 - **Brand:** Pip L; the brand kit in `branding/kit/`; `scripts/install-desktop.sh` puts Ludrift in the
   application menu.
 
+- **Game pages at every size** (your third review of 15 Dec 2026): one column on a small window,
+  the cards and a column of facts on most, and on an ultrawide screen the media across the top
+  with two columns of cards under it (no wider than 3200 pixels). The media is a mosaic: the shown
+  item beside a grid of thumbnails, never taller than 400 pixels; wider windows show more
+  thumbnails, not a bigger picture. A description's pictures and clips are at most 800 wide.
+- **Both game pages** show what players and critics think (every score out of 100), how many
+  play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
+  game's DLC: owned first, then what's still to get with its price, discount or date; owned from
+  Ludrift's own Steam (its licence file, read only), Epic's and GOG's own lists.
+- **YouTube videos play inside Ludrift**, with sound and controls, over the window: Ludrift's own
+  yt-dlp (from its releases, kept current, nothing installed system-wide) says what to play;
+  Ludrift's player plays it up to 1080p. "Open on YouTube" stays a click away.
+- **Reviews**: what players say overall (all time, last 30 days), filters in groups, each review
+  in its own block (long ones open in place), two columns when the card is wide. Changing a
+  filter on a Store page now reloads that page's reviews (it reloaded the library's).
 - **A Store game's page** (your review of 15 Dec 2026): drawn by the library page's own parts
   (banner with the logo where Steam places it, media with trailers, description, requirements,
   reviews, news, "Will it run here?"), with a buy bar (Buy on Steam, or the library's copy) and what

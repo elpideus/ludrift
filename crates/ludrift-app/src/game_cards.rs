@@ -86,7 +86,7 @@ fn length(secs: u32) -> String {
 }
 
 /// Videos about the game on YouTube, by kind: "before you buy" ones, trailers, gameplay and
-/// reviews. `default`: the kind shown until another is picked (the Store: "before_you_buy", the
+/// reviews; a click plays one in Ludrift. `default`: the kind shown until another is picked (the Store: "before_you_buy", the
 /// library: "trailer"), when there are any.
 pub(crate) fn videos_card(
     videos: Option<&data::Asked<Vec<Video>>>,
@@ -154,7 +154,6 @@ pub(crate) fn videos_card(
         .filter(|v| v.kind == shown)
         .enumerate()
         .map(|(i, v)| {
-            let url = v.url.clone();
             let thumb = fetched.get(&v.thumbnail).cloned();
             let meta: Vec<String> = [
                 v.views.map(|n| {
@@ -165,6 +164,7 @@ pub(crate) fn videos_card(
             .into_iter()
             .flatten()
             .collect();
+            let video = v.clone();
             div()
                 .id(("video", i))
                 .w(px(tile))
@@ -173,7 +173,7 @@ pub(crate) fn videos_card(
                 .gap_1p5()
                 .cursor_pointer()
                 .group("video")
-                .on_click(move |_, _, _| pages::open(&url))
+                .on_click(move |_, _, cx| crate::watch::open(video.clone(), cx))
                 .child(
                     div()
                         .relative()

@@ -56,6 +56,12 @@ pub struct View {
     pub compare: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
     pub scroll: Option<((f32, f32), f32)>,
+    /// The games have the keyboard's focus (as after a click on one).
+    pub focus_games: bool,
+    /// The pretend game selected (by its id: 1, 2, 3), instead of the first.
+    pub select: Option<i64>,
+    /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
+    pub keys: &'static [&'static str],
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -178,7 +184,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
                         "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
                     l.games.extend(serde_json::from_value(game));
                 }
-                l.selected = Some(1);
+                l.selected = Some(view.select.unwrap_or(1));
                 cx.notify();
             })
         });
@@ -332,6 +338,24 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             std::thread::sleep(Duration::from_millis(50));
             cx.advance_clock(Duration::from_millis(250));
         }
+    }
+    if let (true, Some(shell)) = (view.focus_games, &shell_entity) {
+        cx.update_window(window.into(), |_, window, cx| {
+            let focus = shell.read(cx).games_focus();
+            window.focus(&focus, cx)
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+    }
+    for key in view.keys {
+        let stroke = gpui_kit::Keystroke::parse(key).map_err(|e| e.to_string())?;
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_keystroke(stroke, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {

@@ -11,7 +11,7 @@ use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
-use crate::{pages, panels, theme};
+use crate::{keys, pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -150,6 +150,16 @@ pub struct Shell {
     /// The command palette, while it's open.
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
+    /// The games, as one stop of Tab: the arrows move through them.
+    pub(crate) games_focus: gpui_kit::FocusHandle,
+    /// The selected game's Play button, where Enter in the games goes.
+    pub(crate) play_focus: gpui_kit::FocusHandle,
+    /// Each item of the rail, a stop of Tab.
+    rail_focus: Vec<(RailItem, gpui_kit::FocusHandle)>,
+    /// Scrolls the games to the one chosen by the arrows.
+    pub(crate) games_scroll: gpui_kit::UniformListScrollHandle,
+    /// How many covers a row holds, as last drawn.
+    pub(crate) per_row: std::cell::Cell<usize>,
     /// Long jobs and their progress.
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
@@ -278,6 +288,15 @@ impl Shell {
             asks,
             palette: None,
             focus,
+            games_focus: cx.focus_handle().tab_stop(true),
+            play_focus: cx.focus_handle().tab_stop(true),
+            rail_focus: RAIL_TOP
+                .iter()
+                .chain(RAIL_BOTTOM.iter())
+                .map(|&i| (i, cx.focus_handle().tab_stop(true)))
+                .collect(),
+            games_scroll: gpui_kit::UniformListScrollHandle::new(),
+            per_row: std::cell::Cell::new(1),
             jobs,
             links,
             dialog: None,
@@ -289,6 +308,11 @@ impl Shell {
             notices,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The games' place in the keyboard's focus (for tests and pictures).
+    pub fn games_focus(&self) -> gpui_kit::FocusHandle {
+        self.games_focus.clone()
     }
 
     /// Never shows the first-start setup (for tests and pictures).
@@ -977,8 +1001,21 @@ impl Shell {
         }
     }
 
-    fn rail_item(&self, item: RailItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn rail_item(
+        &self,
+        item: RailItem,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let active = self.is_active(item);
+        let focus = self
+            .rail_focus
+            .iter()
+            .find(|(i, _)| *i == item)
+            .map(|(_, f)| f.clone());
+        let ringed = focus
+            .as_ref()
+            .is_some_and(|f| f.is_focused(window) && window.last_input_was_keyboard());
         // something downloading, or a notification not looked at yet: a dot
         let busy = match item {
             RailItem::Downloads => {
@@ -1002,6 +1039,14 @@ impl Shell {
                 d.cursor_pointer().hover(|s| s.bg(theme::hover()))
             })
             .when(!available, |d| d.opacity(0.4))
+            .when_some(focus.filter(|_| available), |d, f| d.track_focus(&f))
+            .when(ringed, |d| d.border_2().border_color(theme::accent()))
+            .on_key_down(cx.listener(move |this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    this.open_rail(item, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .relative()
             .when(busy, |d| {
                 d.child(
@@ -1029,16 +1074,131 @@ impl Shell {
                     })
                     .child(item.label()),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.click(item);
-                // the Clips page reads its folders again each time it opens
-                if item.kind() == Kind::Page(Page::Clips)
-                    && let Some(clips) = &this.clips
-                {
-                    clips.update(cx, |c, cx| c.reload(cx));
-                }
+            .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)))
+    }
+
+    /// What a click on a rail item does.
+    fn open_rail(&mut self, item: RailItem, cx: &mut Context<Self>) {
+        self.click(item);
+        // the Clips page reads its folders again each time it opens
+        if item.kind() == Kind::Page(Page::Clips)
+            && let Some(clips) = &self.clips
+        {
+            clips.update(cx, |c, cx| c.reload(cx));
+        }
+        cx.notify();
+    }
+
+    // ---- the keys (crate::keys) ----
+
+    fn next_focus(&mut self, _: &keys::NextFocus, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_next(cx);
+    }
+
+    fn previous_focus(
+        &mut self,
+        _: &keys::PreviousFocus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus_prev(cx);
+    }
+
+    fn find_game(&mut self, _: &keys::FindGame, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Library;
+        self.library.update(cx, |l, _| {
+            l.folded = false;
+        });
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    fn show(&mut self, item: RailItem, cx: &mut Context<Self>) {
+        match item.kind() {
+            // a panel that's open stays open
+            Kind::Panel(p) if self.panel == Some(p) => {}
+            _ => self.open_rail(item, cx),
+        }
+    }
+
+    /// Escape: closes what's on top, one thing at a time. An AI's request and a license wait for
+    /// an answer.
+    fn close_top(&mut self, _: &keys::CloseTop, window: &mut Window, cx: &mut Context<Self>) {
+        let confirming = {
+            let l = self.library.read(cx);
+            l.confirm_stop.is_some()
+                || l.confirm_uninstall.is_some()
+                || l.confirm_start.is_some()
+                || l.choice.is_some()
+        };
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+        } else if self.dialog.is_some() {
+            self.dialog = None;
+        } else if confirming {
+            self.library.update(cx, |l, cx| {
+                l.confirm_stop = None;
+                l.confirm_uninstall = None;
+                l.confirm_start = None;
+                l.choice = None;
                 cx.notify();
-            }))
+            });
+        } else if self.panel.is_some() {
+            self.panel = None;
+            self.prefs = None;
+            self.game_settings = None;
+        } else {
+            return;
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn reload(&mut self, _: &keys::Reload, _: &mut Window, cx: &mut Context<Self>) {
+        self.library.update(cx, |l, cx| l.reload(true, cx));
+    }
+
+    /// The arrows, Home and End in the games.
+    pub(crate) fn move_in_games(&mut self, key: keys::Move, cx: &mut Context<Self>) {
+        let per_row = match self.library.read(cx).layout {
+            crate::data::Layout::List => 1,
+            _ => self.per_row.get(),
+        };
+        let (at, ids) = {
+            let l = self.library.read(cx);
+            let ids: Vec<i64> = l.visible().iter().map(|g| g.id).collect();
+            (
+                l.selected.and_then(|s| ids.iter().position(|i| *i == s)),
+                ids,
+            )
+        };
+        let Some(to) = keys::step(at, ids.len(), per_row, key) else {
+            return;
+        };
+        let id = ids[to];
+        self.library.update(cx, |l, cx| l.select(id, cx));
+        self.games_scroll
+            .scroll_to_item(to / per_row.max(1), gpui_kit::ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Enter in the games: to the selected game's Play button.
+    pub(crate) fn go_to_play(
+        &mut self,
+        _: &keys::ToPlay,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let grid = self.library.read(cx).layout == crate::data::Layout::Grid;
+        if grid {
+            // the details, where Play is, aren't shown in Grid
+            self.library.update(cx, |l, cx| {
+                l.layout = crate::data::Layout::Covers;
+                cx.notify();
+            });
+        }
+        window.focus(&self.play_focus, cx);
+        cx.notify();
     }
 
     /// The installed games that have an update, in the Downloads panel: each on its own, or all.
@@ -1241,9 +1401,15 @@ impl Shell {
             })
     }
 
-    fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let top: Vec<_> = RAIL_TOP.iter().map(|&i| self.rail_item(i, cx)).collect();
-        let bottom: Vec<_> = RAIL_BOTTOM.iter().map(|&i| self.rail_item(i, cx)).collect();
+    fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let top: Vec<_> = RAIL_TOP
+            .iter()
+            .map(|&i| self.rail_item(i, window, cx))
+            .collect();
+        let bottom: Vec<_> = RAIL_BOTTOM
+            .iter()
+            .map(|&i| self.rail_item(i, window, cx))
+            .collect();
         div()
             .w(px(theme::RAIL_WIDTH))
             .h_full()
@@ -1332,8 +1498,30 @@ impl Render for Shell {
         };
         div()
             .track_focus(&self.focus)
-            .key_context("Shell")
+            .key_context(keys::SHELL)
             .on_action(cx.listener(Self::toggle_palette))
+            .on_action(cx.listener(Self::next_focus))
+            .on_action(cx.listener(Self::previous_focus))
+            .on_action(cx.listener(Self::find_game))
+            .on_action(cx.listener(Self::close_top))
+            .on_action(cx.listener(Self::reload))
+            .on_action(
+                cx.listener(|this, _: &keys::ShowLibrary, _, cx| this.show(RailItem::Library, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &keys::ShowStore, _, cx| this.show(RailItem::Store, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &keys::ShowClips, _, cx| this.show(RailItem::Clips, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &keys::ShowSettings, _, cx| {
+                    this.show(RailItem::Settings, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &keys::ShowDownloads, _, cx| {
+                this.show(RailItem::Downloads, cx)
+            }))
             .size_full()
             .relative()
             .flex()
@@ -1342,7 +1530,7 @@ impl Render for Shell {
             .bg(theme::ground())
             .font_family(theme::ui_font())
             .text_color(theme::text())
-            .child(self.rail(cx))
+            .child(self.rail(window, cx))
             .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
             .children(self.palette_view(cx))
@@ -1355,9 +1543,11 @@ impl Render for Shell {
     }
 }
 
-/// Sets up the window's keys (Ctrl+K: the command palette). Call once, at startup.
+/// Sets up the window's keys (Ctrl+K: the command palette; the rest: [`keys`]). Call once, at
+/// startup.
 pub fn init(cx: &mut gpui_kit::App) {
     cx.bind_keys([gpui_kit::KeyBinding::new("ctrl-k", TogglePalette, None)]);
+    keys::bind(cx);
 }
 
 /// The library's model, for a window: loads the real library, or nothing with `empty`.

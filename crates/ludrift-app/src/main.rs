@@ -83,6 +83,7 @@ fn main() {
             theme::force_from_env();
             theme::apply(cx);
             theme::follow_accent(cx);
+            ludrift_app::looks::follow(cx);
             shell::init(cx);
             app::start(engine.clone(), inbox, background, open.clone(), cx);
         });

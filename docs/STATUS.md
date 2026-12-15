@@ -257,6 +257,13 @@
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
+- **The window by keyboard alone:** Tab and Shift+Tab go from control to control with a ring on the one
+  in focus (Enter or Space presses it); in the games the arrows, Home and End choose one and Enter goes
+  to its Play button; Escape closes what's on top (the palette, a dialog, a question, a panel); Ctrl+F
+  searches, Ctrl+1, 2, 3 open the Library, Store and Clips, Ctrl+, Settings, Ctrl+J Downloads, Ctrl+K
+  the palette, F5 reads the library again.
+- **Motion** (Settings → Theme): like the desktop (its "reduce animations" setting, through the XDG
+  portal, followed as it changes), less, or full. Kept in `~/.config/ludrift/window.toml`.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.
@@ -266,8 +273,8 @@
 
 ## Checks
 
-275 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
-(dark and light, the AI dialog, dragging a panel and the column with real mouse events);
+278 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+(dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
 ## Waiting on your answers (docs/QUESTIONS.md)
@@ -279,7 +286,7 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. translations, full keyboard control, reduced motion, a sync folder
+2. translations, a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

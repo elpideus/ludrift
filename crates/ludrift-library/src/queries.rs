@@ -245,17 +245,31 @@ fn sessions(conn: &Connection) -> rusqlite::Result<HashMap<i64, SessionStats>> {
     .collect()
 }
 
-/// The art to show for a game: from the preferred store's copy first, then any copy.
-fn best_art(rows: &[EntryRow], preferred: Option<&str>) -> Art {
+/// The art to show for a game: a picture picked by hand, else SteamGridDB's for the kinds that come
+/// first from it, else the preferred store's copy's, then any copy's ([`crate::griddb::pick`]).
+fn best_art(
+    rows: &[EntryRow],
+    preferred: Option<&str>,
+    mine: Option<&crate::griddb::Pictures>,
+    griddb_first: &[String],
+) -> Art {
     let mut ordered: Vec<&EntryRow> = rows.iter().collect();
     ordered.sort_by_key(|e| Some(e.copy.store.as_str()) != preferred);
-    let pick = |f: fn(&Art) -> &Option<String>| ordered.iter().find_map(|e| f(&e.art).clone());
-    // web art becomes its local copy once it was fetched (art.fetch)
+    let pick = |kind: &str, f: fn(&Art) -> &Option<String>| {
+        let store = ordered.iter().find_map(|e| f(&e.art).clone());
+        let first = griddb_first.iter().any(|k| k == kind);
+        // web art becomes its local copy once it was fetched (art.fetch)
+        crate::art::local(crate::griddb::pick(
+            store,
+            mine.and_then(|m| m.get(kind)),
+            first,
+        ))
+    };
     Art {
-        cover: crate::art::local(pick(|a| &a.cover)),
-        hero: crate::art::local(pick(|a| &a.hero)),
-        logo: crate::art::local(pick(|a| &a.logo)),
-        icon: crate::art::local(pick(|a| &a.icon)),
+        cover: pick("cover", |a| &a.cover),
+        hero: pick("hero", |a| &a.hero),
+        logo: pick("logo", |a| &a.logo),
+        icon: pick("icon", |a| &a.icon),
     }
 }
 
@@ -269,6 +283,12 @@ struct Loaded {
 fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
     let mut entries = entries(conn)?;
     let sessions = sessions(conn)?;
+    let pictures = crate::griddb::all(conn)?;
+    // SteamGridDB comes first only with a key
+    let griddb_first = match crate::griddb::key() {
+        Some(_) => crate::griddb::first_from_griddb(),
+        None => Vec::new(),
+    };
     Ok(rows(conn)?
         .into_iter()
         .map(|row| {
@@ -294,7 +314,12 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 hidden: row.hidden,
                 rating: row.rating,
                 added: row.added,
-                art: best_art(&own, row.preferred_store.as_deref()),
+                art: best_art(
+                    &own,
+                    row.preferred_store.as_deref(),
+                    pictures.get(&row.id),
+                    &griddb_first,
+                ),
             };
             Loaded {
                 summary,

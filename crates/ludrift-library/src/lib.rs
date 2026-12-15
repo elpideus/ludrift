@@ -14,6 +14,7 @@ pub mod care;
 pub mod db;
 pub mod folders;
 pub mod gaming;
+pub mod griddb;
 pub mod launch;
 pub mod model;
 pub mod prefix;
@@ -69,6 +70,49 @@ struct Winetricks {
     game: String,
     /// What winetricks installs or sets: vcrun2022, d3dcompiler_47, corefonts…
     verbs: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PictureKind {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// cover, hero (the page's background), logo or icon.
+    kind: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChooseInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// cover, hero (the page's background), logo or icon.
+    kind: String,
+    /// The picture: an https address (as `art options` lists them), or a picture file's full path.
+    picture: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GriddbKey {
+    /// Your SteamGridDB API key (steamgriddb.com → Preferences → API). Empty: forget it.
+    key: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtSources {
+    /// The kinds of pictures that come from SteamGridDB first (cover, hero, logo, icon); the stores'
+    /// after it. Empty: the stores' only.
+    #[serde(default)]
+    steamgriddb_first: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtUpdate {
+    /// Only games that have none from SteamGridDB yet (default: yes).
+    only_missing: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -475,6 +519,105 @@ impl Module for LibraryModule {
                 art::fetch(&input.url)
                     .map(|p| serde_json::json!({ "path": p.display().to_string() }))
                     .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.options",
+            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network).",
+            Safety::Reads,
+            |_, i: PictureKind| {
+                let info = with_game(&i.game, queries::info)?;
+                let steam = info
+                    .copies
+                    .iter()
+                    .find(|c| c.store == "steam")
+                    .map(|c| c.store_id.clone());
+                griddb::pictures(&info.summary.name, steam.as_deref(), &i.kind).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.choose",
+            "Picks a game's picture of a kind by hand: it stays, whatever the stores or an update bring.",
+            Safety::Changes,
+            |cx, i: ChooseInput| {
+                let id = with_game(&i.game, |conn, id| {
+                    griddb::choose(conn, id, &i.kind, &i.picture)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(serde_json::json!({ "game": id, "kind": i.kind, "picture": i.picture }))
+            },
+        ));
+        r.action(action(
+            "art.unchoose",
+            "Lets a game's picture of a kind come from the stores (or SteamGridDB) again.",
+            Safety::Changes,
+            |cx, i: PictureKind| {
+                let id = with_game(&i.game, |conn, id| {
+                    griddb::unchoose(conn, id, &i.kind)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(serde_json::json!({ "game": id, "kind": i.kind }))
+            },
+        ));
+        r.action(action(
+            "art.settings",
+            "Shows where game pictures come from: whether a SteamGridDB key is set, and the kinds it comes first for.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                Ok(serde_json::json!({
+                    "steamgriddb_key": griddb::key().is_some(),
+                    "steamgriddb_first": griddb::first_from_griddb(),
+                }))
+            },
+        ));
+        r.action(action(
+            "art.key",
+            "Keeps your SteamGridDB API key (only you can read the file), or forgets it.",
+            Safety::NeverForAi,
+            |cx, i: GriddbKey| {
+                griddb::set_key(Some(&i.key)).map_err(failed)?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "steamgriddb_key": griddb::key().is_some() }))
+            },
+        ));
+        r.action(action(
+            "art.sources",
+            "Sets the kinds of pictures that come from SteamGridDB first (cover, hero, logo, icon), with your key.",
+            Safety::Changes,
+            |cx, i: ArtSources| {
+                for k in &i.steamgriddb_first {
+                    if !griddb::KINDS.contains(&k.as_str()) {
+                        return Err(ActionError::BadInput(format!(
+                            "“{k}” isn't a kind of picture: {}",
+                            griddb::KINDS.join(", ")
+                        )));
+                    }
+                }
+                let mut prefs = ludrift_core::prefs::Prefs::load();
+                prefs.art_from_steamgriddb = i.steamgriddb_first;
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "steamgriddb_first": prefs.art_from_steamgriddb }))
+            },
+        ));
+        r.action(action(
+            "art.update",
+            "Fetches SteamGridDB's pictures, for the kinds that come first from it, for every game (it may take a while; progress shows in Downloads).",
+            Safety::Changes,
+            |cx, i: ArtUpdate| {
+                let conn = open()?;
+                let at = |done: usize, total: usize| {
+                    cx.emit(Event::new(
+                        "downloads.progress",
+                        serde_json::json!({ "name": "SteamGridDB", "what": "art",
+                            "done": done, "total": total.max(1) }),
+                    ));
+                };
+                let done = griddb::update(&conn, i.only_missing.unwrap_or(true), &at).map_err(failed)?;
+                changed(cx, None);
+                Ok(done)
             },
         ));
         r.action(action(

@@ -7,6 +7,7 @@
 //! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
 //! - `changes` and `remote_sessions`: what's synced with other computers ([`crate::sync`]).
+//! - `art`: pictures picked by hand or found on SteamGridDB ([`crate::griddb`]).
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
 
@@ -96,6 +97,17 @@ const MIGRATIONS: &[&str] = &[
         started INTEGER NOT NULL,
         ended INTEGER NOT NULL,
         PRIMARY KEY (computer, game, started)
+    );
+    ",
+    // 5: pictures picked by hand (chosen: locked) or found on SteamGridDB
+    "
+    CREATE TABLE art (
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        chosen INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (game, kind)
     );
     ",
 ];

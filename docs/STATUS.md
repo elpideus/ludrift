@@ -280,6 +280,11 @@
   - Checked with two scratch libraries, from the terminal and in tests: statuses, notes, favourites,
     collections made, filled and deleted, an hour played on each counting as two, a settings file
     changed on either side.
+- **Pictures of your own** (`art options`, `art choose`, `art unchoose`): a cover, background, logo or
+  icon picked by hand (a SteamGridDB picture or a file) stays, whatever the stores or an update bring.
+  With your own SteamGridDB key (`art key`, kept readable only by you), the kinds you say come from it
+  first, the stores' after it (`art sources`); `art update` fetches them for every game (progress in
+  Downloads), gently. Its answers are kept a day. Not tried against SteamGridDB itself: it needs a key.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.

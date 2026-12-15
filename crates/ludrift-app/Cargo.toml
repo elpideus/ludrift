@@ -31,7 +31,9 @@ fluent-bundle = "0.16"
 unic-langid = "0.9"
 # Ludrift's tray icon (StatusNotifierItem, over the same zbus GPUI Kit's portals use), and its icon
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# avif-native: the window draws Steam's store pictures (AVIF only) as they come; gpui decodes
+# with this same crate, so the feature reaches it (needs the system's dav1d)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "avif-native"] }
 # bringing the window forward with the desktop's activation token (xdg-activation)
 raw-window-handle = "0.6"
 wayland-backend = { version = "0.3", features = ["client_system"] }

@@ -854,9 +854,15 @@ fn play_bar(
                     State::Idle => b.icon(Icon::new(Lucide::Download)).label("Install"),
                     State::Running(_) => b.icon(Icon::new(Lucide::CircleStop)).label("Stop"),
                     State::Working(what, Some(f)) => b
-                        .label(format!("{what} {}%", (f * 100.).floor()))
+                        .label(format!(
+                            "{} {}%",
+                            crate::jobs::label(what),
+                            (f * 100.).floor()
+                        ))
                         .loading(true),
-                    State::Working(what, None) => b.label(format!("{what}…")).loading(true),
+                    State::Working(what, None) => b
+                        .label(format!("{}…", crate::jobs::label(what)))
+                        .loading(true),
                     State::Starting => b.label("Starting…").loading(true),
                     State::Stopping => b.label("Stopping…").loading(true),
                     State::Closing => b.label("Closing…").loading(true),
@@ -922,7 +928,7 @@ fn play_bar(
         // and so can work on its files
         .when(
             matches!(state, State::Starting | State::Working(..))
-                && !matches!(state, State::Working("Uninstalling", _)),
+                && !matches!(state, State::Working("uninstall", _)),
             |d| {
                 d.child(
                     Button::new("cancel")

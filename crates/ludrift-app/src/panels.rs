@@ -113,9 +113,9 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(j.name.clone()))
                     .child(div().text_color(theme::text_dim()).child(if j.total == 0 {
-                        format!("{}…", j.doing())
+                        format!("{}…", crate::jobs::label(j.doing()))
                     } else {
-                        format!("{} {pct}%", j.doing())
+                        format!("{} {pct}%", crate::jobs::label(j.doing()))
                     }))
                     .when(j.can_stop(), |d| {
                         let (stop, name) = (stop.clone(), j.name.clone());

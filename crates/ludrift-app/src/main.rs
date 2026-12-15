@@ -80,6 +80,7 @@ fn main() {
         .with_assets(ludrift_app::assets::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            ludrift_app::i18n::set_language(ludrift_app::looks::Looks::load().language.as_deref());
             theme::force_from_env();
             theme::apply(cx);
             theme::follow_accent(cx);

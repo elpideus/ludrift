@@ -723,32 +723,26 @@ impl Library {
 
     /// Installs a game into a library (none: the one there is).
     pub fn install_to(&mut self, id: i64, to: Option<String>, cx: &mut Context<Self>) {
-        self.work_at(id, "game.install", to, "Installing", "Installed.", cx);
+        self.work_at(id, "game.install", to, "install", "data-installed", cx);
     }
 
     /// Moves an installed game into another library.
     pub fn move_to(&mut self, id: i64, to: String, cx: &mut Context<Self>) {
-        self.work_at(id, "game.move", Some(to), "Moving", "Moved.", cx);
+        self.work_at(id, "game.move", Some(to), "move", "data-moved", cx);
     }
 
     /// Brings a game up to date.
     pub fn update(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.work(id, "game.update", "Updating", "Up to date.", cx);
+        self.work(id, "game.update", "update", "data-up-to-date", cx);
     }
 
     /// Checks a game's files and replaces the damaged ones.
     pub fn repair(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.work(
-            id,
-            "game.repair",
-            "Checking files",
-            "Its files are fine.",
-            cx,
-        );
+        self.work(id, "game.repair", "repair", "data-files-fine", cx);
     }
 
-    /// Does one of the things Ludrift does to a game's files; its button follows, `done` is said at
-    /// the end (or why it didn't work).
+    /// Does one of the things Ludrift does to a game's files (`doing`: a key of [`crate::jobs::label`]);
+    /// its button follows, the message `done` is said at the end (or why it didn't work).
     fn work(
         &mut self,
         id: i64,
@@ -784,7 +778,7 @@ impl Library {
                 this.play.working(id, None);
                 if this.selected == Some(id) {
                     this.notice = Some(match result {
-                        Ok(_) => done.into(),
+                        Ok(_) => crate::i18n::t(done).into(),
                         Err(e) => e,
                     });
                 }
@@ -836,7 +830,7 @@ impl Library {
 
     /// Asks the game's store to uninstall it (the store asks to confirm).
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.work(id, "game.uninstall", "Uninstalling", "Uninstalled.", cx);
+        self.work(id, "game.uninstall", "uninstall", "data-uninstalled", cx);
     }
 
     /// Sets a game's status, then shows the change.

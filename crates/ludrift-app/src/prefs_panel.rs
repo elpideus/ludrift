@@ -841,6 +841,49 @@ impl PrefsPanel {
             .into_any_element()
     }
 
+    /// The window's language: the desktop's, or one Ludrift speaks.
+    fn language(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let chosen = crate::looks::Looks::load().language;
+        let choice = |code: Option<&'static str>, label: &'static str| {
+            Button::new(SharedString::from(format!(
+                "language-{}",
+                code.unwrap_or("desktop")
+            )))
+            .small()
+            .label(label)
+            .when(chosen.as_deref() == code, |b| b.primary())
+            .when(chosen.as_deref() != code, |b| b.ghost())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Err(e) = crate::looks::set_language(code, cx) {
+                    this.error = Some(format!("not saved: {e}"));
+                }
+                cx.notify();
+            }))
+        };
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(choice(None, "Like the desktop"));
+        for (code, name) in crate::i18n::LANGUAGES {
+            row = row.child(choice(Some(code), name));
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_none()
+                    .text_color(theme::text_dim())
+                    .child("Language"),
+            )
+            .child(row)
+            .into_any_element()
+    }
+
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
         data::call(
             &self.engine,
@@ -1041,6 +1084,7 @@ impl Render for PrefsPanel {
                                 "Follows the desktop: dark or light, and its accent colour.",
                             ))
                             .child(self.motion(cx))
+                            .child(self.language(cx))
                             .child(section("About"))
                             .child(line("Version", self.version.clone()))
                             .child(line(

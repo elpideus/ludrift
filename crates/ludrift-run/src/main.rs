@@ -215,8 +215,11 @@ fn main() -> ExitCode {
 /// Signs a file (the profile bundle) with the secret key in LUDRIFT_PROFILES_KEY (the text of a
 /// profiles.key): the signature goes beside it, FILE.sig. Gives the signature's path.
 fn sign(file: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    // GitHub passes a secret that doesn't exist as an empty variable
     let key = std::env::var("LUDRIFT_PROFILES_KEY")
-        .map_err(|_| "LUDRIFT_PROFILES_KEY isn't set (the text of profiles.key)".to_string())?;
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or("LUDRIFT_PROFILES_KEY isn't set (the text of profiles.key)")?;
     let sk = minisign::SecretKeyBox::from_string(key.trim())
         .and_then(|b| b.into_unencrypted_secret_key())
         .map_err(|e| format!("LUDRIFT_PROFILES_KEY: {e}"))?;

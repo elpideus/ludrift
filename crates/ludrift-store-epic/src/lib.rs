@@ -83,13 +83,7 @@ fn run(args: &[&str]) -> Result<String, String> {
 
 /// An Epic app id, with Ludrift signed in to Epic.
 fn valid(id: &str) -> Result<(), String> {
-    if id.is_empty()
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-    {
-        return Err(format!("“{id}” isn't an Epic Games app id"));
-    }
+    plain(id)?;
     if !signed_in() {
         return Err("Epic Games sign-in needed".into());
     }
@@ -113,6 +107,73 @@ fn installed_version(id: &str) -> Result<Option<String>, String> {
 
 fn install_path(id: &str) -> Result<Option<PathBuf>, String> {
     Ok(record(id)?.and_then(|g| g["install_path"].as_str().map(PathBuf::from)))
+}
+
+/// What a stopped install of `id` left in the libraries: legendary puts a game in
+/// `PC_Games/Epic/<the folder Epic names>` and goes on from what's there. Never an installed game's
+/// folder, nor one inside it or around it.
+fn leftover_in(config: &Path, libraries: &[PathBuf], id: &str) -> Option<PathBuf> {
+    let installed = json_file(&config.join("installed.json"));
+    if !installed[id].is_null() {
+        return None;
+    }
+    let taken: Vec<PathBuf> = installed
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, g)| g["install_path"].as_str().map(PathBuf::from))
+        .collect();
+    let meta = json_file(&config.join("metadata").join(format!("{id}.json")));
+    let folder = meta["metadata"]["customAttributes"]["FolderName"]["value"]
+        .as_str()
+        .unwrap_or(id);
+    if folder.is_empty() || folder == "." || folder == ".." || folder.contains('/') {
+        return None;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    libraries
+        .iter()
+        .map(|l| games_dir(l).join(folder))
+        .filter(|d| d.is_dir())
+        .find(|d| {
+            let d = real(d);
+            !taken
+                .iter()
+                .map(|t| real(t))
+                .any(|t| t.starts_with(&d) || d.starts_with(&t))
+        })
+}
+
+/// legendary's record of how far an install got: it goes on from there.
+fn resume_file(config: &Path, id: &str) -> PathBuf {
+    config.join("tmp").join(format!("{id}.resume"))
+}
+
+/// Deletes what a stopped install of `id` left: its folders, and legendary's record of them.
+fn discard_in(config: &Path, libraries: &[PathBuf], id: &str) -> Result<(), String> {
+    if !json_file(&config.join("installed.json"))[id].is_null() {
+        return Err("It's installed: uninstall it instead.".into());
+    }
+    while let Some(dir) = leftover_in(config, libraries, id) {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let resume = resume_file(config, id);
+    if resume.exists() {
+        std::fs::remove_file(&resume).map_err(|e| format!("{}: {e}", resume.display()))?;
+    }
+    Ok(())
+}
+
+/// An Epic app id's shape, signed in or not.
+fn plain(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    {
+        return Err(format!("“{id}” isn't an Epic Games app id"));
+    }
+    Ok(())
 }
 
 /// Runs one of legendary's downloads, telling its progress. Gives what legendary said last, or the
@@ -573,6 +634,23 @@ impl Store for EpicStore {
         }
     }
 
+    /// The game's folder in a library, with no record of it in legendary's installed games.
+    fn leftover(&self, id: &str) -> Option<ludrift_core::Leftover> {
+        plain(id).ok()?;
+        let libraries = ludrift_core::prefs::Prefs::load().library_folders();
+        let folder = leftover_in(&config_dir(), &libraries, id)?;
+        Some(ludrift_core::Leftover {
+            bytes: ludrift_core::files::size(&folder).unwrap_or(0),
+            folder,
+        })
+    }
+
+    fn discard(&self, id: &str) -> Result<(), String> {
+        plain(id)?;
+        let libraries = ludrift_core::prefs::Prefs::load().library_folders();
+        discard_in(&config_dir(), &libraries, id)
+    }
+
     /// legendary prepares the launch (signed in, else offline) and exits; Ludrift starts the game.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         valid(id)?;
@@ -793,10 +871,75 @@ mod tests {
         assert!(cmd.is_game_process);
         assert!(EpicStore.launch("a b").is_err());
     }
+
+    #[test]
+    fn a_stopped_install_is_found_and_deleted_and_nothing_else() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("legendary");
+        let (one, two) = (t.path().join("one"), t.path().join("two"));
+        let libraries = [one.clone(), two.clone()];
+        let write = |p: PathBuf, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        // Rocket League, stopped halfway in the second library; Fortnite installed in the first
+        let rl = two.join("PC_Games/Epic/rocketleague");
+        write(rl.join("Binaries/game.exe"), "half");
+        write(config.join("tmp/Sugar.resume"), "abc:Binaries/game.exe");
+        write(
+            config.join("metadata/Sugar.json"),
+            r#"{"metadata":{"customAttributes":{"FolderName":{"value":"rocketleague"}}}}"#,
+        );
+        let fortnite = one.join("PC_Games/Epic/Fortnite");
+        write(fortnite.join("game.exe"), "whole");
+        write(
+            config.join("installed.json"),
+            &json!({"Fortnite": {"install_path": fortnite}}).to_string(),
+        );
+        assert_eq!(leftover_in(&config, &libraries, "Sugar"), Some(rl.clone()));
+        // installed: nothing is left over
+        assert_eq!(leftover_in(&config, &libraries, "Fortnite"), None);
+        assert!(discard_in(&config, &libraries, "Fortnite").is_err());
+        // a game whose folder name is an installed game's: that one isn't its
+        write(
+            config.join("metadata/Other.json"),
+            r#"{"metadata":{"customAttributes":{"FolderName":{"value":"Fortnite"}}}}"#,
+        );
+        assert_eq!(leftover_in(&config, &libraries, "Other"), None);
+        discard_in(&config, &libraries, "Other").unwrap();
+        assert!(fortnite.join("game.exe").exists());
+        // with no folder name, it's the app id's
+        write(one.join("PC_Games/Epic/Plain/a"), "x");
+        assert_eq!(
+            leftover_in(&config, &libraries, "Plain"),
+            Some(one.join("PC_Games/Epic/Plain"))
+        );
+        discard_in(&config, &libraries, "Sugar").unwrap();
+        assert!(!rl.exists() && !config.join("tmp/Sugar.resume").exists());
+        assert!(two.join("PC_Games/Epic").exists());
+        assert_eq!(leftover_in(&config, &libraries, "Sugar"), None);
+        assert!(fortnite.join("game.exe").exists());
+    }
 }
 
 #[cfg(test)]
 mod real {
+    /// What a stopped install left, in a real legendary folder and library, read-only:
+    /// LUDRIFT_EPIC_LEGENDARY=…/legendary LUDRIFT_EPIC_LIBRARY=…/Ludrift LUDRIFT_EPIC_GAME=Sugar \
+    ///   cargo test -p ludrift-store-epic real_leftover -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_leftover() {
+        let var = |v: &str| std::env::var(v).unwrap();
+        let config = std::path::PathBuf::from(var("LUDRIFT_EPIC_LEGENDARY"));
+        let library = [std::path::PathBuf::from(var("LUDRIFT_EPIC_LIBRARY"))];
+        let found = super::leftover_in(&config, &library, &var("LUDRIFT_EPIC_GAME"));
+        println!("left over: {found:?}");
+        if let Some(f) = found {
+            println!("{} bytes", ludrift_core::files::size(&f).unwrap_or(0));
+        }
+    }
+
     /// Reads a real copy of the account's list and legendary's folder, read-only:
     /// LUDRIFT_EPIC_LIST=…/library.json LUDRIFT_EPIC_LEGENDARY=…/legendary \
     ///   cargo test -p ludrift-store-epic real_dlc -- --ignored --nocapture

@@ -26,7 +26,8 @@ prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scr
 answer. `SHOT_GAME="a game"` opens that game, `SHOT_COMPARE="a game"` its Store page, and
 `SHOT_SIZE=WxH` draws a window of that size. `SHOT_HOVER=x,y` rests the pointer there before the
 click (for what shows on hover, as the media's arrows); `media` (with `pretend`) gives the selected
-pretend game three pictures. A bar that sticks once scrolled (Play, Buy) doesn't show
+pretend game three pictures, and `leftover` makes it a game that isn't installed, with 21 GB a
+stopped install left. A bar that sticks once scrolled (Play, Buy) doesn't show
 in a picture: the tool doesn't draw again after scrolling.
 The shot tool sets `LUDRIFT_SILENT`, which makes every video silent: a trailer clicked in a picture
 plays without sound.

@@ -178,6 +178,37 @@ fn a_picture_opens_on_a_click_and_the_arrows_only_move() {
     assert_ne!(px(&page, last), px(&page, (last.0 + 50., last.1)));
 }
 
+/// The Delete of what a stopped install left, under the Play bar.
+const LEFTOVER_DELETE: (f32, f32) = (1256., 335.);
+
+#[test]
+fn what_a_stopped_install_left_is_deleted_only_after_asking() {
+    // the second game: another test leaves the first one's "It didn't start" over its page
+    let left = View {
+        pretend: true,
+        leftover: true,
+        select: Some(2),
+        drag: Some((LEFTOVER_DELETE, LEFTOVER_DELETE)),
+        ..View::default()
+    };
+    let Ok(asked) = draw(left) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = asked.width() / WINDOW_SIZE.0 as u32;
+    let px =
+        |image: &RgbaImage, (x, y): (f32, f32)| hex(image, (x as u32) * scale, (y as u32) * scale);
+    // "Delete what was downloaded?" darkens the window
+    assert_ne!(px(&asked, RAIL_BLANK), DARK_ISLAND);
+    // nothing left: no line, and the same click asks nothing
+    let nothing = draw(View {
+        leftover: false,
+        ..left
+    })
+    .unwrap();
+    assert_eq!(px(&nothing, RAIL_BLANK), DARK_ISLAND);
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

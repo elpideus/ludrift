@@ -299,6 +299,62 @@ pub fn work(
     })
 }
 
+/// What a stopped or failed install left of a game that isn't installed, in a store that can
+/// tell: the next install goes on from it.
+#[derive(Debug, Serialize)]
+pub struct Left {
+    pub store: String,
+    #[serde(flatten)]
+    pub left: ludrift_core::Leftover,
+}
+
+/// What [`Left`] there is of a game, in the first of its stores that has some.
+pub fn leftover(cx: &Context, game: i64) -> Result<Option<Left>, String> {
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let info = queries::info(&conn, game)?;
+    // installed in one store: what another left stays until that store's install
+    Ok(left_in(&info.copies, |store, id| {
+        cx.engine().store(store)?.leftover(id)
+    }))
+}
+
+/// The first copy with something left over, as `ask` (store, its id) tells; none when a copy is
+/// installed.
+fn left_in(
+    copies: &[Copy],
+    ask: impl Fn(&str, &str) -> Option<ludrift_core::Leftover>,
+) -> Option<Left> {
+    if copies.iter().any(|c| c.installed) {
+        return None;
+    }
+    copies.iter().find_map(|c| {
+        Some(Left {
+            store: c.store.clone(),
+            left: ask(&c.store, &c.store_id)?,
+        })
+    })
+}
+
+/// Deletes what a stopped install left of a game ([`leftover`]): its next install starts from
+/// nothing. Not while something else is done to it.
+pub fn discard(cx: &Context, game: i64, name: &str) -> Result<Left, String> {
+    let left =
+        leftover(cx, game)?.ok_or_else(|| format!("Nothing of {name} is left to delete."))?;
+    let _hold = Hold::on(game, name, Work::Uninstall)?;
+    let s = cx
+        .engine()
+        .store(&left.store)
+        .ok_or_else(|| format!("the {} store isn't in this Ludrift", left.store))?;
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let copy = queries::info(&conn, game)?
+        .copies
+        .into_iter()
+        .find(|c| c.store == left.store)
+        .ok_or_else(|| format!("{name} isn't in {} now.", left.store))?;
+    s.discard(&copy.store_id)?;
+    Ok(left)
+}
+
 fn run(
     cx: &Context,
     s: &Arc<dyn Store>,
@@ -371,6 +427,33 @@ fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_left_is_the_first_stores_that_has_some() {
+        let copy = |store: &str, installed: bool| Copy {
+            store: store.into(),
+            store_id: format!("{store}-id"),
+            installed,
+            install_dir: None,
+            size_bytes: None,
+            update: None,
+            playtime_minutes: 0,
+            last_played: None,
+        };
+        let ask = |store: &str, id: &str| {
+            assert_eq!(id, format!("{store}-id"));
+            (store != "gog").then(|| ludrift_core::Leftover {
+                folder: format!("/games/{store}").into(),
+                bytes: 7,
+            })
+        };
+        let left = left_in(&[copy("gog", false), copy("epic", false)], ask).unwrap();
+        assert_eq!(left.store, "epic");
+        assert_eq!(left.left.folder, std::path::Path::new("/games/epic"));
+        assert!(left_in(&[copy("gog", false)], ask).is_none());
+        // installed somewhere: nothing shows as left over
+        assert!(left_in(&[copy("steam", true), copy("epic", false)], ask).is_none());
+    }
 
     #[test]
     fn a_stores_games_take_turns() {

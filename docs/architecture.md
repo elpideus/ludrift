@@ -178,6 +178,15 @@ Delete its line in `ludrift-modules/src/lib.rs`, its feature and dependency in
 cargo build -p ludrift-cli --no-default-features --features ludrift-modules/system
 ```
 
+## The window's words
+
+Everything the window shows goes through `ludrift_app::i18n`: `t("pages-play")` for plain words,
+`tf("pages-games-count", &[("count", n.into())])` for words with values. Each source file has its
+Fluent file in `crates/ludrift-app/locales/<language>/`, named after it, its ids starting with that
+name; `build.rs` builds every file in. A new language is a new folder and an entry in
+`i18n::LANGUAGES`. Words that are also keys (a job's kind, a status) keep a key, and are put in words
+only where they're shown.
+
 ## The crates
 
 | Crate | Depends on | What it is |

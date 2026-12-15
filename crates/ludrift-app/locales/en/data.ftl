@@ -52,3 +52,6 @@ data-language-korean = Korean
 data-language-chinese = Chinese
 data-language-thai = Thai
 data-language-vietnamese = Vietnamese
+# a time span, short
+data-minutes = { $minutes } min
+data-hours = { $hours } h

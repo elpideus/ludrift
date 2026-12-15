@@ -1518,12 +1518,7 @@ fn reviews_card(
             let meta = tf(
                 "pages-review-meta",
                 &[
-                    (
-                        "playtime",
-                        data::playtime(r.playtime_minutes)
-                            .trim_end_matches(" played")
-                            .into(),
-                    ),
+                    ("playtime", data::duration(r.playtime_minutes).into()),
                     ("helpful", data::count(r.helpful).into()),
                 ],
             );

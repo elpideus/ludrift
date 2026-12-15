@@ -262,6 +262,13 @@
   to its Play button; Escape closes what's on top (the palette, a dialog, a question, a panel); Ctrl+F
   searches, Ctrl+1, 2, 3 open the Library, Store and Clips, Ctrl+, Settings, Ctrl+J Downloads, Ctrl+K
   the palette, F5 reads the library again.
+- **In your language** (Settings → Theme → Language): English and Italian, through Fluent
+  (`crates/ludrift-app/locales/<language>/*.ftl`, one file per part of the window); the desktop's
+  language by default, English for one Ludrift doesn't speak, and for a message a language lacks. A
+  change shows at once (the search box's hint, the status menu and the tray menu at the next start).
+  Tests check that every language has every message with the same values, and that every message the
+  window asks for exists. What the engine writes (its errors, the stores' words, why a download
+  waits) stays English for now.
 - **Motion** (Settings → Theme): like the desktop (its "reduce animations" setting, through the XDG
   portal, followed as it changes), less, or full. Kept in `~/.config/ludrift/window.toml`.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
@@ -273,7 +280,7 @@
 
 ## Checks
 
-278 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+282 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -285,8 +292,7 @@
 
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
-1. community profiles (question 6)
-2. translations, a sync folder
+1. community profiles (question 6), a sync folder
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

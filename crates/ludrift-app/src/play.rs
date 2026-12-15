@@ -164,10 +164,17 @@ impl Play {
 
 /// "Running", "Running · 12 min", "Running · 2 h 05 min".
 pub fn running_for(since: u64, now: u64) -> String {
+    use crate::i18n::{t, tf};
     match now.saturating_sub(since) / 60 {
-        0 => "Running".into(),
-        m if m < 60 => format!("Running · {m} min"),
-        m => format!("Running · {} h {:02} min", m / 60, m % 60),
+        0 => t("play-running").into(),
+        m if m < 60 => tf("play-running-minutes", &[("minutes", m.into())]),
+        m => tf(
+            "play-running-hours",
+            &[
+                ("hours", (m / 60).into()),
+                ("minutes", format!("{:02}", m % 60).into()),
+            ],
+        ),
     }
 }
 

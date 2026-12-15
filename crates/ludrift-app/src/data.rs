@@ -907,6 +907,18 @@ pub fn playtime(minutes: u64) -> String {
     }
 }
 
+/// A time span, short: "41 min", "1.6 h", "12 h".
+pub fn duration(minutes: u64) -> String {
+    match minutes {
+        m if m < 60 => tf("data-minutes", &[("minutes", m.into())]),
+        m if m < 600 => tf(
+            "data-hours",
+            &[("hours", format!("{:.1}", m as f64 / 60.0).into())],
+        ),
+        m => tf("data-hours", &[("hours", (m / 60).to_string().into())]),
+    }
+}
+
 /// A count with thousands separated: "686,177".
 pub fn count(n: u64) -> String {
     let digits = n.to_string();

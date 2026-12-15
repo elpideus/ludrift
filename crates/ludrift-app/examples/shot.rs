@@ -129,6 +129,11 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))
         }),
+        hover: std::env::var("SHOT_HOVER").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 2).then(|| (n[0], n[1]))
+        }),
+        media: has("media"),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

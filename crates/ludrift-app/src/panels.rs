@@ -149,7 +149,7 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                     div()
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child(j.why.clone()),
+                        .child(j.why_words()),
                 )
             })
     });

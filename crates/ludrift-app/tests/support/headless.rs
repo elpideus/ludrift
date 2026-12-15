@@ -120,7 +120,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
             serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10,
-                "why": "It goes on when the game is closed." }),
+                "why": "It goes on when the game is closed.", "wait": { "kind": "game" } }),
         ));
     }
     if let Some(shell) = &shell_entity {

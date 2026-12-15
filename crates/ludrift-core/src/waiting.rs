@@ -49,6 +49,15 @@ pub enum Wait {
 }
 
 impl Wait {
+    /// Why it waits, for a front end to put in its own words: `{"kind": "game"}` or
+    /// `{"kind": "until", "at": "01:00"}`.
+    pub fn key(self) -> serde_json::Value {
+        match self {
+            Wait::Game => serde_json::json!({ "kind": "game" }),
+            Wait::Until(t) => serde_json::json!({ "kind": "until", "at": clock(t) }),
+        }
+    }
+
     /// When they go on, for people.
     pub fn text(self) -> String {
         match self {

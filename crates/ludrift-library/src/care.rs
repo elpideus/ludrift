@@ -259,7 +259,7 @@ pub fn work(
         cx.emit(Event::new(
             "downloads.progress",
             serde_json::json!({ "name": name, "what": "paused", "done": done, "total": total,
-                "why": why.text() }),
+                "why": why.text(), "wait": why.key() }),
         ));
     };
     let pause = Pause::of(work);

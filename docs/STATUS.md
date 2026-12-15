@@ -283,8 +283,9 @@
   language by default, English for one Ludrift doesn't speak, and for a message a language lacks. A
   change shows at once (the search box's hint, the status menu and the tray menu at the next start).
   Tests check that every language has every message with the same values, and that every message the
-  window asks for exists. What the engine writes (its errors, the stores' words, why a download
-  waits) stays English for now.
+  window asks for exists. What the engine writes (its errors, the stores' words) stays English for
+  now; why a download waits comes from the engine as a kind ("game", "until 01:00"), put in words by
+  the window.
 - **Density** (Settings → Theme): comfortable, or compact (smaller covers, closer lines).
 - **Settings, and a game's settings, in a window of their own:** the button beside Close puts the panel
   in a window of its own (Wayland lets the desktop place it). Downloads and Alerts stay inside

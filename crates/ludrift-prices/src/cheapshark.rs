@@ -3,7 +3,7 @@
 
 use crate::allkeyshop::slug;
 use crate::{Get, WEEK, cached, sellers};
-use ludrift_core::{Offer, Prices};
+use ludrift_core::{Offer, PriceHistory, PricePoint, Prices};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -37,6 +37,45 @@ pub fn find(
     let data: Value =
         serde_json::from_str(&text).map_err(|_| "CheapShark sent no data".to_string())?;
     Ok(Some(parse(&data, &stores)))
+}
+
+/// The lowest price CheapShark has seen of the game (it keeps no history of its own to give), or
+/// `None` when it doesn't know the game.
+pub fn lowest_ever(
+    title: &str,
+    steam_id: Option<&str>,
+    get: &Get<'_>,
+) -> Result<Option<PriceHistory>, String> {
+    let Some(game) = game_id(title, steam_id, get)? else {
+        return Ok(None);
+    };
+    let Some(text) = get(&format!("{API}/games?id={game}"))? else {
+        return Ok(None);
+    };
+    let data: Value =
+        serde_json::from_str(&text).map_err(|_| "CheapShark sent no data".to_string())?;
+    Ok(parse_lowest(&data))
+}
+
+/// A `games?id=` answer's `cheapestPriceEver` (official stores only, in dollars).
+pub fn parse_lowest(data: &Value) -> Option<PriceHistory> {
+    let ever = &data["cheapestPriceEver"];
+    let price = number(&ever["price"])?;
+    let at = ever["date"].as_i64().unwrap_or(0);
+    let point = PricePoint {
+        at: at - at.rem_euclid(86_400),
+        price,
+        shop: None,
+        official: true,
+    };
+    Some(PriceHistory {
+        points: Vec::new(),
+        currency: "USD".to_string(),
+        lowest_ever: Some(point.clone()),
+        lowest_official: Some(point),
+        source: SOURCE.to_string(),
+        url: Some("https://www.cheapshark.com".to_string()),
+    })
 }
 
 /// CheapShark's id for the game: by Steam app id, else by a title search whose name matches.

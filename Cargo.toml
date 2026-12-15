@@ -39,6 +39,7 @@ ludrift-clips = { path = "crates/ludrift-clips" }
 ludrift-downloads = { path = "crates/ludrift-downloads" }
 ludrift-shortcuts = { path = "crates/ludrift-shortcuts" }
 ludrift-verdict = { path = "crates/ludrift-verdict" }
+ludrift-buying = { path = "crates/ludrift-buying" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)

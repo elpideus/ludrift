@@ -17,6 +17,7 @@
 //! See `docs/architecture.md` for how to add, change or remove a module.
 
 pub mod action;
+pub mod buying;
 pub mod dirs;
 pub mod engine;
 pub mod event;
@@ -31,6 +32,9 @@ pub mod text;
 pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
+pub use buying::{
+    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video,
+};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
 pub use module::{Module, ModuleInfo, Registrar};

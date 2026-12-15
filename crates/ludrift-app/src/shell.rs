@@ -1278,6 +1278,91 @@ impl Shell {
         cx.notify();
     }
 
+    /// Downloads, Stats or Alerts, floating in this window or (`popped`) filling a window of its own.
+    pub(crate) fn panel_element(
+        &mut self,
+        p: Panel,
+        popped: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if p == Panel::Notifications {
+            return Some(self.notifications_panel(popped, cx).into_any_element());
+        }
+        if matches!(p, Panel::Game | Panel::Settings) {
+            return None;
+        }
+        Some(
+            panels::floating(
+                p,
+                self.jobs.read(cx),
+                (p == Panel::Downloads).then(|| {
+                    Button::new("add-download")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Plus)
+                        .tooltip(t("shell-add-download"))
+                        .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
+                }),
+                if p == Panel::Downloads {
+                    let engine = self.library.read(cx).engine();
+                    crate::downloads::rows(self.links.read(cx), engine)
+                        .into_iter()
+                        .chain(self.updates(cx))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                {
+                    let library = self.library.clone();
+                    std::rc::Rc::new(move |name: &str, cx: &mut gpui_kit::App| {
+                        library.update(cx, |l, cx| {
+                            if let Some(id) = l.games.iter().find(|g| g.name == name).map(|g| g.id)
+                            {
+                                l.cancel(id, cx);
+                            }
+                        })
+                    })
+                },
+                popped,
+                cx.listener(move |this, _, _, cx| this.pop_out_panel(p, cx)),
+                cx.listener(move |this, _, _, cx| {
+                    this.panel = None;
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// Puts Downloads, Stats or Alerts in a window of its own.
+    pub fn pop_out_panel(&mut self, p: Panel, cx: &mut Context<Self>) {
+        use gpui_kit::{TitlebarOptions, WindowOptions, size};
+        self.panel = None;
+        cx.notify();
+        let shell = cx.entity().downgrade();
+        let (jobs, links, notices) = (self.jobs.clone(), self.links.clone(), self.notices.clone());
+        let bounds = gpui_kit::Bounds::centered(None, size(px(460.), px(620.)), cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(format!("Ludrift · {}", crate::panels::title(p)).into()),
+                    ..Default::default()
+                }),
+                app_id: Some("ludrift".into()),
+                window_min_size: Some(size(px(360.), px(300.))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| {
+                cx.new(|cx| {
+                    crate::panel_window::PanelWindow::new(shell, p, (jobs, links, notices), cx)
+                })
+            },
+        )
+        .detach();
+    }
+
     /// The installed games that have an update, in the Downloads panel: each on its own, or all.
     fn updates(&self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
         let library = self.library.read(cx);
@@ -1350,7 +1435,11 @@ impl Shell {
 
     /// Ludrift's notifications, newest first: each opens its game; Clear empties the list. Looking at
     /// them marks them read.
-    fn notifications_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn notifications_panel(
+        &mut self,
+        popped: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let notices = self.notices.clone();
         if notices.read(cx).unread() > 0 {
             // after this frame: the dot on the rail goes
@@ -1411,22 +1500,7 @@ impl Shell {
             .collect();
         let empty = rows.is_empty();
         let clearer = notices.clone();
-        div()
-            .absolute()
-            .top(px(16.))
-            .right(px(16.))
-            .w(px(theme::PANEL_WIDTH))
-            .max_h(px(560.))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_2xl()
-            .bg(theme::flyout())
-            .border_1()
-            .border_color(theme::edge())
-            .shadow_lg()
-            .occlude()
+        panels::frame(popped)
             .child(
                 div()
                     .flex()
@@ -1448,17 +1522,14 @@ impl Shell {
                                 .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx))),
                         )
                     })
-                    .child(
-                        Button::new("panel-close")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip(t("shell-close"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.panel = None;
-                                cx.notify();
-                            })),
-                    ),
+                    .children(panels::header_buttons(
+                        popped,
+                        cx.listener(|this, _, _, cx| this.pop_out_panel(Panel::Notifications, cx)),
+                        cx.listener(|this, _, _, cx| {
+                            this.panel = None;
+                            cx.notify();
+                        }),
+                    )),
             )
             .child(if empty {
                 div()
@@ -1528,49 +1599,7 @@ impl Render for Shell {
         let panel = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
             Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),
-            Some(Panel::Notifications) => Some(self.notifications_panel(cx).into_any_element()),
-            Some(p) => Some(
-                panels::floating(
-                    p,
-                    self.jobs.read(cx),
-                    (p == Panel::Downloads).then(|| {
-                        Button::new("add-download")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Plus)
-                            .tooltip(t("shell-add-download"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_download(window, cx)),
-                            )
-                    }),
-                    if p == Panel::Downloads {
-                        let engine = self.library.read(cx).engine();
-                        crate::downloads::rows(self.links.read(cx), engine)
-                            .into_iter()
-                            .chain(self.updates(cx))
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                    {
-                        let library = self.library.clone();
-                        std::rc::Rc::new(move |name: &str, cx: &mut gpui_kit::App| {
-                            library.update(cx, |l, cx| {
-                                if let Some(id) =
-                                    l.games.iter().find(|g| g.name == name).map(|g| g.id)
-                                {
-                                    l.cancel(id, cx);
-                                }
-                            })
-                        })
-                    },
-                    cx.listener(move |this, _, _, cx| {
-                        this.panel = None;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-            ),
+            Some(p) => self.panel_element(p, false, cx),
             None => None,
         };
         div()

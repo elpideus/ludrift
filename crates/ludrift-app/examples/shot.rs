@@ -9,7 +9,7 @@
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
 //! SHOT_LANGUAGE=it draws it in that language (else English).
 //! SHOT_DIALOG=pictures|backups opens that dialog of the selected game.
-//! SHOT_POPPED=1 draws Settings in a window of its own.
+//! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
@@ -75,7 +75,9 @@ fn main() {
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
         focus_games: false,
-        popped: std::env::var("SHOT_POPPED").is_ok(),
+        popped: std::env::var("SHOT_POPPED")
+            .ok()
+            .map(|p| &*Box::leak(p.into_boxed_str())),
         hero: std::env::var("SHOT_HERO").ok().map(|h| {
             let mut parts = h
                 .splitn(2, ',')

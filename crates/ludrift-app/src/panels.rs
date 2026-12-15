@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, FontWeight, IntoElement, Window, div
 /// Stops the work on a game, by its name.
 pub type StopJob = std::rc::Rc<dyn Fn(&str, &mut App)>;
 
-fn title(panel: Panel) -> &'static str {
+pub fn title(panel: Panel) -> &'static str {
     match panel {
         Panel::Stats => t("panels-stats"),
         Panel::Notifications => t("panels-notifications"),
@@ -168,30 +168,86 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
         .into_any_element()
 }
 
-/// A floating panel, with `button` in its header and `more` under its content. `on_close` runs when its close button is clicked.
+/// A floating panel's frame: at the top right of Ludrift's window, or (`popped`) filling a window of
+/// its own.
+pub fn frame(popped: bool) -> gpui_kit::Div {
+    div()
+        .map(|d| match popped {
+            true => d.size_full(),
+            false => d
+                .absolute()
+                .top(px(16.))
+                .right(px(16.))
+                .w(px(theme::PANEL_WIDTH))
+                .max_h(px(560.))
+                .rounded_2xl()
+                .border_1()
+                .border_color(theme::edge())
+                .shadow_lg(),
+        })
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .bg(theme::flyout())
+        .font_family(theme::ui_font())
+        .text_color(theme::text())
+        .occlude()
+}
+
+/// A panel's header buttons: into a window of its own (`pop`, when it isn't in one), and close
+/// (a window of its own closes with it).
+pub fn header_buttons(
+    popped: bool,
+    pop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if !popped {
+        out.push(
+            Button::new("panel-pop-out")
+                .ghost()
+                .small()
+                .icon(gpui_kit::component::Icon::new(
+                    gpui_kit::assets::IconName::ExternalLink,
+                ))
+                .tooltip(t("prefs-panel-pop-out"))
+                .on_click(pop)
+                .into_any_element(),
+        );
+    }
+    out.push(
+        Button::new("panel-close")
+            .ghost()
+            .small()
+            .icon(IconName::Close)
+            .tooltip(t("panels-close"))
+            .on_click(move |e, window, cx| {
+                if popped {
+                    window.remove_window();
+                } else {
+                    on_close(e, window, cx);
+                }
+            })
+            .into_any_element(),
+    );
+    out
+}
+
+/// A floating panel (Downloads, Stats): its title, `button` and the header's buttons, then what it
+/// shows; `more` below that.
+#[allow(clippy::too_many_arguments)]
 pub fn floating(
     panel: Panel,
     jobs: &Jobs,
     button: Option<Button>,
     more: Vec<AnyElement>,
     stop: StopJob,
+    popped: bool,
+    pop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(16.))
-        .right(px(16.))
-        .w(px(theme::PANEL_WIDTH))
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_2xl()
-        .bg(theme::flyout())
-        .border_1()
-        .border_color(theme::edge())
-        .shadow_lg()
-        .occlude()
+    frame(popped)
         .child(
             div()
                 .flex()
@@ -204,14 +260,7 @@ pub fn floating(
                         .child(title(panel)),
                 )
                 .children(button)
-                .child(
-                    Button::new("panel-close")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Close)
-                        .tooltip(t("panels-close"))
-                        .on_click(on_close),
-                ),
+                .children(header_buttons(popped, pop, on_close)),
         )
         .children(body(panel, jobs, more.is_empty(), stop))
         .children(more)

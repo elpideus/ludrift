@@ -368,7 +368,7 @@ fn the_window_answers_the_keyboard() {
 fn settings_go_into_a_window_of_their_own() {
     let image = match draw(View {
         empty: true,
-        popped: true,
+        popped: Some("settings"),
         ..View::default()
     }) {
         Ok(i) => i,
@@ -382,6 +382,27 @@ fn settings_go_into_a_window_of_their_own() {
     assert!(scale >= 1);
     assert_eq!(image.width(), 480 * scale);
     assert_eq!(hex(&image, 4, image.height() - 4), DARK_FLYOUT);
+}
+
+#[test]
+fn downloads_and_alerts_go_into_windows_of_their_own() {
+    for which in ["downloads", "alerts"] {
+        let image = match draw(View {
+            empty: true,
+            downloading: true,
+            popped: Some(which),
+            ..View::default()
+        }) {
+            Ok(i) => i,
+            Err(e) => {
+                eprintln!("skipped: no headless renderer here ({e})");
+                return;
+            }
+        };
+        let scale = image.height() / 620;
+        assert_eq!(image.width(), 460 * scale, "{which}");
+        assert_eq!(hex(&image, 4, image.height() - 4), DARK_FLYOUT, "{which}");
+    }
 }
 
 #[test]

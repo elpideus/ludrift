@@ -213,8 +213,8 @@ only where they're shown.
 | `ludrift-cli` | modules, mcp | The `ludrift` command. Commands come from the action list |
 | `ludrift-mcp` | core | MCP server (rmcp). Tools come from the action list |
 | `ludrift-ipc` | core | The local socket: the window serves its engine on it; the terminal and MCP use it when it's there |
-| `ludrift-video` | core, GStreamer | Videos inside the window: trailers (HLS, mp4, webm) and store clips decoded into BGRA frames. Needs GStreamer's development files, so a plain `cargo build` leaves it out |
-| `ludrift-app` | modules, ipc, gpui | The window (`ludrift-gui`) |
+| `ludrift-video` | core, GStreamer | Videos inside the window: trailers (HLS, mp4, webm) and store clips decoded into BGRA frames. Needs GStreamer's development files; only the window uses it, so a plain `cargo build` leaves it out |
+| `ludrift-app` | modules, ipc, video, gpui | The window (`ludrift-gui`). Reads AVIF pictures as they come (Steam's store pictures are only AVIF): the `image` crate's `avif-native`, which reaches gpui's decoder, needs the system's dav1d |
 
 Nothing in the engine depends on the window, so everything works headless and over SSH.
 

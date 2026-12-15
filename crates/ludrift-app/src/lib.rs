@@ -7,7 +7,11 @@
 //! - [`theme`]: colours and sizes, in one place.
 //! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
 //! - [`pages`]: the Library page and the game page.
-//! - [`store`]: the Store page (every store's price for any game).
+//! - [`store`]: the Store page: Steam's shop window, categories, search, each game's page.
+//! - [`offers`]: a price list (a game's page, the Store).
+//! - [`rich`]: rich text (store descriptions, news posts) with pictures and clips.
+//! - [`remote`]: pictures and site icons from the web, kept for the whole program.
+//! - [`help`]: settings' rows, cards, tabs and explanations (tips and the (i)).
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.

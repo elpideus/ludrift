@@ -11,6 +11,7 @@
 //! A link can come from any web page, so it only ever opens something: starting a game takes a click
 //! in Ludrift. `--play` is for the user's own desktop.
 
+use crate::i18n::tf;
 use serde::{Deserialize, Serialize};
 
 /// What to open.
@@ -51,9 +52,7 @@ impl Open {
             if a == "--play" {
                 let game = args.next().unwrap_or_default();
                 if !is_reference(&game) {
-                    return Err(format!(
-                        "--play takes a game as a store names it (steam:268910), not “{game}”"
-                    ));
+                    return Err(tf("open-play-needs-game", &[("game", game.into())]));
                 }
                 open.play = Some(game);
             } else if let Some((game, ask)) = link(&a) {

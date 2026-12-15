@@ -3,6 +3,7 @@
 //! toast calls the user, and the window it opens shows the question.
 
 use crate::approvals::{self, Pending};
+use crate::i18n::{t, tf};
 use gpui_kit::{App, AppContext as _, Entity, EventEmitter};
 use ludrift_core::Engine;
 use std::collections::VecDeque;
@@ -56,12 +57,12 @@ impl Asks {
         let said: Vec<Asked> = approvals
             .iter()
             .map(|p| Asked {
-                title: "An AI assistant asks to change something".into(),
+                title: t("asks-ai-change").into(),
                 body: p.request.action.summary.clone(),
             })
             .chain(questions.iter().map(|q| Asked {
-                title: format!("{}: a license to accept", q.game),
-                body: "The install waits for your answer.".into(),
+                title: tf("asks-license", &[("game", (&q.game).into())]),
+                body: t("asks-license-waits").into(),
             }))
             .collect();
         self.approvals.extend(approvals);

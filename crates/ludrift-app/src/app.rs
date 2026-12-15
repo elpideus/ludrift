@@ -12,6 +12,7 @@
 
 use crate::WINDOW_SIZE;
 use crate::asks::{Asked, Asks};
+use crate::i18n::t;
 use crate::notices::{NoticeEvent, Notices};
 use crate::open::Open;
 use crate::shell::{self, Shell};
@@ -243,7 +244,7 @@ fn play(game: String, cx: &mut App) {
                 Ok(v) => list.say(
                     ludrift_core::Notification {
                         title: v["game"].as_str().unwrap_or("Ludrift").to_string(),
-                        body: "Starting…".into(),
+                        body: t("app-starting").into(),
                         game: Some(game),
                         ..Default::default()
                     },
@@ -251,7 +252,7 @@ fn play(game: String, cx: &mut App) {
                 ),
                 Err(e) => list.push(
                     ludrift_core::Notification {
-                        title: "Not started".into(),
+                        title: t("app-not-started").into(),
                         body: e.to_string(),
                         game: Some(game),
                         ..Default::default()

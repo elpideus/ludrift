@@ -20,6 +20,7 @@ pub mod prefix;
 pub mod queries;
 pub mod report;
 pub mod runs;
+pub mod sync;
 pub mod umu;
 pub mod ways;
 
@@ -100,6 +101,27 @@ struct PlaceInput {
 struct FolderInput {
     /// The folder's full path.
     folder: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SyncFolderInput {
+    /// A folder a sync program (Syncthing, Nextcloud…) keeps the same on your computers. Empty: no
+    /// syncing.
+    folder: String,
+}
+
+/// Syncs with the folder, when one is set: `None` when none is.
+fn sync_now(cx: &Context) -> Result<Option<sync::Synced>, ActionError> {
+    let Some(folder) = sync::folder() else {
+        return Ok(None);
+    };
+    let conn = open()?;
+    let done = sync::sync(&conn, &folder, &ludrift_core::dirs::config()).map_err(failed)?;
+    if done.changes > 0 || done.settings_in > 0 {
+        changed(cx, None);
+    }
+    Ok(Some(done))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -630,6 +652,59 @@ impl Module for LibraryModule {
                 let _ = cx.call("library.refresh", serde_json::Value::Null);
                 Ok(serde_json::json!({ "removed": i.folder }))
             },
+        ));
+        r.action(action(
+            "sync.status",
+            "Shows the folder your library syncs through, this computer's id, and the other computers that wrote there.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let folder = sync::folder();
+                let others: Vec<String> = folder
+                    .as_ref()
+                    .map(|f| f.join("Ludrift/computers"))
+                    .and_then(|d| std::fs::read_dir(d).ok())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let text = std::fs::read(e.path()).ok()?;
+                        let c: sync::Computer = serde_json::from_slice(&text).ok()?;
+                        (c.id != sync::computer_id()).then_some(c.name)
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "folder": folder,
+                    "computer": sync::computer_id(),
+                    "others": others,
+                }))
+            },
+        ));
+        r.action(action(
+            "sync.set",
+            "Sets the folder your library syncs through: statuses, ratings, notes, collections, playtime and games' settings (empty: no syncing). It syncs at once.",
+            Safety::Changes,
+            |cx, i: SyncFolderInput| {
+                let folder = i.folder.trim();
+                let mut prefs = ludrift_core::prefs::Prefs::load();
+                if folder.is_empty() {
+                    prefs.sync_folder = None;
+                } else {
+                    let path = std::path::Path::new(folder);
+                    if !path.is_absolute() || !path.is_dir() {
+                        return Err(ActionError::BadInput(format!("{folder} isn't a folder here.")));
+                    }
+                    prefs.sync_folder = Some(folder.to_string());
+                }
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                let done = sync_now(cx)?;
+                Ok(serde_json::json!({ "folder": prefs.sync_folder, "synced": done }))
+            },
+        ));
+        r.action(action(
+            "sync.now",
+            "Syncs the library with the other computers now, through the sync folder. Ludrift's window does it every few minutes.",
+            Safety::Changes,
+            |cx, _: NoInput| Ok(serde_json::json!({ "synced": sync_now(cx)? })),
         ));
         r.action(action(
             "gaming.show",

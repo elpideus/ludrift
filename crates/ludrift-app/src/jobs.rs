@@ -32,8 +32,30 @@ pub struct Job {
     pub what: String,
     pub done: u64,
     pub total: u64,
-    /// While it's paused: when it goes on.
+    /// While it's paused: when it goes on (the engine's words).
     pub why: String,
+    /// The same, as the engine names it (see [`wait_words`]).
+    pub wait: serde_json::Value,
+}
+
+impl Job {
+    /// When it goes on, in the user's language.
+    pub fn why_words(&self) -> String {
+        wait_words(&self.wait).unwrap_or_else(|| self.why.clone())
+    }
+}
+
+/// Why work waits, in the user's language, from the engine's name for it
+/// (`ludrift_core::waiting::Wait::key`). `None`: it doesn't name one.
+pub fn wait_words(wait: &serde_json::Value) -> Option<String> {
+    match wait["kind"].as_str()? {
+        "game" => Some(t("jobs-goes-on-after-game").into()),
+        "until" => Some(crate::i18n::tf(
+            "jobs-goes-on-at",
+            &[("time", wait["at"].as_str().unwrap_or_default().into())],
+        )),
+        _ => None,
+    }
 }
 
 impl Job {
@@ -126,6 +148,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
                 done: field("done"),
                 total: field("total"),
                 why: d["why"].as_str().unwrap_or_default().to_string(),
+                wait: d["wait"].clone(),
             })
             .ok();
         }
@@ -171,6 +194,7 @@ mod tests {
             done: 10,
             total: 100,
             why: String::new(),
+            wait: serde_json::Value::Null,
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.update(Job {
@@ -179,6 +203,7 @@ mod tests {
             done: 100,
             total: 100,
             why: String::new(),
+            wait: serde_json::Value::Null,
         });
         assert!(j.running.is_empty());
         assert_eq!(j.finished, ["GE-Proton10-26"]);

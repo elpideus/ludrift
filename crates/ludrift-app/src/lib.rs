@@ -46,6 +46,7 @@ pub mod notices;
 pub mod open;
 pub mod pages;
 pub mod palette;
+pub mod panel_window;
 pub mod panels;
 pub mod pictures;
 pub mod play;

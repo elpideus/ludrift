@@ -17,3 +17,6 @@ game-settings-preset = Preset: { $preset }
 game-settings-suggested = Consigliato: { $value }. { $why }
 game-settings-use = Usa
 game-settings-reset = Ripristina
+game-settings-changed = Modificate ({ $count })
+game-settings-changed-hint = Solo ciò che differisce dalle impostazioni predefinite di Ludrift
+game-settings-nothing-changed = Niente differisce dalle impostazioni predefinite di Ludrift.

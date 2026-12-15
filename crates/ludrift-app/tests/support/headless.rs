@@ -62,8 +62,9 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
-    /// Settings in a window of its own: the picture is of that window.
-    pub popped: bool,
+    /// A panel in a window of its own ("settings", "downloads" or "alerts"): the picture is of
+    /// that window.
+    pub popped: Option<&'static str>,
     /// A dialog of the selected pretend game: "pictures" or "backups".
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
@@ -120,7 +121,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
             serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10,
-                "why": "It goes on when the game is closed." }),
+                "why": "It goes on when the game is closed.", "wait": { "kind": "game" } }),
         ));
     }
     if let Some(shell) = &shell_entity {
@@ -386,9 +387,13 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         .map_err(|e| e.to_string())?;
         cx.run_until_parked();
     }
-    if let (true, Some(shell)) = (view.popped, &shell_entity) {
+    if let (Some(which), Some(shell)) = (view.popped, &shell_entity) {
         cx.update_window(window.into(), |_, _, cx| {
-            shell.update(cx, |s, cx| s.pop_out_settings(cx))
+            shell.update(cx, |s, cx| match which {
+                "downloads" => s.pop_out_panel(Panel::Downloads, cx),
+                "alerts" => s.pop_out_panel(Panel::Notifications, cx),
+                _ => s.pop_out_settings(cx),
+            })
         })
         .map_err(|e| e.to_string())?;
         for _ in 0..10 {

@@ -964,7 +964,7 @@ impl Work {
 pub fn view(list: &List, wait: Option<Wait>) -> Value {
     let items: Vec<&Item> = list.items.iter().rev().filter(|i| !i.quiet).collect();
     let wait = wait.filter(|_| items.iter().any(|i| i.state.active()));
-    json!({ "items": items, "waits": wait.map(Wait::text) })
+    json!({ "items": items, "waits": wait.map(Wait::text), "wait": wait.map(Wait::key) })
 }
 
 /// Changes one download in the list, if it's still there and not the user's to decide meanwhile.

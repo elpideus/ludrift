@@ -13,3 +13,5 @@ jobs-stop = Stop (what was downloaded stays)
 jobs-stop-move = Stop (it stays where it was)
 jobs-stop-wait = Don't wait
 jobs-pictures = Fetching pictures
+jobs-goes-on-after-game = It goes on when the game is closed.
+jobs-goes-on-at = It goes on at { $time }.

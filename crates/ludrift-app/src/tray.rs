@@ -85,12 +85,28 @@ impl ksni::Tray for LudriftTray {
     }
 }
 
+/// Asks the tray to show its menu again (its words, after a language change).
+static REFRESH: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
+
+/// The tray's menu, put in words again.
+pub fn refresh() {
+    if let Some(f) = REFRESH.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        f();
+    }
+}
+
 /// The tray icon, as long as the returned handle lives; `None` when the desktop has no tray (then
 /// closing the window quits Ludrift, as it can't be reached otherwise).
 pub fn start(ask: Sender<TrayAsk>) -> Option<ksni::blocking::Handle<impl ksni::Tray>> {
     use ksni::blocking::TrayMethods as _;
     match (LudriftTray { ask }).spawn() {
-        Ok(handle) => Some(handle),
+        Ok(handle) => {
+            let again = handle.clone();
+            *REFRESH.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+                again.update(|_| {});
+            }));
+            Some(handle)
+        }
         Err(e) => {
             log::warn!("no tray icon: {e}");
             None

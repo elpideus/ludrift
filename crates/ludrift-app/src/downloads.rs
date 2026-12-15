@@ -102,8 +102,10 @@ fn left(secs: u64) -> String {
 #[serde(default)]
 pub struct Links {
     pub items: Vec<Link>,
-    /// Why they all wait now.
+    /// Why they all wait now (the engine's words).
     pub waits: Option<String>,
+    /// The same, as the engine names it.
+    pub wait: serde_json::Value,
 }
 
 impl Links {
@@ -200,9 +202,8 @@ pub fn rows(links: &Links, engine: &Arc<Engine>) -> Option<AnyElement> {
             .max_h(px(420.))
             .overflow_y_scroll()
             .children(
-                links
-                    .waits
-                    .clone()
+                crate::jobs::wait_words(&links.wait)
+                    .or_else(|| links.waits.clone())
                     .map(|w| div().text_xs().text_color(theme::text_dim()).child(w)),
             )
             .children(links.items.iter().map(|i| row(i, engine)))

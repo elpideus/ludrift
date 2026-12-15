@@ -253,6 +253,8 @@
   Steam's "Proton Experimental"). Steam games leave out plain Wine. For Steam games Ludrift writes
   Steam's name for the build to its `CompatToolMapping` before Play; other Windows games get it as
   umu's `PROTONPATH` (prefix tools too). Default: Ludrift's default build.
+- **Changed** (a game's settings, beside Undo): only what differs from Ludrift's defaults, each with
+  its reset button.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:
   presets picked by hand (per game, or a global quick switch); **smart filtering** (settings the game
   or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change
@@ -279,13 +281,14 @@
 - **In your language** (Settings → Theme → Language): English and Italian, through Fluent
   (`crates/ludrift-app/locales/<language>/*.ftl`, one file per part of the window); the desktop's
   language by default, English for one Ludrift doesn't speak, and for a message a language lacks. A
-  change shows at once (the search box's hint, the status menu and the tray menu at the next start).
+  change shows at once (the search box's hint and the status menu at the next start).
   Tests check that every language has every message with the same values, and that every message the
-  window asks for exists. What the engine writes (its errors, the stores' words, why a download
-  waits) stays English for now.
+  window asks for exists. What the engine writes (its errors, the stores' words) stays English for
+  now; why a download waits comes from the engine as a kind ("game", "until 01:00"), put in words by
+  the window.
 - **Density** (Settings → Theme): comfortable, or compact (smaller covers, closer lines).
-- **Settings in a window of their own:** the button beside Close puts the panel in a window of its own
-  (Wayland lets the desktop place it). Downloads and Alerts stay inside Ludrift's window for now.
+- **Panels in a window of their own:** the button beside Close puts Settings, a game's settings,
+  Downloads or Alerts in a window of its own (Wayland lets the desktop place it).
 - **Motion** (Settings → Theme): like the desktop (its "reduce animations" setting, through the XDG
   portal, followed as it changes), less, or full. Kept in `~/.config/ludrift/window.toml`.
 - **Your library on several computers** (`sync set folder=…`): through a folder a sync program keeps
@@ -313,7 +316,7 @@
 
 ## Checks
 
-293 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+294 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
@@ -326,8 +329,7 @@
 What the spec wants in version 1 and isn't there yet, in the order I plan it:
 
 1. community profiles (question 6)
-2. the engine's own words in other languages (its errors, why a download waits)
-3. Downloads, Alerts and a game's settings in a window of their own too
+2. the engine's own words in other languages (its errors, the stores' messages)
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

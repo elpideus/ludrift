@@ -6,6 +6,8 @@
 //! - `sessions`: play sessions Ludrift tracked.
 //! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
+//! - `changes` and `remote_sessions`: what's synced with other computers ([`crate::sync`]).
+//! - `art`: pictures picked by hand or found on SteamGridDB ([`crate::griddb`]).
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
 
@@ -79,6 +81,34 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX ways_game ON ways(game);
     ALTER TABLE games ADD COLUMN way TEXT;
+    ",
+    // 4: syncing with other computers: each change of yours with its time, and their sessions
+    "
+    CREATE TABLE changes (
+        key TEXT NOT NULL,
+        field TEXT NOT NULL,
+        value TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (key, field)
+    );
+    CREATE TABLE remote_sessions (
+        computer TEXT NOT NULL,
+        game TEXT NOT NULL,
+        started INTEGER NOT NULL,
+        ended INTEGER NOT NULL,
+        PRIMARY KEY (computer, game, started)
+    );
+    ",
+    // 5: pictures picked by hand (chosen: locked) or found on SteamGridDB
+    "
+    CREATE TABLE art (
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        chosen INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (game, kind)
+    );
     ",
 ];
 

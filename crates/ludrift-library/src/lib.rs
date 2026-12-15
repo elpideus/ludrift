@@ -14,12 +14,14 @@ pub mod care;
 pub mod db;
 pub mod folders;
 pub mod gaming;
+pub mod griddb;
 pub mod launch;
 pub mod model;
 pub mod prefix;
 pub mod queries;
 pub mod report;
 pub mod runs;
+pub mod sync;
 pub mod umu;
 pub mod ways;
 
@@ -72,6 +74,58 @@ struct Winetricks {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PictureKind {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// cover, hero (the page's background), logo or icon.
+    kind: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChooseInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// cover, hero (the page's background), logo or icon.
+    kind: String,
+    /// The picture: an https address (as `art options` lists them), or a picture file's full path.
+    picture: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GriddbKey {
+    /// Your SteamGridDB API key (steamgriddb.com → Preferences → API). Empty: forget it.
+    key: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtSources {
+    /// The kinds of pictures that come from SteamGridDB first (cover, hero, logo, icon); the stores'
+    /// after it. Empty: the stores' only.
+    #[serde(default)]
+    steamgriddb_first: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtUpdate {
+    /// Only games that have none from SteamGridDB yet (default: yes).
+    only_missing: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RestoreInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The backup's file, as `prefix backups` lists it.
+    backup: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ArtInput {
     /// The picture's https address, as a game's art lists it.
     url: String,
@@ -100,6 +154,27 @@ struct PlaceInput {
 struct FolderInput {
     /// The folder's full path.
     folder: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SyncFolderInput {
+    /// A folder a sync program (Syncthing, Nextcloud…) keeps the same on your computers. Empty: no
+    /// syncing.
+    folder: String,
+}
+
+/// Syncs with the folder, when one is set: `None` when none is.
+fn sync_now(cx: &Context) -> Result<Option<sync::Synced>, ActionError> {
+    let Some(folder) = sync::folder() else {
+        return Ok(None);
+    };
+    let conn = open()?;
+    let done = sync::sync(&conn, &folder, &ludrift_core::dirs::config()).map_err(failed)?;
+    if done.changes > 0 || done.settings_in > 0 {
+        changed(cx, None);
+    }
+    Ok(Some(done))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -389,6 +464,44 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "prefix.backup",
+            "Backs up a game's Wine prefix (its saves, its settings, what was installed in it) into Ludrift's Backups folder.",
+            Safety::Changes,
+            |_, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                prefix::backup(&info).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "prefix.backups",
+            "Lists a game's prefix backups, newest first.",
+            Safety::Reads,
+            |_, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                Ok(prefix::backups(&info))
+            },
+        ));
+        r.action(action(
+            "prefix.restore",
+            "Puts one of a game's prefix backups back in its place. What's there now is backed up first.",
+            Safety::Changes,
+            |_, i: RestoreInput| {
+                let info = with_game(&i.game, queries::info)?;
+                let before = prefix::restore(&info, std::path::Path::new(&i.backup)).map_err(failed)?;
+                Ok(serde_json::json!({ "restored": i.backup, "backup_of_before": before }))
+            },
+        ));
+        r.action(action(
+            "prefix.reset",
+            "Makes a game's Wine prefix new, as a fresh install would have it, keeping its saves (the user folder in it). What's there now is backed up first. Ludrift's prefixes only.",
+            Safety::Changes,
+            |cx, g: GameRef| {
+                let info = with_game(&g.game, queries::info)?;
+                let before = prefix::reset(cx, &info).map_err(failed)?;
+                Ok(serde_json::json!({ "reset": info.summary.name, "backup": before }))
+            },
+        ));
+        r.action(action(
             "prefix.delete",
             "Deletes a game's Wine prefix, and the saves kept in it (Ludrift's prefixes only).",
             Safety::NeverForAi,
@@ -406,6 +519,105 @@ impl Module for LibraryModule {
                 art::fetch(&input.url)
                     .map(|p| serde_json::json!({ "path": p.display().to_string() }))
                     .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.options",
+            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network).",
+            Safety::Reads,
+            |_, i: PictureKind| {
+                let info = with_game(&i.game, queries::info)?;
+                let steam = info
+                    .copies
+                    .iter()
+                    .find(|c| c.store == "steam")
+                    .map(|c| c.store_id.clone());
+                griddb::pictures(&info.summary.name, steam.as_deref(), &i.kind).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.choose",
+            "Picks a game's picture of a kind by hand: it stays, whatever the stores or an update bring.",
+            Safety::Changes,
+            |cx, i: ChooseInput| {
+                let id = with_game(&i.game, |conn, id| {
+                    griddb::choose(conn, id, &i.kind, &i.picture)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(serde_json::json!({ "game": id, "kind": i.kind, "picture": i.picture }))
+            },
+        ));
+        r.action(action(
+            "art.unchoose",
+            "Lets a game's picture of a kind come from the stores (or SteamGridDB) again.",
+            Safety::Changes,
+            |cx, i: PictureKind| {
+                let id = with_game(&i.game, |conn, id| {
+                    griddb::unchoose(conn, id, &i.kind)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(serde_json::json!({ "game": id, "kind": i.kind }))
+            },
+        ));
+        r.action(action(
+            "art.settings",
+            "Shows where game pictures come from: whether a SteamGridDB key is set, and the kinds it comes first for.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                Ok(serde_json::json!({
+                    "steamgriddb_key": griddb::key().is_some(),
+                    "steamgriddb_first": griddb::first_from_griddb(),
+                }))
+            },
+        ));
+        r.action(action(
+            "art.key",
+            "Keeps your SteamGridDB API key (only you can read the file), or forgets it.",
+            Safety::NeverForAi,
+            |cx, i: GriddbKey| {
+                griddb::set_key(Some(&i.key)).map_err(failed)?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "steamgriddb_key": griddb::key().is_some() }))
+            },
+        ));
+        r.action(action(
+            "art.sources",
+            "Sets the kinds of pictures that come from SteamGridDB first (cover, hero, logo, icon), with your key.",
+            Safety::Changes,
+            |cx, i: ArtSources| {
+                for k in &i.steamgriddb_first {
+                    if !griddb::KINDS.contains(&k.as_str()) {
+                        return Err(ActionError::BadInput(format!(
+                            "“{k}” isn't a kind of picture: {}",
+                            griddb::KINDS.join(", ")
+                        )));
+                    }
+                }
+                let mut prefs = ludrift_core::prefs::Prefs::load();
+                prefs.art_from_steamgriddb = i.steamgriddb_first;
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "steamgriddb_first": prefs.art_from_steamgriddb }))
+            },
+        ));
+        r.action(action(
+            "art.update",
+            "Fetches SteamGridDB's pictures, for the kinds that come first from it, for every game (it may take a while; progress shows in Downloads).",
+            Safety::Changes,
+            |cx, i: ArtUpdate| {
+                let conn = open()?;
+                let at = |done: usize, total: usize| {
+                    cx.emit(Event::new(
+                        "downloads.progress",
+                        serde_json::json!({ "name": "SteamGridDB", "what": "art",
+                            "done": done, "total": total.max(1) }),
+                    ));
+                };
+                let done = griddb::update(&conn, i.only_missing.unwrap_or(true), &at).map_err(failed)?;
+                changed(cx, None);
+                Ok(done)
             },
         ));
         r.action(action(
@@ -630,6 +842,59 @@ impl Module for LibraryModule {
                 let _ = cx.call("library.refresh", serde_json::Value::Null);
                 Ok(serde_json::json!({ "removed": i.folder }))
             },
+        ));
+        r.action(action(
+            "sync.status",
+            "Shows the folder your library syncs through, this computer's id, and the other computers that wrote there.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let folder = sync::folder();
+                let others: Vec<String> = folder
+                    .as_ref()
+                    .map(|f| f.join("Ludrift/computers"))
+                    .and_then(|d| std::fs::read_dir(d).ok())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let text = std::fs::read(e.path()).ok()?;
+                        let c: sync::Computer = serde_json::from_slice(&text).ok()?;
+                        (c.id != sync::computer_id()).then_some(c.name)
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "folder": folder,
+                    "computer": sync::computer_id(),
+                    "others": others,
+                }))
+            },
+        ));
+        r.action(action(
+            "sync.set",
+            "Sets the folder your library syncs through: statuses, ratings, notes, collections, playtime and games' settings (empty: no syncing). It syncs at once.",
+            Safety::Changes,
+            |cx, i: SyncFolderInput| {
+                let folder = i.folder.trim();
+                let mut prefs = ludrift_core::prefs::Prefs::load();
+                if folder.is_empty() {
+                    prefs.sync_folder = None;
+                } else {
+                    let path = std::path::Path::new(folder);
+                    if !path.is_absolute() || !path.is_dir() {
+                        return Err(ActionError::BadInput(format!("{folder} isn't a folder here.")));
+                    }
+                    prefs.sync_folder = Some(folder.to_string());
+                }
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                let done = sync_now(cx)?;
+                Ok(serde_json::json!({ "folder": prefs.sync_folder, "synced": done }))
+            },
+        ));
+        r.action(action(
+            "sync.now",
+            "Syncs the library with the other computers now, through the sync folder. Ludrift's window does it every few minutes.",
+            Safety::Changes,
+            |cx, _: NoInput| Ok(serde_json::json!({ "synced": sync_now(cx)? })),
         ));
         r.action(action(
             "gaming.show",

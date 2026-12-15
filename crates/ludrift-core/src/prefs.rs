@@ -53,6 +53,12 @@ pub struct Prefs {
     pub download_hours: Option<crate::waiting::Hours>,
     /// What Ludrift does while a game runs.
     pub while_playing: WhilePlaying,
+    /// A folder a sync program keeps the same on your computers: the library syncs through it.
+    /// Unset: no syncing.
+    pub sync_folder: Option<String>,
+    /// The kinds of pictures (cover, hero, logo, icon) that come from SteamGridDB first, with your
+    /// key; the stores' after it.
+    pub art_from_steamgriddb: Vec<String>,
 }
 
 /// Where the preferences file is.
@@ -212,6 +218,8 @@ mod tests {
                 quiet: false,
                 ..WhilePlaying::default()
             },
+            sync_folder: Some("/home/you/Sync".into()),
+            art_from_steamgriddb: vec!["cover".into()],
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);

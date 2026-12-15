@@ -216,10 +216,21 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
 type SessionStats = (u64, u64, Option<i64>);
 
 fn sessions(conn: &Connection) -> rusqlite::Result<HashMap<i64, SessionStats>> {
+    // this computer's own sessions, and the other computers' (crate::sync), by the game's store copy
+    // or, for a game of your own, its name
     let mut stmt = conn.prepare(
         "SELECT game, COUNT(*), COALESCE(SUM(MAX(COALESCE(ended, started) - started, 0)), 0) / 60,
                 MAX(started)
-         FROM sessions GROUP BY game",
+         FROM (
+            SELECT game, started, ended FROM sessions
+            UNION ALL
+            SELECT e.game, r.started, r.ended FROM remote_sessions r
+            JOIN entries e ON (e.store || ':' || e.store_id) = r.game
+            UNION ALL
+            SELECT g.id, r.started, r.ended FROM remote_sessions r
+            JOIN games g ON ('custom:' || lower(trim(g.name))) = r.game
+            WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game = g.id AND e.store = 'custom')
+         ) GROUP BY game",
     )?;
     stmt.query_map([], |r| {
         Ok((
@@ -234,17 +245,31 @@ fn sessions(conn: &Connection) -> rusqlite::Result<HashMap<i64, SessionStats>> {
     .collect()
 }
 
-/// The art to show for a game: from the preferred store's copy first, then any copy.
-fn best_art(rows: &[EntryRow], preferred: Option<&str>) -> Art {
+/// The art to show for a game: a picture picked by hand, else SteamGridDB's for the kinds that come
+/// first from it, else the preferred store's copy's, then any copy's ([`crate::griddb::pick`]).
+fn best_art(
+    rows: &[EntryRow],
+    preferred: Option<&str>,
+    mine: Option<&crate::griddb::Pictures>,
+    griddb_first: &[String],
+) -> Art {
     let mut ordered: Vec<&EntryRow> = rows.iter().collect();
     ordered.sort_by_key(|e| Some(e.copy.store.as_str()) != preferred);
-    let pick = |f: fn(&Art) -> &Option<String>| ordered.iter().find_map(|e| f(&e.art).clone());
-    // web art becomes its local copy once it was fetched (art.fetch)
+    let pick = |kind: &str, f: fn(&Art) -> &Option<String>| {
+        let store = ordered.iter().find_map(|e| f(&e.art).clone());
+        let first = griddb_first.iter().any(|k| k == kind);
+        // web art becomes its local copy once it was fetched (art.fetch)
+        crate::art::local(crate::griddb::pick(
+            store,
+            mine.and_then(|m| m.get(kind)),
+            first,
+        ))
+    };
     Art {
-        cover: crate::art::local(pick(|a| &a.cover)),
-        hero: crate::art::local(pick(|a| &a.hero)),
-        logo: crate::art::local(pick(|a| &a.logo)),
-        icon: crate::art::local(pick(|a| &a.icon)),
+        cover: pick("cover", |a| &a.cover),
+        hero: pick("hero", |a| &a.hero),
+        logo: pick("logo", |a| &a.logo),
+        icon: pick("icon", |a| &a.icon),
     }
 }
 
@@ -258,6 +283,12 @@ struct Loaded {
 fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
     let mut entries = entries(conn)?;
     let sessions = sessions(conn)?;
+    let pictures = crate::griddb::all(conn)?;
+    // SteamGridDB comes first only with a key
+    let griddb_first = match crate::griddb::key() {
+        Some(_) => crate::griddb::first_from_griddb(),
+        None => Vec::new(),
+    };
     Ok(rows(conn)?
         .into_iter()
         .map(|row| {
@@ -283,7 +314,12 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 hidden: row.hidden,
                 rating: row.rating,
                 added: row.added,
-                art: best_art(&own, row.preferred_store.as_deref()),
+                art: best_art(
+                    &own,
+                    row.preferred_store.as_deref(),
+                    pictures.get(&row.id),
+                    &griddb_first,
+                ),
             };
             Loaded {
                 summary,
@@ -468,6 +504,7 @@ pub fn info(conn: &Connection, id: i64) -> Result<GameInfo> {
 
 /// Sets one of a game's own fields.
 pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {
+    let name = field.name();
     let n = match field {
         Field::Status(s) => conn.execute(
             "UPDATE games SET status = ?1 WHERE id = ?2",
@@ -496,6 +533,8 @@ pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {
     if n == 0 {
         return Err(format!("no game #{id}"));
     }
+    // for the other computers (a game without a store copy has nothing to sync by)
+    let _ = crate::sync::note_game(conn, id, name);
     Ok(())
 }
 
@@ -507,6 +546,20 @@ pub enum Field {
     Favorite(bool),
     Hidden(bool),
     PreferredStore(Option<String>),
+}
+
+impl Field {
+    /// Its name, as syncing knows it.
+    fn name(&self) -> &'static str {
+        match self {
+            Field::Status(_) => "status",
+            Field::Rating(_) => "rating",
+            Field::Notes(_) => "notes",
+            Field::Favorite(_) => "favorite",
+            Field::Hidden(_) => "hidden",
+            Field::PreferredStore(_) => "preferred_store",
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ custom games
@@ -687,6 +740,11 @@ pub fn create_collection(conn: &Connection, name: &str, rules: Option<&Filter>) 
         }
         e => sql(e),
     })?;
+    let key = crate::sync::collection_key(name);
+    let rules = rules.map(|r| serde_json::to_string(r).unwrap_or_default());
+    crate::sync::note(conn, &key, "name", Some(name))?;
+    crate::sync::note(conn, &key, "rules", rules.as_deref())?;
+    crate::sync::note(conn, &key, "deleted", Some("0"))?;
     Ok(())
 }
 
@@ -698,6 +756,12 @@ pub fn delete_collection(conn: &Connection, name: &str) -> Result<()> {
     {
         return Err(format!("no collection called “{name}”"));
     }
+    crate::sync::note(
+        conn,
+        &crate::sync::collection_key(name),
+        "deleted",
+        Some("1"),
+    )?;
     Ok(())
 }
 
@@ -723,6 +787,9 @@ pub fn collect(conn: &Connection, collection: &str, game: i64, add: bool) -> Res
         "DELETE FROM collection_games WHERE collection = ?1 AND game = ?2"
     };
     conn.execute(sql_text, params![id, game]).map_err(sql)?;
+    if let Ok(key) = crate::sync::member_key(conn, collection, game) {
+        crate::sync::note(conn, &key, "in", Some(if add { "1" } else { "0" }))?;
+    }
     Ok(())
 }
 

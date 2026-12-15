@@ -372,6 +372,8 @@
   with two columns of cards under it (no wider than 3200 pixels). The media is a mosaic: the shown
   item beside a grid of thumbnails, never taller than 400 pixels; wider windows show more
   thumbnails, not a bigger picture. A description's pictures and clips are at most 800 wide.
+  On a narrow window the library's list of games gives way so the game's page keeps at least
+  420 pixels; elsewhere it stays as dragged.
 - **Both game pages** show what players and critics think (every score out of 100), how many
   play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
   game's DLC: owned first, then what's still to get with its price, discount or date; owned from
@@ -406,7 +408,7 @@
 
 ## Checks
 
-418 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+447 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

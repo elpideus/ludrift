@@ -84,6 +84,16 @@ pub fn hero_height(width: f32) -> f32 {
     (width / 7.).clamp(240., 380.)
 }
 
+/// The least a game's page keeps beside the library's list of games.
+const GAME_LEAST: f32 = 420.;
+
+/// How wide the library's list of games is when it and a game's page share `page`: as chosen
+/// (`chosen`, by dragging its edge), but narrower on a small window, so the game's page keeps
+/// 420 (never under the list's narrowest).
+pub fn list_width(chosen: f32, page: f32) -> f32 {
+    chosen.min((page - 8. - GAME_LEAST).max(crate::theme::LIBRARY_MIN))
+}
+
 /// Where a card goes when there are two columns of cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -173,5 +183,17 @@ mod tests {
         assert_eq!(hero_height(900.), 240.);
         assert!(hero_height(2000.) > 240.);
         assert_eq!(hero_height(5000.), 380.);
+    }
+
+    #[test]
+    fn the_list_leaves_the_game_room_on_a_narrow_window() {
+        // as chosen where there's room
+        assert_eq!(list_width(340., 1800.), 340.);
+        assert_eq!(list_width(520., 1220.), 520.);
+        // 800 wide, less the rail: the list gives way, not below its narrowest
+        assert_eq!(list_width(340., 700.), 272.);
+        assert_eq!(list_width(340., 400.), crate::theme::LIBRARY_MIN);
+        // narrower by choice stays so
+        assert_eq!(list_width(250., 700.), 250.);
     }
 }

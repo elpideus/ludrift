@@ -25,14 +25,20 @@ use std::path::PathBuf;
 /// The Library page: the library column on the left, the selected game's details on the right
 /// (the layout of the drawing in SPEC.md section 7).
 pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let viewport = f32::from(window.viewport_size().width);
     let (layout, folded, width) = {
         let l = shell.library.read(cx);
-        (l.layout, l.folded, l.column_width)
+        let page = viewport - theme::RAIL_WIDTH - 16.;
+        (
+            l.layout,
+            l.folded,
+            crate::layout::list_width(l.column_width, page),
+        )
     };
     let grid = layout == Layout::Grid;
     // the room the covers have: the whole page in Grid, else the column (both less their padding)
     let room = if grid {
-        f32::from(window.viewport_size().width) - theme::RAIL_WIDTH - 24. - 24.
+        viewport - theme::RAIL_WIDTH - 24. - 24.
     } else {
         width - 24.
     };
@@ -76,10 +82,7 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         .child(drag::column_handle("library-edge", cx))
     };
     // the game page's width
-    let area = f32::from(window.viewport_size().width)
-        - theme::RAIL_WIDTH
-        - if folded { 0. } else { width + 8. }
-        - 16.;
+    let area = viewport - theme::RAIL_WIDTH - if folded { 0. } else { width + 8. } - 16.;
     page.child(details(shell, area, cx))
 }
 

@@ -2,6 +2,7 @@
 //! page (← and → move, Esc closes); a recording opens in the desktop's video player.
 
 use crate::data;
+use crate::i18n::{t, tf};
 use crate::pages::open;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -302,7 +303,7 @@ impl ClipsPage {
                             .xsmall()
                             .ghost()
                             .icon(IconName::FolderOpen)
-                            .tooltip("Show in folder")
+                            .tooltip(t("clips-show-in-folder"))
                             .on_click(move |_, _, _| open(&f.to_string_lossy()))
                     })),
             )
@@ -313,7 +314,7 @@ impl ClipsPage {
                         Button::new(("clips-more", gi))
                             .small()
                             .ghost()
-                            .label(format!("Show all {}", g.clips.len()))
+                            .label(tf("clips-show-all", &[("count", g.clips.len().into())]))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.expanded.insert(gi);
                                 this.want_thumbnails(cx);
@@ -382,7 +383,7 @@ impl ClipsPage {
                                 .small()
                                 .ghost()
                                 .icon(IconName::ExternalLink)
-                                .label("Open")
+                                .label(t("clips-open"))
                                 .on_click(move |_, _, _| open(&path.to_string_lossy())),
                         )
                         .child(
@@ -390,7 +391,7 @@ impl ClipsPage {
                                 .small()
                                 .ghost()
                                 .icon(IconName::FolderOpen)
-                                .label("Show in folder")
+                                .label(t("clips-show-in-folder"))
                                 .on_click(move |_, _, _| open(&folder.to_string_lossy())),
                         )
                         .child(
@@ -398,7 +399,7 @@ impl ClipsPage {
                                 .small()
                                 .ghost()
                                 .icon(Icon::new(gpui_kit::assets::IconName::X))
-                                .tooltip("Close (Esc)")
+                                .tooltip(t("clips-close"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.viewing = None;
                                     cx.notify();
@@ -441,7 +442,7 @@ impl Render for ClipsPage {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Clips"),
+                    .child(t("clips-title")),
             )
             .when(count > 0, |d| {
                 d.child(
@@ -457,19 +458,16 @@ impl Render for ClipsPage {
                     .small()
                     .ghost()
                     .icon(IconName::FolderOpen)
-                    .label("Open Clips folder")
+                    .label(t("clips-open-folder"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
             );
         let body = if let Some(e) = &self.error {
-            message("Clips couldn't be read", e.clone())
+            // the engine's words, as they come
+            message(t("clips-unread"), e.clone())
         } else if self.loading {
-            message("Loading…", String::new())
+            message(t("clips-loading"), String::new())
         } else if self.groups.is_empty() {
-            message(
-                "No clips yet",
-                "Screenshots taken in Ludrift's Steam (F12) and files in Clips/<Game> show here."
-                    .to_string(),
-            )
+            message(t("clips-none"), t("clips-none-text").to_string())
         } else {
             let groups: Vec<_> = self
                 .groups

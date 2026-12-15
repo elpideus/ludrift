@@ -7,6 +7,7 @@
 use crate::asks::Asks;
 use crate::data::Library;
 use crate::game_settings::GameSettings;
+use crate::i18n::{t, tf};
 use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
@@ -38,7 +39,8 @@ pub enum RailItem {
 }
 
 impl RailItem {
-    pub fn label(self) -> &'static str {
+    /// Its element id: the same in every language.
+    fn id(self) -> &'static str {
         match self {
             RailItem::Library => "Library",
             RailItem::Store => "Store",
@@ -48,6 +50,20 @@ impl RailItem {
             RailItem::Downloads => "Downloads",
             RailItem::Settings => "Settings",
             RailItem::BigPicture => "Big Picture",
+        }
+    }
+
+    /// What it says under its icon.
+    pub fn label(self) -> &'static str {
+        match self {
+            RailItem::Library => t("shell-library"),
+            RailItem::Store => t("shell-store"),
+            RailItem::Stats => t("shell-stats"),
+            RailItem::Clips => t("shell-clips"),
+            RailItem::Notifications => t("shell-alerts"),
+            RailItem::Downloads => t("shell-downloads"),
+            RailItem::Settings => t("shell-settings"),
+            RailItem::BigPicture => t("shell-big-picture"),
         }
     }
 
@@ -121,15 +137,15 @@ pub enum Panel {
     Game,
 }
 
-/// The game statuses, in the order the status menu shows them: (library key, label).
+/// The game statuses, in the order the status menu shows them: (library key, its label's message).
 pub const STATUSES: [(&str, &str); 7] = [
-    ("not-played", "Not played"),
-    ("plan-to-play", "Plan to play"),
-    ("playing", "Playing"),
-    ("on-hold", "On hold"),
-    ("beaten", "Beaten"),
-    ("completed", "Completed"),
-    ("abandoned", "Abandoned"),
+    ("not-played", "shell-status-not-played"),
+    ("plan-to-play", "shell-status-plan-to-play"),
+    ("playing", "shell-status-playing"),
+    ("on-hold", "shell-status-on-hold"),
+    ("beaten", "shell-status-beaten"),
+    ("completed", "shell-status-completed"),
+    ("abandoned", "shell-status-abandoned"),
 ];
 
 /// The window's root view.
@@ -216,11 +232,13 @@ impl Shell {
             Some(app) => app.asks.clone(),
             None => crate::asks::follow(&engine, cx),
         };
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search games…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("shell-search-games")));
+        // the menu says the statuses in the language of when it's made: a choice is found there
         let labels: Vec<SharedString> = STATUSES
             .iter()
-            .map(|(_, l)| SharedString::from(*l))
+            .map(|(_, l)| SharedString::from(t(l)))
             .collect();
+        let shown = labels.clone();
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
@@ -244,11 +262,15 @@ impl Shell {
             cx.subscribe_in(
                 &status,
                 window,
-                |this, _, event: &SelectEvent<Vec<SharedString>>, _, cx| {
+                move |this, _, event: &SelectEvent<Vec<SharedString>>, _, cx| {
                     let SelectEvent::Confirm(Some(label)) = event else {
                         return;
                     };
-                    let Some((key, _)) = STATUSES.iter().find(|(_, l)| *l == label.as_ref()) else {
+                    let Some((key, _)) = shown
+                        .iter()
+                        .position(|l| l == label)
+                        .and_then(|i| STATUSES.get(i))
+                    else {
                         return;
                     };
                     let Some(id) = this.library.read(cx).selected else {
@@ -396,8 +418,8 @@ impl Shell {
                         this.notices.update(cx, |n, cx| {
                             n.say(
                                 ludrift_core::Notification {
-                                    title: "Not in your library".into(),
-                                    body: "The link is for a game you don't have here.".into(),
+                                    title: t("shell-link-not-here").into(),
+                                    body: t("shell-link-not-here-text").into(),
                                     ..Default::default()
                                 },
                                 cx,
@@ -585,16 +607,16 @@ impl Shell {
         let shell = cx.entity().downgrade();
         let cancel = shell.clone();
         let command = Command::new(state)
-            .placeholder("Command or game")
+            .placeholder(t("shell-palette-placeholder"))
             .max_h(px(420.))
             .group(
                 CommandGroup::new()
-                    .label("Commands")
+                    .label(t("shell-palette-commands"))
                     .items(commands.iter().map(item)),
             )
             .group(
                 CommandGroup::new()
-                    .label("Games")
+                    .label(t("shell-palette-games"))
                     .items(games.iter().map(item)),
             )
             .on_confirm(move |ix, window, cx| {
@@ -676,19 +698,23 @@ impl Shell {
             .iter()
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
-            .unwrap_or_else(|| "this game".into());
+            .unwrap_or_else(|| t("shell-this-game").into());
         let (title, text, yes) = match ask {
             Ask::Stop => (
-                format!("Stop {name}?"),
-                "Progress you haven't saved is lost.",
-                "Stop",
+                tf("shell-stop-title", &[("game", name.into())]),
+                t("shell-stop-text"),
+                t("shell-stop"),
             ),
             Ask::Uninstall => (
-                format!("Uninstall {name}?"),
-                "Its folder is deleted. Saves kept outside it, like cloud saves, stay.",
-                "Uninstall",
+                tf("shell-uninstall-title", &[("game", name.into())]),
+                t("shell-uninstall-text"),
+                t("shell-uninstall"),
             ),
-            Ask::Start => (format!("Play {name}?"), "A link asks to start it.", "Play"),
+            Ask::Start => (
+                tf("shell-start-title", &[("game", name.into())]),
+                t("shell-start-text"),
+                t("shell-play"),
+            ),
         };
         let close = |accept: bool| {
             move |this: &mut Shell,
@@ -740,7 +766,7 @@ impl Shell {
                                 .child(
                                     Button::new("confirm-cancel")
                                         .ghost()
-                                        .label("Cancel")
+                                        .label(t("shell-cancel"))
                                         .on_click(cx.listener(close(false))),
                                 )
                                 .child(
@@ -764,10 +790,7 @@ impl Shell {
         use gpui_kit::component::scroll::ScrollableElement as _;
         let q = self.asks.read(cx).questions.front()?.clone();
         let text = if q.text.trim().is_empty() {
-            format!(
-                "The license text couldn't be loaded. Read it at:\n{}",
-                q.url
-            )
+            tf("shell-license-unread", &[("url", q.url.as_str().into())])
         } else {
             q.text.clone()
         };
@@ -806,9 +829,9 @@ impl Shell {
                                 .font_weight(FontWeight::BOLD)
                                 .child(q.title.clone()),
                         )
-                        .child(div().text_xs().text_color(theme::text_dim()).child(format!(
-                            "{} asks you to accept this before installing.",
-                            q.game
+                        .child(div().text_xs().text_color(theme::text_dim()).child(tf(
+                            "shell-license-asks",
+                            &[("game", q.game.as_str().into())],
                         )))
                         .child(
                             div()
@@ -844,7 +867,7 @@ impl Shell {
                                 .child(
                                     Button::new("license-decline")
                                         .ghost()
-                                        .label("Decline")
+                                        .label(t("shell-decline"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.answer_question(false, cx)
                                         })),
@@ -852,7 +875,7 @@ impl Shell {
                                 .child(
                                     Button::new("license-accept")
                                         .primary()
-                                        .label("Accept")
+                                        .label(t("shell-accept"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.answer_question(true, cx)
                                         })),
@@ -913,7 +936,7 @@ impl Shell {
                             div()
                                 .text_lg()
                                 .font_weight(FontWeight::BOLD)
-                                .child("AI request"),
+                                .child(t("shell-ai-request")),
                         )
                         .child(
                             div()
@@ -952,28 +975,32 @@ impl Shell {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_xs()
-                                        .text_color(theme::text_dim())
-                                        .when(waiting > 0, |d| {
-                                            d.child(format!("{waiting} more waiting."))
-                                        }),
-                                )
-                                .child(Button::new("ai-deny").ghost().label("Reject").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.answer(false, cx);
-                                        cx.notify();
-                                    }),
+                                .child(div().flex_1().text_xs().text_color(theme::text_dim()).when(
+                                    waiting > 0,
+                                    |d| {
+                                        d.child(tf(
+                                            "shell-ai-waiting",
+                                            &[("count", waiting.into())],
+                                        ))
+                                    },
                                 ))
                                 .child(
-                                    Button::new("ai-allow").primary().label("Approve").on_click(
-                                        cx.listener(|this, _, _, cx| {
+                                    Button::new("ai-deny")
+                                        .ghost()
+                                        .label(t("shell-ai-reject"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.answer(false, cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("ai-allow")
+                                        .primary()
+                                        .label(t("shell-ai-approve"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
                                             this.answer(true, cx);
                                             cx.notify();
-                                        }),
-                                    ),
+                                        })),
                                 ),
                         ),
                 )
@@ -1026,7 +1053,7 @@ impl Shell {
         };
         let available = item.kind() != Kind::Unavailable;
         div()
-            .id(item.label())
+            .id(item.id())
             .w_full()
             .py_1p5()
             .flex()
@@ -1237,7 +1264,7 @@ impl Shell {
                     Button::new(("update", id as usize))
                         .ghost()
                         .small()
-                        .label("Update")
+                        .label(t("shell-update"))
                         .on_click(update(vec![id])),
                 )
         });
@@ -1255,13 +1282,13 @@ impl Shell {
                                 .flex_1()
                                 .text_sm()
                                 .font_weight(FontWeight::BOLD)
-                                .child("Updates"),
+                                .child(t("shell-updates")),
                         )
                         .when(all.len() > 1, |d| {
                             d.child(
                                 Button::new("update-all")
                                     .small()
-                                    .label("Update all")
+                                    .label(t("shell-update-all"))
                                     .on_click(update(all.clone())),
                             )
                         }),
@@ -1360,14 +1387,14 @@ impl Shell {
                             .flex_1()
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
-                            .child("Notifications"),
+                            .child(t("shell-notifications")),
                     )
                     .when(!empty, |d| {
                         d.child(
                             Button::new("notices-clear")
                                 .ghost()
                                 .small()
-                                .label("Clear")
+                                .label(t("shell-clear"))
                                 .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx))),
                         )
                     })
@@ -1376,7 +1403,7 @@ impl Shell {
                             .ghost()
                             .small()
                             .icon(IconName::Close)
-                            .tooltip("Close")
+                            .tooltip(t("shell-close"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.panel = None;
                                 cx.notify();
@@ -1387,7 +1414,7 @@ impl Shell {
                 div()
                     .text_sm()
                     .text_color(theme::text_dim())
-                    .child("Nothing yet.")
+                    .child(t("shell-nothing-yet"))
                     .into_any_element()
             } else {
                 div()
@@ -1461,7 +1488,7 @@ impl Render for Shell {
                             .ghost()
                             .small()
                             .icon(IconName::Plus)
-                            .tooltip("Add a link or a torrent")
+                            .tooltip(t("shell-add-download"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_download(window, cx)),
                             )
@@ -1560,5 +1587,18 @@ pub fn library_model(
         cx.new(|_| Library::empty(engine))
     } else {
         cx.new(|cx| Library::new(engine, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_status_has_its_words() {
+        // a message that isn't there comes back as its id
+        for (key, message) in STATUSES {
+            assert_ne!(t(message), message, "{key}");
+        }
     }
 }

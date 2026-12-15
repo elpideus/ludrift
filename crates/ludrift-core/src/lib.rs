@@ -34,7 +34,7 @@ pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
 pub use buying::{
-    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video,
+    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video, VideoStream,
 };
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};

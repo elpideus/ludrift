@@ -1,4 +1,5 @@
-//! Videos inside the window: trailers (Steam's HLS streams, mp4, webm) and the short silent clips in
+//! Videos inside the window: trailers (Steam's HLS streams, mp4, webm), YouTube videos (an HLS
+//! playlist with the sound apart, from the engine's `videos.stream`) and the short silent clips in
 //! store pages. GStreamer decodes them; the window draws the frames.
 //!
 //! A [`Player`] plays one video. Its frames come out as BGRA pixels, scaled down to a width at most,
@@ -197,8 +198,9 @@ enum Command {
 
 impl Player {
     /// Opens a video: an `https://` or `file://` address (or a file's path) of an HLS stream
-    /// (`.m3u8`), an mp4 or a webm. It starts loading at once; a video that can't be played
-    /// shows in [`error`](Self::error), not here. Fails only when GStreamer can't be used.
+    /// (`.m3u8`, its sound in it or apart), an mp4 or a webm. It starts loading at once; a video
+    /// that can't be played shows in [`error`](Self::error), not here. Fails only when GStreamer
+    /// can't be used.
     pub fn open(url: &str, opts: Options) -> Result<Player, String> {
         Player::open_with(url, opts, None)
     }
@@ -1004,6 +1006,109 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         true
+    }
+
+    /// An HLS stream as Ludrift writes YouTube's (`videos.stream`): a master playlist naming the
+    /// picture's playlist and, apart, the sound's. 4 seconds in pieces of 1, H.264 and AAC.
+    fn hls_with_sound_apart(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        if !available() {
+            eprintln!("skipped: missing {:?}", missing());
+            return None;
+        }
+        let has = |e: &str| gst::ElementFactory::find(e).is_some();
+        let video = ["x264enc", "openh264enc"].into_iter().find(|e| has(e));
+        let audio = ["avenc_aac", "fdkaacenc", "voaacenc"]
+            .into_iter()
+            .find(|e| has(e));
+        let ts = has("hlssink2") && has("tsdemux");
+        let (Some(video), Some(audio), true) = (video, audio, ts) else {
+            eprintln!("skipped: no H.264 or AAC encoder, or no hlssink2 or tsdemux");
+            return None;
+        };
+        let sink = |name: &str| {
+            format!(
+                "hlssink2 name=hls location={0}/{name}%05d.ts playlist-location={0}/{name}.m3u8 \
+                 target-duration=1 playlist-length=0 max-files=0",
+                dir.display()
+            )
+        };
+        let pipelines = [
+            format!(
+                "videotestsrc num-buffers=120 ! video/x-raw,width=320,height=180,framerate=30/1 \
+                 ! videoconvert ! {video} ! h264parse ! {}",
+                sink("picture")
+            ),
+            format!(
+                "audiotestsrc num-buffers=200 samplesperbuffer=1024 ! audio/x-raw,rate=48000 \
+                 ! audioconvert ! {audio} ! aacparse ! hls.audio {}",
+                sink("sound")
+            ),
+        ];
+        for pipeline in pipelines {
+            let made = std::process::Command::new("gst-launch-1.0")
+                .arg("-q")
+                .args(pipeline.split_whitespace())
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !made {
+                eprintln!("skipped: gst-launch-1.0 couldn't make the stream");
+                return None;
+            }
+        }
+        let master = dir.join("video.m3u8");
+        std::fs::write(
+            &master,
+            "#EXTM3U\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Sound\",DEFAULT=YES,AUTOSELECT=YES,URI=\"sound.m3u8\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS=\"avc1.640014\",AUDIO=\"sound\"\n\
+             picture.m3u8\n",
+        )
+        .ok()?;
+        Some(master)
+    }
+
+    /// Where the sound is, in the video's time: its last piece's.
+    fn sound_at(sink: &gst::Element) -> Option<f64> {
+        let sample = sink.property::<Option<gst::Sample>>("last-sample")?;
+        let pts = sample.buffer()?.pts()?;
+        let segment = sample.segment()?.downcast_ref::<gst::ClockTime>()?.clone();
+        segment.to_stream_time(pts).map(|t| t.seconds_f64())
+    }
+
+    /// The sound apart plays with the picture, and follows a seek. Into a fakesink, never the
+    /// speakers.
+    #[test]
+    fn hls_sound_apart_plays_in_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(master) = hls_with_sound_apart(dir.path()) else {
+            return;
+        };
+        let quiet = gst::ElementFactory::make("fakesink")
+            .property("sync", true)
+            .property("enable-last-sample", true)
+            .build()
+            .unwrap();
+        let opts = Options {
+            autoplay: false,
+            ..Options::default()
+        };
+        let player =
+            Player::open_with(master.to_str().unwrap(), opts, Some(quiet.clone())).unwrap();
+        assert!(wait(10, || player.frame_since(0).is_some()));
+        assert_eq!(sinks(&player), ["GstAppSink", "GstFakeSink"]);
+        assert!((player.duration().unwrap() - 4.0).abs() < 0.2);
+
+        player.seek(2.0);
+        assert!(wait(5, || player
+            .position()
+            .is_some_and(|p| (p - 2.0).abs() < 0.1)));
+        player.play();
+        // a moment of playing, then picture and sound are at the same place
+        assert!(wait(5, || player.position().is_some_and(|p| p > 2.5)));
+        let (picture, sound) = (player.position().unwrap(), sound_at(&quiet).unwrap());
+        assert!((picture - sound).abs() < 0.25, "{picture} {sound}");
+        assert!(wait(5, || player.ended()));
+        assert_eq!(player.error(), None);
     }
 
     /// The pipeline's outputs (sinks, not the bins around them), inside bins too, sorted.

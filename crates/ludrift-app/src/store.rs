@@ -86,6 +86,8 @@ pub struct StorePage {
     shot: usize,
     /// Games whose description shows whole (by app id).
     about_open: std::collections::HashSet<String>,
+    /// The players of the description's clips.
+    clips: crate::rich::Clips,
     /// Each move to another view, to start it scrolled to the top.
     moves: usize,
     /// A Steam action running (its button waits), and what went wrong.
@@ -143,6 +145,7 @@ impl StorePage {
             feature_hover: false,
             shot: 0,
             about_open: Default::default(),
+            clips: Default::default(),
             moves: 0,
             opening: false,
             error: None,
@@ -330,6 +333,11 @@ impl StorePage {
                 }
             },
         );
+    }
+
+    /// Stops the description's clips (the page isn't shown).
+    pub fn stop_clips(&mut self) {
+        self.clips = Default::default();
     }
 
     /// A picture's local path, once fetched (asks for it the first time).
@@ -929,8 +937,13 @@ impl StorePage {
             } else {
                 crate::rich::fold(&d.about)
             };
-            let blocks =
-                crate::rich::render("store-about", &d.about[..shown], &mut |_, _, _| None, cx);
+            let clips = &mut self.clips;
+            let blocks = crate::rich::render(
+                "store-about",
+                &d.about[..shown],
+                &mut |i, block, cx| clips.element("store-clip", i, block, cx),
+                cx,
+            );
             let app_id = item.app_id.clone();
             let this = cx.entity().downgrade();
             let more = (shown < d.about.len()).then(|| {
@@ -1229,6 +1242,8 @@ impl Render for StorePage {
             View::Game(item) => self.game(&item, window, cx),
             View::Prices(name) => self.prices_only(&name),
         };
+        // clips not on this view stop
+        self.clips.sweep();
         let at_home = self.view == View::Home;
         let header = div()
             .flex()

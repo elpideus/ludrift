@@ -4,16 +4,31 @@
 
 use crate::remote::{self, Picture};
 use crate::theme;
+use crate::video::{Setup, VideoView};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    IntoElement, ObjectFit, ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
-    img, prelude::*, px, relative,
+    AnyElement, App, AppContext as _, ElementId, FontStyle, FontWeight, HighlightStyle,
+    InteractiveText, IntoElement, ObjectFit, ParentElement, SharedString, Styled, StyledText,
+    UnderlineStyle, div, img, prelude::*, px, relative,
 };
 use ludrift_core::{Block, Span};
 use std::ops::Range;
 use std::path::PathBuf;
+
+/// The video of a clip block: its address (mp4 first: it starts sooner), whether it loops, its
+/// still.
+pub fn clip_parts(block: &Block) -> Option<(&String, bool, Option<&String>)> {
+    match block {
+        Block::Video {
+            webm,
+            mp4,
+            poster,
+            looping,
+        } => Some((mp4.as_ref().or(webm.as_ref())?, *looping, poster.as_ref())),
+        _ => None,
+    }
+}
 
 /// Draws a video block (by its index among the blocks); `None`: its still picture instead.
 pub type Videos<'a> = &'a mut dyn FnMut(usize, &Block, &mut App) -> Option<AnyElement>;
@@ -241,6 +256,126 @@ fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool
         .when_some(link, |d, link| {
             d.cursor_pointer()
                 .on_click(move |_, _, _| crate::pages::open(&link))
+        })
+        .into_any_element()
+}
+
+/// The players of a page's clips, by address, and whether this drawing used them: after it, those
+/// it didn't use are dropped ([`Clips::sweep`]), which stops them.
+#[derive(Default)]
+pub struct Clips(std::collections::HashMap<String, (gpui_kit::Entity<VideoView>, bool)>);
+
+impl Clips {
+    /// A clip block drawn playing (`None` when videos can't play here: its still instead).
+    pub fn element(
+        &mut self,
+        key: &str,
+        i: usize,
+        block: &Block,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !crate::video::supported() {
+            return None;
+        }
+        let (url, looping, still) = clip_parts(block)?;
+        let still = still.and_then(|p| remote::picture(p, cx));
+        let view = self.player(url, still.as_ref(), looping, cx);
+        Some(clip(
+            ElementId::from(SharedString::from(format!("{key}-{i}"))),
+            view,
+            still.as_ref(),
+            looping,
+        ))
+    }
+
+    /// A clip's player (made the first time), marked as used.
+    pub fn player(
+        &mut self,
+        url: &str,
+        still: Option<&Picture>,
+        looping: bool,
+        cx: &mut App,
+    ) -> gpui_kit::Entity<VideoView> {
+        if let Some((view, used)) = self.0.get_mut(url) {
+            *used = true;
+            return view.clone();
+        }
+        let mut setup = if looping {
+            Setup {
+                // it starts once it's in the window ([`clip`])
+                autoplay: false,
+                ..Setup::clip()
+            }
+        } else {
+            // a video with sound: on a click, with its controls
+            Setup::trailer()
+        };
+        if let Some(p) = still {
+            setup = setup.with_poster(p.path.clone());
+        }
+        let address = url.to_string();
+        let view = cx.new(|cx| VideoView::new(address, setup, cx));
+        self.0.insert(url.to_string(), (view.clone(), true));
+        view
+    }
+
+    /// Drops the players this drawing didn't use, and starts the next count.
+    pub fn sweep(&mut self) {
+        self.0.retain(|_, (_, used)| std::mem::take(used));
+    }
+}
+
+/// A clip (a GIF on the store's page): its player in the shape of its still, never wider than the
+/// still. It plays while some of it is in the window and waits when it isn't, so clips scrolled
+/// away cost nothing.
+pub fn clip(
+    id: ElementId,
+    view: gpui_kit::Entity<VideoView>,
+    still: Option<&Picture>,
+    looping: bool,
+) -> AnyElement {
+    let ratio = still.and_then(Picture::ratio).unwrap_or(16. / 9.);
+    let width = still.and_then(|p| p.size).map(|(w, _)| w as f32);
+    let watched = view.clone();
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .when_some(width, |d, w| d.max_w(px(w)))
+        .aspect_ratio(ratio)
+        .rounded_md()
+        .overflow_hidden()
+        .bg(theme::control())
+        .child(view)
+        // a video with sound waits for a click; a clip plays while it's in sight
+        .when(looping, |d| {
+            d.child(
+                gpui_kit::canvas(
+                    move |bounds, window, cx| {
+                        let window_area = gpui_kit::Bounds {
+                            origin: gpui_kit::point(px(0.), px(0.)),
+                            size: window.viewport_size(),
+                        };
+                        let seen = bounds.intersects(&window_area);
+                        let v = watched.read(cx);
+                        // one that failed stays as it is (playing it again would retry each frame)
+                        if v.error().is_none() && seen != v.is_playing() {
+                            // after this frame: a view can't change while it's drawn
+                            cx.defer(move |cx| {
+                                watched.update(
+                                    cx,
+                                    |v, cx| {
+                                        if seen { v.play(cx) } else { v.pause(cx) }
+                                    },
+                                )
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
         })
         .into_any_element()
 }

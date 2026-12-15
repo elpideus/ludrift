@@ -305,9 +305,11 @@ impl VideoView {
             }
             return;
         }
+        // pictures and tests of the window never make a sound
+        let silent = self.setup.silent || std::env::var_os("LUDRIFT_SILENT").is_some();
         let opts = Options {
-            muted: self.setup.muted || self.setup.silent,
-            silent: self.setup.silent,
+            muted: self.setup.muted || silent,
+            silent,
             looping: self.setup.looping,
             autoplay,
             max_width: self.setup.max_width,

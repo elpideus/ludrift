@@ -12,6 +12,7 @@ use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
+use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
 use crate::{keys, pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -203,7 +204,21 @@ pub struct Shell {
     store: Option<Entity<crate::store::StorePage>>,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
     pub(crate) notices: Entity<crate::notices::Notices>,
+    /// The trailer playing in the game page's media, while that item is shown.
+    pub(crate) trailer: Option<Trailer>,
+    /// The clips of the game page's texts (store description, a news post) by address, and
+    /// whether this drawing used them: those it didn't are dropped after it (they stop).
+    pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A trailer in the media: which game and item it belongs to, its player, its shape once known.
+pub(crate) struct Trailer {
+    pub game: i64,
+    pub item: usize,
+    pub view: Entity<VideoView>,
+    pub ratio: Option<f32>,
+    _events: Subscription,
 }
 
 impl Shell {
@@ -214,6 +229,8 @@ impl Shell {
         if theme::follow_window(window.appearance()) {
             theme::apply(cx);
         }
+        // videos: GStreamer starts and checks its plugins in the background
+        crate::video::warm_up();
         // pictures and site icons from the web, kept for the whole program
         crate::remote::init(library.read(cx).engine().clone(), cx);
         crate::remote::follow(cx);
@@ -339,6 +356,8 @@ impl Shell {
             setup_skipped: false,
             clips: None,
             store: None,
+            trailer: None,
+            clip_players: Default::default(),
             notices,
             _subscriptions: subscriptions,
         }
@@ -1270,6 +1289,80 @@ impl Shell {
     }
 
     /// The arrows, Home and End in the games.
+    /// Plays a trailer of the selected game where its picture is, in the media.
+    pub(crate) fn play_trailer(
+        &mut self,
+        game: i64,
+        item: usize,
+        trailer: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .library
+            .read(cx)
+            .details
+            .get(&game)
+            .and_then(|d| d.as_ref())
+            .and_then(|d| d.trailers.get(trailer))
+            .cloned();
+        let Some(t) = found else { return };
+        let mut setup = VideoSetup::trailer();
+        if let Some(still) = t.thumbnail.filter(|p| !p.starts_with("http")) {
+            setup = setup.with_poster(still);
+        }
+        let view = cx.new(|cx| VideoView::new(t.stream, setup, cx));
+        view.update(cx, |v, cx| v.play(cx));
+        let events = cx.subscribe(&view, |this, _, e: &VideoEvent, cx| match e {
+            VideoEvent::Playing(on) => {
+                let on = *on;
+                this.library.update(cx, |l, _| l.media_playing = on);
+            }
+            VideoEvent::Ended => {
+                // the media moves on again from here
+                this.library.update(cx, |l, _| {
+                    l.media_playing = false;
+                    l.media_moved = std::time::Instant::now();
+                });
+            }
+            VideoEvent::Aspect(a) => {
+                if let Some(t) = &mut this.trailer {
+                    t.ratio = Some(*a);
+                }
+                cx.notify();
+            }
+            VideoEvent::Failed(_) => {
+                this.library.update(cx, |l, _| l.media_playing = false);
+            }
+        });
+        self.trailer = Some(Trailer {
+            game,
+            item,
+            view,
+            ratio: None,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// A trailer stops when its item isn't shown any more (another item, game or page); the
+    /// Store's clips stop when it isn't shown.
+    fn settle_trailer(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Store
+            && let Some(store) = &self.store
+        {
+            store.update(cx, |s, _| s.stop_clips());
+        }
+        let l = self.library.read(cx);
+        let here = (l.selected, l.screenshot);
+        let gone = self.trailer.as_ref().is_some_and(|t| {
+            self.page != Page::Library || here != (Some(t.game), t.item) || l.lightbox.is_some()
+        });
+        if gone {
+            self.trailer = None;
+            self.library.update(cx, |l, _| l.media_playing = false);
+        }
+    }
+
     /// The media item shown over the window, with the keys on it.
     fn lightbox_view(
         &mut self,
@@ -1637,6 +1730,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_trailer(cx);
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => self.store_page(window, cx).into_any_element(),
@@ -1648,6 +1742,7 @@ impl Render for Shell {
                     .into_any_element()
             }
         };
+        self.clip_players.borrow_mut().sweep();
         let panel = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
             Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),

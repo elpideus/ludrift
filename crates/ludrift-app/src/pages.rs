@@ -774,7 +774,13 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
         .into_any_element()
     };
     let news_cards = news_section(game.id, &news, main_width, shell.library.downgrade(), cx);
-    let about_card = about(game.id, store.as_ref(), shell.library.downgrade(), cx);
+    let about_card = about(
+        shell,
+        game.id,
+        store.as_ref(),
+        shell.library.downgrade(),
+        cx,
+    );
     let links = links_row(
         &game,
         info.as_ref(),
@@ -811,7 +817,13 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                                 .flex()
                                 .flex_col()
                                 .gap_4()
-                                .children(media(&items, shot, ratio, shell.library.downgrade()))
+                                .children(media(
+                                    &items,
+                                    shot,
+                                    ratio,
+                                    shell.library.downgrade(),
+                                    (game.id, shell.trailer.as_ref(), cx.entity().downgrade()),
+                                ))
                                 .children(about_card)
                                 .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
                                 .children(news_cards)
@@ -1466,15 +1478,22 @@ fn media(
     shown: usize,
     size: Option<(u32, u32)>,
     library: WeakEntity<Library>,
+    (game, trailer, shell): (i64, Option<&crate::shell::Trailer>, WeakEntity<Shell>),
 ) -> Option<gpui_kit::Div> {
     if items.is_empty() {
         return None;
     }
     let shown = shown.min(items.len() - 1);
-    // very tall or very wide pictures are kept to a sensible frame
-    let ratio = size
-        .filter(|(w, h)| *w > 0 && *h > 0)
-        .map_or(16. / 9., |(w, h)| (w as f32 / h as f32).clamp(1.0, 2.4));
+    // the trailer playing here, when it's this item's
+    let playing = trailer.filter(|t| t.game == game && t.item == shown);
+    // very tall or very wide pictures are kept to a sensible frame; a trailer takes its own
+    let ratio = playing
+        .and_then(|t| t.ratio)
+        .or_else(|| {
+            size.filter(|(w, h)| *w > 0 && *h > 0)
+                .map(|(w, h)| w as f32 / h as f32)
+        })
+        .map_or(16. / 9., |r| r.clamp(1.0, 2.4));
     let thumbs: Vec<_> = items
         .iter()
         .enumerate()
@@ -1554,35 +1573,52 @@ fn media(
             let on = *on;
             hover.update(cx, |l, _| l.media_hover = on).ok();
         })
-        .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
-        .when(matches!(item, MediaItem::Video { .. }), |d| {
-            d.child(play_mark(64.))
-        })
-        .on_click(move |_, _, cx| {
-            open.update(cx, |l, cx| {
-                l.lightbox = Some(shown);
-                cx.notify();
-            })
-            .ok();
+        .map(|d| match (item, playing) {
+            // the trailer, playing in place: its own clicks and controls
+            (_, Some(t)) => d.child(t.view.clone()),
+            // a trailer's picture: a click plays it here
+            (MediaItem::Video { index, .. }, None) => {
+                let index = *index;
+                d.children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                    .child(play_mark(64.))
+                    .on_click(move |_, _, cx| {
+                        shell
+                            .update(cx, |s, cx| s.play_trailer(game, shown, index, cx))
+                            .ok();
+                    })
+            }
+            // a picture: a click shows it over the window
+            (MediaItem::Picture(p), None) => {
+                d.child(picture(p, ObjectFit::Contain))
+                    .on_click(move |_, _, cx| {
+                        open.update(cx, |l, cx| {
+                            l.lightbox = Some(shown);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+            }
         })
         .when(count > 1, |d| {
             d.child(arrow("media-prev", IconName::ChevronLeft, true, prev))
                 .child(arrow("media-next", IconName::ChevronRight, false, next))
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(10.))
-                        .bottom(px(10.))
-                        .px_2()
-                        .rounded_full()
-                        .bg(Rgba {
-                            a: 0.6,
-                            ..gpui_kit::rgb(0x000000)
-                        })
-                        .text_xs()
-                        .text_color(gpui_kit::rgb(0xffffff))
-                        .child(format!("{} / {count}", shown + 1)),
-                )
+        })
+        .when(count > 1 && playing.is_none(), |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .right(px(10.))
+                    .bottom(px(10.))
+                    .px_2()
+                    .rounded_full()
+                    .bg(Rgba {
+                        a: 0.6,
+                        ..gpui_kit::rgb(0x000000)
+                    })
+                    .text_xs()
+                    .text_color(gpui_kit::rgb(0xffffff))
+                    .child(format!("{} / {count}", shown + 1)),
+            )
         });
     Some(
         card(t("pages-media")).child(main).child(
@@ -1609,6 +1645,10 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         .unwrap_or_default();
     let item = items.get(shown)?.clone();
     let count = items.len();
+    let trailer = match &item {
+        MediaItem::Video { index, .. } => Some(*index),
+        MediaItem::Picture(_) => None,
+    };
     let name = library
         .selected_game()
         .map(|g| g.name.clone())
@@ -1719,8 +1759,15 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .flex_1()
                             .h_full()
                             .min_w_0()
-                            // a click on the picture itself keeps it open
-                            .on_click(|_, _, cx| cx.stop_propagation())
+                            // a click on the picture keeps it open; on a trailer's, plays it
+                            // in the page
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(index) = trailer {
+                                    close(this, cx);
+                                    this.play_trailer(id, shown, index, cx);
+                                }
+                            }))
                             .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
                             .when(matches!(item, MediaItem::Video { .. }), |d| {
                                 d.child(play_mark(80.))
@@ -2130,7 +2177,12 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         .as_ref()
         .and_then(crate::remote::Picture::ratio)
         .unwrap_or(16. / 9.);
-    let body = crate::rich::render("news-body", &n.body, &mut |_, _, _| None, cx);
+    let body = crate::rich::render(
+        "news-body",
+        &n.body,
+        &mut |i, block, cx| clip_of(shell, "news-clip", i, block, cx),
+        cx,
+    );
     let url = n.url.clone();
     let date = n.date.map(data::date);
     Some(
@@ -2446,6 +2498,7 @@ fn reviews_card(
 
 /// About: the store's description, a paragraph per block.
 fn about(
+    shell: &Shell,
     game: i64,
     store: Option<&Option<GameDetails>>,
     library: WeakEntity<Library>,
@@ -2475,7 +2528,12 @@ fn about(
         } else {
             crate::rich::fold(&d.about)
         };
-        let blocks = crate::rich::render("about", &d.about[..shown], &mut |_, _, _| None, cx);
+        let blocks = crate::rich::render(
+            "about",
+            &d.about[..shown],
+            &mut |i, block, cx| clip_of(shell, "about-clip", i, block, cx),
+            cx,
+        );
         let more = (shown < d.about.len()).then(|| {
             read_more("about-more", move |cx| {
                 library
@@ -2506,6 +2564,17 @@ fn about(
         })
         .collect();
     Some(card(t("pages-about")).gap_2().children(paragraphs))
+}
+
+/// A text's clip, playing (when videos can play here).
+fn clip_of(
+    shell: &Shell,
+    key: &str,
+    i: usize,
+    block: &ludrift_core::Block,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    shell.clip_players.borrow_mut().element(key, i, block, cx)
 }
 
 /// "Read more" under a folded text, over a fade.

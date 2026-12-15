@@ -20,6 +20,9 @@ mod headless;
 use ludrift_app::shell::{Page, Panel};
 
 fn main() {
+    // a picture never makes a sound (a trailer clicked in it plays silent)
+    // SAFETY: nothing else runs yet
+    unsafe { std::env::set_var("LUDRIFT_SILENT", "1") };
     // the window's own preferences: its density
     ludrift_app::theme::set_dense(ludrift_app::looks::Looks::load().compact);
     let args: Vec<String> = std::env::args().skip(1).collect();

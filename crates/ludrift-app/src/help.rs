@@ -1,0 +1,382 @@
+//! Explanations and the rows they sit on. A setting that needs explaining shows a styled tip while
+//! the pointer rests on it (gone once the pointer leaves), and an (i) button that pins the same tip
+//! open until it's clicked again. Rows sit on cards, a thin line between them.
+
+use crate::theme;
+use gpui_kit::component::Icon;
+use gpui_kit::{
+    AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Render, RenderOnce,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
+};
+
+/// The tip: a small card of text.
+fn tip(text: SharedString) -> gpui_kit::Div {
+    div()
+        .max_w(px(320.))
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .bg(theme::flyout())
+        .border_1()
+        .border_color(theme::edge())
+        .shadow_lg()
+        .font_family(theme::ui_font())
+        .text_xs()
+        .line_height(relative(1.45))
+        .text_color(theme::text())
+        .child(text)
+}
+
+/// The tip as a view, for gpui's hover tooltips.
+pub struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        tip(self.0.clone())
+    }
+}
+
+/// Shows `text` as a tip while the pointer rests on `el`.
+pub fn hover<E: StatefulInteractiveElement>(el: E, text: impl Into<SharedString>) -> E {
+    let text = text.into();
+    el.tooltip(move |_, cx| cx.new(|_| Tip(text.clone())).into())
+}
+
+/// A setting's name, an (i) when it has an explanation, and a line under it (where it stands, not
+/// what it is). Resting on it shows the explanation; the (i) pins it open.
+#[derive(IntoElement)]
+pub struct Label {
+    id: SharedString,
+    title: SharedString,
+    detail: Option<SharedString>,
+    help: Option<SharedString>,
+    dim: bool,
+    badge: Option<(SharedString, bool)>,
+}
+
+impl Label {
+    pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Label {
+        Label {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            help: None,
+            dim: false,
+            badge: None,
+        }
+    }
+
+    /// A small tag after the name (where its value comes from); `strong` tints it.
+    pub fn badge(mut self, badge: Option<impl Into<SharedString>>, strong: bool) -> Label {
+        self.badge = badge.map(|b| (b.into(), strong));
+        self
+    }
+
+    /// The line under the name (where it stands: a folder, a count).
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Label {
+        let d = detail.into();
+        self.detail = (!d.is_empty()).then_some(d);
+        self
+    }
+
+    /// What it is, for the tip and the (i).
+    pub fn help(mut self, help: impl Into<SharedString>) -> Label {
+        let h = help.into();
+        self.help = (!h.is_empty()).then_some(h);
+        self
+    }
+
+    /// Greyed out (this PC hasn't got it, or it doesn't apply).
+    pub fn dim(mut self, dim: bool) -> Label {
+        self.dim = dim;
+        self
+    }
+}
+
+impl RenderOnce for Label {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pinned = window.use_keyed_state(
+            ElementId::from(SharedString::from(format!("{}-pinned", self.id))),
+            cx,
+            |_, _| false,
+        );
+        let open = *pinned.read(cx);
+        let info = self.help.clone().map(|help| {
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    div()
+                        .id(ElementId::from(SharedString::from(format!(
+                            "{}-info",
+                            self.id
+                        ))))
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .text_color(if open {
+                            theme::accent()
+                        } else {
+                            theme::text_dim()
+                        })
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                        .child(
+                            Icon::new(gpui_kit::assets::IconName::Info)
+                                .size(px(13.))
+                                .text_color(if open {
+                                    theme::accent()
+                                } else {
+                                    theme::text_dim()
+                                }),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            pinned.update(cx, |p, cx| {
+                                *p = !*p;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .when(open, |d| {
+                    d.child(
+                        deferred(
+                            anchored()
+                                .offset(point(px(-4.), px(22.)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(tip(help).occlude()),
+                        )
+                        .with_priority(2),
+                    )
+                })
+        });
+        let body = div()
+            .id(ElementId::from(SharedString::from(format!(
+                "{}-label",
+                self.id
+            ))))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .when(self.dim, |d| d.opacity(0.55))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().min_w_0().text_sm().child(self.title))
+                    .children(info)
+                    .children(self.badge.map(|(b, strong)| {
+                        div()
+                            .flex_none()
+                            .ml_1()
+                            .px_1p5()
+                            .rounded_md()
+                            .bg(theme::control())
+                            .text_xs()
+                            .text_color(if strong {
+                                theme::accent()
+                            } else {
+                                theme::text_dim()
+                            })
+                            .child(b)
+                    })),
+            )
+            .children(self.detail.map(|d| {
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .truncate()
+                    .child(d)
+            }));
+        // the pinned tip is open: no second one while resting on the name
+        match self.help.filter(|_| !open) {
+            Some(help) => hover(body, help).into_any_element(),
+            None => body.into_any_element(),
+        }
+    }
+}
+
+/// One setting on a card: its label, then its control on the right.
+pub fn row(label: Label, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_h(px(48.))
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(label)
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(control),
+        )
+        .into_any_element()
+}
+
+/// A row with no control: a line of text on the card (a note, an error, where something stands).
+pub fn note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElement {
+    div()
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .text_xs()
+        .text_color(color)
+        .child(text.into())
+        .into_any_element()
+}
+
+/// A row holding anything (a button, a bar), on the card's padding.
+pub fn plain(child: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(child)
+        .into_any_element()
+}
+
+/// The card the rows sit on. Each row draws a line above itself; the card hides the first one.
+pub fn card() -> gpui_kit::Div {
+    div()
+        .rounded_lg()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+}
+
+/// The rows of `card`, moved up one pixel so the first row's line falls under the card's edge.
+pub fn rows() -> gpui_kit::Div {
+    div().mt(px(-1.)).flex().flex_col()
+}
+
+/// A group of settings: a heading over its card.
+pub fn group(title: impl Into<SharedString>, rows: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .px_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .child(card().child(rows))
+        .into_any_element()
+}
+
+/// A tab down the left side of a settings panel: a bar when chosen, its icon, its name, and
+/// something small at the end (a count). `found`: a search found something in it (else it fades).
+pub fn tab(
+    id: impl Into<SharedString>,
+    icon: gpui_kit::assets::IconName,
+    label: impl Into<SharedString>,
+    on: bool,
+    found: bool,
+    end: Option<AnyElement>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(ElementId::from(id.into()))
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(34.))
+        .pr_2()
+        .rounded_md()
+        .cursor_pointer()
+        .when(on, |d| d.bg(theme::control()))
+        .hover(|s| s.bg(theme::hover()))
+        .when(!found, |d| d.opacity(0.4))
+        .child(
+            div()
+                .w(px(3.))
+                .h(px(16.))
+                .flex_none()
+                .rounded_full()
+                .when(on, |d| d.bg(theme::accent())),
+        )
+        .child(Icon::new(icon).size(px(16.)).flex_none().text_color(if on {
+            theme::accent()
+        } else {
+            theme::text_dim()
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .truncate()
+                .child(label.into()),
+        )
+        .children(end)
+}
+
+/// A small count at a tab's end.
+pub fn count(n: usize) -> AnyElement {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_full()
+        .bg(theme::control())
+        .text_xs()
+        .text_color(theme::accent())
+        .child(n.to_string())
+        .into_any_element()
+}
+
+/// The search box over a panel's tabs.
+pub fn search_box(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> AnyElement {
+    use gpui_kit::component::Sizable as _;
+    div()
+        .pb_2()
+        .child(
+            gpui_kit::component::input::Input::new(state)
+                .small()
+                .prefix(
+                    Icon::new(gpui_kit::component::IconName::Search)
+                        .size(px(14.))
+                        .text_color(theme::text_dim()),
+                )
+                .cleanable(true),
+        )
+        .into_any_element()
+}
+
+/// Whether every word of `query` is somewhere in `words` (case ignored). An empty query matches.
+pub fn matches(query: &str, words: &str) -> bool {
+    let words = words.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|q| words.contains(q))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_word_must_be_found() {
+        assert!(super::matches("", "anything"));
+        assert!(super::matches("down speed", "Downloads: speed limit"));
+        assert!(!super::matches("down proton", "Downloads: speed limit"));
+        assert!(super::matches("PROTON", "proton and wine"));
+    }
+}

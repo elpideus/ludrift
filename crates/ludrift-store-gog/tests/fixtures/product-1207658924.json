@@ -1,0 +1,48 @@
+{
+ "description": "<p>\r\n<a href=\"https://www.gog.com/game/the_witcher_4\"><img src=\"https://items.gog.com/the_witcher_4/W4WLEN.png\"></a>\r\n</p>\r\n\r\n<p>\r\n&nbsp;\r\n</p>\r\n\r\n<p>\r\nThe Witcher is a role-playing game set in a dark fantasy world where moral ambiguity reigns. Shattering the line between good and evil, the game emphasizes story and character development, while incorporating a tactically-deep, real-time combat system.&nbsp;<br>\r\n<br>\r\nBecome The Witcher, Geralt of Rivia, and get caught in a web of intrigue woven by forces vying for control of the world. Make difficult decisions and live with the consequences in a game that will immerse you in an extraordinary tale like no other.&nbsp;<br>\r\n<br>\r\n<video style=\"display:block;margin:auto;width:100%;\" autoplay=\"autoplay\" loop=\"\" muted=\"\" preload=\"auto\"><source src=\"https://items.gog.com/the_witcher/W1_2-2e-gif-bd8f7.mp4\" type=\"video/mp4\"></video>\r\n</p>\r\n<h4>KEY FEATURES</h4>\r\n<p>\r\n<br>\r\n&nbsp;\r\n</p>\r\n\r\n<p>\r\n<b>GERALT OF RIVIA: A ONE-OF-A-KIND PROTAGONIST</b> &nbsp;\r\n</p>\r\n<ul>\r\n\t<li>Take on the role of Geralt of Rivia: a charismatic swordmaster and professional monster slayer.&nbsp; &nbsp;</li>\r\n\t<li>Choose from over 250 special abilities, combat skills and magical powers to build a character best suited to your style of play.</li>\r\n</ul>\r\n<p>\r\n<video style=\"display:block;margin:auto;width:100%;\" autoplay=\"autoplay\" loop=\"\" muted=\"\" preload=\"auto\"><source src=\"https://items.gog.com/the_witcher/W1_3-2e-gif-dca96.mp4\" type=\"video/mp4\"></video>\n</p>",
+ "_links": {
+  "store": {
+   "href": "https://www.gog.com/en/game/the_witcher"
+  },
+  "boxArtImage": {
+   "href": "https://images.gog-statics.com/32385c2c39b8715a9ccfb159ed481b55503b96526b00866f75a4af48461615a5.jpg"
+  },
+  "logo": {
+   "href": "https://images.gog-statics.com/def9381ff2a8047fc343f023e3f976a65818f81381e616ac04094595cb1893a0.png"
+  },
+  "galaxyBackgroundImage": {
+   "href": "https://images.gog-statics.com/46d5f76e789d0f335558b4ea79487ef7f1b2864ca67e77e127494882a3571751.jpg"
+  }
+ },
+ "_embedded": {
+  "productType": "GAME",
+  "product": {
+   "title": "The Witcher: Enhanced Edition",
+   "globalReleaseDate": "2007-10-26T00:00:00+02:00"
+  },
+  "developers": [
+   {
+    "name": "CD PROJEKT RED",
+    "searchIndex": "cd-projekt-red"
+   }
+  ],
+  "publisher": {
+   "name": "CD PROJEKT RED",
+   "searchIndex": "cd-projekt-red"
+  },
+  "tags": [
+   {
+    "id": 57,
+    "name": "Role-playing",
+    "level": 1,
+    "slug": "rpg"
+   },
+   {
+    "id": 64,
+    "name": "Action",
+    "level": 2,
+    "slug": "action"
+   }
+  ]
+ }
+}

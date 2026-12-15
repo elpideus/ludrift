@@ -1,14 +1,33 @@
-# The Store page: what a game costs in every store.
+# The Store page: Steam's shop window, each game's page, what it costs in every store.
 store-title = Store
-store-search-hint = A game's name…
-store-compare = Compare prices
-store-compare-text = Type a game's name and press Enter: every store's price, cheapest first.
+store-search-hint = Find a game…
+store-back = Back
+store-loading = Loading…
+store-unread-home = The shop window couldn't be read
+store-unread = The list couldn't be read
+store-nothing = Nothing here.
+store-featured = FEATURED
+store-categories = Categories
+store-see-all = All { $count }
+store-results = “{ $term }”
+store-free = Free to play
+store-soon = Coming soon
+store-comes-out = Out { $when }
+store-in-library = In library
+store-installed = Installed
+store-in-library-long = In your library.
+store-installed-long = Installed.
+store-show = Show
+store-open-in-steam = Open in Steam
+store-open-in-steam-tip = Its page in Ludrift's Steam: buy, wishlist, install
+store-deck = Steam Deck: { $rating }
+store-about = About
+store-developer = Developer
+store-publisher = Publisher
+store-genres = Genres
+store-release = Release
+store-linux = Linux
+store-compare = Every store's price
 store-looking = Looking up prices…
-store-unread = Prices couldn't be read
-store-no-offers = No offers found
-store-no-offers-text = No store sells “{ $game }”, or its name is spelled differently.
-store-summary =
-    { $count ->
-        [one] { $count } seller
-       *[other] { $count } sellers
-    } · from { $price } at { $seller }
+store-prices-unread = Prices couldn't be read: { $error }
+store-no-offers = No store sells it under this name.

@@ -1031,38 +1031,30 @@ impl DownloadSettings {
     }
 }
 
-/// One setting: its name, a line about it, its control.
+/// One setting on a settings card: its name, a line on where it stands, what it is (a tip and an
+/// (i)), its control.
 pub(crate) fn setting(
     label: &'static str,
-    about: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    help: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().text_sm().child(label))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .truncate()
-                        .child(about.into()),
-                ),
-        )
-        .child(div().flex_none().child(control))
-        .into_any_element()
+    crate::help::row(
+        crate::help::Label::new(label, label)
+            .detail(detail)
+            .help(help),
+        control,
+    )
+}
+
+/// An error, as a line on a settings card.
+pub(crate) fn error_note(error: Option<&String>) -> Option<AnyElement> {
+    error.map(|e| crate::help::note(e.clone(), theme::danger()))
 }
 
 impl Render for DownloadSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = div().flex().flex_col().gap_2();
+        let list = crate::help::rows();
         let Some(c) = self.chosen.clone() else {
             return list;
         };
@@ -1077,18 +1069,17 @@ impl Render for DownloadSettings {
         let limit = limit_words(c.limit);
         let hours = c.hours.clone().unwrap_or_default();
         let hours_shown = hours_words(&hours);
-        list.children(error_line(self.error.as_ref()))
+        list.children(error_note(self.error.as_ref()))
             .when(!c.has_aria2, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::danger())
-                        .child(t("downloads-links-need-aria2")),
-                )
+                d.child(crate::help::note(
+                    t("downloads-links-need-aria2"),
+                    theme::danger(),
+                ))
             })
             .child(setting(
                 t("downloads-folder"),
                 short(&c.folder),
+                "",
                 Button::new("downloads-folder")
                     .ghost()
                     .small()
@@ -1105,52 +1096,65 @@ impl Render for DownloadSettings {
                         )
                     })),
             ))
-            .child(setting(t("downloads-hours"), t("downloads-hours-about"), {
-                let choose = choose.clone();
-                Button::new("downloads-hours")
-                    .outline()
-                    .small()
-                    .label(hours_shown)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for value in HOURS {
-                            menu = menu.item(
-                                PopupMenuItem::new(hours_words(value))
-                                    .checked(value == hours)
-                                    .on_click(choose("hours", value.into())),
-                            );
-                        }
-                        menu
-                    })
-            }))
-            .child(setting(t("downloads-speed"), t("downloads-speed-about"), {
-                let (choose, now) = (choose.clone(), c.limit);
-                Button::new("downloads-limit")
-                    .outline()
-                    .small()
-                    .label(limit)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for value in LIMITS {
-                            menu = menu.item(
-                                PopupMenuItem::new(limit_words(value))
-                                    .checked(value == now)
-                                    .on_click(choose("limit", value.into())),
-                            );
-                        }
-                        menu
-                    })
-            }))
+            .child(setting(
+                t("downloads-hours"),
+                "",
+                t("downloads-hours-about"),
+                {
+                    let choose = choose.clone();
+                    Button::new("downloads-hours")
+                        .outline()
+                        .small()
+                        .label(hours_shown)
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for value in HOURS {
+                                menu = menu.item(
+                                    PopupMenuItem::new(hours_words(value))
+                                        .checked(value == hours)
+                                        .on_click(choose("hours", value.into())),
+                                );
+                            }
+                            menu
+                        })
+                },
+            ))
+            .child(setting(
+                t("downloads-speed"),
+                "",
+                t("downloads-speed-about"),
+                {
+                    let (choose, now) = (choose.clone(), c.limit);
+                    Button::new("downloads-limit")
+                        .outline()
+                        .small()
+                        .label(limit)
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for value in LIMITS {
+                                menu = menu.item(
+                                    PopupMenuItem::new(limit_words(value))
+                                        .checked(value == now)
+                                        .on_click(choose("limit", value.into())),
+                                );
+                            }
+                            menu
+                        })
+                },
+            ))
             .child(setting(
                 t("downloads-at-once"),
+                "",
                 t("downloads-at-once-about"),
                 self.stepper("at_once", c.at_once, cx),
             ))
             .child(setting(
                 t("downloads-connections"),
+                "",
                 t("downloads-connections-about"),
                 self.stepper("connections", c.connections, cx),
             ))
             .child(setting(
                 t("downloads-seed"),
+                "",
                 t("downloads-seed-about"),
                 Switch::new("downloads-seed").checked(c.seed).on_click(
                     cx.listener(|this, on: &bool, _, cx| this.set(json!({ "seed": on }), cx)),

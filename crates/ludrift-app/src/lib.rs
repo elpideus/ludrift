@@ -7,7 +7,11 @@
 //! - [`theme`]: colours and sizes, in one place.
 //! - [`shell`]: the frame (rail, page area, floating panels) and which page or panel is open.
 //! - [`pages`]: the Library page and the game page.
-//! - [`store`]: the Store page (every store's price for any game).
+//! - [`store`]: the Store page: Steam's shop window, categories, search, each game's page.
+//! - [`offers`]: a price list (a game's page, the Store).
+//! - [`rich`]: rich text (store descriptions, news posts) with pictures and clips.
+//! - [`remote`]: pictures and site icons from the web, kept for the whole program.
+//! - [`help`]: settings' rows, cards, tabs and explanations (tips and the (i)).
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
@@ -21,6 +25,7 @@
 //! - [`palette`]: the command palette (Ctrl+K).
 //! - [`setup`]: the first-start setup (stores found, main folder, system check).
 //! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
+//! - [`video`]: a video inside the window (trailers, store clips), with its controls.
 //!
 //! The views live in this library so that tools can use them without a screen: the `shot` example
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
@@ -36,6 +41,7 @@ pub mod data;
 pub mod downloads;
 pub mod drag;
 pub mod game_settings;
+pub mod help;
 pub mod i18n;
 pub mod jobs;
 pub mod keys;
@@ -43,6 +49,7 @@ pub mod libraries;
 pub mod looks;
 pub mod more_settings;
 pub mod notices;
+pub mod offers;
 pub mod open;
 pub mod pages;
 pub mod palette;
@@ -51,12 +58,15 @@ pub mod panels;
 pub mod pictures;
 pub mod play;
 pub mod prefs_panel;
+pub mod remote;
+pub mod rich;
 pub mod setup;
 pub mod shell;
 pub mod store;
 pub mod theme;
 pub mod tint;
 pub mod tray;
+pub mod video;
 pub mod ways;
 
 /// The window's starting size, in logical pixels.

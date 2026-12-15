@@ -13,6 +13,7 @@ pub mod instance;
 pub mod libraries;
 pub mod notes;
 pub mod private_net;
+mod storefront;
 pub mod ways;
 
 use instance::Instance;
@@ -127,7 +128,7 @@ impl Module for SteamModule {
         ));
         r.action(action(
             "steam.open",
-            "Opens Ludrift's own Steam window (to browse and install games there).",
+            "Opens Ludrift's own Steam window (to browse and install games there), or shows it when that Steam runs out of sight.",
             Safety::NeverForAi,
             |_, _: NoInput| {
                 let steam = Instance::ludrift();
@@ -136,8 +137,29 @@ impl Module for SteamModule {
                         "Ludrift's Steam isn't installed. Run: ludrift steam install",
                     ));
                 }
+                // a Steam already running (out of sight, for a game) is asked to show its window
                 steam
                     .command()
+                    .arg("steam://open/main")
+                    .spawn()
+                    .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
+                Ok(serde_json::json!({ "opened": true }))
+            },
+        ));
+        r.action(action(
+            "steam.open-page",
+            "Opens a game's page in Ludrift's own Steam window, to buy or install it there.",
+            Safety::NeverForAi,
+            |_, i: AppInput| {
+                let steam = Instance::ludrift();
+                if !steam.installed() {
+                    return Err(ActionError::failed(
+                        "Ludrift's Steam isn't installed. Run: ludrift steam install",
+                    ));
+                }
+                steam
+                    .command()
+                    .arg(format!("steam://store/{}", i.app_id))
                     .spawn()
                     .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
                 Ok(serde_json::json!({ "opened": true }))
@@ -157,6 +179,7 @@ impl Module for SteamModule {
             Safety::Reads,
             move |_, _: NoInput| Ok(status(&Instance::ludrift())),
         ));
+        storefront::register(r);
     }
 }
 

@@ -309,6 +309,10 @@ pub fn details_from(owned: &Value, id: &str) -> Option<GameDetails> {
             .as_str()
             .map(ludrift_core::text::plain_from_html)
             .filter(|d| !d.is_empty()),
+        about: meta["description"]
+            .as_str()
+            .map(ludrift_core::rich::blocks_from_html)
+            .unwrap_or_default(),
         developers: meta["developer"]
             .as_str()
             .map(|d| vec![d.to_string()])
@@ -574,6 +578,7 @@ mod tests {
         assert_eq!(g[0].art.cover.as_deref(), Some("https://img/tall"));
         let d = details_from(&owned, "Sugar").unwrap();
         assert_eq!(d.description.as_deref(), Some("Cars."));
+        assert_eq!(ludrift_core::rich::plain_text(&d.about), "Cars.");
         assert_eq!(d.developers, ["Psyonix"]);
     }
 

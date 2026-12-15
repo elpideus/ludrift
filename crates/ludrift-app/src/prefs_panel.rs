@@ -1,27 +1,36 @@
-//! Ludrift's own settings, in a floating panel (the rail's Settings): its libraries (the games folders
-//! on every drive), the games in the desktop's application menu, what happens
-//! while a game runs, its launchers (sign out, update, the setup again), what AI assistants may do, the Proton and Wine builds
-//! (Compatibility), and what this Ludrift is. Reads and changes them
-//! through actions, like every front end.
+//! Ludrift's own settings, in a floating panel (the rail's Settings): tabs down the left side, a
+//! search over every setting above them, and the settings of the chosen tab on cards. The tabs:
+//! the libraries (the games folders on every drive), the application menu and pictures;
+//! downloads; what happens while a game runs; the stores (sign in or out, update, their own
+//! windows); the Proton and Wine builds; sync; community profiles; how the window looks; what AI
+//! assistants may do; and what this Ludrift is. Reads and changes them through actions, like every
+//! front end.
 
 use crate::data;
 use crate::drag;
+use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// The panel's width, floating (less when the window is narrower).
+pub const WIDTH: f32 = 820.;
+/// The tabs' column.
+const SIDEBAR: f32 = 196.;
 
 #[derive(Clone, Debug, Deserialize)]
 struct Runtime {
@@ -85,6 +94,104 @@ const LEVELS: [(&str, &str, &str); 4] = [
     ),
 ];
 
+/// The stores' own sites, where an account is looked after (Epic and GOG have no window of their
+/// own here: Ludrift talks to them through legendary and gogdl).
+const EPIC_SITE: &str = "https://store.epicgames.com/";
+const GOG_SITE: &str = "https://www.gog.com/account";
+
+/// The tabs down the left side, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Library,
+    Downloads,
+    Playing,
+    Stores,
+    Compatibility,
+    Sync,
+    Profiles,
+    Appearance,
+    Ai,
+    About,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 10] = [
+        Tab::Library,
+        Tab::Downloads,
+        Tab::Playing,
+        Tab::Stores,
+        Tab::Compatibility,
+        Tab::Sync,
+        Tab::Profiles,
+        Tab::Appearance,
+        Tab::Ai,
+        Tab::About,
+    ];
+
+    pub fn label(self) -> &'static str {
+        t(match self {
+            Tab::Library => "prefs-tab-library",
+            Tab::Downloads => "prefs-tab-downloads",
+            Tab::Playing => "prefs-tab-playing",
+            Tab::Stores => "prefs-tab-stores",
+            Tab::Compatibility => "prefs-tab-compatibility",
+            Tab::Sync => "prefs-tab-sync",
+            Tab::Profiles => "prefs-tab-profiles",
+            Tab::Appearance => "prefs-tab-appearance",
+            Tab::Ai => "prefs-tab-ai",
+            Tab::About => "prefs-tab-about",
+        })
+    }
+
+    fn icon(self) -> gpui_kit::assets::IconName {
+        use gpui_kit::assets::IconName as I;
+        match self {
+            Tab::Library => I::Library,
+            Tab::Downloads => I::Download,
+            Tab::Playing => I::Gamepad2,
+            Tab::Stores => I::Store,
+            Tab::Compatibility => I::Layers,
+            Tab::Sync => I::FolderSync,
+            Tab::Profiles => I::Users,
+            Tab::Appearance => I::Palette,
+            Tab::Ai => I::Bot,
+            Tab::About => I::Info,
+        }
+    }
+}
+
+/// A group of settings: its tab, its heading, the words a search finds it by, and its rows.
+struct Group {
+    tab: Tab,
+    title: SharedString,
+    words: String,
+    rows: AnyElement,
+}
+
+impl Group {
+    /// `find` is the message id of the extra words people may search it by; `words` are its rows'
+    /// names and explanations.
+    fn new(
+        tab: Tab,
+        title: &str,
+        find: &'static str,
+        words: &[&str],
+        rows: impl IntoElement,
+    ) -> Group {
+        let mut all = format!("{} {title} {}", tab.label(), t(find));
+        for w in words {
+            all.push(' ');
+            all.push_str(w);
+        }
+        Group {
+            tab,
+            title: SharedString::from(title.to_string()),
+            words: all,
+            rows: rows.into_any_element(),
+        }
+    }
+}
+
 /// Asks the window to show the launcher setup again (sign in, install, move games in).
 pub struct OpenSetup;
 
@@ -124,6 +231,11 @@ pub struct PrefsPanel {
     /// A build being installed (its progress is in `jobs`).
     installing: Option<String>,
     jobs: Entity<Jobs>,
+    /// The tab shown.
+    pub tab: Tab,
+    /// The search box (made on the first draw: an input needs the window), and what's in it.
+    search: Option<Entity<InputState>>,
+    query: String,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
     _subscriptions: Vec<Subscription>,
@@ -170,6 +282,9 @@ impl PrefsPanel {
             shared: 0,
             installing: None,
             jobs,
+            tab: Tab::Library,
+            search: None,
+            query: String::new(),
             popped: false,
             _subscriptions: subscriptions,
         };
@@ -260,104 +375,6 @@ impl PrefsPanel {
         );
     }
 
-    /// The While a game runs section: a switch each, greyed out when this PC doesn't have it.
-    fn while_playing(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
-        let Some(g) = &self.gaming else {
-            return Vec::new();
-        };
-        [
-            (
-                "pause_downloads",
-                t("prefs-panel-pause-downloads"),
-                g.pause_downloads,
-                true,
-                t("prefs-panel-pause-downloads-what"),
-                "",
-            ),
-            (
-                "performance",
-                t("prefs-panel-performance"),
-                g.performance,
-                g.has_performance,
-                t("prefs-panel-performance-what"),
-                t("prefs-panel-performance-why-not"),
-            ),
-            (
-                "quiet",
-                t("prefs-panel-quiet"),
-                g.quiet,
-                g.has_quiet,
-                t("prefs-panel-quiet-what"),
-                t("prefs-panel-quiet-why-not"),
-            ),
-            (
-                "gamemode",
-                "GameMode",
-                g.gamemode,
-                g.has_gamemode,
-                t("prefs-panel-gamemode-what"),
-                t("prefs-panel-gamemode-why-not"),
-            ),
-        ]
-        .into_iter()
-        .map(|(key, label, on, has, what, why_not)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .when(!has, |d| d.opacity(0.55))
-                        .child(div().text_sm().child(label))
-                        .child(div().text_xs().text_color(theme::text_dim()).child(if has {
-                            what
-                        } else {
-                            why_not
-                        })),
-                )
-                .child(Switch::new(key).checked(on && has).disabled(!has).on_click(
-                    cx.listener(move |this, on: &bool, _, cx| this.set_gaming(key, *on, cx)),
-                ))
-                .into_any_element()
-        })
-        .collect()
-    }
-
-    /// The Application menu section: a switch.
-    fn application_menu(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        let menu = self.menu.as_ref()?;
-        let detail = match (menu.every, menu.games.len()) {
-            (true, _) => t("prefs-panel-menu-every-on").to_string(),
-            (_, 0) => t("prefs-panel-menu-none").into(),
-            (_, n) => tf("prefs-panel-menu-added", &[("count", n.into())]),
-        };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_sm().child(t("prefs-panel-menu-every")))
-                        .child(div().text_xs().text_color(theme::text_dim()).child(detail)),
-                )
-                .child(
-                    Switch::new("menu-every").checked(menu.every).on_click(
-                        cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx)),
-                    ),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn load_places(&self, cx: &mut Context<Self>) {
         data::call(
             &self.engine,
@@ -419,82 +436,6 @@ impl PrefsPanel {
         .detach();
     }
 
-    /// The Libraries section: each games folder, its room and games, and adding one.
-    fn libraries(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
-        let mut rows: Vec<_> = self
-            .places
-            .iter()
-            .map(|p| {
-                let games = match p.games {
-                    0 => t("prefs-panel-no-games").to_string(),
-                    n => tf("prefs-panel-games", &[("count", n.into())]),
-                };
-                let detail = if p.there {
-                    tf(
-                        "prefs-panel-library-free",
-                        &[("size", data::size(p.free).into()), ("games", games.into())],
-                    )
-                } else {
-                    t("prefs-panel-library-away").into()
-                };
-                let folder = p.folder.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_sm().truncate().child(p.name()))
-                            .child(div().text_xs().text_color(theme::text_dim()).child(
-                                if p.main {
-                                    tf("prefs-panel-library-main", &[("detail", detail.into())])
-                                } else {
-                                    detail
-                                },
-                            )),
-                    )
-                    .when(!p.main, |d| {
-                        let kept = p.there && p.games > 0;
-                        d.child(
-                            Button::new(SharedString::from(format!("rm-library-{folder}")))
-                                .ghost()
-                                .small()
-                                .icon(IconName::Delete)
-                                .disabled(kept || self.places_busy)
-                                .tooltip(if kept {
-                                    t("prefs-panel-library-kept")
-                                } else {
-                                    t("prefs-panel-library-remove")
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change_places("libraries.remove", folder.clone(), cx)
-                                })),
-                        )
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        rows.push(
-            div()
-                .pt_1()
-                .child(
-                    Button::new("add-library")
-                        .small()
-                        .icon(IconName::Plus)
-                        .label(t("prefs-panel-add-library"))
-                        .tooltip(t("prefs-panel-add-library-tip"))
-                        .disabled(self.places_busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_library(cx))),
-                )
-                .into_any_element(),
-        );
-        rows
-    }
-
     fn load_launchers(&self, cx: &mut Context<Self>) {
         for which in ["steam", "epic", "gog", "twintail"] {
             let action = match which {
@@ -521,7 +462,7 @@ impl PrefsPanel {
         }
     }
 
-    /// Runs a launcher action (sign out, update), then reads the launchers again.
+    /// Runs a launcher action (sign out, update, open its window), then reads the launchers again.
     fn launcher_action(
         &mut self,
         which: &'static str,
@@ -544,111 +485,6 @@ impl PrefsPanel {
             },
         );
         cx.notify();
-    }
-
-    /// The Launchers section: where each stands, sign out or update, and the setup again.
-    fn launchers(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
-        let l = &self.launchers;
-        let signed = |v: &Option<Value>| v.as_ref().is_some_and(|v| v["signed_in"] == true);
-        let steam = match &l.steam {
-            None => "…".to_string(),
-            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
-            Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
-            Some(_) => t("prefs-panel-signed-in").into(),
-        };
-        let twintail = match &l.twintail {
-            None => "…".to_string(),
-            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
-            Some(v) => format!(
-                "{} · {}",
-                v["version"].as_str().unwrap_or(t("prefs-panel-installed")),
-                tf(
-                    "prefs-panel-games",
-                    &[("count", v["games"].as_u64().unwrap_or(0).into())]
-                )
-            ),
-        };
-        let mut rows = vec![launcher_line("Steam", steam, None)];
-        for (name, which, status, action, sign_in) in [
-            (
-                "Epic Games",
-                "epic",
-                &l.epic,
-                "epic.sign-out",
-                "epic.sign-in",
-            ),
-            ("GOG", "gog", &l.gog, "gog.sign-out", "gog.sign-in"),
-        ] {
-            let on = signed(status);
-            let text = match status {
-                None => "…",
-                Some(_) if on => t("prefs-panel-signed-in"),
-                Some(_) => t("prefs-panel-signed-out"),
-            };
-            let busy = self.launcher_busy == Some(which);
-            let button = status.as_ref().map(|_| {
-                let (label, act) = if on {
-                    (
-                        if busy {
-                            t("prefs-panel-signing-out")
-                        } else {
-                            t("prefs-panel-sign-out")
-                        },
-                        action,
-                    )
-                } else {
-                    (
-                        if busy {
-                            t("prefs-panel-signing-in")
-                        } else {
-                            t("prefs-panel-sign-in")
-                        },
-                        sign_in,
-                    )
-                };
-                Button::new(SharedString::from(format!("account-{which}")))
-                    .ghost()
-                    .xsmall()
-                    .label(label)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
-                    )
-                    .into_any_element()
-            });
-            rows.push(launcher_line(name, text.to_string(), button));
-        }
-        let update = l
-            .twintail
-            .as_ref()
-            .is_some_and(|v| v["installed"] == true)
-            .then(|| {
-                Button::new("update-twintail")
-                    .ghost()
-                    .xsmall()
-                    .label(if self.launcher_busy == Some("twintail") {
-                        t("prefs-panel-updating")
-                    } else {
-                        t("prefs-panel-update")
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.launcher_action("twintail", "twintail.install", cx)
-                    }))
-                    .into_any_element()
-            });
-        rows.push(launcher_line("Twintail", twintail, update));
-        rows.push(
-            div()
-                .pt_1()
-                .child(
-                    Button::new("open-setup")
-                        .small()
-                        .label(t("prefs-panel-set-up-launchers"))
-                        .tooltip(t("prefs-panel-set-up-launchers-tip"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSetup))),
-                )
-                .into_any_element(),
-        );
-        rows.into_iter().map(|r| r.into_any_element()).collect()
     }
 
     fn load_runtimes(&self, cx: &mut Context<Self>) {
@@ -717,53 +553,366 @@ impl PrefsPanel {
         );
     }
 
-    /// The Compatibility section: the builds on this PC, and the newest GE-Proton to get.
-    fn compatibility(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
-        let mut out = Vec::new();
+    fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "ai.set-access",
+            json!({ "access": level }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, cx| match r {
+                Ok(_) => {
+                    this.error = None;
+                    this.load(cx);
+                }
+                Err(e) => this.error = Some(e),
+            },
+        );
+    }
+
+    // The groups, tab by tab.
+
+    /// Libraries: each games folder, its room and games, and adding one.
+    fn libraries(&self, cx: &mut Context<Self>) -> Group {
+        let mut names = Vec::new();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for p in &self.places {
+            let games = match p.games {
+                0 => t("prefs-panel-no-games").to_string(),
+                n => tf("prefs-panel-games", &[("count", n.into())]),
+            };
+            let detail = if p.there {
+                tf(
+                    "prefs-panel-library-free",
+                    &[("size", data::size(p.free).into()), ("games", games.into())],
+                )
+            } else {
+                t("prefs-panel-library-away").into()
+            };
+            let detail = if p.main {
+                tf("prefs-panel-library-main", &[("detail", detail.into())])
+            } else {
+                detail
+            };
+            let folder = p.folder.clone();
+            names.push(p.name());
+            let remove = (!p.main).then(|| {
+                let kept = p.there && p.games > 0;
+                Button::new(SharedString::from(format!("rm-library-{folder}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Delete)
+                    .disabled(kept || self.places_busy)
+                    .tooltip(if kept {
+                        t("prefs-panel-library-kept")
+                    } else {
+                        t("prefs-panel-library-remove")
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_places("libraries.remove", folder.clone(), cx)
+                    }))
+            });
+            rows.push(help::row(
+                Label::new(format!("library-{}", p.folder), p.name()).detail(detail),
+                div().children(remove),
+            ));
+        }
+        rows.push(help::plain(
+            Button::new("add-library")
+                .small()
+                .icon(IconName::Plus)
+                .label(t("prefs-panel-add-library"))
+                .tooltip(t("prefs-panel-add-library-tip"))
+                .disabled(self.places_busy)
+                .on_click(cx.listener(|this, _, _, cx| this.pick_library(cx))),
+        ));
+        let words: Vec<&str> = names.iter().map(String::as_str).collect();
+        Group::new(
+            Tab::Library,
+            t("prefs-panel-libraries"),
+            "prefs-find-libraries",
+            &words,
+            help::rows().children(rows),
+        )
+    }
+
+    /// The application menu: a switch.
+    fn application_menu(&self, cx: &mut Context<Self>) -> Option<Group> {
+        let menu = self.menu.as_ref()?;
+        let detail = match (menu.every, menu.games.len()) {
+            (true, _) => t("prefs-panel-menu-every-on").to_string(),
+            (_, 0) => t("prefs-panel-menu-none").into(),
+            (_, n) => tf("prefs-panel-menu-added", &[("count", n.into())]),
+        };
+        let row = help::row(
+            Label::new("menu-every", t("prefs-panel-menu-every"))
+                .detail(detail)
+                .help(t("prefs-panel-menu-every-help")),
+            Switch::new("menu-every")
+                .checked(menu.every)
+                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx))),
+        );
+        Some(Group::new(
+            Tab::Library,
+            t("prefs-panel-application-menu"),
+            "prefs-find-menu",
+            &[
+                t("prefs-panel-menu-every"),
+                t("prefs-panel-menu-every-help"),
+            ],
+            help::rows().child(row),
+        ))
+    }
+
+    /// While a game runs: a switch each, greyed out when this PC doesn't have it.
+    fn while_playing(&self, cx: &mut Context<Self>) -> Option<Group> {
+        let g = self.gaming.as_ref()?;
+        let list = [
+            (
+                "pause_downloads",
+                t("prefs-panel-pause-downloads"),
+                g.pause_downloads,
+                true,
+                t("prefs-panel-pause-downloads-what"),
+                "",
+            ),
+            (
+                "performance",
+                t("prefs-panel-performance"),
+                g.performance,
+                g.has_performance,
+                t("prefs-panel-performance-what"),
+                t("prefs-panel-performance-why-not"),
+            ),
+            (
+                "quiet",
+                t("prefs-panel-quiet"),
+                g.quiet,
+                g.has_quiet,
+                t("prefs-panel-quiet-what"),
+                t("prefs-panel-quiet-why-not"),
+            ),
+            (
+                "gamemode",
+                "GameMode",
+                g.gamemode,
+                g.has_gamemode,
+                t("prefs-panel-gamemode-what"),
+                t("prefs-panel-gamemode-why-not"),
+            ),
+        ];
+        let words: Vec<&str> = list.iter().flat_map(|l| [l.1, l.4]).collect();
+        let rows = list
+            .into_iter()
+            .map(|(key, label, on, has, what, why_not)| {
+                help::row(
+                    Label::new(format!("gaming-{key}"), label)
+                        .detail(if has { "" } else { why_not })
+                        .help(what)
+                        .dim(!has),
+                    Switch::new(key).checked(on && has).disabled(!has).on_click(
+                        cx.listener(move |this, on: &bool, _, cx| this.set_gaming(key, *on, cx)),
+                    ),
+                )
+            });
+        Some(Group::new(
+            Tab::Playing,
+            t("prefs-panel-while-playing"),
+            "prefs-find-playing",
+            &words,
+            help::rows().children(rows),
+        ))
+    }
+
+    /// The stores: where each stands, sign in or out, update, and each one's own window.
+    fn stores(&self, cx: &mut Context<Self>) -> Group {
+        let l = &self.launchers;
+        let signed = |v: &Option<Value>| v.as_ref().is_some_and(|v| v["signed_in"] == true);
+        let mut rows: Vec<AnyElement> = Vec::new();
+
+        // Steam: Ludrift's own, out of sight; Open shows its window
+        let steam_installed = l.steam.as_ref().is_some_and(|v| v["installed"] == true);
+        let steam = match &l.steam {
+            None => "…".to_string(),
+            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
+            Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
+            Some(_) => t("prefs-panel-signed-in").into(),
+        };
+        rows.push(help::row(
+            Label::new("store-steam", "Steam")
+                .detail(steam)
+                .help(t("prefs-panel-steam-help")),
+            open_button(
+                "open-steam",
+                t("prefs-panel-open-steam-tip"),
+                !steam_installed || self.launcher_busy == Some("steam"),
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.launcher_action("steam", "steam.open", cx)),
+            ),
+        ));
+
+        // Epic and GOG: through legendary and gogdl, no window of their own; their sites instead
+        for (name, which, status, sign_out, sign_in, site, help) in [
+            (
+                "Epic Games",
+                "epic",
+                &l.epic,
+                "epic.sign-out",
+                "epic.sign-in",
+                EPIC_SITE,
+                "prefs-panel-epic-help",
+            ),
+            (
+                "GOG",
+                "gog",
+                &l.gog,
+                "gog.sign-out",
+                "gog.sign-in",
+                GOG_SITE,
+                "prefs-panel-gog-help",
+            ),
+        ] {
+            let on = signed(status);
+            let text = match status {
+                None => "…",
+                Some(_) if on => t("prefs-panel-signed-in"),
+                Some(_) => t("prefs-panel-signed-out"),
+            };
+            let busy = self.launcher_busy == Some(which);
+            let account = status.as_ref().map(|_| {
+                let (label, act) = match (on, busy) {
+                    (true, true) => (t("prefs-panel-signing-out"), sign_out),
+                    (true, false) => (t("prefs-panel-sign-out"), sign_out),
+                    (false, true) => (t("prefs-panel-signing-in"), sign_in),
+                    (false, false) => (t("prefs-panel-sign-in"), sign_in),
+                };
+                Button::new(SharedString::from(format!("account-{which}")))
+                    .ghost()
+                    .small()
+                    .label(label)
+                    .disabled(busy)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
+                    )
+            });
+            rows.push(help::row(
+                Label::new(format!("store-{which}"), name)
+                    .detail(text)
+                    .help(t(help)),
+                div().flex().gap_1().children(account).child(
+                    Button::new(SharedString::from(format!("site-{which}")))
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
+                        .tooltip(t("prefs-panel-open-site"))
+                        .on_click(move |_, _, _| crate::pages::open(site)),
+                ),
+            ));
+        }
+
+        // Twintail: a launcher with a window of its own
+        let twintail_installed = l.twintail.as_ref().is_some_and(|v| v["installed"] == true);
+        let twintail = match &l.twintail {
+            None => "…".to_string(),
+            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
+            Some(v) => format!(
+                "{} · {}",
+                v["version"].as_str().unwrap_or(t("prefs-panel-installed")),
+                tf(
+                    "prefs-panel-games",
+                    &[("count", v["games"].as_u64().unwrap_or(0).into())]
+                )
+            ),
+        };
+        let twintail_busy = self.launcher_busy == Some("twintail");
+        rows.push(help::row(
+            Label::new("store-twintail", "Twintail")
+                .detail(twintail)
+                .help(t("prefs-panel-twintail-help")),
+            div()
+                .flex()
+                .gap_1()
+                .when(twintail_installed, |d| {
+                    d.child(
+                        Button::new("update-twintail")
+                            .ghost()
+                            .small()
+                            .label(if twintail_busy {
+                                t("prefs-panel-updating")
+                            } else {
+                                t("prefs-panel-update")
+                            })
+                            .disabled(twintail_busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.launcher_action("twintail", "twintail.install", cx)
+                            })),
+                    )
+                })
+                .child(
+                    open_button(
+                        "open-twintail",
+                        t("prefs-panel-open-twintail-tip"),
+                        !twintail_installed || twintail_busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.launcher_action("twintail", "twintail.open", cx)
+                    })),
+                ),
+        ));
+        rows.push(help::plain(
+            Button::new("open-setup")
+                .small()
+                .label(t("prefs-panel-set-up-launchers"))
+                .tooltip(t("prefs-panel-set-up-launchers-tip"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSetup))),
+        ));
+        Group::new(
+            Tab::Stores,
+            t("prefs-panel-launchers"),
+            "prefs-find-stores",
+            &[
+                t("prefs-panel-steam-help"),
+                t("prefs-panel-epic-help"),
+                t("prefs-panel-gog-help"),
+                t("prefs-panel-twintail-help"),
+            ],
+            help::rows().children(rows),
+        )
+    }
+
+    /// Proton and Wine: the builds on this PC, the newest GE-Proton to get, the shared files.
+    fn compatibility(&self, cx: &mut Context<Self>) -> Group {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         for r in &self.runtimes {
             let name = r.name.clone();
+            names.push(r.name.clone());
             let detail = match &r.version {
                 Some(v) if v != &r.name => format!("{} · {} · {v}", source_name(&r.source), r.kind),
                 _ => format!("{} · {}", source_name(&r.source), r.kind),
             };
-            out.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_sm().truncate().child(r.name.clone()))
-                            .child(div().text_xs().text_color(theme::text_dim()).child(detail)),
-                    )
-                    .when(r.removable, |d| {
-                        d.child(
-                            Button::new(ElementId::from(SharedString::from(format!(
-                                "rm-{}",
-                                r.name
-                            ))))
-                            .ghost()
-                            .small()
-                            .icon(IconName::Delete)
-                            .tooltip(t("prefs-panel-remove"))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove(name.clone(), cx)),
-                            ),
-                        )
-                    })
-                    .into_any_element(),
-            );
+            let remove = r.removable.then(|| {
+                Button::new(ElementId::from(SharedString::from(format!(
+                    "rm-{}",
+                    r.name
+                ))))
+                .ghost()
+                .small()
+                .icon(IconName::Delete)
+                .tooltip(t("prefs-panel-remove"))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove(name.clone(), cx)))
+            });
+            rows.push(help::row(
+                Label::new(format!("runtime-{}", r.name), r.name.clone()).detail(detail),
+                div().children(remove),
+            ));
         }
         // the newest GE-Proton: get it, or see it downloading
         if let Some(l) = &self.latest {
             let job = self.jobs.read(cx).get(&l.name).cloned();
             if self.installing.as_deref() == Some(l.name.as_str()) {
                 let fraction = job.as_ref().map_or(0.0, |j| j.fraction());
-                out.push(
+                rows.push(help::plain(
                     div()
                         .flex()
                         .flex_col()
@@ -788,23 +937,19 @@ impl PrefsPanel {
                                         .bg(theme::accent())
                                         .w(gpui_kit::relative(fraction)),
                                 ),
-                        )
-                        .into_any_element(),
-                );
+                        ),
+                ));
             } else if l.installed {
-                out.push(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(tf(
-                            "prefs-panel-newest-installed",
-                            &[("name", l.name.as_str().into())],
-                        ))
-                        .into_any_element(),
-                );
+                rows.push(help::note(
+                    tf(
+                        "prefs-panel-newest-installed",
+                        &[("name", l.name.as_str().into())],
+                    ),
+                    theme::text_dim(),
+                ));
             } else {
                 let name = l.name.clone();
-                out.push(
+                rows.push(help::plain(
                     Button::new("get-ge-proton")
                         .small()
                         .icon(IconName::Plus)
@@ -815,54 +960,41 @@ impl PrefsPanel {
                                 ("size", data::size(l.size_bytes).into()),
                             ],
                         ))
-                        .on_click(cx.listener(move |this, _, _, cx| this.install(name.clone(), cx)))
-                        .into_any_element(),
-                );
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.install(name.clone(), cx)),
+                        ),
+                ));
             }
         }
         // worth a line from a hundred megabytes on
         if self.shared > 100_000_000 {
-            out.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_sm().child(t("prefs-panel-shared")))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
-                                    .child(t("prefs-panel-shared-what")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(tf(
-                                "prefs-panel-shared-saved",
-                                &[("size", data::size(self.shared).into())],
-                            )),
-                    )
-                    .into_any_element(),
-            );
+            rows.push(help::row(
+                Label::new("shared-files", t("prefs-panel-shared"))
+                    .help(t("prefs-panel-shared-what")),
+                div().text_xs().text_color(theme::text_dim()).child(tf(
+                    "prefs-panel-shared-saved",
+                    &[("size", data::size(self.shared).into())],
+                )),
+            ));
         }
-        out
+        let mut words: Vec<&str> = names.iter().map(String::as_str).collect();
+        words.push(t("prefs-panel-shared"));
+        words.push(t("prefs-panel-shared-what"));
+        Group::new(
+            Tab::Compatibility,
+            t("prefs-panel-compatibility"),
+            "prefs-find-compatibility",
+            &words,
+            help::rows().children(rows),
+        )
     }
 
-    /// How much the window moves: as the desktop asks, less, or full.
-    fn motion(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    /// How the window looks: its mode, how much it moves, how close together things are.
+    fn appearance(&self, cx: &mut Context<Self>) -> Group {
         use crate::looks::Motion;
         let now = crate::looks::motion();
         // the element ids stay the English words, whatever the language
-        let choice = |motion: Motion, id: &'static str, label: &'static str| {
+        let motion = |motion: Motion, id: &'static str, label: &'static str| {
             Button::new(SharedString::from(format!("motion-{id}")))
                 .small()
                 .label(label)
@@ -878,37 +1010,8 @@ impl PrefsPanel {
                     cx.notify();
                 }))
         };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .child(
-                div()
-                    .w(px(110.))
-                    .flex_none()
-                    .text_color(theme::text_dim())
-                    .child(t("prefs-panel-motion")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(choice(
-                        Motion::Desktop,
-                        "Like the desktop",
-                        t("prefs-panel-like-desktop"),
-                    ))
-                    .child(choice(Motion::Less, "Less", t("prefs-panel-motion-less")))
-                    .child(choice(Motion::Full, "Full", t("prefs-panel-motion-full"))),
-            )
-            .into_any_element()
-    }
-
-    /// How close together covers and lines are: comfortable or compact.
-    fn density(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let compact = theme::is_dense();
-        let choice = |dense: bool, id: &'static str, label: &'static str| {
+        let density = |dense: bool, id: &'static str, label: &'static str| {
             Button::new(id)
                 .small()
                 .label(label)
@@ -921,153 +1024,230 @@ impl PrefsPanel {
                     cx.notify();
                 }))
         };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .child(
-                div()
-                    .w(px(110.))
-                    .flex_none()
-                    .text_color(theme::text_dim())
-                    .child(t("prefs-panel-density")),
-            )
-            .child(
+        let rows = help::rows()
+            .child(help::row(
+                Label::new("theme-mode", t("prefs-panel-mode")).detail(t("prefs-panel-mode-value")),
+                div(),
+            ))
+            .child(help::row(
+                Label::new("theme-motion", t("prefs-panel-motion"))
+                    .help(t("prefs-panel-motion-help")),
                 div()
                     .flex()
                     .gap_1()
-                    .child(choice(
+                    .child(motion(
+                        Motion::Desktop,
+                        "Like the desktop",
+                        t("prefs-panel-like-desktop"),
+                    ))
+                    .child(motion(Motion::Less, "Less", t("prefs-panel-motion-less")))
+                    .child(motion(Motion::Full, "Full", t("prefs-panel-motion-full"))),
+            ))
+            .child(help::row(
+                Label::new("theme-density", t("prefs-panel-density"))
+                    .help(t("prefs-panel-density-help")),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(density(
                         false,
                         "density-comfortable",
                         t("prefs-panel-comfortable"),
                     ))
-                    .child(choice(true, "density-compact", t("prefs-panel-compact"))),
-            )
-            .into_any_element()
+                    .child(density(true, "density-compact", t("prefs-panel-compact"))),
+            ));
+        Group::new(
+            Tab::Appearance,
+            t("prefs-panel-theme"),
+            "prefs-find-appearance",
+            &[
+                t("prefs-panel-mode"),
+                t("prefs-panel-motion"),
+                t("prefs-panel-density"),
+                t("prefs-panel-motion-help"),
+                t("prefs-panel-density-help"),
+            ],
+            rows,
+        )
     }
 
-    fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
-        data::call(
-            &self.engine,
-            "ai.set-access",
-            json!({ "access": level }),
-            cx,
-            |this: &mut PrefsPanel, r: Result<Value, String>, cx| match r {
-                Ok(_) => {
-                    this.error = None;
-                    this.load(cx);
-                }
-                Err(e) => this.error = Some(e),
-            },
-        );
-    }
-}
-
-fn section(title: &'static str) -> gpui_kit::Div {
-    div()
-        .pt_3()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::accent())
-        .child(title)
-}
-
-/// One launcher: its name, where it stands, and a button when there's something to do.
-fn launcher_line(
-    name: &'static str,
-    state: String,
-    button: Option<gpui_kit::AnyElement>,
-) -> gpui_kit::AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(24.))
-        .text_xs()
-        .child(
-            div()
-                .w(px(110.))
-                .flex_none()
-                .text_color(theme::text_dim())
-                .child(name),
-        )
-        .child(div().flex_1().min_w_0().truncate().child(state))
-        .children(button)
-        .into_any_element()
-}
-
-fn line(label: &'static str, value: impl Into<SharedString>) -> gpui_kit::Div {
-    div()
-        .flex()
-        .gap_2()
-        .text_xs()
-        .child(
-            div()
-                .w(px(110.))
-                .flex_none()
-                .text_color(theme::text_dim())
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(value.into()))
-}
-
-impl Render for PrefsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let at = drag::place(&self.position, theme::PANEL_WIDTH, window);
+    /// What AI assistants may do: one of four levels.
+    fn ai(&self, cx: &mut Context<Self>) -> Group {
         let current = self.access.as_ref().map(|a| a.access.clone());
-        let levels: Vec<_> = LEVELS
+        let mut words = Vec::new();
+        let mut rows: Vec<AnyElement> = LEVELS
             .iter()
             .map(|&(value, label, meaning)| {
+                words.push(t(label));
+                words.push(t(meaning));
                 let on = current.as_deref() == Some(value);
                 div()
                     .id(ElementId::from(SharedString::from(format!("ai-{value}"))))
                     .flex()
                     .items_center()
                     .gap_3()
+                    .min_h(px(44.))
                     .px_3()
                     .py_2()
-                    .rounded_lg()
+                    .border_t_1()
+                    .border_color(theme::edge())
                     .cursor_pointer()
-                    .border_1()
-                    .border_color(if on { theme::accent() } else { theme::edge() })
-                    .when(on, |d| d.bg(theme::card()))
                     .hover(|s| s.bg(theme::hover()))
                     .child(crate::panels::radio(on))
-                    .child(
-                        div()
-                            .flex_1()
-                            // a long meaning wraps inside the card
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_sm().child(t(label)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
-                                    .child(t(meaning)),
-                            ),
-                    )
+                    .child(Label::new(format!("ai-level-{value}"), t(label)).detail(t(meaning)))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_access(value, cx)))
+                    .into_any_element()
             })
             .collect();
-        let offered = self
-            .access
-            .as_ref()
-            .map(|a| {
+        if let Some(a) = &self.access {
+            rows.push(help::note(
                 tf(
                     "prefs-panel-ai-offered",
                     &[("count", a.offered_actions.into())],
-                )
+                ),
+                theme::text_dim(),
+            ));
+        }
+        Group::new(
+            Tab::Ai,
+            t("prefs-panel-ai"),
+            "prefs-find-ai",
+            &words,
+            help::rows().children(rows),
+        )
+    }
+
+    fn about(&self) -> Group {
+        let prefs = ludrift_core::prefs::path().display().to_string();
+        let rows = help::rows()
+            .child(help::row(
+                Label::new("about-version", t("prefs-panel-version")).detail(self.version.clone()),
+                div(),
+            ))
+            .child(help::row(
+                Label::new("about-prefs", t("prefs-panel-preferences")).detail(prefs.clone()),
+                Button::new("about-prefs-copy")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Copy)
+                    .tooltip(t("prefs-panel-copy-path"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(prefs.clone()))
+                    }),
+            ));
+        Group::new(
+            Tab::About,
+            t("prefs-panel-about"),
+            "prefs-find-about",
+            &[t("prefs-panel-version"), t("prefs-panel-preferences")],
+            rows,
+        )
+    }
+
+    /// Every group, in the tabs' order.
+    fn groups(&self, cx: &mut Context<Self>) -> Vec<Group> {
+        let mut all = vec![self.libraries(cx)];
+        all.extend(self.application_menu(cx));
+        all.push(Group::new(
+            Tab::Library,
+            t("more-settings-pictures-title"),
+            "prefs-find-pictures",
+            &[],
+            self.pictures.clone(),
+        ));
+        all.push(Group::new(
+            Tab::Downloads,
+            t("prefs-panel-downloads"),
+            "prefs-find-downloads",
+            &[],
+            self.downloads.clone(),
+        ));
+        all.extend(self.while_playing(cx));
+        all.push(self.stores(cx));
+        all.push(self.compatibility(cx));
+        all.push(Group::new(
+            Tab::Sync,
+            t("more-settings-sync-title"),
+            "prefs-find-sync",
+            &[],
+            self.sync.clone(),
+        ));
+        all.push(Group::new(
+            Tab::Profiles,
+            t("more-settings-profiles-title"),
+            "prefs-find-profiles",
+            &[],
+            self.profiles.clone(),
+        ));
+        all.push(self.appearance(cx));
+        all.push(self.ai(cx));
+        all.push(self.about());
+        all
+    }
+
+    /// The search box, made the first time it's drawn.
+    fn search_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(s) = &self.search {
+            return s.clone();
+        }
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(t("prefs-search")));
+        let sub = cx.subscribe(&state, |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.query = state.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        self._subscriptions.push(sub);
+        self.search = Some(state.clone());
+        state
+    }
+
+    /// Shows a tab, leaving the search.
+    pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if !self.query.is_empty() {
+            self.query.clear();
+            if let Some(s) = &self.search {
+                s.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// A button that opens a store's own window.
+fn open_button(id: &'static str, tip: &'static str, disabled: bool) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::new(gpui_kit::assets::IconName::AppWindow))
+        .label(t("prefs-panel-open"))
+        .tooltip(tip)
+        .disabled(disabled)
+}
+
+impl Render for PrefsPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let width = px(WIDTH).min(viewport.width - px(32.));
+        let at = drag::place(&self.position, f32::from(width), window);
+        let search = self.search_box(window, cx);
+        let searching = !self.query.is_empty();
+        let groups = self.groups(cx);
+        let shown: Vec<Group> = groups
+            .into_iter()
+            .filter(|g| match searching {
+                true => help::matches(&self.query, &format!("{} {}", g.title, g.words)),
+                false => g.tab == self.tab,
             })
-            .unwrap_or_default();
+            .collect();
 
         let header = drag::handle(
             div()
                 .id("prefs-header")
                 .flex()
                 .items_center()
+                .gap_1()
                 .cursor_grab()
                 .child(
                     div()
@@ -1081,9 +1261,7 @@ impl Render for PrefsPanel {
                         Button::new("prefs-pop-out")
                             .ghost()
                             .small()
-                            .icon(gpui_kit::component::Icon::new(
-                                gpui_kit::assets::IconName::ExternalLink,
-                            ))
+                            .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
                             .tooltip(t("prefs-panel-pop-out"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(PopOut))),
                     )
@@ -1105,22 +1283,86 @@ impl Render for PrefsPanel {
             gpui_kit::point(px(16.), px(16.)),
             cx,
         );
-        let compatibility = self.compatibility(cx);
-        let launchers = self.launchers(cx);
-        let libraries = self.libraries(cx);
-        let menu = self.application_menu(cx);
-        let while_playing = self.while_playing(cx);
-        let max_h = window.viewport_size().height - at.y - px(16.);
+
+        let sidebar = div()
+            .w(px(SIDEBAR))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(help::search_box(&search))
+            .children(Tab::ALL.into_iter().map(|tab| {
+                let found = !searching || shown.iter().any(|g| g.tab == tab);
+                help::tab(
+                    format!("prefs-tab-{tab:?}"),
+                    tab.icon(),
+                    tab.label(),
+                    !searching && self.tab == tab,
+                    found,
+                    None,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
+            }));
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        if searching {
+            if shown.is_empty() {
+                body.push(
+                    div()
+                        .pt_8()
+                        .flex()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(theme::text_dim())
+                        .child(tf(
+                            "prefs-no-match",
+                            &[("query", self.query.as_str().into())],
+                        ))
+                        .into_any_element(),
+                );
+            }
+            let mut last = None;
+            for g in shown {
+                // each tab's name over its groups
+                if last != Some(g.tab) {
+                    last = Some(g.tab);
+                    body.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_1()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(Icon::new(g.tab.icon()).size(px(14.)))
+                            .child(g.tab.label())
+                            .into_any_element(),
+                    );
+                }
+                body.push(help::group(g.title, g.rows));
+            }
+        } else {
+            body.push(
+                div()
+                    .px_1()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.tab.label())
+                    .into_any_element(),
+            );
+            body.extend(shown.into_iter().map(|g| help::group(g.title, g.rows)));
+        }
+
         let root = div()
             .map(|d| match self.popped {
                 // its own window: it fills it
                 true => d.size_full(),
                 false => d
                     .absolute()
-                    .left(at.x)
-                    .top(at.y)
-                    .w(px(theme::PANEL_WIDTH))
-                    .max_h(max_h)
+                    .left(at.x.max(px(16.)))
+                    .top(px(16.))
+                    .bottom(px(16.))
+                    .w(width)
                     .rounded_2xl()
                     .border_1()
                     .border_color(theme::edge())
@@ -1128,7 +1370,7 @@ impl Render for PrefsPanel {
             })
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .p_4()
             .bg(theme::flyout())
             .font_family(theme::ui_font())
@@ -1141,57 +1383,26 @@ impl Render for PrefsPanel {
                     .rounded_lg()
                     .bg(theme::card())
                     .text_xs()
+                    .text_color(theme::danger())
                     .child(e)
             }))
             .child(
                 div()
-                    .id("prefs-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
+                    .flex()
+                    .gap_4()
+                    .child(sidebar)
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .pr_2()
-                            .child(section(t("prefs-panel-libraries")))
-                            .children(libraries)
-                            .when(!while_playing.is_empty(), |d| {
-                                d.child(section(t("prefs-panel-while-playing")))
-                                    .children(while_playing)
-                            })
-                            .child(section(t("prefs-panel-downloads")))
-                            .child(self.downloads.clone())
-                            .child(section(t("more-settings-sync-title")))
-                            .child(self.sync.clone())
-                            .child(section(t("more-settings-pictures-title")))
-                            .child(self.pictures.clone())
-                            .child(section(t("more-settings-profiles-title")))
-                            .child(self.profiles.clone())
-                            .when_some(menu, |d, menu| {
-                                d.child(section(t("prefs-panel-application-menu")))
-                                    .child(menu)
-                            })
-                            .child(section(t("prefs-panel-launchers")))
-                            .children(launchers)
-                            .child(section(t("prefs-panel-ai")))
-                            .children(levels)
-                            .child(div().text_xs().text_color(theme::text_dim()).child(offered))
-                            .child(section(t("prefs-panel-compatibility")))
-                            .children(compatibility)
-                            .child(section(t("prefs-panel-theme")))
-                            .child(line(t("prefs-panel-mode"), t("prefs-panel-mode-value")))
-                            .child(self.motion(cx))
-                            .child(self.density(cx))
-                            .child(section(t("prefs-panel-about")))
-                            .child(line(t("prefs-panel-version"), self.version.clone()))
-                            .child(line(
-                                t("prefs-panel-preferences"),
-                                ludrift_core::prefs::path().display().to_string(),
-                            )),
+                            .id("prefs-body")
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .child(div().flex().flex_col().gap_5().pr_3().pb_2().children(body)),
                     ),
             );
-        drag::follow(root, false, cx)
+        drag::follow(root, true, cx)
     }
 }

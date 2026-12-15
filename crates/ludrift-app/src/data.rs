@@ -7,8 +7,8 @@
 use crate::i18n::{t, tf};
 use gpui_kit::Context;
 use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -90,7 +90,8 @@ pub struct GameInfo {
 }
 
 /// How the library column sorts games.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Sort {
     #[default]
     Name,
@@ -111,7 +112,8 @@ impl Sort {
 }
 
 /// How the library column shows games.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Layout {
     /// Box art, three to a row.
     #[default]
@@ -121,6 +123,65 @@ pub enum Layout {
     /// Covers only, the whole width; clicking one shows its details (back to Covers).
     Grid,
 }
+
+/// How the library column groups games: under headings, hiding none (filters hide).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Group {
+    /// One list, no headings.
+    None,
+    /// Installed games first, then the others.
+    #[default]
+    Installed,
+    /// Favourites first, then the others.
+    Favourites,
+    /// A heading per store.
+    Store,
+    /// A heading per status: playing, plan to play…
+    Status,
+}
+
+impl Group {
+    pub const ALL: [Group; 5] = [
+        Group::None,
+        Group::Installed,
+        Group::Favourites,
+        Group::Store,
+        Group::Status,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::None => t("data-group-none"),
+            Group::Installed => t("data-group-installed"),
+            Group::Favourites => t("data-group-favourites"),
+            Group::Store => t("data-group-store"),
+            Group::Status => t("data-group-status"),
+        }
+    }
+}
+
+/// A line of the library column: a group's heading, or a row of games (one in the list).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Heading {
+        /// The group's key, for folding it.
+        key: String,
+        label: String,
+        count: usize,
+        folded: bool,
+    },
+    Games(Vec<i64>),
+}
+
+/// How long a media item shows before the next comes by itself.
+pub const MEDIA_EVERY: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// How many screenshots the Media card shows.
+pub const MAX_SHOTS: usize = 20;
+
+/// The stores in the order the Store grouping lists them.
+const STORE_ORDER: [&str; 5] = ["steam", "epic", "gog", "twintail", "custom"];
 
 /// The library as the window sees it.
 pub struct Library {
@@ -167,15 +228,35 @@ pub struct Library {
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
     pub verdicts: HashMap<i64, Option<Verdict>>,
-    /// The verdict's details are open.
-    pub verdict_open: bool,
-    /// The screenshot shown big in the selected game's Media card.
+    /// The item shown big in the selected game's Media card (trailers first, then screenshots).
     pub screenshot: usize,
+    /// The media item shown over the whole window.
+    pub lightbox: Option<usize>,
+    /// The selected game's news shown: which posts ("steam", "all" or a site's name; none: the
+    /// first choice), and whether all of them.
+    pub news_filter: HashMap<i64, String>,
+    pub news_all: std::collections::HashSet<i64>,
+    /// The news post read over the window (its index in the game's news).
+    pub reading: Option<usize>,
+    /// Games whose store description shows whole ("Read more" was clicked).
+    pub about_open: std::collections::HashSet<i64>,
+    /// The pointer is on the media: it doesn't move on by itself.
+    pub media_hover: bool,
+    /// A video plays in the media: it doesn't move on by itself.
+    pub media_playing: bool,
+    /// When the media last moved, by itself or by hand: it moves on [`MEDIA_EVERY`] after.
+    pub media_moved: std::time::Instant,
+    /// Pictures' sizes (width, height), for the media's shape; none: unreadable.
+    pub sizes: HashMap<String, Option<(u32, u32)>>,
     /// The search box's text.
     pub search: String,
     /// The last thing that happened, for the status line ("Started Syberia").
     pub notice: Option<String>,
     pub sort: Sort,
+    /// The headings games are grouped under.
+    pub group: Group,
+    /// The groups folded away (their keys).
+    pub folded_groups: HashSet<String>,
     /// Only installed games.
     pub installed_only: bool,
     /// Only favourites.
@@ -196,6 +277,7 @@ pub struct Library {
 impl Library {
     /// Starts loading: refreshes the stores, then lists the games.
     pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> Library {
+        let view = crate::looks::Looks::load().library;
         let library = Library {
             engine,
             games: Vec::new(),
@@ -220,15 +302,25 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
-            verdict_open: false,
             screenshot: 0,
+            lightbox: None,
+            news_filter: HashMap::new(),
+            news_all: Default::default(),
+            reading: None,
+            about_open: Default::default(),
+            media_hover: false,
+            media_playing: false,
+            media_moved: std::time::Instant::now(),
+            sizes: HashMap::new(),
             search: String::new(),
             notice: None,
-            sort: Sort::Name,
+            sort: view.sort,
+            group: view.group,
+            folded_groups: HashSet::new(),
             installed_only: false,
             favorites_only: false,
-            show_names: true,
-            layout: Layout::Covers,
+            show_names: view.names,
+            layout: view.layout,
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
             fetching: HashSet::new(),
@@ -262,6 +354,7 @@ impl Library {
                 // a game's time moves on, and a session that was killed tells nothing
                 let due = looked.elapsed() > std::time::Duration::from_secs(10);
                 let Ok(()) = this.update(cx, |l, cx| {
+                    l.tick_media(cx);
                     if !news {
                         if due && l.play.anything() {
                             l.ask_playing(cx);
@@ -302,6 +395,7 @@ impl Library {
 
     /// A library that loads nothing (for tests and pictures of an empty library).
     pub fn empty(engine: Arc<Engine>) -> Library {
+        let view = crate::looks::LibraryView::default();
         Library {
             engine,
             games: Vec::new(),
@@ -326,15 +420,25 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
-            verdict_open: false,
             screenshot: 0,
+            lightbox: None,
+            news_filter: HashMap::new(),
+            news_all: Default::default(),
+            reading: None,
+            about_open: Default::default(),
+            media_hover: false,
+            media_playing: false,
+            media_moved: std::time::Instant::now(),
+            sizes: HashMap::new(),
             search: String::new(),
             notice: None,
-            sort: Sort::Name,
+            sort: view.sort,
+            group: view.group,
+            folded_groups: HashSet::new(),
             installed_only: false,
             favorites_only: false,
-            show_names: true,
-            layout: Layout::Covers,
+            show_names: view.names,
+            layout: view.layout,
             column_width: crate::theme::LIBRARY_WIDTH,
             folded: false,
             fetching: HashSet::new(),
@@ -497,6 +601,51 @@ impl Library {
         list
     }
 
+    /// The visible games under their headings, `per_row` to a row (1: the list). A folded group
+    /// keeps its heading and hides its games.
+    pub fn rows(&self, per_row: usize) -> Vec<Row> {
+        let per_row = per_row.max(1);
+        let visible = self.visible();
+        let groups = group(&visible, self.group);
+        let mut rows = Vec::new();
+        for (key, label, games) in groups {
+            let folded = self.folded_groups.contains(&key);
+            if self.group != Group::None {
+                rows.push(Row::Heading {
+                    key: key.clone(),
+                    label,
+                    count: games.len(),
+                    folded,
+                });
+            }
+            if folded {
+                continue;
+            }
+            for chunk in games.chunks(per_row) {
+                rows.push(Row::Games(chunk.iter().map(|g| g.id).collect()));
+            }
+        }
+        rows
+    }
+
+    /// Saves how the column shows games, for the next start.
+    pub fn save_view(&self) {
+        let mut looks = crate::looks::Looks::load();
+        looks.library = crate::looks::LibraryView {
+            group: self.group,
+            sort: self.sort,
+            layout: self.layout,
+            names: self.show_names,
+        };
+        if let Err(e) = looks.save() {
+            log::warn!("the library's view wasn't saved: {e}");
+        }
+    }
+
+    pub fn game(&self, id: i64) -> Option<&Game> {
+        self.games.iter().find(|g| g.id == id)
+    }
+
     pub fn selected_game(&self) -> Option<&Game> {
         self.selected
             .and_then(|id| self.games.iter().find(|g| g.id == id))
@@ -506,6 +655,10 @@ impl Library {
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.screenshot = 0;
+            self.lightbox = None;
+            self.reading = None;
+            self.media_playing = false;
+            self.media_moved = std::time::Instant::now();
             // it was about the game that was open
             self.notice = None;
         }
@@ -538,9 +691,12 @@ impl Library {
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
             e.insert(Vec::new());
+            // whole posts: read in the window
+            let mut input = game.clone();
+            input["body"] = serde_json::json!(true);
             self.call(
                 "game.news",
-                game.clone(),
+                input,
                 cx,
                 move |this, result: Result<Vec<News>, String>, _| {
                     this.news.insert(id, result.unwrap_or_default());
@@ -683,6 +839,75 @@ impl Library {
 
     /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
     /// shows the local copies. Each address is asked once.
+    /// How many media items the selected game has (trailers, then screenshots).
+    pub fn media_count(&self) -> usize {
+        self.selected
+            .and_then(|id| self.details.get(&id))
+            .and_then(|d| d.as_ref())
+            .map_or(0, |d| d.trailers.len() + d.screenshots.len().min(MAX_SHOTS))
+    }
+
+    /// Shows another media item (by hand): the media waits its time again before moving on.
+    pub fn show_media(&mut self, index: usize, cx: &mut Context<Self>) {
+        let n = self.media_count();
+        if n == 0 {
+            return;
+        }
+        self.screenshot = index % n;
+        self.media_moved = std::time::Instant::now();
+        if let Some(l) = &mut self.lightbox {
+            *l = self.screenshot;
+        }
+        cx.notify();
+    }
+
+    /// The media moves on by itself, unless it's pointed at, a video plays, it's shown big, or the
+    /// desktop asks for less motion.
+    fn tick_media(&mut self, cx: &mut Context<Self>) {
+        if self.media_hover
+            || self.media_playing
+            || self.lightbox.is_some()
+            || cx.reduce_motion()
+            || self.media_moved.elapsed() < MEDIA_EVERY
+        {
+            return;
+        }
+        let n = self.media_count();
+        if n > 1 {
+            self.screenshot = (self.screenshot + 1) % n;
+            cx.notify();
+        }
+        self.media_moved = std::time::Instant::now();
+    }
+
+    /// Reads a picture's size, off the window's thread.
+    pub fn want_size(&mut self, path: String, cx: &mut Context<Self>) {
+        if path.starts_with("https://") || self.sizes.contains_key(&path) {
+            return;
+        }
+        self.sizes.insert(path.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let size = cx
+                .background_executor()
+                .spawn(async move {
+                    image::ImageReader::open(&file)
+                        .ok()?
+                        .with_guessed_format()
+                        .ok()?
+                        .into_dimensions()
+                        .ok()
+                })
+                .await;
+            this.update(cx, |l, cx| {
+                l.sizes.insert(path, size);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Takes a background picture's colour, off the window's thread (decoding takes a moment).
     pub fn want_tint(&mut self, path: String, cx: &mut Context<Self>) {
         if path.starts_with("https://") || self.tints.contains_key(&path) {
@@ -740,6 +965,9 @@ impl Library {
                             if shot == &url {
                                 *shot = f.path.clone();
                             }
+                        }
+                        for trailer in &mut d.trailers {
+                            swap(&mut trailer.thumbnail);
                         }
                     }
                 },
@@ -887,6 +1115,84 @@ impl Library {
     }
 }
 
+/// Games (in their order) under the headings of a grouping: (key, heading, games). Empty groups
+/// are left out; `Group::None` gives one group with no heading.
+fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game>)> {
+    let split =
+        |first: (&str, &'static str), rest: (&str, &'static str), test: &dyn Fn(&Game) -> bool| {
+            let (yes, no): (Vec<&Game>, Vec<&Game>) = games.iter().partition(|g| test(g));
+            [(first, yes), (rest, no)]
+                .into_iter()
+                .filter(|(_, g)| !g.is_empty())
+                .map(|((key, label), g)| (key.to_string(), t(label).to_string(), g))
+                .collect()
+        };
+    match by {
+        Group::None => vec![(String::new(), String::new(), games.to_vec())],
+        Group::Installed => split(
+            ("installed", "data-heading-installed"),
+            ("not-installed", "data-heading-not-installed"),
+            &|g| g.installed,
+        ),
+        Group::Favourites => split(
+            ("favourites", "data-heading-favourites"),
+            ("others", "data-heading-others"),
+            &|g| g.favorite,
+        ),
+        Group::Store => {
+            // a game in several stores goes under the first of them in this order
+            let store_of = |g: &Game| {
+                STORE_ORDER
+                    .iter()
+                    .find(|s| g.stores.iter().any(|x| x == *s))
+                    .map(|s| s.to_string())
+                    .or_else(|| g.stores.first().cloned())
+                    .unwrap_or_else(|| "custom".into())
+            };
+            let mut keys: Vec<String> = Vec::new();
+            for g in games {
+                let k = store_of(g);
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+            keys.sort_by_key(|k| STORE_ORDER.iter().position(|s| s == k).unwrap_or(99));
+            keys.into_iter()
+                .map(|k| {
+                    let list: Vec<&Game> =
+                        games.iter().filter(|g| store_of(g) == k).copied().collect();
+                    let label = store_label(&k);
+                    (k, label, list)
+                })
+                .collect()
+        }
+        Group::Status => crate::shell::STATUSES
+            .iter()
+            .map(|(key, label)| {
+                let list: Vec<&Game> = games
+                    .iter()
+                    .filter(|g| g.status == *key || (*key == "not-played" && g.status.is_empty()))
+                    .copied()
+                    .collect();
+                (key.to_string(), t(label).to_string(), list)
+            })
+            .filter(|(_, _, g)| !g.is_empty())
+            .collect(),
+    }
+}
+
+/// A store's id as people say it.
+pub fn store_label(id: &str) -> String {
+    match id {
+        "steam" => "Steam".into(),
+        "epic" => "Epic Games".into(),
+        "gog" => "GOG".into(),
+        "twintail" => "Twintail".into(),
+        "custom" => t("data-store-custom").into(),
+        other => other.to_string(),
+    }
+}
+
 /// Runs an action off the UI thread for any view or model, then hands its typed result to `done`
 /// on the UI thread (and redraws the view).
 pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
@@ -972,6 +1278,20 @@ pub struct Verdict {
     pub native: bool,
     pub anticheat: Option<VerdictAntiCheat>,
     pub deck: Option<String>,
+    /// This PC against the requirements, part by part.
+    pub checks: Vec<VerdictCheck>,
+}
+
+/// One part of this PC against the game's requirements.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VerdictCheck {
+    /// memory, graphics, video_memory, storage
+    pub part: String,
+    pub have: String,
+    /// recommended, minimum, short, unknown
+    pub meets: String,
+    pub need: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -55,3 +55,13 @@ data-language-vietnamese = Vietnamese
 # a time span, short
 data-minutes = { $minutes } min
 data-hours = { $hours } h
+data-group-none = Nothing
+data-group-installed = Installed
+data-group-favourites = Favourites
+data-group-store = Store
+data-group-status = Status
+data-heading-installed = Installed
+data-heading-not-installed = Not installed
+data-heading-favourites = Favourites
+data-heading-others = Others
+data-store-custom = Added by you

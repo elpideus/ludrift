@@ -1,12 +1,15 @@
 # Testing Ludrift
 
-Four kinds of checks. All of them run without touching the screen, so they're safe while someone uses
+Several kinds of checks. All of them run without touching the screen, so they're safe while someone uses
 the PC.
 
 | What | Command | Checks |
 |---|---|---|
 | Unit tests | `cargo test` | The engine, modules, the terminal's argument parsing, MCP |
 | Render tests | `cargo test -p ludrift-app` | Every page and panel renders; key pixels have the theme's colours |
+| Video tests | `cargo test -p ludrift-video` | Clips made on the spot play, pause, seek, loop and end; always without sound |
+| Window video tests | `cargo test -p ludrift-app --test video` | The window's video view: a clip fills its place, a trailer shows its still and plays on a click, the seek bar moves it, a missing file says so; always without sound |
+| Video probe | `cargo run -p ludrift-video --example probe -- URL [seconds] [--loop] [--width N] [--seek S]` | A real trailer or clip, without sound: first frame time, size, frames, errors |
 | Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings\|game\|none] [empty] [palette] [ai]` | A picture of the window, to look at |
 | Compositor check | `scripts/bench.sh` | The window really opens under a real Wayland compositor |
 | Style | `cargo clippy --workspace --all-targets` and `cargo fmt --all -- --check` | Lints and formatting |
@@ -16,6 +19,10 @@ the PC.
 The shot tool reads the real library; point `LUDRIFT_LIBRARY` at a scratch database and
 `LUDRIFT_CONFIG_DIR` at a scratch folder to keep your own files out of it. `game` opens the selected
 game's settings panel, `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
+`SHOT_WAIT=seconds` lets the network answer longer before the picture (the Store, a game's news and
+prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click.
+The shot tool sets `LUDRIFT_SILENT`, which makes every video silent: a trailer clicked in a picture
+plays without sound.
 
 They use gpui's headless app with its real GPU renderer (wgpu, drawing into memory) and the real
 Linux text system, so text and colours are exactly what the window shows. They draw at 2× scale. On a

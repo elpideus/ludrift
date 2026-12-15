@@ -12,6 +12,7 @@ use crate::jobs::{self, Jobs};
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
+use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
 use crate::{keys, pages, panels, theme};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -174,8 +175,15 @@ pub struct Shell {
     rail_focus: Vec<(RailItem, gpui_kit::FocusHandle)>,
     /// The game page's scroll: past its background picture, the Play bar stays at the top.
     pub(crate) details_scroll: gpui_kit::ScrollHandle,
-    /// Scrolls the games to the one chosen by the arrows.
-    pub(crate) games_scroll: gpui_kit::UniformListScrollHandle,
+    /// The picture shown over the window, for its keys.
+    pub(crate) lightbox_focus: gpui_kit::FocusHandle,
+    /// The games' list (its scroll, the heights of its lines): scrolls to the one chosen by the
+    /// arrows.
+    pub(crate) games_list: gpui_kit::ListState,
+    /// The column's lines as last drawn: headings and rows of games.
+    pub(crate) game_rows: std::cell::RefCell<Vec<crate::data::Row>>,
+    /// The shape of those lines, to measure them again only when it changes.
+    pub(crate) rows_shape: std::cell::Cell<u64>,
     /// How many covers a row holds, as last drawn.
     pub(crate) per_row: std::cell::Cell<usize>,
     /// Long jobs and their progress.
@@ -196,7 +204,21 @@ pub struct Shell {
     store: Option<Entity<crate::store::StorePage>>,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
     pub(crate) notices: Entity<crate::notices::Notices>,
+    /// The trailer playing in the game page's media, while that item is shown.
+    pub(crate) trailer: Option<Trailer>,
+    /// The clips of the game page's texts (store description, a news post) by address, and
+    /// whether this drawing used them: those it didn't are dropped after it (they stop).
+    pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A trailer in the media: which game and item it belongs to, its player, its shape once known.
+pub(crate) struct Trailer {
+    pub game: i64,
+    pub item: usize,
+    pub view: Entity<VideoView>,
+    pub ratio: Option<f32>,
+    _events: Subscription,
 }
 
 impl Shell {
@@ -207,6 +229,11 @@ impl Shell {
         if theme::follow_window(window.appearance()) {
             theme::apply(cx);
         }
+        // videos: GStreamer starts and checks its plugins in the background
+        crate::video::warm_up();
+        // pictures and site icons from the web, kept for the whole program
+        crate::remote::init(library.read(cx).engine().clone(), cx);
+        crate::remote::follow(cx);
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
         let links = crate::downloads::follow(&library.read(cx).engine().clone(), cx);
         // the first-start setup, when it isn't done
@@ -315,7 +342,10 @@ impl Shell {
                 .chain(RAIL_BOTTOM.iter())
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
-            games_scroll: gpui_kit::UniformListScrollHandle::new(),
+            lightbox_focus: cx.focus_handle(),
+            games_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
+            game_rows: Default::default(),
+            rows_shape: Default::default(),
             details_scroll: gpui_kit::ScrollHandle::new(),
             per_row: std::cell::Cell::new(1),
             jobs,
@@ -326,6 +356,8 @@ impl Shell {
             setup_skipped: false,
             clips: None,
             store: None,
+            trailer: None,
+            clip_players: Default::default(),
             notices,
             _subscriptions: subscriptions,
         }
@@ -388,10 +420,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::store::StorePage> {
+        if let Some(store) = &self.store {
+            return store.clone();
+        }
         let engine = self.library.read(cx).engine().clone();
-        self.store
-            .get_or_insert_with(|| cx.new(|cx| crate::store::StorePage::new(engine, window, cx)))
-            .clone()
+        let library = self.library.clone();
+        let store = cx.new(|cx| crate::store::StorePage::new(engine, library, window, cx));
+        // "Show" on a game the library has: its page there
+        cx.subscribe(
+            &store,
+            |this, _, crate::store::ShowInLibrary(id): &crate::store::ShowInLibrary, cx| {
+                let id = *id;
+                this.page = Page::Library;
+                this.library.update(cx, |l, cx| l.select(id, cx));
+                cx.notify();
+            },
+        )
+        .detach();
+        self.store = Some(store.clone());
+        store
     }
 
     /// Opens the Store page on a game's prices.
@@ -1204,7 +1251,17 @@ impl Shell {
                 || l.confirm_start.is_some()
                 || l.choice.is_some()
         };
-        if self.palette.is_some() {
+        if self.library.read(cx).reading.is_some() {
+            self.library.update(cx, |l, cx| {
+                l.reading = None;
+                cx.notify();
+            });
+        } else if self.library.read(cx).lightbox.is_some() {
+            self.library.update(cx, |l, cx| {
+                l.lightbox = None;
+                cx.notify();
+            });
+        } else if self.palette.is_some() {
             self.close_palette(window, cx);
         } else if self.dialog.is_some() {
             self.dialog = None;
@@ -1232,26 +1289,118 @@ impl Shell {
     }
 
     /// The arrows, Home and End in the games.
+    /// Plays a trailer of the selected game where its picture is, in the media.
+    pub(crate) fn play_trailer(
+        &mut self,
+        game: i64,
+        item: usize,
+        trailer: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .library
+            .read(cx)
+            .details
+            .get(&game)
+            .and_then(|d| d.as_ref())
+            .and_then(|d| d.trailers.get(trailer))
+            .cloned();
+        let Some(t) = found else { return };
+        let mut setup = VideoSetup::trailer();
+        if let Some(still) = t.thumbnail.filter(|p| !p.starts_with("http")) {
+            setup = setup.with_poster(still);
+        }
+        let view = cx.new(|cx| VideoView::new(t.stream, setup, cx));
+        view.update(cx, |v, cx| v.play(cx));
+        let events = cx.subscribe(&view, |this, _, e: &VideoEvent, cx| match e {
+            VideoEvent::Playing(on) => {
+                let on = *on;
+                this.library.update(cx, |l, _| l.media_playing = on);
+            }
+            VideoEvent::Ended => {
+                // the media moves on again from here
+                this.library.update(cx, |l, _| {
+                    l.media_playing = false;
+                    l.media_moved = std::time::Instant::now();
+                });
+            }
+            VideoEvent::Aspect(a) => {
+                if let Some(t) = &mut this.trailer {
+                    t.ratio = Some(*a);
+                }
+                cx.notify();
+            }
+            VideoEvent::Failed(_) => {
+                this.library.update(cx, |l, _| l.media_playing = false);
+            }
+        });
+        self.trailer = Some(Trailer {
+            game,
+            item,
+            view,
+            ratio: None,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// A trailer stops when its item isn't shown any more (another item, game or page); the
+    /// Store's clips stop when it isn't shown.
+    fn settle_trailer(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Store
+            && let Some(store) = &self.store
+        {
+            store.update(cx, |s, _| s.stop_clips());
+        }
+        let l = self.library.read(cx);
+        let here = (l.selected, l.screenshot);
+        let gone = self.trailer.as_ref().is_some_and(|t| {
+            self.page != Page::Library || here != (Some(t.game), t.item) || l.lightbox.is_some()
+        });
+        if gone {
+            self.trailer = None;
+            self.library.update(cx, |l, _| l.media_playing = false);
+        }
+    }
+
+    /// The media item shown over the window, with the keys on it.
+    fn lightbox_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let view = pages::news_reader(self, cx).or_else(|| pages::lightbox(self, cx))?;
+        if !self.lightbox_focus.contains_focused(window, cx) {
+            self.lightbox_focus.focus(window, cx);
+        }
+        Some(view)
+    }
+
     pub(crate) fn move_in_games(&mut self, key: keys::Move, cx: &mut Context<Self>) {
-        let per_row = match self.library.read(cx).layout {
-            crate::data::Layout::List => 1,
-            _ => self.per_row.get(),
-        };
-        let (at, ids) = {
-            let l = self.library.read(cx);
-            let ids: Vec<i64> = l.visible().iter().map(|g| g.id).collect();
-            (
-                l.selected.and_then(|s| ids.iter().position(|i| *i == s)),
-                ids,
-            )
-        };
-        let Some(to) = keys::step(at, ids.len(), per_row, key) else {
+        let rows = self.game_rows.borrow().clone();
+        let selected = self.library.read(cx).selected;
+        let lens: Vec<usize> = rows
+            .iter()
+            .map(|r| match r {
+                crate::data::Row::Games(ids) => ids.len(),
+                crate::data::Row::Heading { .. } => 0,
+            })
+            .collect();
+        let at = selected.and_then(|s| {
+            rows.iter().enumerate().find_map(|(r, row)| match row {
+                crate::data::Row::Games(ids) => ids.iter().position(|i| *i == s).map(|c| (r, c)),
+                crate::data::Row::Heading { .. } => None,
+            })
+        });
+        let Some((r, c)) = keys::step(&lens, at, key) else {
             return;
         };
-        let id = ids[to];
+        let crate::data::Row::Games(ids) = &rows[r] else {
+            return;
+        };
+        let id = ids[c];
         self.library.update(cx, |l, cx| l.select(id, cx));
-        self.games_scroll
-            .scroll_to_item(to / per_row.max(1), gpui_kit::ScrollStrategy::Center);
+        self.games_list.scroll_to_reveal_item(r);
         cx.notify();
     }
 
@@ -1581,6 +1730,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_trailer(cx);
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => self.store_page(window, cx).into_any_element(),
@@ -1592,6 +1742,7 @@ impl Render for Shell {
                     .into_any_element()
             }
         };
+        self.clip_players.borrow_mut().sweep();
         let panel = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
             Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),
@@ -1635,6 +1786,7 @@ impl Render for Shell {
             .child(self.rail(window, cx))
             .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
             .children(panel)
+            .children(self.lightbox_view(window, cx))
             .children(self.palette_view(cx))
             .children(self.setup_view(window, cx))
             .children(self.confirm(cx))
@@ -1665,7 +1817,7 @@ impl Poppable for GameSettings {
 /// Puts a panel into a window of its own (Wayland doesn't let a program say where), titled `title`.
 fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui_kit::App) {
     use gpui_kit::{TitlebarOptions, WindowOptions, size};
-    let bounds = gpui_kit::Bounds::centered(None, size(px(480.), px(760.)), cx);
+    let bounds = gpui_kit::Bounds::centered(None, size(px(900.), px(720.)), cx);
     gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
@@ -1674,7 +1826,7 @@ fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui
                 ..Default::default()
             }),
             app_id: Some("ludrift".into()),
-            window_min_size: Some(size(px(380.), px(420.))),
+            window_min_size: Some(size(px(640.), px(420.))),
             ..Default::default()
         },
         cx,

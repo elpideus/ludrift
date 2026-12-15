@@ -1,6 +1,6 @@
 # Where development stands
 
-14 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** See
+15 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** Today's work: the redesign from your review of 15 December (grouping, a graphical "Will it run here?", media that fits its shape and moves on, store descriptions with their pictures and clips, news cards, site icons, settings with tabs and a search, a real Store, videos inside the window). See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -49,20 +49,31 @@
 - **The library.** Games from Ludrift's launchers and games you add yourself. Statuses, ratings, notes,
   favourites, hidden games, collections, a random pick, play sessions Ludrift records itself. Web art
   is fetched once into `~/.cache/ludrift/art`.
-- **Game pages.** Store description, requirements, developer, publisher, genres, release date;
-  **screenshots**; the **players' rating** on Ludrift's half-star scale; the **ProtonDB** tier;
-  players' **reviews** when the store gives them, with filters (positive or negative, most helpful
-  or newest, played 10+ h, review bombs in or out, only your language) and "More reviews". Steam's
-  review address redirected to its home page from this network during testing, so filtered reviews
-  were checked with a stored answer only; **news** (Steam's feed: announcements and press,
-  each opens in the browser); **links** (Steam, PCGamingWiki, ProtonDB, the game's website);
-  **Install** for games not installed yet.
-- **"Will it run here?"** (`game verdict`): Runs great here / Should run / Might struggle / Won't
-  work, with why. It weighs this PC (memory, the best graphics card by name, its video memory) against
-  the store's requirements (a rough card performance table; labelled an estimate), ProtonDB, a native
-  Linux version, anti-cheat (AreWeAntiCheatYet's list) and the Steam Deck rating. Details show this PC
-  next to the minimum and recommended requirements. `system info` now names graphics cards and their
-  video memory.
+- **Game pages.** The store's own description as its page shows it (Steam's detailed description:
+  headings, bold, links, lists, its pictures in their shape, its clips playing like the store's GIFs
+  while on screen), folded after its start with **Read more**; requirements, developer, publisher,
+  genres, release date; the **players' rating** on Ludrift's half-star scale; the **ProtonDB** tier;
+  players' **reviews** with filters (positive or negative, most helpful or newest, played 10+ h, review
+  bombs in or out, only your language) and "More reviews"; **links** as chips with each site's own
+  icon (Steam, PCGamingWiki, ProtonDB, the game's website); **Install** for games not installed yet.
+- **Media** (trailers first, then screenshots): the big one takes the picture's own shape (16:9 until
+  known), moves on by itself every few seconds unless the pointer rests on it or a trailer plays; a
+  click on a picture shows it over the window (← → Esc); a click on a trailer plays it in place
+  (Steam's stream, through GStreamer: controls, seek bar, time, sound and volume).
+- **News** as cards in columns (each under the shortest): the post's picture, who posted it and when,
+  its title and start, **Read more**. Steam's own posts (the developers' announcements) show first;
+  filters for each site and All. Read more opens the whole post over the window, with its pictures
+  and clips, and a link to the site.
+- **Site icons** come from the sites themselves (`art favicon`, kept 30 days), never from an icon
+  service. **AVIF** pictures (Steam's store pictures are only that) are kept and drawn as they come.
+- **"Will it run here?"** (`game verdict`), always open: the verdict as a coloured badge, this PC
+  part by part as ticks (memory, graphics, storage), ProtonDB's medal in its colour, anti-cheat and
+  the Steam Deck rating as chips with icons. It weighs this PC against the store's requirements (a
+  rough card performance table; labelled an estimate), ProtonDB, a native Linux version, anti-cheat
+  (AreWeAntiCheatYet's list) and the Steam Deck rating. The requirements stay in their own card.
+- **Grouping** (the library's View menu): installed first (the default; nothing is hidden, unlike a
+  filter), favourites first, by store, by status, or none; each group with a heading and its count,
+  folding on a click.
 - **Ludrift's Steam is invisible.** It always starts with `-silent` (no main window) and its own
   private D-Bus bus with a stand-in tray watcher (no tray icon, no notifications); games get the
   desktop's bus back through `ludrift-run`. Its only window is the sign-in, and Ludrift closes it
@@ -138,11 +149,26 @@
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
-- **Store comparison** (`prices compare`): a Prices card on the game page, every seller cheapest first,
-  each row opens its offer. From AllKeyShop (official stores and key resellers, in euros; it has no API,
-  Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
-  stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
-  for any game: type its name, press Enter.
+- **Store comparison** (`prices compare`): a Prices card on the game page and the Store's game pages:
+  the cheapest offer large, then every seller with its site's icon, cheapest first; official stores
+  with a badge (and a filter for them alone); each seller's edition, region and code (a click copies
+  it; the price counts it). From AllKeyShop (official stores and key resellers, in euros; Ludrift reads
+  the offer list its pages carry; shared accounts left out); CheapShark when AllKeyShop has no page
+  (official stores, in dollars). Kept 12 hours, the old answer when offline.
+- **The Store page:** Steam's shop window. Featured games one at a time (moving on by themselves,
+  not while pointed at), categories as chips, rows of top sellers, specials, most played, new
+  releases and coming soon (paged, "All n"), a search, each category's games; cards with the
+  capsule, price, discount and "In library". A game's page there: its art, screenshots, description
+  (with pictures and clips), price, Steam Deck rating, facts, ProtonDB, every store's price, **Open
+  in Steam** (its page in Ludrift's own Steam, so a purchase lands in Ludrift's account) and **Show**
+  for a game you have. Steam's front page comes from its public store service; it may one day want
+  a key.
+- **Settings and a game's settings** are tabs down the left with a search over every setting (a
+  word anywhere in its name, explanation or tab), and cards of rows. A setting that needs explaining
+  says why when the pointer rests on it (a styled tip that goes when the pointer leaves), and its (i)
+  pins the tip open until clicked again. A game's settings have a **Changed** tab with only what
+  differs, and a count per tab. **Settings → Stores** opens the stores' own windows Ludrift hides:
+  Steam's (shown, from the running hidden Steam), Twintail's, and Epic's and GOG's sites.
 - **Libraries on other drives.** Settings → Libraries lists the main folder and the others with their
   free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,
   unless the folder is empty or one already) and forgets one that has no games (its files stay).
@@ -343,9 +369,11 @@
 
 ## Checks
 
-311 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
-(dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
-`scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
+370 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+(dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
+tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
+private KWin and runs commands against its socket. The window now needs GStreamer (and its
+development files to build) and the system's dav1d.
 
 ## Waiting on your answers (docs/QUESTIONS.md)
 
@@ -359,4 +387,5 @@ yours: add the secret `LUDRIFT_PROFILES_KEY` to `elpideus/ludrift-profiles` (the
 download fails quietly and nothing else changes.
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
-trailers (streamed through GStreamer).
+trailers on the Store's game pages (they have screenshots only; the library's game pages play
+trailers).

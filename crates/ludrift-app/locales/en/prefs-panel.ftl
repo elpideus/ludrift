@@ -111,3 +111,44 @@ prefs-panel-comfortable = Comfortable
 prefs-panel-compact = Compact
 prefs-panel-pop-out = In a window of its own
 prefs-panel-window-title = Ludrift settings
+
+## Tabs and search
+prefs-tab-library = Library
+prefs-tab-downloads = Downloads
+prefs-tab-playing = Playing
+prefs-tab-stores = Stores
+prefs-tab-compatibility = Proton and Wine
+prefs-tab-sync = Sync
+prefs-tab-profiles = Game profiles
+prefs-tab-appearance = Appearance
+prefs-tab-ai = AI assistants
+prefs-tab-about = About
+prefs-search = Find a setting
+prefs-no-match = No setting matches “{ $query }”.
+# Extra words a search finds each group by (never shown).
+prefs-find-libraries = folders drives disks space free storage add remove
+prefs-find-menu = desktop shortcuts launcher start menu applications
+prefs-find-pictures = art covers images steamgriddb backgrounds logos icons api key
+prefs-find-downloads = speed limit bandwidth hours schedule torrents seed connections aria2 folder
+prefs-find-playing = game mode power performance notifications quiet focus pause
+prefs-find-stores = launchers accounts sign in log in sign out steam epic gog twintail window show
+prefs-find-compatibility = runtimes compatibility layers proton wine ge-proton builds versions prefixes
+prefs-find-sync = sync syncthing nextcloud other computers backup saves notes playtime
+prefs-find-profiles = community profiles suggestions updates share github
+prefs-find-appearance = theme dark light colours accent motion animations reduce density compact
+prefs-find-ai = ai assistants mcp access permissions claude agents
+prefs-find-about = version preferences file config
+
+## Explanations (tips and the (i))
+prefs-panel-menu-every-help = Puts every installed game in your desktop's application menu, so it starts them too. Off: only the games you add from their ⋯ menu.
+prefs-panel-motion-help = How much the window animates. Like the desktop follows its reduce-motion setting.
+prefs-panel-density-help = Compact puts covers and lines closer together, and smaller.
+prefs-panel-steam-help = Ludrift's own Steam, kept out of sight. Open shows its window: its store, its settings, its downloads.
+prefs-panel-epic-help = Epic games come through legendary, which has no window. The site holds your account.
+prefs-panel-gog-help = GOG games come through gogdl, which has no window. The site holds your account.
+prefs-panel-twintail-help = Twintail installs and updates its games in its own window.
+prefs-panel-open = Open
+prefs-panel-open-steam-tip = Show Ludrift's Steam window
+prefs-panel-open-twintail-tip = Show Twintail's window
+prefs-panel-open-site = Open the store's site
+prefs-panel-copy-path = Copy the path

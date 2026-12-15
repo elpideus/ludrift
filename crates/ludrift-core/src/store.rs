@@ -4,6 +4,7 @@
 //! library module then reads every registered store through this trait, without knowing any of
 //! them: adding or removing a store never touches the library.
 
+use crate::rich::Block;
 use crate::runner::LaunchCommand;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -74,6 +75,8 @@ pub struct GameDetails {
     pub kind: Option<String>,
     /// Plain text (paragraphs separated by blank lines).
     pub description: Option<String>,
+    /// The same description with its headings, styles, links, pictures and videos.
+    pub about: Vec<Block>,
     pub developers: Vec<String>,
     pub publishers: Vec<String>,
     /// As the store writes it ("19 May, 2011").
@@ -87,6 +90,10 @@ pub struct GameDetails {
     pub screenshots: Vec<String>,
     pub trailers: Vec<Trailer>,
     pub website: Option<String>,
+    /// The store's wide banner picture (Steam's 460×215 header).
+    pub header_image: Option<String>,
+    /// The picture behind the store's page.
+    pub background: Option<String>,
     /// What players think, on Ludrift's scale (SPEC.md section 7).
     #[serde(default)]
     pub player_rating: Option<Rating>,
@@ -189,6 +196,15 @@ pub struct News {
     pub source: String,
     /// The start of the post, plain text.
     pub summary: String,
+    /// The post's first picture.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Posted by the game's developers or publisher (Steam: its announcements), not the press.
+    #[serde(default)]
+    pub official: bool,
+    /// The whole post. Empty unless asked for (`game.news` with `body`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Block>,
 }
 
 /// What a game costs in every store (`prices.compare`).
@@ -217,6 +233,21 @@ pub struct Offer {
     pub regular: Option<f64>,
     /// Opens the offer, or the source's page when it has no link per offer.
     pub url: String,
+    /// The seller's home page (for its icon), when Ludrift knows the seller.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// The publisher's own store or one it authorizes (Steam, GOG, Humble…), not a key marketplace.
+    #[serde(default)]
+    pub official: bool,
+    /// The edition sold: "Standard", "Deluxe", "GOTY"…
+    #[serde(default)]
+    pub edition: Option<String>,
+    /// Where and how the key works: "Steam Gift EU", "GOG Global"…
+    #[serde(default)]
+    pub region: Option<String>,
+    /// A code to enter at the seller: the price counts it.
+    #[serde(default)]
+    pub coupon: Option<String>,
 }
 
 /// A trailer, streamed (never saved).
@@ -226,6 +257,16 @@ pub struct Trailer {
     /// An HLS (or DASH) stream URL.
     pub stream: String,
     pub thumbnail: Option<String>,
+    /// The whole trailer as one file, when the store gives one (Steam's answers no longer do).
+    #[serde(default)]
+    pub mp4: Option<String>,
+    #[serde(default)]
+    pub webm: Option<String>,
+    /// A few seconds of it, silent, as one file: Steam's preview for a hover.
+    #[serde(default)]
+    pub preview_mp4: Option<String>,
+    #[serde(default)]
+    pub preview_webm: Option<String>,
 }
 
 /// One way a store starts an installed game: the game itself, its editor, another graphics mode.
@@ -333,4 +374,74 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
+}
+
+/// A game in a store's shop window (`storefront.*`): what its tile shows. Prices are the user's
+/// region's, as the store gives them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreItem {
+    /// The Steam app id.
+    pub app_id: String,
+    pub name: String,
+    /// Wide picture, about 460×215 (an https URL, like the others).
+    pub header: Option<String>,
+    /// Large picture, about 616×353.
+    pub capsule: Option<String>,
+    /// Portrait box art, 600×900 (300×450 when the store has no bigger one).
+    pub portrait: Option<String>,
+    /// The wide art behind the game's page, without its title, about 1920×620.
+    pub hero: Option<String>,
+    /// What it costs now, in the currency's units (19.99). None: free, or no price yet.
+    pub price: Option<f64>,
+    /// The price before the discount. None: no discount.
+    pub regular: Option<f64>,
+    /// The discount in percent; 0: none.
+    pub discount: u8,
+    /// ISO 4217 code of the prices: EUR, USD.
+    pub currency: Option<String>,
+    /// Free to play.
+    pub free: bool,
+    /// Not out yet.
+    pub coming_soon: bool,
+    /// When it came out or comes out, as the store writes it ("11 Dec, 2026", "Q2 2027",
+    /// "To be announced").
+    pub release: Option<String>,
+    /// The store sells a Linux version.
+    pub linux: bool,
+    /// The store sells a Windows version.
+    pub windows: bool,
+    /// Steam Deck rating: "Verified", "Playable" or "Unsupported".
+    pub deck: Option<String>,
+    /// Extra content for another game, not a game of its own.
+    pub dlc: bool,
+}
+
+/// A row of games in the shop window: "Top sellers", a category.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreSection {
+    /// "top-sellers", "specials", a category's id…
+    pub id: String,
+    pub title: String,
+    pub items: Vec<StoreItem>,
+}
+
+/// The shop window's front page (`storefront.home`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreHome {
+    /// The games the store features, for the big pictures at the top.
+    pub featured: Vec<StoreItem>,
+    /// The rows below, in their order.
+    pub sections: Vec<StoreSection>,
+}
+
+/// A category to browse the shop window by (`storefront.categories`): a genre or a tag.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreCategory {
+    /// What `storefront.category` takes: Steam's tag id.
+    pub id: String,
+    pub name: String,
 }

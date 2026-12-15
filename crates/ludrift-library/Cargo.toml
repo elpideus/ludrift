@@ -16,6 +16,8 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
+# websites' icons, made PNGs (art.favicon)
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # the performance profile, Do Not Disturb and GameMode while a game runs (the same zbus as the
 # window's)
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }

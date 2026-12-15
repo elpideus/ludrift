@@ -25,6 +25,7 @@ pages-covers = Covers
 pages-list = List
 pages-grid = Grid (whole page)
 pages-sort-by = Sort by
+pages-group-by = Group by
 pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus
@@ -111,21 +112,27 @@ pages-verdict-great = Runs great here
 pages-verdict-should = Should run
 pages-verdict-struggle = Might struggle
 pages-verdict-wont = Won't work
-pages-details = Details
-pages-hide-details = Hide details
-pages-this-pc = This PC
-pages-min = Min.
-pages-rec = Rec.
 pages-graphics = Graphics
 pages-memory = Memory
-pages-native = Native version
-pages-through-proton = Through Proton
+pages-video-memory = Video memory
+pages-storage = Storage
+pages-meets-recommended = Meets the recommended requirement.
+pages-meets-minimum = Meets the minimum only.
+pages-below-minimum = Below the minimum.
+pages-cant-tell = Can't tell.
+pages-check-tip = { $how } Needs: { $need }.
+pages-native-linux = Native Linux
+pages-native-tip = A native Linux version: no Proton needed.
+pages-protondb-tip = ProtonDB: { $tier }. How well it runs through Proton, by players' reports.
 pages-anticheat = Anti-cheat
-pages-none-known = None known
-pages-anticheat-works = works
+pages-anticheat-works = works on Linux
 pages-anticheat-blocks = blocks Linux
-pages-anticheat-unsettled = not settled
-pages-hardware-estimate = Hardware: an estimate. Stores write requirements as free text.
+pages-anticheat-unsettled = not settled on Linux
+pages-anticheat-tip = { $names }: { $how }.
+pages-no-anticheat = No anti-cheat
+pages-no-anticheat-tip = No anti-cheat known (AreWeAntiCheatYet).
+pages-deck-tip = Steam Deck: { $rating }.
+pages-hardware-estimate = Hardware compared by estimate.
 
 ## Prices
 pages-prices = Prices
@@ -137,3 +144,25 @@ pages-official-stores = Official stores, from { $source }
 pages-lowest-ever = Lowest ever: { $price }
 pages-prefix-backups = Windows folder backups…
 pages-change-pictures = Change pictures…
+pages-deck = Deck: { $rating }
+pages-close = Close
+
+# A price list (a game's page, the Store).
+offers-cheapest = Cheapest
+offers-every = All { $count }
+offers-officials = Official stores { $count }
+offers-all = All { $count } sellers
+offers-fewer = Fewer
+offers-official-tip = Official store: the publisher's own, or one it authorizes.
+offers-code-tip = A code to enter at the seller; the price counts it. Click to copy.
+
+# News on a game's page.
+pages-news-steam = Steam { $count }
+pages-news-all = All { $count }
+pages-news-more = { $count } more
+pages-news-fewer = Fewer
+pages-news-read = Read more
+pages-news-open = Open the post
+pages-news-from-steam = Steam
+pages-news-site = Open the post
+pages-read-more = Read more

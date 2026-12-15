@@ -391,7 +391,7 @@
 
 ## Checks
 
-420 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+418 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

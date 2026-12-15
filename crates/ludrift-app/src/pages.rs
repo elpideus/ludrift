@@ -3,6 +3,7 @@
 
 use crate::data::{self, Game, Layout, Library, Sort};
 use crate::drag;
+use crate::i18n::{t, tf};
 use crate::play::State;
 use crate::shell::Shell;
 use crate::theme;
@@ -93,13 +94,13 @@ fn library_column(
     let total = library.games.len();
     let filtered = library.installed_only || library.favorites_only;
     let body: AnyElement = if library.loading {
-        message("Reading library…", "")
+        message(t("pages-reading-library"), "")
     } else if let Some(error) = &library.error {
-        message("Library unreadable", error)
+        message(t("pages-library-unreadable"), error)
     } else if total == 0 {
-        message("No games", "Install one in Steam, or run: ludrift game add")
+        message(t("pages-no-games"), t("pages-no-games-hint"))
     } else if count == 0 {
-        message("No matches", "")
+        message(t("pages-no-matches"), "")
     } else {
         let scroll = shell.games_scroll.clone();
         let list = match library.layout {
@@ -147,9 +148,12 @@ fn library_column(
             .into_any_element()
     };
     let summary = if count == total {
-        format!("{total} games")
+        tf("pages-games-count", &[("count", total.into())])
     } else {
-        format!("{count} of {total} games")
+        tf(
+            "pages-games-shown",
+            &[("count", count.into()), ("total", total.into())],
+        )
     };
 
     div()
@@ -183,7 +187,7 @@ fn library_column(
                         Button::new("fold")
                             .ghost()
                             .icon(IconName::PanelLeftClose)
-                            .tooltip("Hide library")
+                            .tooltip(t("pages-hide-library"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.library.update(cx, |l, cx| {
                                     l.folded = true;
@@ -202,7 +206,7 @@ fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement 
     Button::new("filters")
         .ghost()
         .icon(Icon::new(Lucide::Funnel))
-        .tooltip("Filters")
+        .tooltip(t("pages-filters"))
         .selected(active)
         .dropdown_menu(move |menu, _, cx| {
             let Some(l) = library.upgrade() else {
@@ -212,12 +216,18 @@ fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement 
                 let l = l.read(cx);
                 (l.installed_only, l.favorites_only)
             };
-            menu.item(toggle(&library, "Installed only", installed, |l| {
-                l.installed_only = !l.installed_only
-            }))
-            .item(toggle(&library, "Favourites only", favorites, |l| {
-                l.favorites_only = !l.favorites_only
-            }))
+            menu.item(toggle(
+                &library,
+                t("pages-installed-only"),
+                installed,
+                |l| l.installed_only = !l.installed_only,
+            ))
+            .item(toggle(
+                &library,
+                t("pages-favourites-only"),
+                favorites,
+                |l| l.favorites_only = !l.favorites_only,
+            ))
         })
 }
 
@@ -226,7 +236,7 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
     Button::new("view")
         .ghost()
         .icon(Icon::new(Lucide::LayoutGrid))
-        .tooltip("View")
+        .tooltip(t("pages-view"))
         .dropdown_menu(move |menu, _, cx| {
             let Some(l) = library.upgrade() else {
                 return menu;
@@ -236,27 +246,33 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
                 (l.sort, l.show_names, l.layout)
             };
             let mut menu = menu
-                .item(PopupMenuItem::label("Show as"))
-                .item(toggle(&library, "Covers", layout == Layout::Covers, |l| {
-                    l.layout = Layout::Covers
-                }))
-                .item(toggle(&library, "List", layout == Layout::List, |l| {
-                    l.layout = Layout::List
-                }))
+                .item(PopupMenuItem::label(t("pages-show-as")))
                 .item(toggle(
                     &library,
-                    "Grid (whole page)",
+                    t("pages-covers"),
+                    layout == Layout::Covers,
+                    |l| l.layout = Layout::Covers,
+                ))
+                .item(toggle(
+                    &library,
+                    t("pages-list"),
+                    layout == Layout::List,
+                    |l| l.layout = Layout::List,
+                ))
+                .item(toggle(
+                    &library,
+                    t("pages-grid"),
                     layout == Layout::Grid,
                     |l| l.layout = Layout::Grid,
                 ))
                 .item(PopupMenuItem::separator())
-                .item(PopupMenuItem::label("Sort by"));
+                .item(PopupMenuItem::label(t("pages-sort-by")));
             for s in Sort::ALL {
                 menu = menu.item(toggle(&library, s.label(), sort == s, move |l| l.sort = s));
             }
             menu.item(PopupMenuItem::separator()).item(toggle(
                 &library,
-                "Names under covers",
+                t("pages-names-under-covers"),
                 names,
                 |l| l.show_names = !l.show_names,
             ))
@@ -607,7 +623,7 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                 div().absolute().top(px(12.)).left(px(12.)).child(
                     Button::new("unfold")
                         .icon(IconName::PanelLeftOpen)
-                        .tooltip("Show library")
+                        .tooltip(t("pages-show-library"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.library.update(cx, |l, cx| {
                                 l.folded = false;
@@ -619,8 +635,12 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
         });
     let library = shell.library.read(cx);
     let Some(game) = library.selected_game().cloned() else {
-        let text = if library.loading { "Loading…" } else { "" };
-        return area.child(message("No game selected", text));
+        let text = if library.loading {
+            t("pages-loading")
+        } else {
+            ""
+        };
+        return area.child(message(t("pages-no-game-selected"), text));
     };
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
@@ -819,11 +839,15 @@ fn play_bar(
     let played = match (state, game.last_played) {
         (State::Running(since), _) => crate::play::running_for(*since, now),
         // opened, but not for a minute yet
-        (_, Some(t)) if game.playtime_minutes == 0 => format!("Last played {}", data::date(t)),
-        (_, Some(t)) => format!(
-            "{} · last played {}",
-            data::playtime(game.playtime_minutes),
-            data::date(t)
+        (_, Some(at)) if game.playtime_minutes == 0 => {
+            tf("pages-last-played", &[("date", data::date(at).into())])
+        }
+        (_, Some(at)) => tf(
+            "pages-played-last",
+            &[
+                ("playtime", data::playtime(game.playtime_minutes).into()),
+                ("date", data::date(at).into()),
+            ],
         ),
         (_, None) => data::playtime(game.playtime_minutes),
     };
@@ -850,16 +874,26 @@ fn play_bar(
                 })
                 .large()
                 .map(|b| match state {
-                    State::Idle if installed => b.icon(IconName::Play).label("Play"),
-                    State::Idle => b.icon(Icon::new(Lucide::Download)).label("Install"),
-                    State::Running(_) => b.icon(Icon::new(Lucide::CircleStop)).label("Stop"),
+                    State::Idle if installed => b.icon(IconName::Play).label(t("pages-play")),
+                    State::Idle => b
+                        .icon(Icon::new(Lucide::Download))
+                        .label(t("pages-install")),
+                    State::Running(_) => {
+                        b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop"))
+                    }
                     State::Working(what, Some(f)) => b
-                        .label(format!("{what} {}%", (f * 100.).floor()))
+                        .label(format!(
+                            "{} {}%",
+                            crate::jobs::label(what),
+                            (f * 100.).floor()
+                        ))
                         .loading(true),
-                    State::Working(what, None) => b.label(format!("{what}…")).loading(true),
-                    State::Starting => b.label("Starting…").loading(true),
-                    State::Stopping => b.label("Stopping…").loading(true),
-                    State::Closing => b.label("Closing…").loading(true),
+                    State::Working(what, None) => b
+                        .label(format!("{}…", crate::jobs::label(what)))
+                        .loading(true),
+                    State::Starting => b.label(t("pages-starting")).loading(true),
+                    State::Stopping => b.label(t("pages-stopping")).loading(true),
+                    State::Closing => b.label(t("pages-closing")).loading(true),
                 })
                 .on_click(cx.listener({
                     let state = state.clone();
@@ -884,7 +918,7 @@ fn play_bar(
                 Button::new("ways")
                     .ghost()
                     .icon(IconName::ChevronDown)
-                    .tooltip("Other ways to start it")
+                    .tooltip(t("pages-other-ways"))
                     .dropdown_menu(move |mut menu, _, _| {
                         for w in &ways {
                             let (library, way) = (library.clone(), w.id.clone());
@@ -910,8 +944,8 @@ fn play_bar(
                     Button::new("update")
                         .outline()
                         .large()
-                        .label("Update")
-                        .tooltip(format!("There's a newer version: {version}"))
+                        .label(t("pages-update"))
+                        .tooltip(tf("pages-newer-version", &[("version", version.into())]))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.update(cx, |l, cx| l.update(id, cx));
                         })),
@@ -922,16 +956,16 @@ fn play_bar(
         // and so can work on its files
         .when(
             matches!(state, State::Starting | State::Working(..))
-                && !matches!(state, State::Working("Uninstalling", _)),
+                && !matches!(state, State::Working("uninstall", _)),
             |d| {
                 d.child(
                     Button::new("cancel")
                         .ghost()
                         .icon(IconName::Close)
                         .tooltip(match state {
-                            State::Starting => "Don't start",
+                            State::Starting => t("pages-dont-start"),
                             State::Working(what, _) => crate::jobs::Job::stop_hint(what),
-                            _ => "Stop",
+                            _ => t("pages-stop"),
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.update(cx, |l, cx| l.cancel(id, cx));
@@ -947,7 +981,11 @@ fn play_bar(
                 } else {
                     IconName::Star
                 })
-                .tooltip(if favorite { "Unfavourite" } else { "Favourite" })
+                .tooltip(if favorite {
+                    t("pages-unfavourite")
+                } else {
+                    t("pages-favourite")
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.library
                         .update(cx, |l, cx| l.set_favorite(id, !favorite, cx));
@@ -957,7 +995,7 @@ fn play_bar(
             Button::new("game-settings")
                 .ghost()
                 .icon(IconName::Settings)
-                .tooltip("Game settings")
+                .tooltip(t("pages-game-settings"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_game_settings();
                     cx.notify();
@@ -1014,14 +1052,14 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .child(format!("It didn't start. {why}")),
+                .child(tf("pages-didnt-start", &[("why", why.into())])),
         )
         .child(
             Button::new("copy-report")
                 .ghost()
                 .small()
-                .label("Copy report")
-                .tooltip("What to share when asking for help")
+                .label(t("pages-copy-report"))
+                .tooltip(t("pages-copy-report-hint"))
                 .on_click(move |_, _, cx| {
                     report.update(cx, |l, cx| l.copy_report(id, cx)).ok();
                 }),
@@ -1075,11 +1113,11 @@ fn more_menu(
     Button::new("more")
         .ghost()
         .icon(IconName::Ellipsis)
-        .tooltip("More")
+        .tooltip(t("pages-more"))
         .dropdown_menu(move |mut menu, _, _| {
             if let Some(dir) = folder.clone() {
                 menu = menu.item(
-                    PopupMenuItem::new("Open folder")
+                    PopupMenuItem::new(t("pages-open-folder"))
                         .icon(IconName::FolderOpen)
                         .on_click(move |_, _, _| open(&dir)),
                 );
@@ -1087,7 +1125,7 @@ fn more_menu(
             if installed {
                 let (shell, name, folder) = (shell.clone(), name.clone(), folder.clone());
                 menu = menu.item(
-                    PopupMenuItem::new("Ways to start…")
+                    PopupMenuItem::new(t("pages-ways-to-start"))
                         .icon(IconName::Play)
                         .on_click(move |_, window, cx| {
                             let (name, folder) = (name.clone(), folder.clone());
@@ -1100,7 +1138,7 @@ fn more_menu(
             {
                 let library = library.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("Open prefix folder")
+                    PopupMenuItem::new(t("pages-open-prefix"))
                         .icon(IconName::FolderClosed)
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.open_prefix(id, cx)).ok();
@@ -1109,7 +1147,7 @@ fn more_menu(
             }
             if let Some(app) = steam.clone() {
                 menu = menu.item(
-                    PopupMenuItem::new("Steam store page")
+                    PopupMenuItem::new(t("pages-steam-store-page"))
                         .icon(IconName::ExternalLink)
                         .on_click(move |_, _, _| {
                             open(&format!("https://store.steampowered.com/app/{app}/"))
@@ -1119,7 +1157,7 @@ fn more_menu(
             {
                 let library = library.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("Copy debug report")
+                    PopupMenuItem::new(t("pages-copy-debug-report"))
                         .icon(IconName::Copy)
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.copy_report(id, cx)).ok();
@@ -1129,7 +1167,7 @@ fn more_menu(
             if files {
                 let library = library.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("Check and repair files")
+                    PopupMenuItem::new(t("pages-repair"))
                         .icon(Icon::new(Lucide::Wrench))
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.repair(id, cx)).ok();
@@ -1139,7 +1177,7 @@ fn more_menu(
             if let Some((gog, shell)) = gog.clone().zip(Some(shell.clone())) {
                 let name = name.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("Download installers…")
+                    PopupMenuItem::new(t("pages-download-installers"))
                         .icon(Icon::new(Lucide::Download))
                         .on_click(move |_, _, cx| {
                             let (name, gog) = (name.clone(), gog.clone());
@@ -1152,9 +1190,9 @@ fn more_menu(
                 let library = library.clone();
                 menu = menu.item(
                     PopupMenuItem::new(if there {
-                        "Remove from application menu"
+                        t("pages-menu-remove")
                     } else {
-                        "Add to application menu"
+                        t("pages-menu-add")
                     })
                     .icon(Icon::new(if there {
                         Lucide::CircleMinus
@@ -1171,7 +1209,7 @@ fn more_menu(
             if files && can_move {
                 let library = library.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("Move…")
+                    PopupMenuItem::new(t("pages-move"))
                         .icon(Icon::new(Lucide::FolderInput))
                         .on_click(move |_, _, cx| {
                             library.update(cx, |l, cx| l.ask_move(id, cx)).ok();
@@ -1181,7 +1219,7 @@ fn more_menu(
             if installed {
                 let library = library.clone();
                 menu = menu.item(PopupMenuItem::separator()).item(
-                    PopupMenuItem::new("Uninstall…")
+                    PopupMenuItem::new(t("pages-uninstall"))
                         .icon(IconName::Delete)
                         .on_click(move |_, _, cx| {
                             // Ludrift asks first: the game's files go
@@ -1268,7 +1306,7 @@ fn media(
         })
         .collect();
     Some(
-        card("Media")
+        card(t("pages-media"))
             .child(
                 div()
                     .w_full()
@@ -1333,7 +1371,7 @@ fn news_card(news: &[ludrift_core::News]) -> Option<gpui_kit::Div> {
                 })
         })
         .collect();
-    Some(card("News").gap_1().children(items))
+    Some(card(t("pages-news")).gap_1().children(items))
 }
 
 /// A filter of the Reviews card: a small pill, accent when on.
@@ -1391,21 +1429,21 @@ fn reviews_card(
         .gap_2()
         .child(pill(
             "rv-all",
-            "All".into(),
+            t("pages-reviews-all").into(),
             q.positive.is_none(),
             lib(),
             |q| q.positive = None,
         ))
         .child(pill(
             "rv-positive",
-            "Positive".into(),
+            t("pages-reviews-positive").into(),
             q.positive == Some(true),
             lib(),
             |q| q.positive = Some(true),
         ))
         .child(pill(
             "rv-negative",
-            "Negative".into(),
+            t("pages-reviews-negative").into(),
             q.positive == Some(false),
             lib(),
             |q| q.positive = Some(false),
@@ -1413,18 +1451,22 @@ fn reviews_card(
         .child(div().w(px(8.)))
         .child(pill(
             "rv-helpful",
-            "Most helpful".into(),
+            t("pages-reviews-helpful").into(),
             !q.newest,
             lib(),
             |q| q.newest = false,
         ))
-        .child(pill("rv-newest", "Newest".into(), q.newest, lib(), |q| {
-            q.newest = true
-        }))
+        .child(pill(
+            "rv-newest",
+            t("pages-reviews-newest").into(),
+            q.newest,
+            lib(),
+            |q| q.newest = true,
+        ))
         .child(div().w(px(8.)))
         .child(pill(
             "rv-hours",
-            "Played 10+ h".into(),
+            t("pages-reviews-hours").into(),
             q.min_hours.is_some(),
             lib(),
             |q| {
@@ -1437,7 +1479,7 @@ fn reviews_card(
         ))
         .child(pill(
             "rv-bombs",
-            "Include review bombs".into(),
+            t("pages-reviews-bombs").into(),
             q.with_bombs,
             lib(),
             |q| q.with_bombs = !q.with_bombs,
@@ -1445,7 +1487,10 @@ fn reviews_card(
     if let Some((code, name)) = data::steam_language() {
         filters = filters.child(pill(
             "rv-language",
-            format!("Only {name}"),
+            tf(
+                "pages-reviews-only-language",
+                &[("language", code.into()), ("name", name.into())],
+            ),
             q.language.as_deref() == Some(code),
             lib(),
             move |q| {
@@ -1470,10 +1515,12 @@ fn reviews_card(
                     .to_string()
                     + "…";
             }
-            let meta = format!(
-                "{} at review · {} helpful",
-                data::playtime(r.playtime_minutes).trim_end_matches(" played"),
-                data::count(r.helpful)
+            let meta = tf(
+                "pages-review-meta",
+                &[
+                    ("playtime", data::duration(r.playtime_minutes).into()),
+                    ("helpful", data::count(r.helpful).into()),
+                ],
             );
             div()
                 .flex()
@@ -1507,10 +1554,10 @@ fn reviews_card(
         div()
             .text_xs()
             .text_color(theme::text_dim())
-            .child(error.unwrap_or_else(|| "No reviews match.".into()))
+            .child(error.unwrap_or_else(|| t("pages-no-reviews-match").into()))
     });
     Some(
-        card("Reviews")
+        card(t("pages-reviews"))
             .gap_4()
             .child(filters)
             .children(items)
@@ -1521,7 +1568,7 @@ fn reviews_card(
                         Button::new(("rv-more", game as usize))
                             .small()
                             .ghost()
-                            .label("More reviews")
+                            .label(t("pages-more-reviews"))
                             .on_click(move |_, _, cx| {
                                 library
                                     .update(cx, |l, cx| l.load_reviews(game, true, cx))
@@ -1537,7 +1584,7 @@ fn reviews_card(
 fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
     let text = match store {
         // still asking the store
-        None => "Loading description…".to_string(),
+        None => t("pages-loading-description").to_string(),
         Some(None) => return None,
         Some(Some(d)) => d.description.clone()?,
     };
@@ -1552,15 +1599,15 @@ fn about(store: Option<&Option<GameDetails>>) -> Option<gpui_kit::Div> {
                 .child(p.to_string())
         })
         .collect();
-    Some(card("About").gap_2().children(paragraphs))
+    Some(card(t("pages-about")).gap_2().children(paragraphs))
 }
 
 /// System requirements, as the store lists them.
 fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
     let store = store?;
     let parts: Vec<_> = [
-        ("Minimum", &store.requirements_minimum),
-        ("Recommended", &store.requirements_recommended),
+        (t("pages-minimum"), &store.requirements_minimum),
+        (t("pages-recommended"), &store.requirements_recommended),
     ]
     .into_iter()
     .filter_map(|(label, text)| {
@@ -1586,7 +1633,7 @@ fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
     if parts.is_empty() {
         return None;
     }
-    Some(card("Requirements").child(div().flex().gap_4().children(parts)))
+    Some(card(t("pages-requirements")).child(div().flex().gap_4().children(parts)))
 }
 
 /// The facts: status, store, size, folder, collections, and what the store says.
@@ -1598,7 +1645,7 @@ fn info_card(
 ) -> impl IntoElement {
     let mut rows: Vec<(&'static str, String)> = Vec::new();
     rows.push((
-        "Store",
+        t("pages-store"),
         game.stores
             .iter()
             .map(|s| store_name(s))
@@ -1607,38 +1654,45 @@ fn info_card(
     ));
     if let Some(info) = info {
         if let Some(size) = info.copies.iter().find_map(|c| c.size_bytes) {
-            rows.push(("Size", data::size(size)));
+            rows.push((t("pages-size"), data::size(size)));
         }
         if let Some(dir) = info.copies.iter().find_map(|c| c.install_dir.clone()) {
-            rows.push(("Folder", dir));
+            rows.push((t("pages-folder"), dir));
         }
         if !info.collections.is_empty() {
-            rows.push(("Collections", info.collections.join(", ")));
+            rows.push((t("pages-collections"), info.collections.join(", ")));
         }
     }
     if let Some(d) = store {
         if let Some(date) = &d.release_date {
-            rows.push(("Released", date.clone()));
+            rows.push((t("pages-released"), date.clone()));
         }
         if !d.developers.is_empty() {
-            rows.push(("Developer", d.developers.join(", ")));
+            rows.push((t("pages-developer"), d.developers.join(", ")));
         }
         if !d.publishers.is_empty() {
-            rows.push(("Publisher", d.publishers.join(", ")));
+            rows.push((t("pages-publisher"), d.publishers.join(", ")));
         }
         if !d.genres.is_empty() {
-            rows.push(("Genres", d.genres.join(", ")));
+            rows.push((t("pages-genres"), d.genres.join(", ")));
         }
         if let Some(r) = &d.player_rating {
-            let words = r
-                .summary
-                .as_ref()
-                .map(|s| format!(" · {s}"))
-                .unwrap_or_default();
-            rows.push((
-                "Players",
-                format!("{} ★{words} · {} reviews", r.stars, data::count(r.reviews)),
-            ));
+            let (stars, reviews) = (r.stars.to_string(), data::count(r.reviews));
+            let value = match &r.summary {
+                Some(s) => tf(
+                    "pages-rating-summary",
+                    &[
+                        ("stars", stars.into()),
+                        ("summary", s.into()),
+                        ("reviews", reviews.into()),
+                    ],
+                ),
+                None => tf(
+                    "pages-rating",
+                    &[("stars", stars.into()), ("reviews", reviews.into())],
+                ),
+            };
+            rows.push((t("pages-players"), value));
         }
         if let Some(t) = &d.protondb_tier {
             let mut tier = t.clone();
@@ -1650,7 +1704,7 @@ fn info_card(
     }
     rows.retain(|(_, v)| !v.is_empty());
 
-    card("Info")
+    card(t("pages-info"))
         .child(
             div()
                 .flex()
@@ -1661,13 +1715,14 @@ fn info_card(
                         .w(px(96.))
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child("Status"),
+                        .child(t("pages-status")),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Select::new(&shell.status).small().placeholder("Not played")),
+                    div().flex_1().min_w_0().child(
+                        Select::new(&shell.status)
+                            .small()
+                            .placeholder(t("pages-not-played")),
+                    ),
                 ),
         )
         .children(rows.into_iter().map(|(label, value)| {
@@ -1697,17 +1752,28 @@ fn links_row(
         .and_then(|i| i.copies.iter().find(|c| c.store == "steam"))
         .map(|c| c.store_id.clone())
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
-    let mut links: Vec<(&'static str, String)> = Vec::new();
+    // (its key, for the element id; its words; its address)
+    let mut links: Vec<(&'static str, &'static str, String)> = Vec::new();
     match &steam {
         Some(id) => {
-            links.push(("Steam", format!("https://store.steampowered.com/app/{id}/")));
             links.push((
+                "Steam",
+                "Steam",
+                format!("https://store.steampowered.com/app/{id}/"),
+            ));
+            links.push((
+                "PCGamingWiki",
                 "PCGamingWiki",
                 format!("https://www.pcgamingwiki.com/api/appid.php?appid={id}"),
             ));
-            links.push(("ProtonDB", format!("https://www.protondb.com/app/{id}")));
+            links.push((
+                "ProtonDB",
+                "ProtonDB",
+                format!("https://www.protondb.com/app/{id}"),
+            ));
         }
         None if game.stores.iter().any(|s| s != "custom") => links.push((
+            "PCGamingWiki",
             "PCGamingWiki",
             format!(
                 "https://www.pcgamingwiki.com/w/index.php?search={}",
@@ -1717,7 +1783,7 @@ fn links_row(
         None => {}
     }
     if let Some(site) = store.and_then(|d| d.website.clone()) {
-        links.push(("Website", site));
+        links.push(("Website", t("pages-website"), site));
     }
     if links.is_empty() {
         return None;
@@ -1732,7 +1798,7 @@ fn links_row(
                     .flex_none()
                     .text_xs()
                     .text_color(theme::text_dim())
-                    .child("Links"),
+                    .child(t("pages-links")),
             )
             .child(
                 div()
@@ -1742,9 +1808,9 @@ fn links_row(
                     .flex_wrap()
                     .gap_x_3()
                     .gap_y_1()
-                    .children(links.into_iter().map(|(label, url)| {
+                    .children(links.into_iter().map(|(key, label, url)| {
                         div()
-                            .id(SharedString::from(format!("link-{label}")))
+                            .id(SharedString::from(format!("link-{key}")))
                             .text_xs()
                             .text_color(theme::accent())
                             .cursor_pointer()
@@ -1776,7 +1842,9 @@ fn verdict_card(
 ) -> Option<gpui_kit::Div> {
     let dim = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
     let v = match verdict? {
-        None => return Some(card("Will it run here?").child(dim("Checking…".into()))),
+        None => {
+            return Some(card(t("pages-will-it-run")).child(dim(t("pages-checking").into())));
+        }
         Some(v) if v.level.is_none() => return None,
         Some(v) => v,
     };
@@ -1785,6 +1853,14 @@ fn verdict_card(
         Some("struggle") => theme::warning(),
         Some("wont") => theme::danger(),
         _ => theme::text(),
+    };
+    // the engine's level, in the user's words
+    let label = match v.level.as_deref() {
+        Some("great") => t("pages-verdict-great"),
+        Some("should") => t("pages-verdict-should"),
+        Some("struggle") => t("pages-verdict-struggle"),
+        Some("wont") => t("pages-verdict-wont"),
+        _ => v.label.as_str(),
     };
     let headline = div()
         .flex()
@@ -1796,7 +1872,7 @@ fn verdict_card(
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colour)
-                .child(v.label.clone()),
+                .child(label.to_string()),
         );
     let toggle = div()
         .id("verdict-details")
@@ -1804,7 +1880,11 @@ fn verdict_card(
         .text_color(theme::text_dim())
         .cursor_pointer()
         .hover(|s| s.text_color(theme::text()))
-        .child(if open { "Hide details" } else { "Details" })
+        .child(if open {
+            t("pages-hide-details")
+        } else {
+            t("pages-details")
+        })
         .on_click(move |_, _, cx| {
             library
                 .update(cx, |l, cx| {
@@ -1813,7 +1893,7 @@ fn verdict_card(
                 })
                 .ok();
         });
-    let mut c = card("Will it run here?")
+    let mut c = card(t("pages-will-it-run"))
         .gap_2()
         .child(headline)
         .children(v.reasons.iter().map(|r| dim(r.clone())))
@@ -1853,7 +1933,7 @@ fn verdict_card(
                 .child(cell(c3))
         };
         let anticheat = match &v.anticheat {
-            None => "None known".to_string(),
+            None => t("pages-none-known").to_string(),
             Some(a) => {
                 let names = if a.names.is_empty() {
                     String::new()
@@ -1861,9 +1941,9 @@ fn verdict_card(
                     format!("{}: ", a.names.join(", "))
                 };
                 let how = match a.status.as_str() {
-                    "Supported" | "Running" => "works",
-                    "Broken" | "Denied" => "blocks Linux",
-                    _ => "not settled",
+                    "Supported" | "Running" => t("pages-anticheat-works"),
+                    "Broken" | "Denied" => t("pages-anticheat-blocks"),
+                    _ => t("pages-anticheat-unsettled"),
                 };
                 format!("{names}{how}")
             }
@@ -1898,16 +1978,20 @@ fn verdict_card(
                     .gap_1()
                     .child(row(
                         "",
-                        ["This PC".into(), "Min.".into(), "Rec.".into()],
+                        [
+                            t("pages-this-pc").into(),
+                            t("pages-min").into(),
+                            t("pages-rec").into(),
+                        ],
                         true,
                     ))
                     .child(row(
-                        "Graphics",
+                        t("pages-graphics"),
                         [gpu(&v.hardware.gpu), gpu(&min.gpu), gpu(&rec.gpu)],
                         false,
                     ))
                     .child(row(
-                        "Memory",
+                        t("pages-memory"),
                         [
                             gb(v.hardware.memory_gib),
                             gb(min.memory_gib),
@@ -1930,9 +2014,9 @@ fn verdict_card(
                     .child(fact(
                         "Linux",
                         if v.native {
-                            "Native version".into()
+                            t("pages-native").into()
                         } else {
-                            "Through Proton".into()
+                            t("pages-through-proton").into()
                         },
                     ))
                     .child(fact(
@@ -1942,15 +2026,13 @@ fn verdict_card(
                             .map(capital)
                             .unwrap_or_else(|| "–".into()),
                     ))
-                    .child(fact("Anti-cheat", anticheat))
+                    .child(fact(t("pages-anticheat"), anticheat))
                     .child(fact(
                         "Steam Deck",
                         v.deck.clone().unwrap_or_else(|| "–".into()),
                     )),
             )
-            .child(dim(
-                "Hardware: an estimate. Stores write requirements as free text.".into(),
-            ));
+            .child(dim(t("pages-hardware-estimate").into()));
     }
     Some(c)
 }
@@ -1995,14 +2077,16 @@ fn prices_card(
 ) -> Option<gpui_kit::Div> {
     let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
     let p = match prices? {
-        None => return Some(card("Prices").child(note("Loading prices…".into()))),
-        Some(Err(e)) => return Some(card("Prices").child(note(e.clone()))),
+        None => {
+            return Some(card(t("pages-prices")).child(note(t("pages-loading-prices").into())));
+        }
+        Some(Err(e)) => return Some(card(t("pages-prices")).child(note(e.clone()))),
         Some(Ok(p)) => p,
     };
     if p.offers.is_empty() {
-        return Some(card("Prices").child(note("No offers found.".into())));
+        return Some(card(t("pages-prices")).child(note(t("pages-no-offers").into())));
     }
-    Some(card("Prices").gap_1().child(offers(p, MAX_OFFERS)))
+    Some(card(t("pages-prices")).gap_1().child(offers(p, MAX_OFFERS)))
 }
 
 /// A price list: up to `max` sellers, cheapest first (each row opens its offer), the lowest price
@@ -2046,10 +2130,10 @@ pub fn offers(p: &ludrift_core::Prices, max: usize) -> gpui_kit::Div {
     });
     let source = match p.source.as_str() {
         "AllKeyShop" if p.offers.len() > max => {
-            format!("All {} sellers on AllKeyShop", p.offers.len())
+            tf("pages-all-sellers", &[("count", p.offers.len().into())])
         }
-        "AllKeyShop" => "Prices from AllKeyShop".to_string(),
-        other => format!("Official stores, from {other}"),
+        "AllKeyShop" => t("pages-prices-from").to_string(),
+        other => tf("pages-official-stores", &[("source", other.into())]),
     };
     let page = p.page.clone();
     div()
@@ -2057,10 +2141,12 @@ pub fn offers(p: &ludrift_core::Prices, max: usize) -> gpui_kit::Div {
         .flex_col()
         .gap_1()
         .children(rows)
-        .children(
-            p.lowest_ever
-                .map(|l| note(format!("Lowest ever: {}", data::money(l, &p.currency)))),
-        )
+        .children(p.lowest_ever.map(|l| {
+            note(tf(
+                "pages-lowest-ever",
+                &[("price", data::money(l, &p.currency).into())],
+            ))
+        }))
         .child(
             div()
                 .id("offers-source")
@@ -2085,7 +2171,7 @@ fn store_name(id: &str) -> String {
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
         "twintail" => "Twintail".into(),
-        "custom" => "Custom".into(),
+        "custom" => t("pages-store-custom").into(),
         other => other.to_string(),
     }
 }

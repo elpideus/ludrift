@@ -2,6 +2,7 @@
 //! Ludrift (SPEC §15): a row opens that offer in the browser.
 
 use crate::data;
+use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -29,7 +30,7 @@ pub struct StorePage {
 
 impl StorePage {
     pub fn new(engine: Arc<Engine>, window: &mut Window, cx: &mut Context<Self>) -> StorePage {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("A game's name…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("store-search-hint")));
         let subscription = cx.subscribe_in(&search, window, |this, state, event, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 let name = state.read(cx).value().trim().to_string();
@@ -77,25 +78,25 @@ impl StorePage {
 
     fn result(&self) -> AnyElement {
         let Some(asked) = &self.asked else {
-            return message(
-                "Compare prices",
-                "Type a game's name and press Enter: every store's price, cheapest first.",
-            );
+            return message(t("store-compare"), t("store-compare-text"));
         };
         match &self.answer {
-            None => message("Looking up prices…", ""),
-            Some(Err(e)) => message("Prices couldn't be read", e),
+            None => message(t("store-looking"), ""),
+            // the engine's words, as they come
+            Some(Err(e)) => message(t("store-unread"), e),
             Some(Ok(p)) if p.offers.is_empty() => message(
-                "No offers found",
-                &format!("No store sells “{asked}”, or its name is spelled differently."),
+                t("store-no-offers"),
+                &tf("store-no-offers-text", &[("game", asked.as_str().into())]),
             ),
             Some(Ok(p)) => {
                 let cheapest = &p.offers[0];
-                let summary = format!(
-                    "{} sellers · from {} at {}",
-                    p.offers.len(),
-                    data::money(cheapest.price, &p.currency),
-                    cheapest.seller
+                let summary = tf(
+                    "store-summary",
+                    &[
+                        ("count", p.offers.len().into()),
+                        ("price", data::money(cheapest.price, &p.currency).into()),
+                        ("seller", cheapest.seller.as_str().into()),
+                    ],
                 );
                 div()
                     .id("store-body")
@@ -165,7 +166,7 @@ impl Render for StorePage {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Store"),
+                            .child(t("store-title")),
                     )
                     .child(
                         div().w(px(360.)).child(

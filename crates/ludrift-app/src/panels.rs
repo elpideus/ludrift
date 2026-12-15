@@ -1,6 +1,7 @@
 //! The simple floating panels (Stats, Downloads): they open over the page instead of replacing it
 //! (your round 1 answer). Downloads lists what's downloading, from the jobs model.
 
+use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::shell::Panel;
 use crate::theme;
@@ -13,11 +14,11 @@ pub type StopJob = std::rc::Rc<dyn Fn(&str, &mut App)>;
 
 fn title(panel: Panel) -> &'static str {
     match panel {
-        Panel::Stats => "Stats",
-        Panel::Notifications => "Notifications",
-        Panel::Downloads => "Downloads",
-        Panel::Settings => "Settings",
-        Panel::Game => "Game settings",
+        Panel::Stats => t("panels-stats"),
+        Panel::Notifications => t("panels-notifications"),
+        Panel::Downloads => t("panels-downloads"),
+        Panel::Settings => t("panels-settings"),
+        Panel::Game => t("panels-game"),
     }
 }
 
@@ -27,7 +28,7 @@ fn body(panel: Panel, jobs: &Jobs, alone: bool, stop: StopJob) -> Option<AnyElem
     Some(match panel {
         Panel::Downloads if nothing && !alone => return None,
         Panel::Downloads => downloads(jobs, stop),
-        Panel::Stats => note("Playtime charts, achievements. Not built yet."),
+        Panel::Stats => note(t("panels-stats-soon")),
         Panel::Settings | Panel::Game | Panel::Notifications => note(""),
     })
 }
@@ -97,7 +98,7 @@ pub fn radio(on: bool) -> gpui_kit::Div {
 /// What's downloading (games, Proton builds), each with its progress, then what finished.
 fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
     if jobs.running.is_empty() && jobs.finished.is_empty() {
-        return note("Nothing downloading.");
+        return note(t("panels-nothing-downloading"));
     }
     let running = jobs.running.iter().map(|j| {
         let pct = (j.fraction() * 100.0).round();
@@ -113,9 +114,9 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(j.name.clone()))
                     .child(div().text_color(theme::text_dim()).child(if j.total == 0 {
-                        format!("{}…", j.doing())
+                        format!("{}…", crate::jobs::label(j.doing()))
                     } else {
-                        format!("{} {pct}%", j.doing())
+                        format!("{} {pct}%", crate::jobs::label(j.doing()))
                     }))
                     .when(j.can_stop(), |d| {
                         let (stop, name) = (stop.clone(), j.name.clone());
@@ -156,7 +157,7 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
         div()
             .text_xs()
             .text_color(theme::text_dim())
-            .child(format!("Done: {n}"))
+            .child(tf("panels-finished", &[("name", n.into())]))
     });
     div()
         .flex()
@@ -208,7 +209,7 @@ pub fn floating(
                         .ghost()
                         .small()
                         .icon(IconName::Close)
-                        .tooltip("Close")
+                        .tooltip(t("panels-close"))
                         .on_click(on_close),
                 ),
         )

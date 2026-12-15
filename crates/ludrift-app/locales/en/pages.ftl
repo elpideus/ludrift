@@ -1,0 +1,137 @@
+# The Library page: the library column, and the selected game's details and cards.
+
+## The library column
+pages-reading-library = Reading library…
+pages-library-unreadable = Library unreadable
+pages-no-games = No games
+pages-no-games-hint = Install one in Steam, or run: ludrift game add
+pages-no-matches = No matches
+pages-games-count = { $count ->
+        [one] One game
+       *[other] { $count } games
+    }
+pages-games-shown = { $total ->
+        [one] { $count } of 1 game
+       *[other] { $count } of { $total } games
+    }
+pages-hide-library = Hide library
+pages-show-library = Show library
+pages-filters = Filters
+pages-installed-only = Installed only
+pages-favourites-only = Favourites only
+pages-view = View
+pages-show-as = Show as
+pages-covers = Covers
+pages-list = List
+pages-grid = Grid (whole page)
+pages-sort-by = Sort by
+pages-names-under-covers = Names under covers
+
+## The details: Play bar and its menus
+pages-loading = Loading…
+pages-no-game-selected = No game selected
+pages-last-played = Last played { $date }
+pages-played-last = { $playtime } · last played { $date }
+pages-play = Play
+pages-install = Install
+pages-stop = Stop
+pages-starting = Starting…
+pages-stopping = Stopping…
+pages-closing = Closing…
+pages-other-ways = Other ways to start it
+pages-update = Update
+pages-newer-version = There's a newer version: { $version }
+pages-dont-start = Don't start
+pages-favourite = Favourite
+pages-unfavourite = Unfavourite
+pages-game-settings = Game settings
+pages-didnt-start = It didn't start. { $why }
+pages-copy-report = Copy report
+pages-copy-report-hint = What to share when asking for help
+pages-more = More
+pages-open-folder = Open folder
+pages-ways-to-start = Ways to start…
+pages-open-prefix = Open prefix folder
+pages-steam-store-page = Steam store page
+pages-copy-debug-report = Copy debug report
+pages-repair = Check and repair files
+pages-download-installers = Download installers…
+pages-menu-remove = Remove from application menu
+pages-menu-add = Add to application menu
+pages-move = Move…
+pages-uninstall = Uninstall…
+
+## The cards
+pages-media = Media
+pages-news = News
+pages-reviews = Reviews
+pages-reviews-all = All
+pages-reviews-positive = Positive
+pages-reviews-negative = Negative
+pages-reviews-helpful = Most helpful
+pages-reviews-newest = Newest
+pages-reviews-hours = Played 10+ h
+pages-reviews-bombs = Include review bombs
+# $language: Steam's name for the language ("italian"); $name: its English name ("Italian")
+pages-reviews-only-language = Only { $language ->
+       *[other] { $name }
+    }
+# $playtime: "41 min"; $helpful: how many found it helpful
+pages-review-meta = { $playtime } at review · { $helpful } helpful
+pages-no-reviews-match = No reviews match.
+pages-more-reviews = More reviews
+pages-about = About
+pages-loading-description = Loading description…
+pages-requirements = Requirements
+pages-minimum = Minimum
+pages-recommended = Recommended
+pages-info = Info
+pages-status = Status
+pages-not-played = Not played
+pages-store = Store
+pages-store-custom = Custom
+pages-size = Size
+pages-folder = Folder
+pages-collections = Collections
+pages-released = Released
+pages-developer = Developer
+pages-publisher = Publisher
+pages-genres = Genres
+pages-players = Players
+pages-rating = { $stars } ★ · { $reviews } reviews
+# $summary: the store's own words ("Very Positive")
+pages-rating-summary = { $stars } ★ · { $summary } · { $reviews } reviews
+pages-links = Links
+pages-website = Website
+
+## Will it run here?
+pages-will-it-run = Will it run here?
+pages-checking = Checking…
+pages-verdict-great = Runs great here
+pages-verdict-should = Should run
+pages-verdict-struggle = Might struggle
+pages-verdict-wont = Won't work
+pages-details = Details
+pages-hide-details = Hide details
+pages-this-pc = This PC
+pages-min = Min.
+pages-rec = Rec.
+pages-graphics = Graphics
+pages-memory = Memory
+pages-native = Native version
+pages-through-proton = Through Proton
+pages-anticheat = Anti-cheat
+pages-none-known = None known
+pages-anticheat-works = works
+pages-anticheat-blocks = blocks Linux
+pages-anticheat-unsettled = not settled
+pages-hardware-estimate = Hardware: an estimate. Stores write requirements as free text.
+
+## Prices
+pages-prices = Prices
+pages-loading-prices = Loading prices…
+pages-no-offers = No offers found.
+pages-all-sellers = All { $count } sellers on AllKeyShop
+pages-prices-from = Prices from AllKeyShop
+pages-official-stores = Official stores, from { $source }
+pages-lowest-ever = Lowest ever: { $price }

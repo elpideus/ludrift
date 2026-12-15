@@ -19,6 +19,8 @@ fn main() {
     let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
         .iter()
         .find_map(|k| std::env::var(k).ok());
+    // the window's words, and the terminal's when the arguments are wrong
+    ludrift_app::i18n::set_language(ludrift_app::looks::Looks::load().language.as_deref());
     let open = match Open::from_args(std::env::args().skip(1), token) {
         Ok(open) => open,
         Err(e) => {

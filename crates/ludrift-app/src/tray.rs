@@ -2,6 +2,7 @@
 //! open or closed. A click brings the window (opening it when it's closed); its menu has Open
 //! Ludrift and Quit Ludrift. Closing the window leaves Ludrift here.
 
+use crate::i18n::t;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -63,7 +64,7 @@ impl ksni::Tray for LudriftTray {
         use ksni::menu::StandardItem;
         vec![
             StandardItem {
-                label: "Open Ludrift".into(),
+                label: t("tray-open").into(),
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.ask.send(TrayAsk::Show(token()));
                 }),
@@ -72,7 +73,7 @@ impl ksni::Tray for LudriftTray {
             .into(),
             ksni::MenuItem::Separator,
             StandardItem {
-                label: "Quit Ludrift".into(),
+                label: t("tray-quit").into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.ask.send(TrayAsk::Quit);

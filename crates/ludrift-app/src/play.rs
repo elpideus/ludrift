@@ -11,8 +11,8 @@ use std::sync::{Mutex, MutexGuard};
 pub enum State {
     #[default]
     Idle,
-    /// Something is done to its files ("Installing", "Updating", "Checking files"): how far (0 to
-    /// 1), once known.
+    /// Something is done to its files (a key of [`crate::jobs::label`]: install, update…): how far
+    /// (0 to 1), once known.
     Working(&'static str, Option<f32>),
     /// Asked to start, not running yet.
     Starting,
@@ -153,7 +153,7 @@ impl Play {
         self.stopping.insert(game);
     }
 
-    /// Work on its files was asked for here ("Updating"), or (`None`) is over.
+    /// Work on its files was asked for here ("update"), or (`None`) is over.
     pub fn working(&mut self, game: i64, what: Option<&'static str>) {
         match what {
             Some(w) => self.working.insert(game, w),
@@ -164,10 +164,17 @@ impl Play {
 
 /// "Running", "Running · 12 min", "Running · 2 h 05 min".
 pub fn running_for(since: u64, now: u64) -> String {
+    use crate::i18n::{t, tf};
     match now.saturating_sub(since) / 60 {
-        0 => "Running".into(),
-        m if m < 60 => format!("Running · {m} min"),
-        m => format!("Running · {} h {:02} min", m / 60, m % 60),
+        0 => t("play-running").into(),
+        m if m < 60 => tf("play-running-minutes", &[("minutes", m.into())]),
+        m => tf(
+            "play-running-hours",
+            &[
+                ("hours", (m / 60).into()),
+                ("minutes", format!("{:02}", m % 60).into()),
+            ],
+        ),
     }
 }
 
@@ -206,11 +213,11 @@ mod tests {
         // Stop was for that session: the next one runs
         p.told(vec![session(1, Phase::Running)]);
         assert_eq!(p.of(1, None), State::Running(100));
-        p.working(2, Some("Updating"));
-        assert_eq!(p.of(2, None), State::Working("Updating", None));
+        p.working(2, Some("update"));
+        assert_eq!(p.of(2, None), State::Working("update", None));
         assert_eq!(
-            p.of(2, Some(("Updating", Some(0.4)))),
-            State::Working("Updating", Some(0.4))
+            p.of(2, Some(("update", Some(0.4)))),
+            State::Working("update", Some(0.4))
         );
         p.working(2, None);
         assert_eq!(p.of(2, None), State::Idle);

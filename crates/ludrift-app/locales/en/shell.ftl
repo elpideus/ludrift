@@ -1,0 +1,52 @@
+# The frame of the window: the rail, the game statuses, the palette, the questions over everything
+# (stop, uninstall, start, a license, an AI's request), the notifications and the updates.
+shell-library = Library
+shell-store = Store
+shell-stats = Stats
+shell-clips = Clips
+shell-alerts = Alerts
+shell-downloads = Downloads
+shell-settings = Settings
+shell-big-picture = Big Picture
+shell-status-not-played = Not played
+shell-status-plan-to-play = Plan to play
+shell-status-playing = Playing
+shell-status-on-hold = On hold
+shell-status-beaten = Beaten
+shell-status-completed = Completed
+shell-status-abandoned = Abandoned
+shell-search-games = Search games…
+shell-link-not-here = Not in your library
+shell-link-not-here-text = The link is for a game you don't have here.
+shell-palette-placeholder = Command or game
+shell-palette-commands = Commands
+shell-palette-games = Games
+shell-this-game = this game
+shell-stop-title = Stop { $game }?
+shell-stop-text = Progress you haven't saved is lost.
+shell-stop = Stop
+shell-uninstall-title = Uninstall { $game }?
+shell-uninstall-text = Its folder is deleted. Saves kept outside it, like cloud saves, stay.
+shell-uninstall = Uninstall
+shell-start-title = Play { $game }?
+shell-start-text = A link asks to start it.
+shell-play = Play
+shell-cancel = Cancel
+shell-license-unread =
+    The license text couldn't be loaded. Read it at:
+    { $url }
+shell-license-asks = { $game } asks you to accept this before installing.
+shell-decline = Decline
+shell-accept = Accept
+shell-ai-request = AI request
+shell-ai-waiting = { $count } more waiting.
+shell-ai-reject = Reject
+shell-ai-approve = Approve
+shell-update = Update
+shell-updates = Updates
+shell-update-all = Update all
+shell-notifications = Notifications
+shell-clear = Clear
+shell-close = Close
+shell-nothing-yet = Nothing yet.
+shell-add-download = Add a link or a torrent

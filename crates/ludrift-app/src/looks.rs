@@ -1,5 +1,5 @@
-//! The window's own preferences, apart from the engine's: how much it moves (and later its
-//! language). `~/.config/ludrift/window.toml`, editable by hand.
+//! The window's own preferences, apart from the engine's: how much it moves, and its language.
+//! `~/.config/ludrift/window.toml`, editable by hand.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -23,6 +23,8 @@ pub enum Motion {
 #[serde(default)]
 pub struct Looks {
     pub motion: Motion,
+    /// The window's language (`it`); unset: the desktop's.
+    pub language: Option<String>,
 }
 
 fn path() -> PathBuf {
@@ -83,6 +85,15 @@ pub fn set_motion(motion: Motion, save: bool, cx: &mut gpui_kit::App) -> Result<
     Ok(())
 }
 
+/// Uses a language (`None`: the desktop's) and saves it; every window shows it at once.
+pub fn set_language(code: Option<&str>, cx: &mut gpui_kit::App) -> Result<(), String> {
+    crate::i18n::set_language(code);
+    cx.refresh_windows();
+    let mut looks = Looks::load();
+    looks.language = code.map(str::to_string);
+    looks.save()
+}
+
 /// Takes the saved choice, and follows the desktop's setting through the XDG settings portal (KDE
 /// and GNOME both tell it). Without a portal, the desktop asks for nothing.
 pub fn follow(cx: &mut gpui_kit::App) {
@@ -119,6 +130,7 @@ mod tests {
         assert!(!less(Motion::Full, true));
         let text = toml::to_string(&Looks {
             motion: Motion::Less,
+            language: None,
         })
         .unwrap();
         assert_eq!(text.trim(), "motion = \"less\"");

@@ -3,6 +3,7 @@
 //! settings. The stores' installs are [`crate::jobs`].
 
 use crate::data;
+use crate::i18n::{t, tf};
 use crate::panels::modal;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -60,21 +61,22 @@ impl Link {
 
     /// `42% · 12 MB/s · 3 min`.
     pub fn far(&self) -> String {
-        let percent = format!("{}%", (self.fraction() * 100.).floor());
+        let whole = (self.fraction() * 100.).floor();
+        let percent = format!("{whole}%");
         match self.state.as_str() {
-            "running" if self.total == 0 => "Looking for it…".into(),
+            "running" if self.total == 0 => t("downloads-looking").into(),
             "running" if self.speed == 0 => percent,
             "running" => format!(
                 "{percent} · {}/s · {}",
                 data::size(self.speed),
                 left((self.total - self.done.min(self.total)) / self.speed)
             ),
-            "waiting" => "Waiting".into(),
-            "paused" => format!("Paused {percent}"),
-            "offline" => "No connection. Trying again.".into(),
-            "seeding" => "Complete. Sending.".into(),
+            "waiting" => crate::jobs::label("wait").into(),
+            "paused" => tf("jobs-paused", &[("percent", whole.into())]),
+            "offline" => t("downloads-offline").into(),
+            "seeding" => t("downloads-seeding").into(),
             "done" => data::size(self.total),
-            "failed" => "Failed".into(),
+            "failed" => t("downloads-failed").into(),
             s => s.to_string(),
         }
     }
@@ -83,9 +85,15 @@ impl Link {
 /// `3 min`.
 fn left(secs: u64) -> String {
     match secs {
-        0..60 => format!("{} s", secs.max(1)),
-        60..3600 => format!("{} min", secs / 60),
-        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+        0..60 => tf("downloads-seconds", &[("seconds", secs.max(1).into())]),
+        60..3600 => tf("downloads-minutes", &[("minutes", (secs / 60).into())]),
+        _ => tf(
+            "downloads-hours-minutes",
+            &[
+                ("hours", (secs / 3600).into()),
+                ("minutes", (secs % 3600 / 60).into()),
+            ],
+        ),
     }
 }
 
@@ -204,8 +212,8 @@ pub fn rows(links: &Links, engine: &Arc<Engine>) -> Option<AnyElement> {
                         Button::new("links-clear")
                             .ghost()
                             .small()
-                            .label("Clear finished")
-                            .tooltip("The files stay")
+                            .label(t("downloads-clear"))
+                            .tooltip(t("downloads-clear-tip"))
                             .on_click(move |_, _, cx| {
                                 act(&clear, "downloads.clear", Value::Null, cx)
                             }),
@@ -231,25 +239,25 @@ fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
         "running" | "waiting" | "offline" => Some(button(
             "pause",
             Icon::new(IconName::Pause),
-            "Pause",
+            t("downloads-pause"),
             "downloads.pause",
         )),
         "paused" => Some(button(
             "resume",
             Icon::new(IconName::Play),
-            "Go on",
+            t("downloads-resume"),
             "downloads.resume",
         )),
         "failed" => Some(button(
             "retry",
             Icon::new(gpui_kit::assets::IconName::RotateCw),
-            "Try again",
+            t("downloads-retry"),
             "downloads.resume",
         )),
         "seeding" => Some(button(
             "stop",
             Icon::new(IconName::Pause),
-            "Stop sending",
+            t("downloads-stop-sending"),
             "downloads.pause",
         )),
         _ => None,
@@ -259,9 +267,9 @@ fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
         .then(|| i.file.clone())
         .flatten();
     let remove = if i.over() || i.state == "seeding" {
-        "Remove from the list (the file stays)"
+        t("downloads-remove")
     } else {
-        "Cancel (what was downloaded goes)"
+        t("downloads-cancel")
     };
     div()
         .flex()
@@ -286,7 +294,7 @@ fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
                         .ghost()
                         .xsmall()
                         .icon(IconName::FolderOpen)
-                        .tooltip("Open folder")
+                        .tooltip(t("downloads-open-folder"))
                         .on_click(move |_, _, _| {
                             let folder = Path::new(&file).parent().unwrap_or(Path::new("/"));
                             crate::pages::open(&folder.display().to_string())
@@ -353,7 +361,10 @@ fn pick<V: 'static>(
     cx.spawn(async move |this, cx| {
         let answer = match picked.await {
             Ok(Ok(Some(paths))) => paths.into_iter().next().map(Ok),
-            Ok(Err(e)) => Some(Err(format!("The picker didn't open: {e}"))),
+            Ok(Err(e)) => Some(Err(tf(
+                "downloads-picker-failed",
+                &[("error", e.to_string().into())],
+            ))),
             _ => None,
         };
         if let Some(answer) = answer {
@@ -411,7 +422,7 @@ impl Add {
             .and_then(|c| c.text())
             .filter(|t| is_link(t));
         let link = cx.new(|cx| {
-            let state = InputState::new(window, cx).placeholder("https://…  or  magnet:?…");
+            let state = InputState::new(window, cx).placeholder(t("downloads-link-placeholder"));
             match copied {
                 Some(t) => state.default_value(t.trim().to_string()),
                 None => state,
@@ -429,9 +440,7 @@ impl Add {
             Value::Null,
             cx,
             |this: &mut Add, r: Result<Chosen, String>, _| match r {
-                Ok(c) if !c.has_aria2 => {
-                    this.error = Some("Downloads need aria2: install it with your system.".into())
-                }
+                Ok(c) if !c.has_aria2 => this.error = Some(t("downloads-need-aria2").into()),
                 Ok(c) => {
                     this.folder.get_or_insert(c.folder);
                 }
@@ -487,7 +496,7 @@ fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<
             div()
                 .flex_none()
                 .text_color(theme::text_dim())
-                .child("Folder"),
+                .child(t("downloads-folder")),
         )
         .child(
             div()
@@ -496,7 +505,7 @@ fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<
                 .truncate()
                 .child(folder.map(short).unwrap_or_else(|| "…".into())),
         )
-        .child(change.ghost().small().label("Change…"))
+        .child(change.ghost().small().label(t("downloads-change")))
 }
 
 fn error_line(error: Option<&String>) -> Option<AnyElement> {
@@ -514,16 +523,21 @@ impl Render for Add {
         let empty = self.link.read(cx).value().trim().is_empty();
         modal(
             520.,
-            "Add download",
+            t("downloads-add-title"),
             vec![
                 Input::new(&self.link).into_any_element(),
                 folder_line(
                     self.folder.as_deref(),
                     Button::new("add-folder").on_click(cx.listener(|_, _, _, cx| {
-                        pick(false, "Download here", cx, |this: &mut Add, r, _| match r {
-                            Ok(p) => this.folder = Some(p),
-                            Err(e) => this.error = Some(e),
-                        })
+                        pick(
+                            false,
+                            t("downloads-here"),
+                            cx,
+                            |this: &mut Add, r, _| match r {
+                                Ok(p) => this.folder = Some(p),
+                                Err(e) => this.error = Some(e),
+                            },
+                        )
                     })),
                 )
                 .into_any_element(),
@@ -538,25 +552,30 @@ impl Render for Add {
                 .child(
                     Button::new("add-torrent")
                         .ghost()
-                        .label("Torrent file…")
+                        .label(t("downloads-torrent-file"))
                         .on_click(cx.listener(|_, _, _, cx| {
-                            pick(true, "Open torrent", cx, |this: &mut Add, r, cx| match r {
-                                Ok(p) => this.add(p.display().to_string(), cx),
-                                Err(e) => this.error = Some(e),
-                            })
+                            pick(
+                                true,
+                                t("downloads-open-torrent"),
+                                cx,
+                                |this: &mut Add, r, cx| match r {
+                                    Ok(p) => this.add(p.display().to_string(), cx),
+                                    Err(e) => this.error = Some(e),
+                                },
+                            )
                         })),
                 )
                 .child(div().flex_1())
                 .child(
                     Button::new("add-cancel")
                         .ghost()
-                        .label("Cancel")
+                        .label(t("downloads-dialog-cancel"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .child(
                     Button::new("add-ok")
                         .primary()
-                        .label("Download")
+                        .label(t("downloads-download"))
                         .loading(self.busy)
                         .disabled(empty || self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
@@ -766,17 +785,20 @@ impl Render for Installers {
             div()
                 .text_sm()
                 .text_color(theme::text_dim())
-                .child("GOG's own installers, yours to keep. They work without Ludrift.")
+                .child(t("downloads-installers-about"))
                 .into_any_element(),
         ];
         match &self.list {
-            None if self.error.is_none() => {
-                body.push(div().text_sm().child("Asking GOG…").into_any_element())
-            }
+            None if self.error.is_none() => body.push(
+                div()
+                    .text_sm()
+                    .child(t("downloads-asking-gog"))
+                    .into_any_element(),
+            ),
             Some(l) if l.is_empty() => body.push(
                 div()
                     .text_sm()
-                    .child("GOG has none for this game.")
+                    .child(t("downloads-no-installers"))
                     .into_any_element(),
             ),
             Some(list) => {
@@ -790,7 +812,7 @@ impl Render for Installers {
                                 .pt_2()
                                 .text_xs()
                                 .text_color(theme::text_dim())
-                                .child("Extras")
+                                .child(t("downloads-extras"))
                                 .into_any_element(),
                         );
                     }
@@ -838,7 +860,7 @@ impl Render for Installers {
                         Button::new("installers-folder").on_click(cx.listener(|_, _, _, cx| {
                             pick(
                                 false,
-                                "Download here",
+                                t("downloads-here"),
                                 cx,
                                 |this: &mut Installers, r, _| match r {
                                     Ok(p) => this.folder = p,
@@ -855,7 +877,10 @@ impl Render for Installers {
         body.extend(error_line(self.error.as_ref()));
         modal(
             520.,
-            format!("Installers of {}", self.name),
+            tf(
+                "downloads-installers-title",
+                &[("game", (&self.name).into())],
+            ),
             body,
             div()
                 .flex()
@@ -864,15 +889,15 @@ impl Render for Installers {
                 .child(
                     Button::new("installers-cancel")
                         .ghost()
-                        .label("Cancel")
+                        .label(t("downloads-dialog-cancel"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .child(
                     Button::new("installers-ok")
                         .primary()
                         .label(match size {
-                            0 => "Download".to_string(),
-                            s => format!("Download {}", data::size(s)),
+                            0 => t("downloads-download").to_string(),
+                            s => tf("downloads-download-size", &[("size", data::size(s).into())]),
                         })
                         .loading(self.busy)
                         .disabled(self.picked.is_empty() || self.busy)
@@ -892,24 +917,48 @@ pub struct DownloadSettings {
     error: Option<String>,
 }
 
-const LIMITS: [(u64, &str); 8] = [
-    (0, "No limit"),
-    (1024, "1 MB/s"),
-    (2 * 1024, "2 MB/s"),
-    (5 * 1024, "5 MB/s"),
-    (10 * 1024, "10 MB/s"),
-    (25 * 1024, "25 MB/s"),
-    (50 * 1024, "50 MB/s"),
-    (100 * 1024, "100 MB/s"),
+/// The speed limits offered, in KB/s (0: none).
+const LIMITS: [u64; 8] = [
+    0,
+    1024,
+    2 * 1024,
+    5 * 1024,
+    10 * 1024,
+    25 * 1024,
+    50 * 1024,
+    100 * 1024,
 ];
 
-const HOURS: [(&str, &str); 5] = [
-    ("", "At any time"),
-    ("22:00-07:00", "22:00 to 07:00"),
-    ("23:00-07:00", "23:00 to 07:00"),
-    ("00:00-08:00", "00:00 to 08:00"),
-    ("01:00-06:00", "01:00 to 06:00"),
+/// A speed limit as the menu says it: "No limit", "5 MB/s".
+fn limit_words(kb: u64) -> String {
+    match kb {
+        0 => t("downloads-no-limit").into(),
+        kb => format!("{}/s", data::size(kb * 1024)),
+    }
+}
+
+/// The hours offered ("": any time).
+const HOURS: [&str; 5] = [
+    "",
+    "22:00-07:00",
+    "23:00-07:00",
+    "00:00-08:00",
+    "01:00-06:00",
 ];
+
+/// Hours as the menu says them: "At any time", "22:00 to 07:00".
+fn hours_words(hours: &str) -> String {
+    if hours.is_empty() {
+        return t("downloads-any-time").into();
+    }
+    match hours.split_once('-') {
+        Some((from, to)) => tf(
+            "downloads-hours-range",
+            &[("from", from.into()), ("to", to.into())],
+        ),
+        None => hours.to_string(),
+    }
+}
 
 impl DownloadSettings {
     pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> DownloadSettings {
@@ -1024,37 +1073,29 @@ impl Render for DownloadSettings {
                 this.update(cx, |t, cx| t.set(change, cx)).ok();
             }
         };
-        let limit = LIMITS
-            .iter()
-            .find(|(l, _)| *l == c.limit)
-            .map(|(_, t)| t.to_string())
-            .unwrap_or_else(|| format!("{}/s", data::size(c.limit * 1024)));
+        let limit = limit_words(c.limit);
         let hours = c.hours.clone().unwrap_or_default();
-        let hours_shown = HOURS
-            .iter()
-            .find(|(h, _)| *h == hours)
-            .map(|(_, t)| t.to_string())
-            .unwrap_or_else(|| hours.replace('-', " to "));
+        let hours_shown = hours_words(&hours);
         list.children(error_line(self.error.as_ref()))
             .when(!c.has_aria2, |d| {
                 d.child(
                     div()
                         .text_xs()
                         .text_color(theme::danger())
-                        .child("Links and torrents need aria2: install it with your system."),
+                        .child(t("downloads-links-need-aria2")),
                 )
             })
             .child(setting(
-                "Folder",
+                t("downloads-folder"),
                 short(&c.folder),
                 Button::new("downloads-folder")
                     .ghost()
                     .small()
-                    .label("Change…")
+                    .label(t("downloads-change"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         pick(
                             false,
-                            "Download here",
+                            t("downloads-here"),
                             cx,
                             |this: &mut DownloadSettings, r, cx| match r {
                                 Ok(p) => this.set(json!({ "folder": p }), cx),
@@ -1063,16 +1104,16 @@ impl Render for DownloadSettings {
                         )
                     })),
             ))
-            .child(setting("Hours", "Installs and updates too.", {
+            .child(setting(t("downloads-hours"), t("downloads-hours-about"), {
                 let choose = choose.clone();
                 Button::new("downloads-hours")
                     .outline()
                     .small()
                     .label(hours_shown)
                     .dropdown_menu(move |mut menu, _, _| {
-                        for (value, text) in HOURS {
+                        for value in HOURS {
                             menu = menu.item(
-                                PopupMenuItem::new(text)
+                                PopupMenuItem::new(hours_words(value))
                                     .checked(value == hours)
                                     .on_click(choose("hours", value.into())),
                             );
@@ -1080,16 +1121,16 @@ impl Render for DownloadSettings {
                         menu
                     })
             }))
-            .child(setting("Speed", "All links and torrents together.", {
+            .child(setting(t("downloads-speed"), t("downloads-speed-about"), {
                 let (choose, now) = (choose.clone(), c.limit);
                 Button::new("downloads-limit")
                     .outline()
                     .small()
                     .label(limit)
                     .dropdown_menu(move |mut menu, _, _| {
-                        for (value, text) in LIMITS {
+                        for value in LIMITS {
                             menu = menu.item(
-                                PopupMenuItem::new(text)
+                                PopupMenuItem::new(limit_words(value))
                                     .checked(value == now)
                                     .on_click(choose("limit", value.into())),
                             );
@@ -1098,18 +1139,18 @@ impl Render for DownloadSettings {
                     })
             }))
             .child(setting(
-                "At the same time",
-                "The others wait their turn.",
+                t("downloads-at-once"),
+                t("downloads-at-once-about"),
                 self.stepper("at_once", c.at_once, cx),
             ))
             .child(setting(
-                "Connections",
-                "To one server. Fewer when they don't help.",
+                t("downloads-connections"),
+                t("downloads-connections-about"),
                 self.stepper("connections", c.connections, cx),
             ))
             .child(setting(
-                "Keep sending torrents",
-                "Until you've sent as much as you got.",
+                t("downloads-seed"),
+                t("downloads-seed-about"),
                 Switch::new("downloads-seed").checked(c.seed).on_click(
                     cx.listener(|this, on: &bool, _, cx| this.set(json!({ "seed": on }), cx)),
                 ),

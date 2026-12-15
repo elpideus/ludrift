@@ -2,10 +2,27 @@
 //! whose topic ends in `.progress`, with `name`, `done` and `total`, becomes a running job here
 //! until it's done. Views observe the model to draw progress bars.
 
+use crate::i18n::t;
 use gpui_kit::{AppContext as _, Context, Entity};
 use ludrift_core::Engine;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// What a button and a line in Downloads say for what is done ([`Job::doing`]): "Updating",
+/// "Checking files"…
+pub fn label(doing: &str) -> &'static str {
+    match doing {
+        "install" => t("jobs-installing"),
+        "update" => t("jobs-updating"),
+        "repair" => t("jobs-checking"),
+        "move" => t("jobs-moving"),
+        "uninstall" => t("jobs-uninstalling"),
+        "prepare" => t("jobs-preparing"),
+        "wait" => t("jobs-waiting"),
+        "paused" => t("jobs-paused-plain"),
+        _ => t("jobs-downloading"),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
@@ -19,19 +36,20 @@ pub struct Job {
 }
 
 impl Job {
-    /// "Updating", "Checking files"…: what its button and its line in Downloads say.
+    /// What is done, as a key for [`label`] and [`Job::stop_hint`]: install, update, repair, move,
+    /// uninstall, prepare, wait, paused, download.
     pub fn doing(&self) -> &'static str {
         match self.what.as_str() {
-            "install" => "Installing",
-            "update" => "Updating",
-            "repair" => "Checking files",
-            "move" => "Moving",
-            "uninstall" => "Uninstalling",
+            "install" => "install",
+            "update" => "update",
+            "repair" => "repair",
+            "move" => "move",
+            "uninstall" => "uninstall",
             // the Windows folder of a game's first start
-            "prepare" => "Preparing",
-            "wait" => "Waiting",
-            "paused" => "Paused",
-            _ => "Downloading",
+            "prepare" => "prepare",
+            "wait" => "wait",
+            "paused" => "paused",
+            _ => "download",
         }
     }
 
@@ -43,12 +61,12 @@ impl Job {
         )
     }
 
-    /// What its stop button says: what becomes of the work done so far.
+    /// What a stop button says, for what is done ([`Job::doing`]): what becomes of the work so far.
     pub fn stop_hint(doing: &str) -> &'static str {
         match doing {
-            "Moving" => "Stop (it stays where it was)",
-            "Waiting" => "Don't wait",
-            _ => "Stop (what was downloaded stays)",
+            "move" => t("jobs-stop-move"),
+            "wait" => t("jobs-stop-wait"),
+            _ => t("jobs-stop"),
         }
     }
 

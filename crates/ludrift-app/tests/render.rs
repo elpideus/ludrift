@@ -128,6 +128,56 @@ fn the_library_column_resizes_by_its_edge() {
     assert_eq!(px(edge + 180., 600.), DARK_GROUND);
 }
 
+/// The pretend game's shown picture and its ‹, in the page as Ludrift first opens (logical
+/// pixels); the picture viewer's ‹; a blank of the rail, darker while the viewer is open.
+const MEDIA_MAIN: (f32, f32) = (726., 503.);
+const MEDIA_PREV: (f32, f32) = (505., 503.);
+const VIEWER_PREV: (f32, f32) = (36., 436.);
+const RAIL_BLANK: (f32, f32) = (50., 560.);
+
+#[test]
+fn a_picture_opens_on_a_click_and_the_arrows_only_move() {
+    // the second game: another test leaves the first one's "It didn't start" over its page
+    let media = View {
+        pretend: true,
+        media: true,
+        select: Some(2),
+        ..View::default()
+    };
+    // a click on the shown picture shows it over the window
+    let Ok(open) = draw(View {
+        drag: Some((MEDIA_MAIN, MEDIA_MAIN)),
+        ..media
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = open.width() / WINDOW_SIZE.0 as u32;
+    let px =
+        |image: &RgbaImage, (x, y): (f32, f32)| hex(image, (x as u32) * scale, (y as u32) * scale);
+    assert_ne!(px(&open, RAIL_BLANK), DARK_ISLAND);
+    // the viewer's ‹ moves on, and the viewer stays (the click isn't the dark's around it)
+    let moved = draw(View {
+        drag: Some((MEDIA_MAIN, MEDIA_MAIN)),
+        then_click: Some(VIEWER_PREV),
+        ..media
+    })
+    .unwrap();
+    assert_ne!(px(&moved, RAIL_BLANK), DARK_ISLAND);
+    // the page's ‹ (it shows while the pointer is on the picture) moves on and opens nothing
+    let page = draw(View {
+        hover: Some(MEDIA_MAIN),
+        drag: Some((MEDIA_PREV, MEDIA_PREV)),
+        ..media
+    })
+    .unwrap();
+    assert_eq!(px(&page, RAIL_BLANK), DARK_ISLAND);
+    // the last picture is shown: its thumbnail has the frame, the first's doesn't
+    let (first, last) = ((482., 685.), (722., 685.));
+    assert_eq!(px(&page, first), px(&page, (first.0 + 50., first.1)));
+    assert_ne!(px(&page, last), px(&page, (last.0 + 50., last.1)));
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

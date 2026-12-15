@@ -29,6 +29,10 @@ pub struct View {
     pub layout: ludrift_app::data::Layout,
     /// Drags the left mouse button from one point to another (logical pixels) before the picture.
     pub drag: Option<((f32, f32), (f32, f32))>,
+    /// The pointer rests here (logical pixels) before the drag, so what shows on hover shows.
+    pub hover: Option<(f32, f32)>,
+    /// The selected pretend game has three pictures (that don't load: only their places show).
+    pub media: bool,
     /// Shows the first-start setup when it isn't done (else never).
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
@@ -227,6 +231,16 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     }
                     l.games.extend(serde_json::from_value(game));
                 }
+                if view.media {
+                    let shots = ["one", "two", "three"].map(|n| format!("/nonexistent/{n}.jpg"));
+                    l.details.insert(
+                        view.select.unwrap_or(1),
+                        Some(ludrift_core::GameDetails {
+                            screenshots: shots.to_vec(),
+                            ..Default::default()
+                        }),
+                    );
+                }
                 l.selected = Some(view.select.unwrap_or(1));
                 cx.notify();
             })
@@ -398,6 +412,24 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             ..Default::default()
         }));
     };
+    if let Some((x, y)) = view.hover {
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                    position: gpui_kit::point(px(x), px(y)),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .map_err(|e| e.to_string())?;
+        // drawn again with what shows on hover, before the click
+        for _ in 0..5 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
+    }
     if let Some(d) = view.drag {
         drag(&mut cx, d);
     }

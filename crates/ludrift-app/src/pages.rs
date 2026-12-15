@@ -1706,6 +1706,8 @@ pub(crate) fn media(
             .invisible()
             .group_hover("media-main", |s| s.visible())
             .child(Button::new(id).icon(icon).on_click(move |_, _, cx| {
+                // the arrow's alone: the picture under it would open it or play it
+                cx.stop_propagation();
                 lib.update(cx, |l, cx| {
                     let to = if left {
                         l.screenshot + count - 1
@@ -1871,6 +1873,8 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
               _: &gpui_kit::ClickEvent,
               _: &mut Window,
               cx: &mut Context<Shell>| {
+            // the arrow's alone: the dark around the picture would close it
+            cx.stop_propagation();
             this.library.update(cx, |l, cx| {
                 let to = if forward {
                     shown + 1

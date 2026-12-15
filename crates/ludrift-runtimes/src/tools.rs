@@ -227,11 +227,10 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The newest release of a GitHub project: its tag and the bytes of the file whose name ends with
-/// `suffix` (at most 256 MB).
-pub fn fetch_release(repo: &str, suffix: &str) -> Result<(String, Vec<u8>), String> {
-    let agent = agent(Duration::from_secs(300));
-    let text = agent
+/// The newest release of a GitHub project: its tag, and the address of its file whose name ends
+/// with `suffix`.
+pub fn newest_release(repo: &str, suffix: &str) -> Result<(String, String), String> {
+    let text = agent(Duration::from_secs(30))
         .get(format!(
             "https://api.github.com/repos/{repo}/releases/latest"
         ))
@@ -250,9 +249,14 @@ pub fn fetch_release(repo: &str, suffix: &str) -> Result<(String, Vec<u8>), Stri
         .and_then(|a| a["browser_download_url"].as_str())
         .ok_or_else(|| format!("{repo} {tag} has no *{suffix} file"))?
         .to_string();
+    Ok((tag, url))
+}
+
+/// A release file's bytes (at most 256 MB).
+pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    agent
-        .get(&url)
+    agent(Duration::from_secs(300))
+        .get(url)
         .call()
         .map_err(|e| format!("Download failed: {e}"))?
         .body_mut()
@@ -260,7 +264,7 @@ pub fn fetch_release(repo: &str, suffix: &str) -> Result<(String, Vec<u8>), Stri
         .take(256 * 1024 * 1024)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("Download failed: {e}"))?;
-    Ok((tag, bytes))
+    Ok(bytes)
 }
 
 /// Unpacks a Debian package's files (`usr/…`) into `dir`, which is made. Nothing of the package is

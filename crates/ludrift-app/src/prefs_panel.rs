@@ -466,6 +466,19 @@ impl PrefsPanel {
                 },
             );
         }
+        // then whether Twintail has a newer release (GitHub, at most once an hour); offline, the
+        // status stays as it was
+        data::call(
+            &self.engine,
+            "twintail.check",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, _| {
+                if let Ok(v) = r {
+                    this.launchers.twintail = Some(v);
+                }
+            },
+        );
     }
 
     /// Runs a launcher action (sign out, update, open its window), then reads the launchers again.
@@ -818,17 +831,33 @@ impl PrefsPanel {
 
         // Twintail: a launcher with a window of its own
         let twintail_installed = l.twintail.as_ref().is_some_and(|v| v["installed"] == true);
+        // the newest release, when it isn't Ludrift's (none: it is, or it isn't known)
+        let (twintail_current, twintail_newer) = match &l.twintail {
+            Some(v) => match (v["version"].as_str(), v["newest"].as_str()) {
+                (Some(have), Some(newest)) if have == newest => (true, None),
+                (_, newest) => (false, newest.map(str::to_string)),
+            },
+            None => (false, None),
+        };
         let twintail = match &l.twintail {
             None => "…".to_string(),
             Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
-            Some(v) => format!(
-                "{} · {}",
-                v["version"].as_str().unwrap_or(t("prefs-panel-installed")),
-                tf(
+            Some(v) => {
+                let mut parts = vec![
+                    v["version"]
+                        .as_str()
+                        .unwrap_or(t("prefs-panel-installed"))
+                        .to_string(),
+                ];
+                if twintail_current {
+                    parts.push(t("prefs-panel-up-to-date").into());
+                }
+                parts.push(tf(
                     "prefs-panel-games",
-                    &[("count", v["games"].as_u64().unwrap_or(0).into())]
-                )
-            ),
+                    &[("count", v["games"].as_u64().unwrap_or(0).into())],
+                ));
+                parts.join(" · ")
+            }
         };
         let twintail_busy = self.launcher_busy == Some("twintail");
         rows.push(help::row(
@@ -838,15 +867,19 @@ impl PrefsPanel {
             div()
                 .flex()
                 .gap_1()
-                .when(twintail_installed, |d| {
+                // nothing to update when it's the newest
+                .when(twintail_installed && !twintail_current, |d| {
                     d.child(
                         Button::new("update-twintail")
                             .ghost()
                             .small()
-                            .label(if twintail_busy {
-                                t("prefs-panel-updating")
-                            } else {
-                                t("prefs-panel-update")
+                            .label(match (twintail_busy, &twintail_newer) {
+                                (true, _) => t("prefs-panel-updating").to_string(),
+                                (false, Some(newer)) => tf(
+                                    "prefs-panel-update-to",
+                                    &[("version", newer.clone().into())],
+                                ),
+                                (false, None) => t("prefs-panel-update").to_string(),
                             })
                             .disabled(twintail_busy)
                             .on_click(cx.listener(|this, _, _, cx| {

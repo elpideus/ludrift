@@ -375,6 +375,10 @@
   On a narrow window the library's list of games gives way so the game's page keeps at least
   420 pixels; elsewhere it stays as dragged. The media's ‹ › only move: on a picture they opened
   it big too, and in the big view they closed it (fixed, with a render test that clicks them).
+- **Twintail's Update** (Settings, Stores): Ludrift asks GitHub for Twintail's newest release (at
+  most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
+  Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
+  with nothing to show for it).
 - **Both game pages** show what players and critics think (every score out of 100), how many
   play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
   game's DLC: owned first, then what's still to get with its price, discount or date; owned from
@@ -409,7 +413,7 @@
 
 ## Checks
 
-448 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+450 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

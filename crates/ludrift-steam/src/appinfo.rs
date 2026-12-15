@@ -272,6 +272,26 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
             }
             0x02 | 0x03 | 0x04 | 0x06 => {
                 let Some(raw) = r.take(4) else { break };
+                // a logo's size may be a whole number (0x02) or a float (0x03)
+                if path.len() == 4
+                    && path[1] == "common"
+                    && path[2] == "library_assets"
+                    && path[3] == "logo_position"
+                    && (kind == 0x02 || kind == 0x03)
+                {
+                    let bytes = [raw[0], raw[1], raw[2], raw[3]];
+                    let n = if kind == 0x02 {
+                        i32::from_le_bytes(bytes) as f32
+                    } else {
+                        f32::from_le_bytes(bytes)
+                    };
+                    let spot = info.logo.get_or_insert_with(LogoSpot::default);
+                    match key.as_str() {
+                        "width_pct" => spot.width_pct = n,
+                        "height_pct" => spot.height_pct = n,
+                        _ => {}
+                    }
+                }
                 if kind == 0x02
                     && let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key)
                 {
@@ -538,7 +558,7 @@ mod tests {
             "logo_position",
             vec![
                 text("pinned_position", "CenterCenter"),
-                text("width_pct", "41.5"),
+                [&[2u8][..], b"width_pct", &[0], &41i32.to_le_bytes()].concat(),
                 text("height_pct", "60"),
             ],
         );
@@ -555,7 +575,7 @@ mod tests {
             info.logo,
             Some(LogoSpot {
                 pinned: "CenterCenter".into(),
-                width_pct: 41.5,
+                width_pct: 41.,
                 height_pct: 60.,
             })
         );

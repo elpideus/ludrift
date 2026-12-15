@@ -800,7 +800,16 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                 .overflow_y_scrollbar()
                 // whether the Play bar sticks changes as it scrolls
                 .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                .child(hero(&game, ground))
+                .child(hero(
+                    &game,
+                    ground,
+                    // the page's width: the two columns and their margins
+                    main_width + 300. + 16. + 32.,
+                    store
+                        .as_ref()
+                        .and_then(|d| d.as_ref())
+                        .and_then(|d| d.logo_spot.as_ref()),
+                ))
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
                 .child(
@@ -873,9 +882,35 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
 /// How tall the background picture at the top of a game's page is.
 const HERO_HEIGHT: f32 = 260.;
 
-/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it.
-fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
-    let background = match &game.art.hero {
+/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it,
+/// where the art leaves room for it (`spot`, as the game's maker placed it), else at the bottom
+/// left.
+pub(crate) fn hero(
+    game: &Game,
+    ground: Rgba,
+    width: f32,
+    spot: Option<&ludrift_core::LogoSpot>,
+) -> impl IntoElement {
+    hero_of(
+        game.art.hero.as_deref(),
+        game.art.logo.as_deref(),
+        &game.name,
+        ground,
+        width,
+        spot,
+    )
+}
+
+/// The same from its parts: the art, the logo, the name (without a logo).
+pub(crate) fn hero_of(
+    art: Option<&str>,
+    logo: Option<&str>,
+    name: &str,
+    ground: Rgba,
+    width: f32,
+    spot: Option<&ludrift_core::LogoSpot>,
+) -> gpui_kit::Div {
+    let background = match art {
         Some(path) => img(PathBuf::from(path))
             .absolute()
             .inset_0()
@@ -892,18 +927,38 @@ fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
             ))
             .into_any_element(),
     };
-    let title = match &game.art.logo {
+    // the maker's spot and size: a share of the art's width and height. The art (Steam's
+    // 3840×1240) fills the page's width, cut top and bottom to the banner's height
+    let spot = spot.filter(|s| s.width_pct > 0. && s.height_pct > 0.);
+    let (high, wide) = match spot {
+        Some(s) => {
+            let art_height = (width / ART_RATIO).max(HERO_HEIGHT);
+            (
+                (s.height_pct / 100. * art_height).clamp(48., HERO_HEIGHT * 0.62),
+                (s.width_pct / 100. * width).clamp(120., width * 0.7),
+            )
+        }
+        None => (110., 360.),
+    };
+    let title = match logo {
         // as wide as its shape asks at this height, a very wide one smaller
         Some(path) => img(PathBuf::from(path))
-            .h(px(110.))
-            .max_w(px(360.))
+            .h(px(high))
+            .max_w(px(wide))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
         None => div()
             .text_3xl()
             .font_weight(FontWeight::BOLD)
-            .child(game.name.clone())
+            .child(name.to_string())
             .into_any_element(),
+    };
+    let place = div().absolute().inset_0().flex().px(px(24.)).child(title);
+    let place = match spot.map(|s| s.pinned.as_str()) {
+        Some("CenterCenter") => place.items_center().justify_center().pb(px(12.)),
+        Some("UpperCenter") => place.items_start().justify_center().pt(px(24.)),
+        Some("BottomCenter") => place.items_end().justify_center().pb(px(12.)),
+        _ => place.items_end().justify_start().pb(px(12.)),
     };
     div()
         .relative()
@@ -918,8 +973,11 @@ fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
             linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
             linear_color_stop(ground, 1.),
         )))
-        .child(div().absolute().left(px(24.)).bottom(px(12.)).child(title))
+        .child(place)
 }
+
+/// The shape of Steam's wide library art (3840×1240), which logo spots are measured on.
+const ART_RATIO: f32 = 3840. / 1240.;
 
 /// Play, favourite, and how much it's been played.
 fn play_bar(

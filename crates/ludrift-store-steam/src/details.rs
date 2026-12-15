@@ -352,6 +352,33 @@ pub fn protondb(id: &str, cache_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Where a game's logo sits on its wide art, from steamcmd.net's copy of Steam's app info (for
+/// games Ludrift's own Steam hasn't met; only the app id is sent). Kept a month.
+pub fn logo_spot(id: &str, cache_dir: &Path) -> Option<ludrift_core::LogoSpot> {
+    let v = cached_json(
+        &format!("https://api.steamcmd.net/v1/info/{id}"),
+        &cache_dir.join(format!("appinfo-{id}.json")),
+        DAY * 30,
+    )
+    .ok()?;
+    logo_spot_in(&v["data"][id])
+}
+
+/// The logo spot in an app's info: `common/library_assets/logo_position`.
+fn logo_spot_in(app: &Value) -> Option<ludrift_core::LogoSpot> {
+    let p = &app["common"]["library_assets"]["logo_position"];
+    let number = |v: &Value| {
+        v.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| v.as_f64().map(|f| f as f32))
+    };
+    Some(ludrift_core::LogoSpot {
+        pinned: p["pinned_position"].as_str()?.to_string(),
+        width_pct: number(&p["width_pct"])?,
+        height_pct: number(&p["height_pct"])?,
+    })
+}
+
 /// The app's entry of the API's answer: `{"success": true, "data": {…}}`.
 fn fetch(id: &str) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -490,6 +517,16 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_logo_spot_is_read_from_app_info() {
+        let app = serde_json::json!({ "common": { "library_assets": { "logo_position":
+            { "height_pct": "99.3", "pinned_position": "CenterCenter", "width_pct": "100" } } } });
+        let spot = super::logo_spot_in(&app).unwrap();
+        assert_eq!(spot.pinned, "CenterCenter");
+        assert!((spot.height_pct - 99.3).abs() < 0.01 && spot.width_pct == 100.);
+        assert!(super::logo_spot_in(&serde_json::json!({ "common": {} })).is_none());
+    }
 
     #[test]
     fn review_queries_become_steam_addresses() {

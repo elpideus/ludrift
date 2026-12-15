@@ -585,15 +585,20 @@ impl Store for SteamStore {
                 .or_else(|| details::steamspy_rating(id, &cache));
             d.protondb_tier = details::protondb(id, &cache);
             // where the logo goes on the wide art, when Ludrift's Steam has met the game
-            d.logo_spot = id.parse().ok().and_then(|n| {
-                ludrift_steam::logo_spot(&Instance::ludrift().root(), n).map(|l| {
-                    ludrift_core::LogoSpot {
-                        pinned: l.pinned,
-                        width_pct: l.width_pct,
-                        height_pct: l.height_pct,
-                    }
+            // (else from a copy of Steam's app info on the web)
+            d.logo_spot = id
+                .parse()
+                .ok()
+                .and_then(|n| {
+                    ludrift_steam::logo_spot(&Instance::ludrift().root(), n).map(|l| {
+                        ludrift_core::LogoSpot {
+                            pinned: l.pinned,
+                            width_pct: l.width_pct,
+                            height_pct: l.height_pct,
+                        }
+                    })
                 })
-            });
+                .or_else(|| details::logo_spot(id, &cache));
         }
         Ok(d)
     }

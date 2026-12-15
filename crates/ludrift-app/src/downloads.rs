@@ -337,7 +337,7 @@ fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
 }
 
 /// A folder as people write it.
-fn short(folder: &Path) -> String {
+pub(crate) fn short(folder: &Path) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     match folder.strip_prefix(&home) {
         Ok(rest) if home.components().count() > 1 => format!("~/{}", rest.display()),
@@ -346,7 +346,7 @@ fn short(folder: &Path) -> String {
 }
 
 /// Asks for one folder or file with the desktop's picker.
-fn pick<V: 'static>(
+pub(crate) fn pick<V: 'static>(
     file: bool,
     prompt: &'static str,
     cx: &mut Context<V>,
@@ -508,7 +508,7 @@ fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<
         .child(change.ghost().small().label(t("downloads-change")))
 }
 
-fn error_line(error: Option<&String>) -> Option<AnyElement> {
+pub(crate) fn error_line(error: Option<&String>) -> Option<AnyElement> {
     error.map(|e| {
         div()
             .text_sm()
@@ -1031,7 +1031,7 @@ impl DownloadSettings {
 }
 
 /// One setting: its name, a line about it, its control.
-fn setting(
+pub(crate) fn setting(
     label: &'static str,
     about: impl Into<SharedString>,
     control: impl IntoElement,

@@ -508,6 +508,20 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// A game's pictures, to choose by hand.
+    pub fn pictures(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| crate::pictures::Pictures::new(engine, game, name, cx));
+        self.show_dialog(dialog, cx);
+    }
+
+    /// A game's Windows folder: its backups, and making it new.
+    pub fn backups(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| crate::backups::Backups::new(engine, game, name, cx));
+        self.show_dialog(dialog, cx);
+    }
+
     /// The installers and extras of a game owned on GOG (its id there).
     pub fn installers(&mut self, name: String, id: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();

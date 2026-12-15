@@ -1145,6 +1145,30 @@ fn more_menu(
                         }),
                 );
             }
+            {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-prefix-backups"))
+                        .icon(Icon::new(Lucide::ArchiveRestore))
+                        .on_click(move |_, _, cx| {
+                            shell
+                                .update(cx, |s, cx| s.backups(id, name.clone(), cx))
+                                .ok();
+                        }),
+                );
+            }
+            {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-change-pictures"))
+                        .icon(Icon::new(Lucide::Image))
+                        .on_click(move |_, _, cx| {
+                            shell
+                                .update(cx, |s, cx| s.pictures(id, name.clone(), cx))
+                                .ok();
+                        }),
+                );
+            }
             if let Some(app) = steam.clone() {
                 menu = menu.item(
                     PopupMenuItem::new(t("pages-steam-store-page"))

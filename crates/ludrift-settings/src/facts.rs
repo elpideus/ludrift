@@ -7,6 +7,8 @@
 //!   nothing is greyed out by mistake)
 //! - `anticheat`: eac, battleye, or empty
 //! - `gpu_nvidia`, `gpu_amd`, `gpu_intel`: a card of that brand is in the PC; `gpus`: how many
+//! - `vram`: the most video memory one card has, in GiB (0 when unknown)
+//! - `steam_deck`: the PC is a Steam Deck
 
 use crate::value::Value;
 use std::collections::BTreeMap;
@@ -22,7 +24,87 @@ pub const KEYS: &[&str] = &[
     "gpu_amd",
     "gpu_intel",
     "gpus",
+    "vram",
+    "steam_deck",
 ];
+
+/// What the PC is, as facts need it.
+#[derive(Clone, Debug, Default)]
+pub struct Pc {
+    pub gpus: Vec<&'static str>,
+    /// GiB, the most one card has (0: unknown)
+    pub vram: i64,
+    pub steam_deck: bool,
+}
+
+impl Pc {
+    /// This PC, read once: cards and boards don't change while Ludrift runs.
+    pub fn here() -> &'static Pc {
+        static PC: std::sync::OnceLock<Pc> = std::sync::OnceLock::new();
+        PC.get_or_init(|| {
+            let root = Path::new("/");
+            let gpus = gpus(root);
+            let mut vram = vram_mib(root);
+            if vram == 0 && gpus.contains(&"nvidia") {
+                vram = nvidia_vram_mib();
+            }
+            Pc {
+                gpus,
+                vram: (vram as f64 / 1024.).round() as i64,
+                steam_deck: steam_deck(root),
+            }
+        })
+    }
+}
+
+/// The most video memory one card says it has, in MiB (AMD and Intel cards tell /sys; 0 when none
+/// does).
+pub fn vram_mib(root: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(root.join("sys/class/drm")) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with("card") && !name.contains('-')
+        })
+        .filter_map(|e| {
+            std::fs::read_to_string(e.path().join("device/mem_info_vram_total"))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .map_or(0, |bytes| bytes / (1024 * 1024))
+}
+
+/// An NVIDIA card's video memory, in MiB, from its driver's nvidia-smi (0 without it).
+fn nvidia_vram_mib() -> u64 {
+    std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| l.trim().parse::<u64>().ok())
+                .max()
+        })
+        .unwrap_or(0)
+}
+
+/// Whether the PC is a Steam Deck, as its firmware names the machine.
+pub fn steam_deck(root: &Path) -> bool {
+    let read = |f: &str| {
+        std::fs::read_to_string(root.join("sys/class/dmi/id").join(f)).unwrap_or_default()
+    };
+    read("sys_vendor").trim() == "Valve"
+        && matches!(read("product_name").trim(), "Jupiter" | "Galileo")
+}
 
 /// The brands of the graphics cards, from `/sys/class/drm` (`root` is `/`, or a test folder).
 pub fn gpus(root: &Path) -> Vec<&'static str> {
@@ -73,7 +155,8 @@ pub fn cards(root: &Path) -> Vec<String> {
 }
 
 /// The facts for a game whose folder is `dir` (when known).
-pub fn facts(dir: Option<&Path>, gpus: &[&str]) -> BTreeMap<String, Value> {
+pub fn facts(dir: Option<&Path>, pc: &Pc) -> BTreeMap<String, Value> {
+    let gpus = &pc.gpus;
     let mut f = BTreeMap::new();
     let features = dir.filter(|d| d.is_dir()).map(ludrift_steam::scan);
     let known = features.is_some();
@@ -89,7 +172,14 @@ pub fn facts(dir: Option<&Path>, gpus: &[&str]) -> BTreeMap<String, Value> {
         f.insert(format!("gpu_{brand}"), Value::Bool(gpus.contains(&brand)));
     }
     f.insert("gpus".into(), Value::Int(gpus.len() as i64));
+    f.insert("vram".into(), Value::Int(pc.vram));
+    f.insert("steam_deck".into(), Value::Bool(pc.steam_deck));
     f
+}
+
+/// The PC's facts alone (no game folder): what a profile's suggestions and presets may depend on.
+pub fn of_pc(pc: &Pc) -> BTreeMap<String, Value> {
+    facts(None, pc)
 }
 
 #[cfg(test)]
@@ -109,7 +199,27 @@ mod tests {
         let g = gpus(d.path());
         assert_eq!(g.len(), 2);
         assert_eq!(cards(d.path()), ["10de:2504", "8086:2504"]);
+        // an AMD-style card tells its memory; the board says Steam Deck
+        std::fs::write(
+            d.path()
+                .join("sys/class/drm/card1/device/mem_info_vram_total"),
+            "17163091968\n",
+        )
+        .unwrap();
+        let dmi = d.path().join("sys/class/dmi/id");
+        std::fs::create_dir_all(&dmi).unwrap();
+        std::fs::write(dmi.join("sys_vendor"), "Valve\n").unwrap();
+        std::fs::write(dmi.join("product_name"), "Galileo\n").unwrap();
+        assert_eq!(vram_mib(d.path()), 16368);
+        assert!(steam_deck(d.path()));
+        let g = Pc {
+            gpus: g,
+            vram: 16,
+            steam_deck: true,
+        };
         let f = facts(None, &g);
+        assert_eq!(f["vram"], Value::Int(16));
+        assert_eq!(f["steam_deck"], Value::Bool(true));
         assert_eq!(
             f["dlss"],
             Value::Bool(true),

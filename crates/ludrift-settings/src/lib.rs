@@ -3,6 +3,7 @@
 //! Ludrift module, so its actions reach the window, the terminal and AI assistants.
 
 pub mod clock;
+pub mod community;
 pub mod config;
 pub mod facts;
 pub mod fixes;
@@ -123,7 +124,8 @@ pub fn find_or_create(
         store_id: None,
     };
     let mut game = GameConfig::new(paths, &key, info);
-    for (k, v) in resolve::start_values(profile, app.new_games) {
+    let pc = facts::of_pc(facts::Pc::here());
+    for (k, v) in resolve::start_values(profile, app.new_games, &pc) {
         game.set(&k, Some(v));
     }
     if !dry_run {

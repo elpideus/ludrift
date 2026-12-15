@@ -347,3 +347,181 @@ impl Render for PictureSettings {
             .children(error_line(self.error.as_ref()))
     }
 }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct ProfileList {
+    updated: Option<u64>,
+    automatic: bool,
+    profiles: Vec<Value>,
+    waiting: Vec<WaitingProfile>,
+    repository: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct WaitingProfile {
+    name: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct Updated {
+    new: Vec<String>,
+    updates: Vec<String>,
+}
+
+/// The Game profiles section: the community's profiles (`profiles.*`), when they were last
+/// downloaded, and whether their updates are taken as they come.
+pub struct ProfileSettings {
+    engine: Arc<Engine>,
+    list: Option<ProfileList>,
+    /// Downloading now.
+    busy: bool,
+    error: Option<String>,
+    note: Option<String>,
+}
+
+impl ProfileSettings {
+    pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> ProfileSettings {
+        let s = ProfileSettings {
+            engine,
+            list: None,
+            busy: false,
+            error: None,
+            note: None,
+        };
+        s.load(cx);
+        s
+    }
+
+    fn load(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "profiles.list",
+            Value::Null,
+            cx,
+            |this: &mut ProfileSettings, r: Result<ProfileList, String>, _| match r {
+                Ok(l) => this.list = Some(l),
+                Err(e) => this.error = Some(e),
+            },
+        );
+    }
+
+    fn update(&mut self, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.error = None;
+        self.note = None;
+        data::call(
+            &self.engine,
+            "profiles.update",
+            Value::Null,
+            cx,
+            |this: &mut ProfileSettings, r: Result<Updated, String>, cx| {
+                this.busy = false;
+                match r {
+                    Ok(u) if u.new.is_empty() && u.updates.is_empty() => {
+                        this.note = Some(t("more-settings-profiles-current").into())
+                    }
+                    Ok(u) => {
+                        this.note = Some(tf(
+                            "more-settings-profiles-got",
+                            &[
+                                ("new", u.new.len().into()),
+                                ("updates", u.updates.len().into()),
+                            ],
+                        ))
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                this.load(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    fn set_automatic(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.error = None;
+        data::call(
+            &self.engine,
+            "profiles.automatic",
+            json!({ "on": on }),
+            cx,
+            |this: &mut ProfileSettings, r: Result<Value, String>, cx| {
+                if let Err(e) = r {
+                    this.error = Some(e);
+                }
+                this.load(cx);
+            },
+        );
+    }
+}
+
+impl Render for ProfileSettings {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = div().flex().flex_col().gap_2();
+        let Some(l) = self.list.clone() else {
+            return list.children(error_line(self.error.as_ref()));
+        };
+        let state = match l.updated {
+            Some(at) => tf(
+                "more-settings-profiles-count",
+                &[
+                    ("count", l.profiles.len().into()),
+                    (
+                        "ago",
+                        match crate::notices::now().saturating_sub(at) {
+                            0..60 => t("more-settings-profiles-just").to_string(),
+                            _ => crate::notices::ago(at, crate::notices::now()),
+                        }
+                        .into(),
+                    ),
+                ],
+            ),
+            None => t("more-settings-profiles-never").into(),
+        };
+        let repository = l.repository.clone();
+        list.child(setting(
+            t("more-settings-profiles"),
+            state,
+            Button::new("profiles-update")
+                .ghost()
+                .small()
+                .label(t("more-settings-profiles-update"))
+                .loading(self.busy)
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
+        ))
+        .child(setting(
+            t("more-settings-profiles-auto"),
+            t("more-settings-profiles-auto-what"),
+            Switch::new("profiles-auto")
+                .checked(l.automatic)
+                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
+        ))
+        .when(!l.waiting.is_empty() && !l.automatic, |d| {
+            let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
+            d.child(div().text_xs().text_color(theme::accent()).child(tf(
+                "more-settings-profiles-waiting",
+                &[("names", names.join(", ").into())],
+            )))
+        })
+        .child(setting(
+            t("more-settings-profiles-share"),
+            t("more-settings-profiles-share-how"),
+            Button::new("profiles-repository")
+                .ghost()
+                .small()
+                .label(t("more-settings-profiles-open"))
+                .on_click(move |_, _, _| crate::pages::open(&repository)),
+        ))
+        .children(self.note.clone().map(|n| {
+            div()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(n)
+                .into_any_element()
+        }))
+        .children(error_line(self.error.as_ref()))
+    }
+}

@@ -29,6 +29,23 @@
     to check with Play, then: "Ludrift will take it from here." Nothing has been moved here.
 - **Ludrift's settings reach every game it starts** (Steam games through their launch options, all
   others through `ludrift-run --game=…`), with custom launch options and variables as the fallback.
+- **Community game profiles** (your answer of 15 Dec 2026: the GitHub repository
+  `elpideus/ludrift-profiles`, prepared in `/mnt/Storage/Development/ludrift-profiles`, not pushed).
+  Ludrift downloads the repository's signed bundle a minute after it starts and twice a day (never
+  while a game starts), and uses it only when its signature matches the key in its code. A new
+  profile goes in at once; a newer version waits in the game's settings with what it changes (Take
+  it, then Undo for a week), unless Settings → Game profiles takes updates automatically. Profiles
+  now name Epic and GOG games too, say which Proton they were tried with, give suggestions for some
+  PCs only (`when = "steam_deck"`, `vram<8`: the PC's facts now include the Steam Deck and video
+  memory), and offer presets, picked by hand in the game's settings (the window had no preset choice
+  before). **Share** in a game's settings copies the game's settings as a profile, saves it to a
+  file, or opens GitHub with it filled in (a new file, or an issue for a change); only settings
+  profiles may suggest go in, nothing that names this PC's paths or programs. Commands: `profiles
+  update | list | take | undo | draft | export | automatic`, `settings preset`; `ludrift-run
+  --sign` and `--new-profiles-key` for the repository's checks. The repository holds GSet's 12
+  profiles, the format and a short guide, the CC BY-SA 4.0 license, and the checks (they build the
+  checker from Ludrift's code on GitHub, then bundle and sign on `main`). The signing key is in
+  `~/.local/share/ludrift-signing/` (only you can read it).
 - **The library.** Games from Ludrift's launchers and games you add yourself. Statuses, ratings, notes,
   favourites, hidden games, collections, a random pick, play sessions Ludrift records itself. Web art
   is fetched once into `~/.cache/ludrift/art`.
@@ -326,19 +343,21 @@
 
 ## Checks
 
-304 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+311 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 
 ## Waiting on your answers (docs/QUESTIONS.md)
 
-- where community profiles live (6), an IsThereAnyDeal key (7)
+- an IsThereAnyDeal key (7)
 
 ## Next
 
-What the spec wants in version 1 and isn't there yet, in the order I plan it:
-
-1. community profiles (question 6)
+Everything the spec lists for version 1 is in. For profiles to reach other people, three steps of
+yours: put Ludrift's code on GitHub as `elpideus/ludrift` (public), create `elpideus/ludrift-profiles`
+and push the prepared folder, and add the repository secret `LUDRIFT_PROFILES_KEY` (the text of
+`~/.local/share/ludrift-signing/profiles.key`). Until then, the profile download fails quietly and
+nothing else changes.
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

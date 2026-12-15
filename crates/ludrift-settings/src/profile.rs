@@ -23,28 +23,40 @@ pub struct Profile {
     pub id: String,
     pub version: u32,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steam: Vec<u64>,
-    #[serde(default)]
+    /// the game's ids in the Epic store (legendary's app names)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epic: Vec<String>,
+    /// the game's GOG product ids
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gog: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
-    #[serde(default)]
+    /// the Proton the suggestions were tried with ("GE-Proton10-25")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proton: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// Ludrift settings that don't apply to this game
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hide: Vec<String>,
     /// why settings were taken out (shown next to a value you still have for one)
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub removed: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub suggest: BTreeMap<String, Suggestion>,
     /// extra choices for Ludrift's settings
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, Vec<ChoiceDef>>,
     /// settings of this game's own
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, ProfileSetting>,
+    /// named sets of values to pick by hand for this game ("Steam Deck")
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presets: BTreeMap<String, ProfilePreset>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -53,6 +65,19 @@ pub struct Suggestion {
     pub value: Value,
     #[serde(default)]
     pub why: String,
+    /// only on PCs where this holds (`steam_deck`, `vram<8`, `gpu_nvidia`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+}
+
+/// A preset a profile offers: picked by hand like your own, never on its own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfilePreset {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub help: String,
+    pub values: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -90,6 +115,28 @@ impl Profile {
 
     pub fn suggestion(&self, key: &str) -> Option<&Suggestion> {
         self.suggest.get(key)
+    }
+
+    /// The suggestions that hold on a PC with these facts (see `facts::of_pc`).
+    pub fn suggestions_for<'a>(
+        &'a self,
+        facts: &'a BTreeMap<String, Value>,
+    ) -> impl Iterator<Item = (&'a String, &'a Suggestion)> + 'a {
+        self.suggest.iter().filter(move |(_, s)| {
+            s.when
+                .as_deref()
+                .is_none_or(|w| crate::when::When::parse(w).is_ok_and(|w| w.holds(facts)))
+        })
+    }
+
+    /// Whether the profile describes this store's game.
+    pub fn describes(&self, store: &str, id: &str) -> bool {
+        match store {
+            "steam" => id.parse().is_ok_and(|n: u64| self.steam.contains(&n)),
+            "gog" => id.parse().is_ok_and(|n: u64| self.gog.contains(&n)),
+            "epic" => self.epic.iter().any(|e| e == id),
+            _ => false,
+        }
     }
 
     /// Everything a profile must get right before Ludrift uses it.
@@ -155,16 +202,47 @@ impl Profile {
             }
         }
         let schema = crate::schema::Schema::for_game(Some(self));
-        for (key, s) in &self.suggest {
+        let suggestable = |key: &str, v: &Value, at: &str| -> Result<(), String> {
             let def = schema
                 .get(key)
-                .ok_or_else(|| format!("suggest.{key}: no such setting"))?;
+                .ok_or_else(|| format!("{at}: no such setting"))?;
             if !def.suggestable {
+                return Err(format!("{at}: profiles can't suggest this setting"));
+            }
+            fits(def, v).map_err(|e| format!("{at}: {e}"))
+        };
+        for (key, s) in &self.suggest {
+            suggestable(key, &s.value, &format!("suggest.{key}"))?;
+            if let Some(w) = &s.when {
+                let w =
+                    crate::when::When::parse(w).map_err(|e| format!("suggest.{key}.when: {e}"))?;
+                if let Some(k) = w.keys().find(|k| !crate::facts::KEYS.contains(k)) {
+                    return Err(format!(
+                        "suggest.{key}.when: “{k}” isn't something Ludrift knows about the PC ({})",
+                        crate::facts::KEYS.join(", ")
+                    ));
+                }
+            }
+        }
+        for (id, p) in &self.presets {
+            if id.is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
                 return Err(format!(
-                    "suggest.{key}: profiles can't suggest this setting"
+                    "presets.{id}: use lower-case letters, digits and -"
                 ));
             }
-            fits(def, &s.value).map_err(|e| format!("suggest.{key}: {e}"))?;
+            if p.name.trim().is_empty() {
+                return Err(format!("presets.{id}: needs a name"));
+            }
+            if p.values.is_empty() {
+                return Err(format!("presets.{id}: has no values"));
+            }
+            for (key, v) in &p.values {
+                suggestable(key, v, &format!("presets.{id}.values.{key}"))?;
+            }
         }
         for (key, extra) in &self.options {
             let def = builtin
@@ -302,6 +380,11 @@ impl Profiles {
     pub fn for_steam(&self, steam: u64) -> Option<&Profile> {
         self.by_id.values().find(|p| p.steam.contains(&steam))
     }
+
+    /// The profile of a store's game (steam, epic, gog).
+    pub fn for_store(&self, store: &str, id: &str) -> Option<&Profile> {
+        self.by_id.values().find(|p| p.describes(store, id))
+    }
 }
 
 /// Where profiles come from, lowest priority first: the downloaded set, a folder named by
@@ -350,6 +433,10 @@ pub enum Change {
         key: String,
         label: String,
         choice: String,
+    },
+    NewPreset {
+        id: String,
+        name: String,
     },
     Notes {
         notes: Vec<String>,
@@ -439,6 +526,14 @@ pub fn diff(old: &Profile, new: &Profile) -> Vec<Change> {
             }
         }
     }
+    for (id, p) in &new.presets {
+        if !old.presets.contains_key(id) {
+            out.push(Change::NewPreset {
+                id: id.clone(),
+                name: p.name.clone(),
+            });
+        }
+    }
     if old.notes != new.notes {
         out.push(Change::Notes {
             notes: new.notes.clone(),
@@ -525,7 +620,7 @@ pub fn check_dir(dir: &Path) -> (BTreeMap<String, (Profile, String)>, Vec<String
         Err(e) => return (ok, vec![format!("{}: {e}", dir.display())]),
     };
     files.sort();
-    let mut steam: BTreeMap<u64, String> = BTreeMap::new();
+    let mut ids: BTreeMap<String, String> = BTreeMap::new();
     for f in files {
         let name = f
             .file_name()
@@ -558,9 +653,15 @@ pub fn check_dir(dir: &Path) -> (BTreeMap<String, (Profile, String)>, Vec<String
                 p.id
             ));
         }
-        for id in &p.steam {
-            if let Some(other) = steam.insert(*id, p.id.clone()) {
-                problems.push(format!("{name}: Steam id {id} is also in {other}.toml"));
+        let store_ids = p
+            .steam
+            .iter()
+            .map(|i| format!("Steam id {i}"))
+            .chain(p.gog.iter().map(|i| format!("GOG id {i}")))
+            .chain(p.epic.iter().map(|i| format!("Epic id {i}")));
+        for id in store_ids {
+            if let Some(other) = ids.insert(id.clone(), p.id.clone()) {
+                problems.push(format!("{name}: {id} is also in {other}.toml"));
             }
         }
         ok.insert(p.id.clone(), (p, text));
@@ -658,8 +759,12 @@ pub fn install_bundle(paths: &crate::paths::Paths, b: &Bundle, apply_updates: bo
         if g.info.profile.is_some() || g.info.script.is_some() {
             continue;
         }
-        let Some(steam) = g.info.steam else { continue };
-        if let Some(p) = all.for_steam(steam) {
+        let found = match (g.info.steam, &g.info.store, &g.info.store_id) {
+            (Some(steam), _, _) => all.for_steam(steam),
+            (None, Some(store), Some(id)) => all.for_store(store, id),
+            _ => None,
+        };
+        if let Some(p) = found {
             let mut info = g.info.clone();
             info.profile = Some(p.id.clone());
             if info.engine.is_none() {

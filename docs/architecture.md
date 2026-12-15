@@ -207,7 +207,7 @@ only where they're shown.
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
 | `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
-| `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module |
+| `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module; `community.rs` downloads the community's signed profiles and shares yours |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |
 | `ludrift-detect` | core | `system.info`; later, game file scanning |
 | `ludrift-cli` | modules, mcp | The `ludrift` command. Commands come from the action list |

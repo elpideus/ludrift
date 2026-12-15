@@ -694,7 +694,7 @@ mod tests {
             game.set(k, Some(v.clone()));
         }
         let schema = Schema::for_game(None);
-        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         build(&schema, &r, &info, &cmd(), &[], host)
     }
 
@@ -764,7 +764,7 @@ mod tests {
         game.set("graphics_api", Some("vulkan".into()));
         game.set("vsync", Some("off".into()));
         let schema = Schema::for_game(None);
-        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let p = build(&schema, &r, &info, &c, &[], &Host::default());
         assert!(!p.argv.contains(&"-force-d3d11".to_string()));
         assert_eq!(p.argv.last().map(String::as_str), Some("-force-vulkan"));
@@ -810,7 +810,7 @@ mod tests {
         game.set("upscaler", Some("integer".into()));
         game.set("mouse", Some("gamescope".into()));
         let schema = Schema::for_game(None);
-        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let screens = [Screen {
             name: "DP-2".into(),
             description: String::new(),
@@ -847,7 +847,7 @@ mod tests {
         game.set("gamescope", Some(true.into()));
         game.set("gamescope_render", Some("800x600".into()));
         let schema = Schema::for_game(None);
-        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let screens = [Screen {
             name: "DP-2".into(),
             description: String::new(),
@@ -894,7 +894,7 @@ mod tests {
                 Some("A=1 'B=two words' DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=off".into()),
             );
             let schema = Schema::for_game(None);
-            let r = crate::resolve::resolve(&schema, &app, &game, None);
+            let r = crate::resolve::resolve(&schema, &app, &game, None, None);
             let incoming: Vec<String> = [
                 "mangohud",
                 "--dlsym",
@@ -947,7 +947,7 @@ mod tests {
             game.set(k, Some(v.clone()));
         }
         let schema = Schema::of(None, Runner::of(&info));
-        let r = crate::resolve::resolve(&schema, &app, &game, None);
+        let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let incoming: Vec<String> = incoming.iter().map(|s| s.to_string()).collect();
         build(&schema, &r, &info, &incoming, &[], host)
     }

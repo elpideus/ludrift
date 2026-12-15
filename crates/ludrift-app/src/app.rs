@@ -12,7 +12,7 @@
 
 use crate::WINDOW_SIZE;
 use crate::asks::{Asked, Asks};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::notices::{NoticeEvent, Notices};
 use crate::open::Open;
 use crate::shell::{self, Shell};
@@ -35,6 +35,8 @@ const IDLE: Duration = Duration::from_secs(5);
 const ASK_STORES: Duration = Duration::from_secs(6 * 3600);
 /// How often the library syncs with the other computers, when a sync folder is set.
 const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often the community's game profiles are downloaded again (first a minute after the start).
+const PROFILES_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 /// What the program keeps besides its windows.
 pub struct LudriftApp {
@@ -198,6 +200,54 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
                     }
                 })
                 .await;
+        }
+    })
+    .detach();
+    // the community's game profiles: a minute after the start, then twice a day (never while a game
+    // starts: launches don't wait for this). Updates that wait for the user get a notification.
+    let profiles = engine.clone();
+    let told = notices.clone();
+    cx.spawn(async move |cx| {
+        let mut wait = Duration::from_secs(60);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = PROFILES_EVERY;
+            let engine = profiles.clone();
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    engine.call(
+                        ludrift_core::Caller::Window,
+                        "profiles.update",
+                        serde_json::Value::Null,
+                    )
+                })
+                .await;
+            let waiting: Vec<String> = match got {
+                Ok(v) if v["taken"] == false => v["updates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(String::from))
+                    .collect(),
+                Ok(_) => Vec::new(),
+                Err(e) => {
+                    log::info!("profiles: {e}");
+                    Vec::new()
+                }
+            };
+            if !waiting.is_empty() {
+                let n = ludrift_core::Notification {
+                    title: t("app-profile-updates").into(),
+                    body: tf(
+                        "app-profile-updates-body",
+                        &[("names", waiting.join(", ").into())],
+                    ),
+                    ..Default::default()
+                };
+                let told = told.clone();
+                cx.update(|cx| told.update(cx, |list, cx| list.push(n, cx)));
+            }
         }
     })
     .detach();

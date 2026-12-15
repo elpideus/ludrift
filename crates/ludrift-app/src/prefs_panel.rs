@@ -106,6 +106,7 @@ pub struct PrefsPanel {
     downloads: Entity<crate::downloads::DownloadSettings>,
     sync: Entity<crate::more_settings::SyncSettings>,
     pictures: Entity<crate::more_settings::PictureSettings>,
+    profiles: Entity<crate::more_settings::ProfileSettings>,
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
@@ -147,11 +148,13 @@ impl PrefsPanel {
         let downloads = cx.new(|cx| crate::downloads::DownloadSettings::new(engine.clone(), cx));
         let sync = cx.new(|cx| crate::more_settings::SyncSettings::new(engine.clone(), cx));
         let pictures = cx.new(|cx| crate::more_settings::PictureSettings::new(engine.clone(), cx));
+        let profiles = cx.new(|cx| crate::more_settings::ProfileSettings::new(engine.clone(), cx));
         let panel = PrefsPanel {
             engine,
             downloads,
             sync,
             pictures,
+            profiles,
             places: Vec::new(),
             menu: None,
             gaming: None,
@@ -1164,6 +1167,8 @@ impl Render for PrefsPanel {
                             .child(self.sync.clone())
                             .child(section(t("more-settings-pictures-title")))
                             .child(self.pictures.clone())
+                            .child(section(t("more-settings-profiles-title")))
+                            .child(self.profiles.clone())
                             .when_some(menu, |d, menu| {
                                 d.child(section(t("prefs-panel-application-menu")))
                                     .child(menu)

@@ -62,7 +62,9 @@ check and bundle a folder of profiles.
   the bundle, Submit opens a pull request page. *(my default; needs the repository name)*
 - **B. Your own server.**
 
-**Your answer (and the repository or address):**
+**Your answer (and the repository or address):** A, a new repository: `elpideus/ludrift-profiles`
+(`gset-profiles` stays as it is). Ludrift's code goes public as `elpideus/ludrift`, so the
+repository's checks can build the checker from it. *(15 Dec 2026)*
 
 ## 7. Store prices: IsThereAnyDeal key
 

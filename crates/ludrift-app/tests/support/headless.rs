@@ -35,6 +35,8 @@ pub struct View {
     pub media: bool,
     /// The selected pretend game isn't installed, and a stopped install left 21 GB of it.
     pub leftover: bool,
+    /// "Stop installing?" is asked for the selected pretend game.
+    pub cancelling: bool,
     /// Shows the first-start setup when it isn't done (else never).
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
@@ -264,6 +266,15 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         bytes: 22_870_000_000,
                     }),
                 );
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if view.cancelling {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.confirm_cancel = Some(l.selected.unwrap_or(1));
                 cx.notify();
             })
         });

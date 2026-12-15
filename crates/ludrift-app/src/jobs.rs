@@ -91,6 +91,8 @@ impl Job {
         match doing {
             "move" => t("jobs-stop-move"),
             "wait" => t("jobs-stop-wait"),
+            // an install asks; one that waits may be one
+            "install" | "paused" => t("jobs-stop-ask"),
             _ => t("jobs-stop"),
         }
     }

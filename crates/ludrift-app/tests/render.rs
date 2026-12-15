@@ -209,6 +209,33 @@ fn what_a_stopped_install_left_is_deleted_only_after_asking() {
     assert_eq!(px(&nothing, RAIL_BLANK), DARK_ISLAND);
 }
 
+/// "Don't stop", in "Stop installing?".
+const DONT_STOP: (f32, f32) = (549., 470.);
+
+#[test]
+fn stopping_an_install_asks_and_dont_stop_only_closes() {
+    let asking = View {
+        pretend: true,
+        cancelling: true,
+        select: Some(2),
+        ..View::default()
+    };
+    let Ok(asked) = draw(asking) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = asked.width() / WINDOW_SIZE.0 as u32;
+    let px =
+        |image: &RgbaImage, (x, y): (f32, f32)| hex(image, (x as u32) * scale, (y as u32) * scale);
+    assert_ne!(px(&asked, RAIL_BLANK), DARK_ISLAND);
+    let closed = draw(View {
+        drag: Some((DONT_STOP, DONT_STOP)),
+        ..asking
+    })
+    .unwrap();
+    assert_eq!(px(&closed, RAIL_BLANK), DARK_ISLAND);
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

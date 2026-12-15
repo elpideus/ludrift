@@ -375,6 +375,11 @@
   On a narrow window the library's list of games gives way so the game's page keeps at least
   420 pixels; elsewhere it stays as dragged. The media's ‹ › only move: on a picture they opened
   it big too, and in the big view they closed it (fixed, with a render test that clicks them).
+- **Stopping an install asks** "Stop installing …?": Stop and delete (what it downloaded is
+  deleted as it stops, the game still held: `game.cancel` with `discard`), Stop and keep (Install
+  goes on from there), or Don't stop. Updates, repairs and moves stop at once, as before; quitting
+  Ludrift keeps what was downloaded. The question shows over a Downloads panel in a window of its
+  own too. A store that can't delete it (GOG) says so in a notification.
 - **What a stopped install left** shows on the game's page: "21 GB downloaded before. Install goes
   on from there.", with Show (its folder) and Delete (asked first: "Delete what was downloaded
   of …?"). Delete removes the folder and the store's own record of it, so the next install starts
@@ -420,7 +425,7 @@
 
 ## Checks
 
-454 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+456 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

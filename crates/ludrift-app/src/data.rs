@@ -230,6 +230,8 @@ pub struct Library {
     pub leftovers: HashMap<i64, Option<Leftover>>,
     /// A game waiting for "Delete what was downloaded?" to be answered.
     pub confirm_discard: Option<i64>,
+    /// A game being installed, waiting for "Stop installing?" (keep or delete) to be answered.
+    pub confirm_cancel: Option<i64>,
     /// News posts per game (empty: none, or the store didn't answer).
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
@@ -394,6 +396,7 @@ impl Library {
             confirm_stop: None,
             leftovers: HashMap::new(),
             confirm_discard: None,
+            confirm_cancel: None,
             screenshot: 0,
             lightbox: None,
             news_filter: HashMap::new(),
@@ -518,6 +521,7 @@ impl Library {
             confirm_stop: None,
             leftovers: HashMap::new(),
             confirm_discard: None,
+            confirm_cancel: None,
             screenshot: 0,
             lightbox: None,
             news_filter: HashMap::new(),
@@ -1025,12 +1029,34 @@ impl Library {
     }
 
     /// Stops what is being done to a game's files; a game Steam updates before it starts isn't
-    /// started.
+    /// started. An install asks first whether what it downloaded stays.
     pub fn cancel(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.play.has_session(id) {
             return self.stop(id, cx);
         }
+        #[derive(Deserialize)]
+        struct Doing {
+            work: Option<String>,
+        }
         let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.work",
+            game,
+            cx,
+            move |this, result: Result<Doing, String>, cx| match result {
+                Ok(Doing { work: Some(w) }) if w == "install" => {
+                    this.confirm_cancel = Some(id);
+                    cx.notify();
+                }
+                _ => this.stop_work(id, false, cx),
+            },
+        );
+    }
+
+    /// Stops what is being done to a game's files; with `discard`, what an install downloaded is
+    /// deleted.
+    pub fn stop_work(&mut self, id: i64, discard: bool, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}"), "discard": discard });
         self.call(
             "game.cancel",
             game,

@@ -135,6 +135,7 @@ fn main() {
         }),
         media: has("media"),
         leftover: has("leftover"),
+        cancelling: has("cancelling"),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

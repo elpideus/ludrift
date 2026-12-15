@@ -148,6 +148,16 @@ struct GameRef {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CancelInput {
+    /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Delete what an install downloaded (else it stays, to go on from).
+    #[serde(default)]
+    discard: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlaceInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -1059,14 +1069,23 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.cancel",
-            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there (game.discard deletes it).",
+            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there (game.discard deletes it). With discard, what an install downloaded is deleted.",
             Safety::Changes,
-            |_, g: GameRef| {
+            |_, g: CancelInput| {
                 let (id, name) = with_game(&g.game, |conn, id| {
                     Ok((id, queries::info(conn, id)?.summary.name))
                 })?;
-                care::stop(id, &name).map_err(failed)?;
+                care::stop(id, &name, g.discard).map_err(failed)?;
                 Ok(serde_json::json!({ "game": name, "stopping": true }))
+            },
+        ));
+        r.action(action(
+            "game.work",
+            "What is being done to a game's files now: install, update, repair, move, uninstall (null: nothing).",
+            Safety::Reads,
+            |_, g: GameRef| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                Ok(serde_json::json!({ "work": care::doing(id) }))
             },
         ));
         r.action(action(

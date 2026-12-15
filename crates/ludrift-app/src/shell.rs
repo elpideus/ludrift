@@ -811,12 +811,14 @@ impl Shell {
 
     /// The question before something is lost (uninstalling a game, stopping a running one), and
     /// before a link starts a game.
-    fn confirm(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+    /// Also over a panel in a window of its own, where its Stop asks.
+    pub(crate) fn confirm(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         #[derive(Clone, Copy, PartialEq)]
         enum Ask {
             Stop,
             Uninstall,
             Discard,
+            CancelInstall,
             Start,
         }
         let library = self.library.read(cx);
@@ -824,6 +826,7 @@ impl Shell {
             (library.confirm_stop, Ask::Stop),
             (library.confirm_uninstall, Ask::Uninstall),
             (library.confirm_discard, Ask::Discard),
+            (library.confirm_cancel, Ask::CancelInstall),
             (library.confirm_start, Ask::Start),
         ]
         .into_iter()
@@ -862,13 +865,25 @@ impl Shell {
                 ),
                 t("shell-discard"),
             ),
+            Ask::CancelInstall => (
+                tf("shell-cancel-install-title", &[("game", name.into())]),
+                t("shell-cancel-install-text").to_string(),
+                t("shell-cancel-install-delete"),
+            ),
             Ask::Start => (
                 tf("shell-start-title", &[("game", name.into())]),
                 t("shell-start-text").to_string(),
                 t("shell-play"),
             ),
         };
-        let close = |accept: bool| {
+        // the answers: no, the middle one (an install's "keep"), yes
+        #[derive(Clone, Copy, PartialEq)]
+        enum Answer {
+            No,
+            Keep,
+            Yes,
+        }
+        let close = |answer: Answer| {
             move |this: &mut Shell,
                   _: &gpui_kit::ClickEvent,
                   _: &mut Window,
@@ -877,12 +892,14 @@ impl Shell {
                     l.confirm_stop = None;
                     l.confirm_uninstall = None;
                     l.confirm_discard = None;
+                    l.confirm_cancel = None;
                     l.confirm_start = None;
                     match ask {
-                        _ if !accept => {}
+                        _ if answer == Answer::No => {}
                         Ask::Stop => l.stop(id, cx),
                         Ask::Uninstall => l.uninstall(id, cx),
                         Ask::Discard => l.discard(id, cx),
+                        Ask::CancelInstall => l.stop_work(id, answer == Answer::Yes, cx),
                         Ask::Start => l.launch(id, cx),
                     }
                     cx.notify();
@@ -901,6 +918,8 @@ impl Shell {
                 .child(
                     div()
                         .w(px(420.))
+                        // a panel's own window can be narrower
+                        .max_w(gpui_kit::relative(0.94))
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -920,9 +939,20 @@ impl Shell {
                                 .child(
                                     Button::new("confirm-cancel")
                                         .ghost()
-                                        .label(t("shell-cancel"))
-                                        .on_click(cx.listener(close(false))),
+                                        .label(match ask {
+                                            Ask::CancelInstall => t("shell-dont-stop"),
+                                            _ => t("shell-cancel"),
+                                        })
+                                        .on_click(cx.listener(close(Answer::No))),
                                 )
+                                .when(ask == Ask::CancelInstall, |d| {
+                                    d.child(
+                                        Button::new("confirm-keep")
+                                            .outline()
+                                            .label(t("shell-cancel-install-keep"))
+                                            .on_click(cx.listener(close(Answer::Keep))),
+                                    )
+                                })
                                 .child(
                                     Button::new("confirm-ok")
                                         .map(|b| match ask {
@@ -930,7 +960,7 @@ impl Shell {
                                             _ => b.danger(),
                                         })
                                         .label(yes)
-                                        .on_click(cx.listener(close(true))),
+                                        .on_click(cx.listener(close(Answer::Yes))),
                                 ),
                         ),
                 )
@@ -1313,6 +1343,7 @@ impl Shell {
             l.confirm_stop.is_some()
                 || l.confirm_uninstall.is_some()
                 || l.confirm_discard.is_some()
+                || l.confirm_cancel.is_some()
                 || l.confirm_start.is_some()
                 || l.choice.is_some()
         };
@@ -1335,6 +1366,7 @@ impl Shell {
                 l.confirm_stop = None;
                 l.confirm_uninstall = None;
                 l.confirm_discard = None;
+                l.confirm_cancel = None;
                 l.confirm_start = None;
                 l.choice = None;
                 cx.notify();
@@ -1550,7 +1582,12 @@ impl Shell {
         self.panel = None;
         cx.notify();
         let shell = cx.entity().downgrade();
-        let (jobs, links, notices) = (self.jobs.clone(), self.links.clone(), self.notices.clone());
+        let (jobs, links, notices, library) = (
+            self.jobs.clone(),
+            self.links.clone(),
+            self.notices.clone(),
+            self.library.clone(),
+        );
         let bounds = gpui_kit::Bounds::centered(None, size(px(460.), px(620.)), cx);
         gpui_kit::open_window(
             WindowOptions {
@@ -1566,7 +1603,12 @@ impl Shell {
             cx,
             move |_, cx| {
                 cx.new(|cx| {
-                    crate::panel_window::PanelWindow::new(shell, p, (jobs, links, notices), cx)
+                    crate::panel_window::PanelWindow::new(
+                        shell,
+                        p,
+                        (jobs, links, notices, library),
+                        cx,
+                    )
                 })
             },
         )

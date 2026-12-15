@@ -65,6 +65,7 @@ pub mod rich;
 pub mod setup;
 pub mod shell;
 pub mod store;
+pub mod store_game;
 pub mod theme;
 pub mod tint;
 pub mod tray;

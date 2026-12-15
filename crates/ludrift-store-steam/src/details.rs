@@ -368,13 +368,41 @@ pub fn protondb(id: &str, cache_dir: &Path) -> Option<String> {
 /// Where a game's logo sits on its wide art, from steamcmd.net's copy of Steam's app info (for
 /// games Ludrift's own Steam hasn't met; only the app id is sent). Kept a month.
 pub fn logo_spot(id: &str, cache_dir: &Path) -> Option<ludrift_core::LogoSpot> {
+    logo_spot_in(&app_info(id, cache_dir)?)
+}
+
+/// The game's logo on Steam's servers (English, the larger one when there is one), from a copy of
+/// Steam's app info on the web (steamcmd.net, kept a month).
+pub fn logo(id: &str, cache_dir: &Path) -> Option<String> {
+    logo_in(id, &app_info(id, cache_dir)?)
+}
+
+/// A copy of Steam's app info for an app, from steamcmd.net (kept a month).
+fn app_info(id: &str, cache_dir: &Path) -> Option<Value> {
     let v = cached_json(
         &format!("https://api.steamcmd.net/v1/info/{id}"),
         &cache_dir.join(format!("appinfo-{id}.json")),
         DAY * 30,
     )
     .ok()?;
-    logo_spot_in(&v["data"][id])
+    Some(v["data"][id].clone()).filter(|a| a.is_object())
+}
+
+/// The logo in an app's info: `common/library_assets_full/library_logo`, else the plain
+/// `logo.png` of older games.
+fn logo_in(id: &str, app: &Value) -> Option<String> {
+    let base = format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/");
+    let full = &app["common"]["library_assets_full"]["library_logo"];
+    let file = full["image2x"]["english"]
+        .as_str()
+        .or_else(|| full["image"]["english"].as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            app["common"]["library_assets"]["library_logo"]
+                .is_string()
+                .then(|| "logo.png".to_string())
+        })?;
+    Some(format!("{base}{file}"))
 }
 
 /// The logo spot in an app's info: `common/library_assets/logo_position`.
@@ -539,6 +567,22 @@ mod tests {
         assert_eq!(spot.pinned, "CenterCenter");
         assert!((spot.height_pct - 99.3).abs() < 0.01 && spot.width_pct == 100.);
         assert!(super::logo_spot_in(&serde_json::json!({ "common": {} })).is_none());
+        let app = serde_json::json!({ "common": { "library_assets_full": { "library_logo": {
+            "image": { "english": "d18a/logo.png" },
+            "image2x": { "english": "d18a/logo_2x.png" } } } } });
+        assert_eq!(
+            super::logo_in("4732690", &app).as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4732690/d18a/logo_2x.png"
+            )
+        );
+        let old = serde_json::json!({ "common": { "library_assets": { "library_logo": "en" } } });
+        assert!(
+            super::logo_in("10", &old)
+                .unwrap()
+                .ends_with("/apps/10/logo.png")
+        );
+        assert!(super::logo_in("10", &serde_json::json!({ "common": {} })).is_none());
     }
 
     #[test]

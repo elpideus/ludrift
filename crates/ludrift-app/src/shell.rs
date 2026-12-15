@@ -202,6 +202,8 @@ pub struct Shell {
     clips: Option<Entity<crate::clips::ClipsPage>>,
     /// The Store page, once opened.
     store: Option<Entity<crate::store::StorePage>>,
+    /// Scrolls a Store game's page (its buy bar sticks past the banner).
+    pub(crate) store_scroll: gpui_kit::ScrollHandle,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
     pub(crate) notices: Entity<crate::notices::Notices>,
     /// The trailer playing in the game page's media, while that item is shown.
@@ -349,6 +351,7 @@ impl Shell {
             game_rows: Default::default(),
             rows_shape: Default::default(),
             details_scroll: gpui_kit::ScrollHandle::new(),
+            store_scroll: gpui_kit::ScrollHandle::new(),
             per_row: std::cell::Cell::new(1),
             jobs,
             links,
@@ -456,15 +459,19 @@ impl Shell {
         cx.subscribe(
             &store,
             |this, _, crate::store::ShowInLibrary(id): &crate::store::ShowInLibrary, cx| {
-                let id = *id;
-                this.page = Page::Library;
-                this.library.update(cx, |l, cx| l.select(id, cx));
-                cx.notify();
+                this.show_in_library(*id, cx);
             },
         )
         .detach();
         self.store = Some(store.clone());
         store
+    }
+
+    /// A library game's page (from the Store).
+    pub(crate) fn show_in_library(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.page = Page::Library;
+        self.library.update(cx, |l, cx| l.select(id, cx));
+        cx.notify();
     }
 
     /// Opens the Store page on a game's prices.
@@ -1380,15 +1387,12 @@ impl Shell {
     /// A trailer stops when its item isn't shown any more (another item, game or page); the
     /// Store's clips stop when it isn't shown.
     fn settle_trailer(&mut self, cx: &mut Context<Self>) {
-        if self.page != Page::Store
-            && let Some(store) = &self.store
-        {
-            store.update(cx, |s, _| s.stop_clips());
-        }
         let l = self.library.read(cx);
-        let here = (l.selected, l.screenshot);
+        let here = (l.current(), l.screenshot);
         let gone = self.trailer.as_ref().is_some_and(|t| {
-            self.page != Page::Library || here != (Some(t.game), t.item) || l.lightbox.is_some()
+            !matches!(self.page, Page::Library | Page::Store)
+                || here != (Some(t.game), t.item)
+                || l.lightbox.is_some()
         });
         if gone {
             self.trailer = None;
@@ -1772,10 +1776,34 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the Store's game page is drawn as the library's: its data comes as a library game's
+        let store_game = match (&self.page, &self.store) {
+            (Page::Store, Some(store)) => store
+                .read(cx)
+                .game_shown()
+                .and_then(|item| crate::data::store_id(&item.app_id).map(|id| (id, item))),
+            _ => None,
+        };
+        let shown = store_game
+            .as_ref()
+            .map(|(id, item)| (*id, item.name.clone()));
+        if self.library.read(cx).store_game != shown {
+            // another game: its page from the top
+            self.store_scroll
+                .set_offset(gpui_kit::point(px(0.), px(0.)));
+            self.library
+                .update(cx, |l, cx| l.show_store_game(shown, cx));
+        }
         self.settle_trailer(cx);
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
-            Page::Store => self.store_page(window, cx).into_any_element(),
+            Page::Store => match store_game {
+                Some((id, item)) => {
+                    let store = self.store_page(window, cx);
+                    crate::store_game::page(self, &store, &item, id, window, cx)
+                }
+                None => self.store_page(window, cx).into_any_element(),
+            },
             Page::Clips => {
                 let engine = self.library.read(cx).engine().clone();
                 self.clips

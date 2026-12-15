@@ -104,6 +104,9 @@ pub struct GameDetails {
     pub protondb_tier: Option<String>,
     /// Where the logo sits on the wide art (`hero`), as the game's maker placed it.
     pub logo_spot: Option<LogoSpot>,
+    /// The game's title as a transparent picture (an https URL), for a page of a game that isn't
+    /// in the library.
+    pub logo: Option<String>,
     /// The store sells a Linux version.
     #[serde(default)]
     pub native_linux: bool,

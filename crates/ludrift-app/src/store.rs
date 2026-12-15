@@ -15,9 +15,7 @@ use gpui_kit::{
     ParentElement, Render, Rgba, SharedString, Subscription, Window, div, img, linear_color_stop,
     linear_gradient, prelude::*, px, relative,
 };
-use ludrift_core::{
-    Engine, GameDetails, Prices, StoreCategory, StoreHome, StoreItem, StoreSection,
-};
+use ludrift_core::{Engine, Prices, StoreCategory, StoreHome, StoreItem, StoreSection};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,8 +68,6 @@ pub struct StorePage {
     lists: HashMap<String, Asked<StoreSection>>,
     /// What a search found, by what was searched.
     results: HashMap<String, Asked<Vec<StoreItem>>>,
-    /// A game's store details, by app id (`Ok(None)`: the store has none).
-    details: HashMap<String, Asked<Option<GameDetails>>>,
     /// Every store's prices, by name.
     prices: HashMap<String, Asked<Prices>>,
     /// Pictures fetched into the cache: their path by URL (`None` while fetching).
@@ -82,12 +78,6 @@ pub struct StorePage {
     feature: usize,
     feature_since: Instant,
     feature_hover: bool,
-    /// The screenshot shown on a game's page.
-    shot: usize,
-    /// Games whose description shows whole (by app id).
-    about_open: std::collections::HashSet<String>,
-    /// The players of the description's clips.
-    clips: crate::rich::Clips,
     /// Each move to another view, to start it scrolled to the top.
     moves: usize,
     /// A Steam action running (its button waits), and what went wrong.
@@ -136,16 +126,12 @@ impl StorePage {
             categories: Vec::new(),
             lists: HashMap::new(),
             results: HashMap::new(),
-            details: HashMap::new(),
             prices: HashMap::new(),
             pics: HashMap::new(),
             pages: HashMap::new(),
             feature: 0,
             feature_since: Instant::now(),
             feature_hover: false,
-            shot: 0,
-            about_open: Default::default(),
-            clips: Default::default(),
             moves: 0,
             opening: false,
             error: None,
@@ -228,7 +214,6 @@ impl StorePage {
     /// Asks for what the view shows, once.
     fn arrive(&mut self, cx: &mut Context<Self>) {
         self.moves += 1;
-        self.shot = 0;
         self.error = None;
         match self.view.clone() {
             View::Home => {
@@ -268,26 +253,8 @@ impl StorePage {
                     );
                 }
             }
-            View::Game(item) => {
-                let id = item.app_id.clone();
-                if !self.details.contains_key(&id) {
-                    self.details.insert(id.clone(), None);
-                    data::call(
-                        &self.engine,
-                        "storefront.details",
-                        json!({ "app_id": id }),
-                        cx,
-                        move |this: &mut StorePage, r: Result<Option<GameDetails>, String>, cx| {
-                            this.details.insert(id.clone(), Some(r));
-                            cx.notify();
-                        },
-                    );
-                }
-                // nothing to compare for a free game
-                if !item.free {
-                    self.want_prices(item.name.clone(), cx);
-                }
-            }
+            // the library asks for what a game's page shows
+            View::Game(_) => {}
             View::Prices(name) => self.want_prices(name, cx),
         }
         cx.notify();
@@ -335,11 +302,6 @@ impl StorePage {
         );
     }
 
-    /// Stops the description's clips (the page isn't shown).
-    pub fn stop_clips(&mut self) {
-        self.clips = Default::default();
-    }
-
     /// A picture's local path, once fetched (asks for it the first time).
     fn pic(&mut self, url: Option<&String>, cx: &mut Context<Self>) -> Option<String> {
         let url = url?;
@@ -364,7 +326,7 @@ impl StorePage {
     }
 
     /// The library game of the same name: its id and whether it's installed.
-    fn owned(&self, name: &str, cx: &gpui_kit::App) -> Option<(i64, bool)> {
+    pub(crate) fn owned(&self, name: &str, cx: &gpui_kit::App) -> Option<(i64, bool)> {
         let name = plain(name);
         self.library
             .read(cx)
@@ -375,7 +337,7 @@ impl StorePage {
     }
 
     /// Opens a game's page in Ludrift's Steam.
-    fn open_in_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_in_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {
         let Ok(app_id) = app_id.parse::<u64>() else {
             return;
         };
@@ -846,310 +808,6 @@ impl StorePage {
         out
     }
 
-    /// A game's page in the shop window.
-    fn game(
-        &mut self,
-        item: &StoreItem,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let details = self
-            .details
-            .get(&item.app_id)
-            .cloned()
-            .flatten()
-            .and_then(|r| r.ok())
-            .flatten();
-        let hero = self.pic(item.hero.as_ref().or(item.capsule.as_ref()), cx);
-        let owned = self.owned(&item.name, cx);
-        let ground = theme::ground();
-        let mut out = Vec::new();
-
-        // the banner: its art, its name, who made it
-        let by = details
-            .as_ref()
-            .map(|d| d.developers.join(", "))
-            .filter(|d| !d.is_empty());
-        let rating = details.as_ref().and_then(|d| d.player_rating.clone());
-        out.push(
-            div()
-                .relative()
-                .w_full()
-                .h(px(260.))
-                .rounded_xl()
-                .overflow_hidden()
-                .bg(theme::card())
-                .children(hero.map(|p| {
-                    img(PathBuf::from(p))
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .rounded_xl()
-                        .object_fit(ObjectFit::Cover)
-                }))
-                .child(div().absolute().inset_0().rounded_xl().bg(linear_gradient(
-                    180.,
-                    linear_color_stop(Rgba { a: 0., ..ground }, 0.3),
-                    linear_color_stop(Rgba { a: 0.95, ..ground }, 1.),
-                )))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(24.))
-                        .right(px(24.))
-                        .bottom(px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_3xl()
-                                .font_weight(FontWeight::BOLD)
-                                .child(item.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .text_sm()
-                                .text_color(theme::text_dim())
-                                .children(by)
-                                .children(item.release.clone())
-                                .children(rating.map(|r| {
-                                    let words = r
-                                        .summary
-                                        .clone()
-                                        .unwrap_or_else(|| format!("{:.1} ★", r.stars));
-                                    div().text_color(theme::accent()).child(words)
-                                })),
-                        ),
-                )
-                .into_any_element(),
-        );
-
-        // the pictures and the words at the left; buying and the facts at the right
-        let left = self.game_media(details.as_ref(), cx);
-        let about = details.as_ref().filter(|d| !d.about.is_empty()).map(|d| {
-            let open = self.about_open.contains(&item.app_id);
-            let shown = if open {
-                d.about.len()
-            } else {
-                crate::rich::fold(&d.about)
-            };
-            let clips = &mut self.clips;
-            let blocks = crate::rich::render(
-                "store-about",
-                &d.about[..shown],
-                &mut |i, block, cx| clips.element("store-clip", i, block, cx),
-                cx,
-            );
-            let app_id = item.app_id.clone();
-            let this = cx.entity().downgrade();
-            let more = (shown < d.about.len()).then(|| {
-                crate::pages::read_more("store-about-more", move |cx| {
-                    this.update(cx, |s, cx| {
-                        s.about_open.insert(app_id.clone());
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(heading(IconName::BookOpen.into(), t("store-about")))
-                .children(blocks)
-                .children(more)
-        });
-        let buy = self.buy_card(item, owned, cx);
-        let facts = facts_card(item, details.as_ref());
-        let wide = window.viewport_size().width > px(1100.);
-        let side = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(buy)
-            .child(facts)
-            .when(wide, |d| d.w(px(340.)).flex_none());
-        let main = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .children(left)
-            .children(about);
-        out.push(if wide {
-            div()
-                .flex()
-                .items_start()
-                .gap_5()
-                .child(main)
-                .child(side)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(side)
-                .child(main)
-                .into_any_element()
-        });
-        out
-    }
-
-    /// A game's screenshots: one large, the rest small below it.
-    fn game_media(
-        &mut self,
-        details: Option<&GameDetails>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let shots: Vec<String> = details?.screenshots.iter().take(16).cloned().collect();
-        if shots.is_empty() {
-            return None;
-        }
-        let shown = self.shot.min(shots.len() - 1);
-        let big = self.pic(shots.get(shown), cx);
-        let thumbs: Vec<AnyElement> = shots
-            .iter()
-            .enumerate()
-            .map(|(i, url)| {
-                let pic = self.pic(Some(url), cx);
-                div()
-                    .id(("store-shot", i))
-                    .w(px(112.))
-                    .h(px(63.))
-                    .flex_none()
-                    .rounded_md()
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .bg(theme::control())
-                    .border_2()
-                    .border_color(if i == shown {
-                        theme::accent()
-                    } else {
-                        gpui_kit::transparent_black().into()
-                    })
-                    .children(pic.map(|p| {
-                        img(PathBuf::from(p))
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shot = i;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .w_full()
-                        .aspect_ratio(16. / 9.)
-                        .rounded_lg()
-                        .overflow_hidden()
-                        .bg(gpui_kit::black())
-                        .children(big.map(|p| {
-                            img(PathBuf::from(p))
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                        })),
-                )
-                .child(
-                    div()
-                        .id("store-shots")
-                        .flex()
-                        .gap_2()
-                        .overflow_x_scroll()
-                        .children(thumbs),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// What it costs, in the library or not, and every store's price.
-    fn buy_card(
-        &mut self,
-        item: &StoreItem,
-        owned: Option<(i64, bool)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let app_id = item.app_id.clone();
-        let steam_button = Button::new("store-open-steam")
-            .small()
-            .icon(Icon::new(gpui_kit::assets::IconName::AppWindow))
-            .label(t("store-open-in-steam"))
-            .tooltip(t("store-open-in-steam-tip"))
-            .loading(self.opening)
-            .disabled(self.opening)
-            .on_click(cx.listener(move |this, _, _, cx| this.open_in_steam(&app_id, cx)));
-        let mine = owned.map(|(id, installed)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .rounded_lg()
-                .bg(theme::control())
-                .child(
-                    Icon::new(gpui_kit::assets::IconName::Library)
-                        .size(px(16.))
-                        .text_color(theme::accent()),
-                )
-                .child(div().flex_1().text_sm().child(if installed {
-                    t("store-installed-long")
-                } else {
-                    t("store-in-library-long")
-                }))
-                .child(
-                    Button::new("store-show-in-library")
-                        .primary()
-                        .small()
-                        .label(t("store-show"))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowInLibrary(id)))),
-                )
-        });
-        let prices = (!item.free).then(|| self.prices_list(&item.name));
-        let card = crate::help::card().p_4().gap_3();
-        card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().flex_1().child(price_tag(item)))
-                .children(item.deck.clone().map(|d| {
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(tf("store-deck", &[("rating", d.into())]))
-                })),
-        )
-        .children(mine)
-        .child(div().flex().gap_2().child(steam_button))
-        .children(
-            self.error
-                .clone()
-                .map(|e| div().text_xs().text_color(theme::danger()).child(e)),
-        )
-        .children(prices.map(|p| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().h(px(1.)).bg(theme::edge()))
-                .child(p)
-        }))
-        .into_any_element()
-    }
-
     /// Every store's price for a name, cheapest first.
     fn prices_list(&self, name: &str) -> AnyElement {
         let body = match self.prices.get(name) {
@@ -1239,13 +897,51 @@ impl Render for StorePage {
                     cx,
                 )
             }
-            View::Game(item) => self.game(&item, window, cx),
+            // the shell draws a game's page (as the library's)
+            View::Game(_) => Vec::new(),
             View::Prices(name) => self.prices_only(&name),
         };
-        // clips not on this view stop
-        self.clips.sweep();
+        let header = self.header(cx);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .rounded_2xl()
+            .overflow_hidden()
+            .bg(theme::island())
+            .child(header)
+            .child(
+                div()
+                    .id(("store-body", self.moves))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(div().flex().flex_col().gap_6().px_6().pb_6().children(body)),
+            )
+    }
+}
+
+impl StorePage {
+    /// The game whose page is shown, when one is (the shell draws it as the library's).
+    pub(crate) fn game_shown(&self) -> Option<StoreItem> {
+        match &self.view {
+            View::Game(item) => Some((**item).clone()),
+            _ => None,
+        }
+    }
+
+    /// Opening a page in Ludrift's Steam: whether it's on its way, and what went wrong.
+    pub(crate) fn steam_state(&self) -> (bool, Option<String>) {
+        (self.opening, self.error.clone())
+    }
+
+    /// Back, the Store's name (home) and the search.
+    pub(crate) fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let at_home = self.view == View::Home;
-        let header = div()
+        div()
             .flex()
             .items_center()
             .gap_3()
@@ -1279,31 +975,13 @@ impl Render for StorePage {
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small()),
                 ),
-            );
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .rounded_2xl()
-            .overflow_hidden()
-            .bg(theme::island())
-            .child(header)
-            .child(
-                div()
-                    .id(("store-body", self.moves))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(div().flex().flex_col().gap_6().px_6().pb_6().children(body)),
             )
+            .into_any_element()
     }
 }
 
 /// A name as compared: lower case, letters and digits only ("DOOM: Eternal" is "doometernal").
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -1416,7 +1094,7 @@ fn price_line(item: &StoreItem) -> AnyElement {
 }
 
 /// The money on a banner or a game's page: larger.
-fn price_tag(item: &StoreItem) -> AnyElement {
+pub(crate) fn price_tag(item: &StoreItem) -> AnyElement {
     let currency = item.currency.clone().unwrap_or_default();
     let big = |text: String| div().text_xl().font_weight(FontWeight::BOLD).child(text);
     if item.coming_soon {
@@ -1455,7 +1133,7 @@ fn price_tag(item: &StoreItem) -> AnyElement {
         .into_any_element()
 }
 
-fn discount_badge(percent: u8) -> AnyElement {
+pub(crate) fn discount_badge(percent: u8) -> AnyElement {
     div()
         .px_1p5()
         .rounded_md()
@@ -1464,73 +1142,6 @@ fn discount_badge(percent: u8) -> AnyElement {
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .child(format!("−{percent}%"))
-        .into_any_element()
-}
-
-/// Who made it, when, what kind, how it runs here.
-fn facts_card(item: &StoreItem, details: Option<&GameDetails>) -> AnyElement {
-    let line = |label: &'static str, value: String| {
-        div()
-            .flex()
-            .gap_3()
-            .text_xs()
-            .child(
-                div()
-                    .w(px(90.))
-                    .flex_none()
-                    .text_color(theme::text_dim())
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().child(value))
-    };
-    let mut lines = Vec::new();
-    if let Some(d) = details {
-        if !d.developers.is_empty() {
-            lines.push(line(t("store-developer"), d.developers.join(", ")));
-        }
-        if !d.publishers.is_empty() {
-            lines.push(line(t("store-publisher"), d.publishers.join(", ")));
-        }
-        if !d.genres.is_empty() {
-            lines.push(line(t("store-genres"), d.genres.join(", ")));
-        }
-    }
-    if let Some(r) = item
-        .release
-        .clone()
-        .or_else(|| details.and_then(|d| d.release_date.clone()))
-    {
-        lines.push(line(t("store-release"), r));
-    }
-    let mut chips: Vec<AnyElement> = Vec::new();
-    if item.linux {
-        chips.push(small_chip(t("store-linux")));
-    }
-    if let Some(tier) = details.and_then(|d| d.protondb_tier.clone()) {
-        chips.push(crate::pages::protondb_chip(
-            &tier,
-            (format!("steam:{}", item.app_id), item.name.clone()),
-        ));
-    }
-    crate::help::card()
-        .p_4()
-        .gap_2()
-        .children(lines)
-        .when(!chips.is_empty(), |d| {
-            d.child(div().pt_1().flex().flex_wrap().gap_2().children(chips))
-        })
-        .into_any_element()
-}
-
-fn small_chip(text: &str) -> AnyElement {
-    div()
-        .px_2()
-        .py(px(3.))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::edge())
-        .text_xs()
-        .child(text.to_string())
         .into_any_element()
 }
 

@@ -272,6 +272,44 @@ pub struct Library {
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
     pub tints: HashMap<String, Option<u32>>,
+    /// Web pictures fetched into the cache: their file by address.
+    pub fetched: HashMap<String, String>,
+    /// The Store's game whose page is shown (its stand-in id, see [`store_id`], and its name): the
+    /// game page's parts draw it as they draw a game of the library.
+    pub store_game: Option<(i64, String)>,
+    /// What helps decide on buying a game, by game.
+    pub buying: Buying,
+}
+
+/// Something asked for: `None` while it comes.
+pub type Asked<T> = Option<Result<T, String>>;
+
+/// What helps decide on buying a game (a Store game's page), by game.
+#[derive(Default)]
+pub struct Buying {
+    pub players: HashMap<i64, Asked<ludrift_core::Players>>,
+    pub videos: HashMap<i64, Asked<Vec<ludrift_core::Video>>>,
+    pub critics: HashMap<i64, Asked<ludrift_core::Critics>>,
+    pub history: HashMap<i64, Asked<ludrift_core::PriceHistory>>,
+    /// The players chart shows the last 30 days (else every month).
+    pub recent_players: bool,
+    /// The kind of video shown ("before_you_buy", "trailer"…; none: the first there is).
+    pub video_kind: Option<String>,
+}
+
+/// The game as the engine names it: `#12` in the library, `steam:46500` for a Store game (its
+/// stand-in id is below zero).
+pub fn reference(id: i64) -> String {
+    if id < 0 {
+        format!("steam:{}", -id)
+    } else {
+        format!("#{id}")
+    }
+}
+
+/// A Store game's stand-in id: its Steam app id, below zero (library games are above it).
+pub fn store_id(app_id: &str) -> Option<i64> {
+    app_id.parse::<i64>().ok().filter(|n| *n > 0).map(|n| -n)
 }
 
 impl Library {
@@ -325,6 +363,9 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
+            fetched: HashMap::new(),
+            store_game: None,
+            buying: Buying::default(),
         };
         library.reload(true, cx);
         library.ask_playing(cx);
@@ -443,6 +484,9 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
+            fetched: HashMap::new(),
+            store_game: None,
+            buying: Buying::default(),
         }
     }
 
@@ -470,7 +514,7 @@ impl Library {
             self.review_cursor.remove(&id);
         }
         let mut input = serde_json::to_value(&q).unwrap_or_default();
-        input["game"] = Value::String(format!("#{id}"));
+        input["game"] = Value::String(reference(id));
         let asked = self.review_query.clone();
         self.call(
             "game.reviews",
@@ -686,6 +730,13 @@ impl Library {
                 this.ways.insert(id, result.unwrap_or_default());
             },
         );
+        self.load_page(id, cx);
+    }
+
+    /// What a game's page shows, asked once: reviews, news, the verdict, prices, the store's
+    /// details.
+    fn load_page(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": reference(id) });
         if !self.reviews.contains_key(&id) {
             self.load_reviews(id, false, cx);
         }
@@ -738,6 +789,64 @@ impl Library {
                     this.details.insert(id, result.ok().flatten());
                 },
             );
+        }
+    }
+
+    /// The game whose page is on screen: the Store's, else the selected one of the library.
+    pub fn current(&self) -> Option<i64> {
+        self.store_game
+            .as_ref()
+            .map(|(id, _)| *id)
+            .or(self.selected)
+    }
+
+    /// The name of the game whose page is on screen.
+    pub fn current_name(&self) -> Option<String> {
+        match &self.store_game {
+            Some((_, name)) => Some(name.clone()),
+            None => self.selected_game().map(|g| g.name.clone()),
+        }
+    }
+
+    /// Shows a Store game's page (`None`: none is shown), asking for what it shows: what a
+    /// library game's page shows, and what helps decide on buying it.
+    pub fn show_store_game(&mut self, game: Option<(i64, String)>, cx: &mut Context<Self>) {
+        if self.store_game == game {
+            return;
+        }
+        // another game's page: its media from the start
+        self.screenshot = 0;
+        self.lightbox = None;
+        self.reading = None;
+        self.media_playing = false;
+        self.media_moved = std::time::Instant::now();
+        self.store_game = game.clone();
+        let Some((id, _)) = game else { return };
+        self.load_page(id, cx);
+        let game = serde_json::json!({ "game": reference(id) });
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.players.entry(id) {
+            e.insert(None);
+            self.call("game.players", game.clone(), cx, move |this, r, _| {
+                this.buying.players.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.videos.entry(id) {
+            e.insert(None);
+            self.call("game.videos", game.clone(), cx, move |this, r, _| {
+                this.buying.videos.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.critics.entry(id) {
+            e.insert(None);
+            self.call("game.critics", game.clone(), cx, move |this, r, _| {
+                this.buying.critics.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.history.entry(id) {
+            e.insert(None);
+            self.call("prices.history", game, cx, move |this, r, _| {
+                this.buying.history.insert(id, Some(r));
+            });
         }
     }
 
@@ -841,7 +950,7 @@ impl Library {
     /// shows the local copies. Each address is asked once.
     /// How many media items the selected game has (trailers, then screenshots).
     pub fn media_count(&self) -> usize {
-        self.selected
+        self.current()
             .and_then(|id| self.details.get(&id))
             .and_then(|d| d.as_ref())
             .map_or(0, |d| d.trailers.len() + d.screenshots.len().min(MAX_SHOTS))
@@ -945,6 +1054,7 @@ impl Library {
                 cx,
                 move |this, result: Result<Fetched, String>, _| {
                     let Ok(f) = result else { return };
+                    this.fetched.insert(url.clone(), f.path.clone());
                     let swap = |a: &mut Option<String>| {
                         if a.as_deref() == Some(url.as_str()) {
                             *a = Some(f.path.clone());

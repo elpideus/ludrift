@@ -599,6 +599,7 @@ impl Store for SteamStore {
                     })
                 })
                 .or_else(|| details::logo_spot(id, &cache));
+            d.logo = details::logo(id, &cache);
         }
         Ok(d)
     }

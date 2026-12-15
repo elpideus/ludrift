@@ -883,7 +883,7 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
 }
 
 /// How tall the background picture at the top of a game's page is.
-const HERO_HEIGHT: f32 = 260.;
+pub(crate) const HERO_HEIGHT: f32 = 260.;
 
 /// The top of the page: the game's wide art fading into the page, with its logo (or name) on it,
 /// where the art leaves room for it (`spot`, as the game's maker placed it), else at the bottom
@@ -1544,7 +1544,7 @@ fn play_mark(size: f32) -> impl IntoElement {
 
 /// Media: trailers and screenshots, one big (in its own shape, 16:9 until known) and all as
 /// thumbnails. It moves on by itself (`Library::tick_media`); a picture opens over the window.
-fn media(
+pub(crate) fn media(
     items: &[MediaItem],
     shown: usize,
     size: Option<(u32, u32)>,
@@ -1707,7 +1707,7 @@ fn media(
 pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let library = shell.library.read(cx);
     let shown = library.lightbox?;
-    let id = library.selected?;
+    let id = library.current()?;
     let items = library
         .details
         .get(&id)
@@ -1720,10 +1720,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         MediaItem::Video { index, .. } => Some(*index),
         MediaItem::Picture(_) => None,
     };
-    let name = library
-        .selected_game()
-        .map(|g| g.name.clone())
-        .unwrap_or_default();
+    let name = library.current_name().unwrap_or_default();
     let step = |forward: bool| {
         move |this: &mut Shell,
               _: &gpui_kit::ClickEvent,
@@ -1891,7 +1888,7 @@ const NEWS_CARD_MIN: f32 = 220.;
 /// News: cards with the post's picture, its title and the start of it, in columns (each card goes
 /// under the shortest). Filters: Steam's own posts (first, when there are some), each site, all. A
 /// card opens the whole post over the window.
-fn news_section(
+pub(crate) fn news_section(
     game: i64,
     news: &[ludrift_core::News],
     width: f32,
@@ -2226,7 +2223,7 @@ fn news_who(n: &ludrift_core::News) -> gpui_kit::Div {
 pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let library = shell.library.read(cx);
     let index = library.reading?;
-    let id = library.selected?;
+    let id = library.current()?;
     let n = library.news.get(&id)?.get(index)?.clone();
     let close = |this: &mut Shell, cx: &mut Context<Shell>| {
         this.library.update(cx, |l, cx| {
@@ -2397,7 +2394,7 @@ fn pill(
 }
 
 /// Reviews: what players wrote, most helpful or newest, with filters, more on request.
-fn reviews_card(
+pub(crate) fn reviews_card(
     game: i64,
     reviews: &[ludrift_core::Review],
     q: &ludrift_core::ReviewQuery,
@@ -2568,7 +2565,7 @@ fn reviews_card(
 }
 
 /// About: the store's description, a paragraph per block.
-fn about(
+pub(crate) fn about(
     shell: &Shell,
     game: i64,
     store: Option<&Option<GameDetails>>,
@@ -2678,7 +2675,7 @@ pub fn read_more(id: &'static str, open: impl Fn(&mut App) + 'static) -> AnyElem
 }
 
 /// System requirements, as the store lists them.
-fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
+pub(crate) fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
     let store = store?;
     let parts: Vec<_> = [
         (t("pages-minimum"), &store.requirements_minimum),
@@ -2862,6 +2859,14 @@ fn links_row(
     if let Some(site) = store.and_then(|d| d.website.clone()) {
         links.push(("Website", t("pages-website"), site));
     }
+    links_line(links, cx)
+}
+
+/// Links to a game elsewhere as a row of chips, each with its site's icon: (key, words, address).
+pub(crate) fn links_line(
+    links: Vec<(&'static str, &'static str, String)>,
+    cx: &mut App,
+) -> Option<gpui_kit::Div> {
     if links.is_empty() {
         return None;
     }
@@ -2919,7 +2924,7 @@ fn links_row(
 }
 
 /// Percent-encoding for a query value.
-fn query(text: &str) -> String {
+pub(crate) fn query(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -2932,7 +2937,7 @@ fn query(text: &str) -> String {
 
 /// "Will it run here?": the verdict as a badge, this PC part by part as ticks, and what else it
 /// rests on as chips (ProtonDB's medal, anti-cheat, Steam Deck). Always open.
-fn verdict_card(
+pub(crate) fn verdict_card(
     verdict: Option<&Option<data::Verdict>>,
     game: (String, String),
 ) -> Option<gpui_kit::Div> {
@@ -3320,7 +3325,7 @@ fn short_card(name: &str) -> String {
 const MAX_OFFERS: usize = 8;
 
 /// Prices: what the game costs in every store, cheapest first. A row opens that offer.
-fn prices_card(
+pub(crate) fn prices_card(
     prices: Option<&Option<Result<ludrift_core::Prices, String>>>,
 ) -> Option<gpui_kit::Div> {
     let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
@@ -3349,7 +3354,7 @@ fn store_name(id: &str) -> String {
     }
 }
 
-fn card(title: &'static str) -> gpui_kit::Div {
+pub(crate) fn card(title: &'static str) -> gpui_kit::Div {
     div()
         .flex()
         .flex_col()

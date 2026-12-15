@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba, SharedString,
     WeakEntity, div, img, prelude::*, px,
 };
-use ludrift_core::{Critics, GameDetails, Players, Score, Video};
+use ludrift_core::{Critics, Dlc, GameDetails, Players, Score, Video};
 use std::path::PathBuf;
 
 /// A card as the game page's: its title, then its parts.
@@ -580,6 +580,276 @@ fn month(at: i64) -> String {
     let date = data::date(at);
     date.split_once(' ')
         .map_or(date.clone(), |(_, rest)| rest.to_string())
+}
+
+/// How many DLC the card shows before "Show all".
+const DLC_FIRST: usize = 6;
+
+/// The DLC the card shows: by its filter, and the first few unless all are asked for. With
+/// how many there are in all (after the filter).
+pub(crate) fn dlc_shown(l: &Library, game: i64) -> (Vec<Dlc>, usize) {
+    let Some(Some(Ok(all))) = l.buying.dlc.get(&game) else {
+        return (Vec::new(), 0);
+    };
+    let kept: Vec<Dlc> = all
+        .iter()
+        .filter(|d| match l.buying.dlc_shown {
+            data::DlcShown::All => true,
+            data::DlcShown::Owned => d.owned == Some(true),
+            data::DlcShown::ToGet => d.owned == Some(false),
+        })
+        .cloned()
+        .collect();
+    let total = kept.len();
+    let shown = if l.buying.dlc_all {
+        kept
+    } else {
+        kept.into_iter().take(DLC_FIRST).collect()
+    };
+    (shown, total)
+}
+
+/// A game's DLC: owned first, then what's still to get (its price, a discount, when it comes),
+/// soundtracks among them. The first few, then "Show all". A click opens its store page.
+pub(crate) fn dlc_card(
+    l: &Library,
+    game: i64,
+    fetched: &std::collections::HashMap<String, String>,
+    library: WeakEntity<Library>,
+) -> Option<AnyElement> {
+    let all = match l.buying.dlc.get(&game)? {
+        None => {
+            return Some(
+                card(t("game-cards-dlc"), Lucide::Puzzle)
+                    .child(note(t("game-cards-dlc-loading")))
+                    .into_any_element(),
+            );
+        }
+        Some(Err(_)) => return None,
+        Some(Ok(v)) if v.is_empty() => return None,
+        Some(Ok(v)) => v,
+    };
+    let (shown, total) = dlc_shown(l, game);
+    let extras = all.iter().filter(|d| !d.soundtrack).count();
+    let owned = all
+        .iter()
+        .filter(|d| !d.soundtrack && d.owned == Some(true))
+        .count();
+    let known = all.iter().any(|d| d.owned.is_some());
+    let soundtracks = all.len() - extras;
+    let mut words: Vec<String> = Vec::new();
+    if known && extras > 0 {
+        words.push(
+            tf(
+                "game-cards-dlc-owned-of",
+                &[("owned", owned.into()), ("count", extras.into())],
+            )
+            .to_string(),
+        );
+    } else if extras > 0 {
+        words.push(tf("game-cards-dlc-count", &[("count", extras.into())]).to_string());
+    }
+    if soundtracks > 0 {
+        words.push(
+            tf(
+                "game-cards-dlc-soundtracks",
+                &[("count", soundtracks.into())],
+            )
+            .to_string(),
+        );
+    }
+    // the filters, when some are owned and some aren't
+    let both =
+        all.iter().any(|d| d.owned == Some(true)) && all.iter().any(|d| d.owned == Some(false));
+    let filters = both.then(|| {
+        let on = l.buying.dlc_shown;
+        div().flex().gap_1().children(
+            [
+                (data::DlcShown::All, "dlc-all", t("game-cards-dlc-all")),
+                (
+                    data::DlcShown::Owned,
+                    "dlc-owned",
+                    t("game-cards-dlc-owned"),
+                ),
+                (
+                    data::DlcShown::ToGet,
+                    "dlc-to-get",
+                    t("game-cards-dlc-to-get"),
+                ),
+            ]
+            .map(|(which, id, words)| {
+                let library = library.clone();
+                toggle(id, words, on == which, move |cx| {
+                    library
+                        .update(cx, |l, cx| {
+                            l.buying.dlc_shown = which;
+                            l.buying.dlc_all = false;
+                            cx.notify();
+                        })
+                        .ok();
+                })
+            }),
+        )
+    });
+    let rows = shown
+        .iter()
+        .enumerate()
+        .map(|(i, d)| dlc_row(i, d, fetched));
+    let rest = total.saturating_sub(shown.len());
+    let more = (rest > 0).then(|| {
+        let library = library.clone();
+        div()
+            .id("dlc-more")
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_xs()
+            .text_color(theme::accent())
+            .cursor_pointer()
+            .hover(|d| d.underline())
+            .child(tf("game-cards-dlc-show-all", &[("count", total.into())]))
+            .child(Icon::new(IconName::ChevronDown).xsmall())
+            .on_click(move |_, _, cx| {
+                library
+                    .update(cx, |l, cx| {
+                        l.buying.dlc_all = true;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+    });
+    Some(
+        card(t("game-cards-dlc"), Lucide::Puzzle)
+            .when(!words.is_empty(), |d| d.child(note(words.join(" · "))))
+            .children(filters)
+            .child(div().flex().flex_col().gap_1().children(rows))
+            .children(more)
+            .into_any_element(),
+    )
+}
+
+/// One DLC: its picture, its name, and whether it's owned (installed), else what it costs.
+fn dlc_row(
+    i: usize,
+    d: &Dlc,
+    fetched: &std::collections::HashMap<String, String>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let picture = d.picture.as_ref().and_then(|u| fetched.get(u)).cloned();
+    let url = d.url.clone();
+    let money = |p: f64| match &d.currency {
+        Some(c) => data::money(p, c),
+        None => format!("{p:.2}"),
+    };
+    let tag = |words: String, tint: Rgba| {
+        div()
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .bg(Rgba { a: 0.15, ..tint })
+            .text_color(tint)
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(words)
+    };
+    // what's said of it: owned (installed), or its price, or when it comes
+    let mut state: Vec<AnyElement> = Vec::new();
+    match d.owned {
+        Some(true) => {
+            state.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .text_color(theme::accent())
+                    .child(Icon::new(IconName::Check).xsmall())
+                    .child(t("game-cards-dlc-owned-one"))
+                    .into_any_element(),
+            );
+            if d.installed == Some(true) {
+                state.push(
+                    div()
+                        .child(t("game-cards-dlc-installed"))
+                        .into_any_element(),
+                );
+            }
+        }
+        _ if d.coming_soon => {
+            state.push(div().child(t("game-cards-dlc-coming")).into_any_element());
+        }
+        _ if d.free => state.push(div().child(t("game-cards-dlc-free")).into_any_element()),
+        _ => {
+            if d.discount > 0 {
+                state.push(tag(format!("−{}%", d.discount), theme::accent()).into_any_element());
+            }
+            if let Some(p) = d.price {
+                state.push(
+                    div()
+                        .text_color(theme::text())
+                        .child(money(p))
+                        .into_any_element(),
+                );
+            }
+            if let Some(r) = d.regular.filter(|_| d.discount > 0) {
+                state.push(div().line_through().child(money(r)).into_any_element());
+            }
+        }
+    }
+    if d.soundtrack {
+        state
+            .push(tag(t("game-cards-dlc-soundtrack").into(), theme::text_dim()).into_any_element());
+    }
+    div()
+        .id(("dlc", i))
+        .flex()
+        .items_center()
+        .gap_2()
+        .p_1()
+        .rounded_lg()
+        .when_some(url, |d, url| {
+            d.cursor_pointer()
+                .hover(|d| d.bg(theme::hover()))
+                .on_click(move |_, _, _| pages::open(&url))
+        })
+        .child(
+            div()
+                .w(px(72.))
+                .h(px(34.))
+                .flex_none()
+                .rounded_md()
+                .overflow_hidden()
+                .bg(theme::control())
+                .when(d.owned == Some(false), |d| d.opacity(0.8))
+                .children(picture.map(|p| {
+                    img(PathBuf::from(p))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                })),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .child(d.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .children(state),
+                ),
+        )
 }
 
 #[cfg(test)]

@@ -742,6 +742,12 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         .chain(
             video_thumbs
                 .into_iter()
+                .chain(
+                    crate::game_cards::dlc_shown(library, game.id)
+                        .0
+                        .into_iter()
+                        .filter_map(|d| d.picture),
+                )
                 .filter(|u| !library.fetched.contains_key(u)),
         )
         .collect();
@@ -857,6 +863,12 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         ),
         crate::game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
         prices_card.map(|c| c.into_any_element()),
+        crate::game_cards::dlc_card(
+            shell.library.read(cx),
+            game.id,
+            &shell.library.read(cx).fetched,
+            lib.clone(),
+        ),
     ]
     .into_iter()
     .flatten()

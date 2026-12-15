@@ -63,6 +63,12 @@ pub fn page(
         .cloned()
         .chain(items.iter().filter_map(|i| i.picture().cloned()))
         .chain(video_thumbs)
+        .chain(
+            game_cards::dlc_shown(library, id)
+                .0
+                .into_iter()
+                .filter_map(|d| d.picture),
+        )
         .filter(|u| u.starts_with("https://"))
         .filter(|u| !library.fetched.contains_key(u))
         .collect();
@@ -154,6 +160,12 @@ pub fn page(
         game_cards::scores_card(critics.as_ref(), d.as_ref(), cx),
         game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
         Some(facts_card(item, d.as_ref(), cx)),
+        game_cards::dlc_card(
+            shell.library.read(cx),
+            id,
+            &shell.library.read(cx).fetched,
+            lib.clone(),
+        ),
     ]
     .into_iter()
     .flatten()

@@ -300,6 +300,22 @@ pub struct Buying {
     pub video_kind: Option<String>,
     /// How far back the price history goes.
     pub history_span: Span,
+    /// A game's DLC (`game.dlc`), owned or not.
+    pub dlc: HashMap<i64, Asked<Vec<ludrift_core::Dlc>>>,
+    /// Which DLC the card shows; back to all with another game.
+    pub dlc_shown: DlcShown,
+    /// The DLC card shows them all (else the first few); back to a few with another game.
+    pub dlc_all: bool,
+}
+
+/// Which of a game's DLC its card shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DlcShown {
+    #[default]
+    All,
+    Owned,
+    /// Not owned yet.
+    ToGet,
 }
 
 /// How far back a chart goes.
@@ -734,6 +750,8 @@ impl Library {
     pub fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.buying.video_kind = None;
+            self.buying.dlc_shown = DlcShown::All;
+            self.buying.dlc_all = false;
             self.review_open.clear();
             self.screenshot = 0;
             self.lightbox = None;
@@ -842,8 +860,14 @@ impl Library {
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.buying.critics.entry(id) {
             e.insert(None);
-            self.call("game.critics", game, cx, move |this, r, _| {
+            self.call("game.critics", game.clone(), cx, move |this, r, _| {
                 this.buying.critics.insert(id, Some(r));
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.buying.dlc.entry(id) {
+            e.insert(None);
+            self.call("game.dlc", game, cx, move |this, r, _| {
+                this.buying.dlc.insert(id, Some(r));
             });
         }
     }
@@ -872,6 +896,8 @@ impl Library {
         }
         // another game's page: its media from the start
         self.buying.video_kind = None;
+        self.buying.dlc_shown = DlcShown::All;
+        self.buying.dlc_all = false;
         self.review_open.clear();
         self.screenshot = 0;
         self.lightbox = None;

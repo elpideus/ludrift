@@ -42,10 +42,62 @@ pub fn version(launcher: &Path) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Fetches Twintail's newest release and puts it in place of the old one. Gives the version.
-pub fn fetch(launcher: &Path) -> Result<String, String> {
-    let (tag, deb) = ludrift_runtimes::tools::fetch_release(REPO, PACKAGE)?;
+/// Brings Ludrift's Twintail to its newest release: fetched and put in place of the old one only
+/// when it isn't that release already. Gives the version, and whether it was fetched.
+pub fn update(launcher: &Path) -> Result<(String, bool), String> {
+    let (tag, url) = ludrift_runtimes::tools::newest_release(REPO, PACKAGE)?;
+    remember_newest(launcher, &tag);
+    if is_current(launcher, &tag) {
+        return Ok((tag, false));
+    }
+    let deb = ludrift_runtimes::tools::download(&url)?;
     put_in_place(launcher, &deb, &tag)?;
+    Ok((tag, true))
+}
+
+/// Ludrift's Twintail is there, and it's release `tag`.
+fn is_current(launcher: &Path, tag: &str) -> bool {
+    program(launcher).is_file() && version(launcher).as_deref() == Some(tag)
+}
+
+/// How long the newest release Twintail's project has is taken as known, before GitHub is asked
+/// again.
+const NEWEST_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+fn newest_file(launcher: &Path) -> PathBuf {
+    launcher.join("newest")
+}
+
+fn remember_newest(launcher: &Path, tag: &str) {
+    let _ = std::fs::create_dir_all(launcher);
+    let _ = std::fs::write(newest_file(launcher), tag);
+}
+
+/// The newest release Twintail's project has, as last asked (`within`: asked no longer ago).
+fn known_newest(launcher: &Path, within: Option<std::time::Duration>) -> Option<String> {
+    let file = newest_file(launcher);
+    if let Some(within) = within {
+        let age = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())?;
+        if age > within {
+            return None;
+        }
+    }
+    std::fs::read_to_string(file)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// The newest release Twintail's project has: GitHub is asked at most once an hour.
+pub fn newest(launcher: &Path) -> Result<String, String> {
+    if let Some(tag) = known_newest(launcher, Some(NEWEST_FOR)) {
+        return Ok(tag);
+    }
+    let (tag, _) = ludrift_runtimes::tools::newest_release(REPO, PACKAGE)?;
+    remember_newest(launcher, &tag);
     Ok(tag)
 }
 
@@ -95,6 +147,8 @@ pub struct Status {
     /// Ludrift has its own Twintail.
     pub installed: bool,
     pub version: Option<String>,
+    /// The newest release Twintail's project has, as last asked (none: not asked yet).
+    pub newest: Option<String>,
     pub program: PathBuf,
     /// Its own data folder.
     pub data: PathBuf,
@@ -109,6 +163,7 @@ fn status() -> Status {
     Status {
         installed: program.is_file(),
         version: version(&launcher),
+        newest: known_newest(&launcher, None),
         program,
         data: data_home(),
         missing: missing_libraries(),
@@ -356,12 +411,20 @@ impl Module for TwintailModule {
             |_, _: NoInput| Ok(status()),
         ));
         r.action(action(
+            "twintail.check",
+            "Asks GitHub for Twintail's newest release (at most once an hour), then shows Ludrift's own Twintail as twintail.status does; `newest` is that release.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                newest(&launcher_dir()).map_err(ActionError::failed)?;
+                Ok(status())
+            },
+        ));
+        r.action(action(
             "twintail.install",
-            "Fetches Twintail (or its newest version) into Ludrift's Launchers folder. Nothing is installed system-wide.",
+            "Fetches Twintail, or its newest release when Ludrift's isn't it, into Ludrift's Launchers folder. Nothing is installed system-wide.",
             Safety::Changes,
             |_, _: NoInput| {
-                let launcher = launcher_dir();
-                fetch(&launcher).map_err(ActionError::failed)?;
+                update(&launcher_dir()).map_err(ActionError::failed)?;
                 Ok(status())
             },
         ));
@@ -464,6 +527,48 @@ mod tests {
         assert!(put_in_place(&launcher, &wrong, "ttl-v3").is_err());
         assert_eq!(std::fs::read_to_string(program(&launcher)).unwrap(), "v2");
         assert_eq!(version(&launcher).as_deref(), Some("ttl-v2"));
+    }
+
+    #[test]
+    fn the_newest_release_is_fetched_only_when_it_isnt_there() {
+        let d = tempfile::tempdir().unwrap();
+        let launcher = d.path().join("Launchers/Twintail");
+        // nothing there: whatever is newest is to fetch
+        assert!(!is_current(&launcher, "ttl-v2"));
+        put_in_place(
+            &launcher,
+            &package(&[("usr/bin/twintaillauncher", "v2")]),
+            "ttl-v2",
+        )
+        .unwrap();
+        assert!(is_current(&launcher, "ttl-v2"));
+        assert!(!is_current(&launcher, "ttl-v3"));
+        // the release's tag but no program (a broken copy): fetched again
+        std::fs::remove_file(program(&launcher)).unwrap();
+        assert!(!is_current(&launcher, "ttl-v2"));
+    }
+
+    #[test]
+    fn the_newest_release_is_remembered_for_an_hour() {
+        let d = tempfile::tempdir().unwrap();
+        let launcher = d.path().join("Launchers/Twintail");
+        assert_eq!(known_newest(&launcher, None), None);
+        remember_newest(&launcher, "ttl-v3\n");
+        assert_eq!(known_newest(&launcher, None).as_deref(), Some("ttl-v3"));
+        assert_eq!(
+            known_newest(&launcher, Some(NEWEST_FOR)).as_deref(),
+            Some("ttl-v3")
+        );
+        // asked too long ago: asked again (the status still says what was last heard)
+        let old = std::time::SystemTime::now() - NEWEST_FOR * 2;
+        std::fs::File::options()
+            .write(true)
+            .open(newest_file(&launcher))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(known_newest(&launcher, Some(NEWEST_FOR)), None);
+        assert_eq!(known_newest(&launcher, None).as_deref(), Some("ttl-v3"));
     }
 
     #[test]

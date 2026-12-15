@@ -1,7 +1,12 @@
 //! Ludrift's own umu-launcher (users install only Ludrift: SPEC.md section 2). It's fetched from
 //! umu's releases (the small "zipapp" archive holding `umu-run`) into `<Runtimes>/umu/`, and
 //! replaced when a newer one comes out. A umu-launcher the system already has is used as well.
+//!
+//! umu keeps the Linux runtime its games run in (about 700 MB) in a folder of Ludrift's
+//! (`<Runtimes>/tools/umu`), not in the one other launchers use. When Ludrift's Steam has that
+//! runtime already, umu gets a copy of it instead of downloading it ([`env`]).
 
+use ludrift_core::{files, playing};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -148,6 +153,81 @@ pub fn update(runtimes: &Path, cache: &Path) -> Result<(PathBuf, String), String
     Ok((result?, tag))
 }
 
+/// Windows programs (setup ones mostly) add themselves to the desktop's application menu through
+/// this part of Wine: Ludrift makes its games' entries itself.
+pub const NO_MENU_ENTRIES: (&str, &str) = ("WINEDLLOVERRIDES", "winemenubuilder.exe=d");
+
+/// umu's environment: where it keeps its files, and for a Proton build whose runtime Ludrift's
+/// Steam has, that copy, kept as Steam's is. Nothing it runs adds to the application menu.
+pub fn env(runtimes: &Path, proton: Option<&Path>) -> Vec<(String, String)> {
+    let folders = runtimes.join("tools");
+    let mut env = vec![
+        (
+            "UMU_FOLDERS_PATH".to_string(),
+            folders.display().to_string(),
+        ),
+        (NO_MENU_ENTRIES.0.into(), NO_MENU_ENTRIES.1.into()),
+    ];
+    let steams = proton.and_then(runtime_of).and_then(|(id, name)| {
+        ludrift_steam::installed_apps(&crate::ludrift_steam_root())
+            .into_iter()
+            .find(|a| a.id == id && a.fully_installed && !a.update_waits)
+            .map(|a| (a.install_dir, folders.join("umu").join(name)))
+    });
+    if let Some((steams, ours)) = steams {
+        match same_runtime(&steams, &ours, playing::anyone()) {
+            // umu looks for a newer one itself otherwise
+            Ok(()) => env.push(("UMU_RUNTIME_UPDATE".into(), "0".into())),
+            Err(e) => eprintln!("ludrift: Steam's Linux runtime isn't used for umu: {e}"),
+        }
+    }
+    env
+}
+
+/// The Linux runtime a Proton build runs in: its Steam app id, and umu's name for it.
+fn runtime_of(proton: &Path) -> Option<(u64, &'static str)> {
+    let text = std::fs::read_to_string(proton.join("toolmanifest.vdf")).ok()?;
+    let id: u64 = crate::vdf_value(&text, "require_tool_appid")?
+        .parse()
+        .ok()?;
+    let name = match id {
+        1391110 => "steamrt2",
+        1628350 => "steamrt3",
+        4183110 => "steamrt4",
+        _ => return None,
+    };
+    Some((id, name))
+}
+
+/// Makes `ours` a copy of Steam's runtime, unless it is one already. While a game runs, the one it
+/// may run in stays.
+fn same_runtime(steams: &Path, ours: &Path, busy: bool) -> Result<(), String> {
+    const ENTRY: &str = "_v2-entry-point";
+    let version = |dir: &Path| std::fs::read_to_string(dir.join("VERSIONS.txt")).ok();
+    let want = version(steams).ok_or("it has no version")?;
+    if !steams.join(ENTRY).is_file() || !steams.join("mtree.txt.gz").is_file() {
+        return Err("it isn't whole".into());
+    }
+    if version(ours).as_ref() == Some(&want) || (busy && ours.is_dir()) {
+        return Ok(());
+    }
+    let told = |e: std::io::Error| format!("{}: {e}", ours.display());
+    let part = ours.with_extension("new");
+    let old = ours.with_extension("old");
+    for d in [&part, &old] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    // `var` is where Steam's running games keep theirs; umu checks the copy itself the first time
+    files::clone_folder(steams, &part, &|p| p.starts_with("var"))?;
+    std::os::unix::fs::symlink(ENTRY, part.join("umu")).map_err(told)?;
+    if ours.is_dir() {
+        std::fs::rename(ours, &old).map_err(told)?;
+    }
+    std::fs::rename(&part, ours).map_err(told)?;
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +251,52 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111, "it can run");
+    }
+
+    #[test]
+    fn steams_runtime_serves_umu_too() {
+        let d = tempfile::tempdir().unwrap();
+        let (steams, ours) = (d.path().join("SLR"), d.path().join("tools/umu/steamrt4"));
+        for dir in ["pressure-vessel", "var/tmp-1"] {
+            std::fs::create_dir_all(steams.join(dir)).unwrap();
+        }
+        std::fs::write(steams.join("var/tmp-1/big"), "x").unwrap();
+        std::fs::write(steams.join("VERSIONS.txt"), "steamrt4 1\n").unwrap();
+        assert!(same_runtime(&steams, &ours, false).is_err(), "half of it");
+        for f in ["_v2-entry-point", "mtree.txt.gz"] {
+            std::fs::write(steams.join(f), "x").unwrap();
+        }
+        same_runtime(&steams, &ours, true).unwrap();
+        assert!(ours.join("umu").is_file(), "umu's name for the way in");
+        assert!(ours.join("pressure-vessel").is_dir() && !ours.join("var").exists());
+        // the same version: left as it is (umu notes that it checked it)
+        std::fs::write(ours.join(".installed.ok"), "ok").unwrap();
+        same_runtime(&steams, &ours, false).unwrap();
+        assert!(ours.join(".installed.ok").exists());
+        // Steam has a newer one: taken once no game runs in the old one
+        std::fs::write(steams.join("VERSIONS.txt"), "steamrt4 2\n").unwrap();
+        let version = || std::fs::read_to_string(ours.join("VERSIONS.txt")).unwrap();
+        same_runtime(&steams, &ours, true).unwrap();
+        assert_eq!(version(), "steamrt4 1\n");
+        same_runtime(&steams, &ours, false).unwrap();
+        assert_eq!(version(), "steamrt4 2\n");
+        assert!(!ours.join(".installed.ok").exists());
+        assert_eq!(
+            std::fs::read_dir(ours.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_proton_build_names_its_runtime() {
+        let d = tempfile::tempdir().unwrap();
+        let manifest = |id: &str| {
+            let text = format!("\"manifest\"\n{{\n  \"require_tool_appid\" \"{id}\"\n}}\n");
+            std::fs::write(d.path().join("toolmanifest.vdf"), text).unwrap();
+            runtime_of(d.path())
+        };
+        assert_eq!(manifest("4183110"), Some((4183110, "steamrt4")));
+        assert_eq!(manifest("1628350"), Some((1628350, "steamrt3")));
+        assert_eq!(manifest("1"), None);
     }
 }

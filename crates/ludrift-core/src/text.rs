@@ -112,9 +112,41 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
+/// Splits arguments as Windows programs get them, and as people type them: at spaces, but not inside
+/// double quotes. Backslashes are part of a path.
+pub fn words(s: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in s.chars() {
+        match c {
+            '"' => (quoted, any) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(word);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::plain_from_html;
+    use super::{plain_from_html, words};
+
+    #[test]
+    fn arguments_as_people_type_them() {
+        assert_eq!(words("-a  \"b c\" -p C:\\x"), ["-a", "b c", "-p", "C:\\x"]);
+        assert_eq!(words("--name=\"a b\" \"\""), ["--name=a b", ""]);
+        assert!(words("  ").is_empty());
+    }
 
     #[test]
     fn keeps_structure_and_drops_tags() {

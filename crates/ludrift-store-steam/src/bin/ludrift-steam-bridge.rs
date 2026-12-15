@@ -3,7 +3,8 @@
 //!
 //!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
 //!     ludrift-steam-bridge install <app id> <library folder>    installs it there, no dialog
-//!     ludrift-steam-bridge play <app id>                        starts it, no Steam window
+//!     ludrift-steam-bridge play <app id> [<words> <type>]       starts it, no Steam window (in one
+//!                                                               of its launch options)
 //!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
 //!     ludrift-steam-bridge verify <app id>                      checks its files, no dialog
 //!     ludrift-steam-bridge verify-state                         how far that is (JSON)
@@ -38,7 +39,13 @@ fn main() {
         ["install", a, folder] => {
             app(a).and_then(|a| cdp::install(&page()?, a, folder).map(|_| "ok".to_string()))
         }
-        ["play", a] => app(a).and_then(|a| cdp::play(&page()?, a).map(|_| "ok".to_string())),
+        ["play", a] => {
+            app(a).and_then(|a| cdp::play(&page()?, a, None).map(|_| "ok".to_string()))
+        }
+        ["play", a, said, kind] => app(a).and_then(|a| {
+            let kind = kind.parse().unwrap_or(0);
+            cdp::play(&page()?, a, Some((said, kind))).map(|_| "ok".to_string())
+        }),
         ["verify", a] => app(a).and_then(|a| cdp::verify(&page()?, a).map(|_| "ok".to_string())),
         ["verify-state"] => page()
             .and_then(|p| cdp::verify_state(&p))
@@ -66,7 +73,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> <folder> | play <app> | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> <folder> | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

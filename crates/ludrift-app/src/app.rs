@@ -164,6 +164,12 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
                         "library.refresh",
                         serde_json::Value::Null,
                     );
+                    // what Windows games have in common is stored once, now and then
+                    let _ = engine.call(
+                        ludrift_core::Caller::Window,
+                        "prefix.share",
+                        serde_json::json!({ "if_new": true }),
+                    );
                 })
                 .await;
         }

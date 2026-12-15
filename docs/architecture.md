@@ -119,6 +119,12 @@ it with `r.store(…)` in its `register()`. The library module reads every regis
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.
 
+A store can also give `ways()` to start a game (and `launch_way()`), and `setup()`: what has to run once
+in a Windows game's prefix before it starts there, told apart by `setup_key()` (the game's build). The
+library keeps the user's own ways (`ludrift-library/src/ways.rs`) and makes a prefix ready
+(`umu::ready`): copied from the prepared one of its Proton build (`ludrift-runtimes/src/base.rs`,
+through `prefix.new`), then the store's setup, noted in the prefix.
+
 Games go into **libraries**: the main Ludrift folder and the ones on other drives
 (`Prefs::library_folders()`). A store gets the library to install or move into, and keeps its games in
 `<library>/PC_Games/<Store>`; it reports games from every library whose drive is there.
@@ -136,7 +142,8 @@ itself when that isn't there); a store that has files for the user gives them li
 (`gog://…`) and an action `<store>.link` that turns one into an address each time it's needed.
 
 **Tests never touch the user's folders.** What saves preferences or drives Ludrift's own Steam belongs
-in an action, not in the function a test calls.
+in an action, not in the function a test calls; the render tests run with scratch folders (`draw` in
+`crates/ludrift-app/tests/render.rs`).
 
 ## Recipes
 
@@ -175,14 +182,14 @@ cargo build -p ludrift-cli --no-default-features --features ludrift-modules/syst
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders), `text` |
+| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text` |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
 | `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB |
 | `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in |
-| `ludrift-store-gog` | core | GOG with Ludrift's own sign-in; games started from their own files |
+| `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`) |
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
-| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher and legendary (`tools.rs`) |
+| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary and gogdl (`umu.rs`, `tools.rs`); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-prices` | core | Store comparison: AllKeyShop (schema.org data in its pages), CheapShark as the fallback |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |

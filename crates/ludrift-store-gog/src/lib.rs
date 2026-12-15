@@ -17,6 +17,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod setup;
+
 const CLIENT_ID: &str = "46899977096215655";
 const CLIENT_SECRET: &str = "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9";
 const REDIRECT: &str = "https://embed.gog.com/on_login_success?origin=client";
@@ -397,6 +399,56 @@ pub fn details_of(v: &Value) -> GameDetails {
     }
 }
 
+/// An installed game's folder, and its `goggame-<id>.info`.
+fn own_info(id: &str) -> Result<(PathBuf, Value), String> {
+    let gid: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
+    let dir = installed_everywhere().remove(&gid).ok_or("not installed")?;
+    let info = std::fs::read_to_string(dir.join(format!("goggame-{id}.info")))
+        .ok()
+        .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or(Value::Null);
+    Ok((dir, info))
+}
+
+/// The programs a `goggame-<id>.info` lists to start (a game, its settings, its editor), the primary
+/// one first; not its manuals and web pages.
+pub fn ways_of(dir: &Path, info: &Value) -> Vec<(ludrift_core::StoreWay, Value)> {
+    if dir.join("start.sh").is_file() {
+        return Vec::new();
+    }
+    let mut tasks: Vec<&Value> = info["playTasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| {
+            t["path"].is_string()
+                && t["type"].as_str().is_none_or(|k| k == "FileTask")
+                && t["category"].as_str() != Some("document")
+                && t["isHidden"] != true
+        })
+        .collect();
+    tasks.sort_by_key(|t| t["isPrimary"] != true);
+    let mut out: Vec<(ludrift_core::StoreWay, Value)> = Vec::new();
+    for t in tasks {
+        let path = t["path"].as_str().unwrap_or_default().replace('\\', "/");
+        let detail = format!("{path} {}", t["arguments"].as_str().unwrap_or_default())
+            .trim()
+            .to_string();
+        let named = t["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Play")
+            .to_string();
+        let name = match out.iter().any(|(w, _)| w.name == named) {
+            true => format!("{named} ({detail})"),
+            false => named,
+        };
+        out.push((ludrift_core::StoreWay { name, detail }, t.clone()));
+    }
+    out
+}
+
 /// The primary play task of a `goggame-<id>.info` (start.sh for a Linux build).
 pub fn command_for(dir: &Path, info: &Value) -> Result<LaunchCommand, String> {
     if dir.join("start.sh").is_file() {
@@ -413,16 +465,25 @@ pub fn command_for(dir: &Path, info: &Value) -> Result<LaunchCommand, String> {
         .find(|t| t["isPrimary"].as_bool() == Some(true))
         .or_else(|| tasks.first())
         .ok_or("the game's info lists nothing to play")?;
+    task_command(dir, task)
+}
+
+/// The command of one play task.
+fn task_command(dir: &Path, task: &Value) -> Result<LaunchCommand, String> {
     let file = task["path"]
         .as_str()
         .ok_or("the game's play task has no file")?;
-    let mut cmd = LaunchCommand::new(dir.join(file.replace('\\', "/")));
+    // the names are Windows': upper and lower case may differ from the file's
+    let here = |name: &str| {
+        ludrift_core::files::find(dir, name).unwrap_or_else(|| dir.join(name.replace('\\', "/")))
+    };
+    let mut cmd = LaunchCommand::new(here(file));
     if let Some(args) = task["arguments"].as_str() {
-        cmd.args.extend(args.split_whitespace().map(str::to_string));
+        cmd.args.extend(ludrift_core::text::words(args));
     }
     cmd.working_dir = Some(match task["workingDir"].as_str() {
-        Some(w) => dir.join(w.replace('\\', "/")),
-        None => dir.to_path_buf(),
+        Some(w) if !w.is_empty() => here(w),
+        _ => dir.to_path_buf(),
     });
     cmd.is_game_process = true;
     Ok(cmd)
@@ -480,9 +541,13 @@ pub fn update_for(installed: Option<String>, newest: Option<(String, String)>) -
     (installed? != build).then_some(if version.is_empty() { build } else { version })
 }
 
+fn valid_id(id: &str) -> Result<u64, String> {
+    id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))
+}
+
 /// A GOG id, with Ludrift signed in to GOG.
 fn valid(id: &str) -> Result<u64, String> {
-    let gid = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
+    let gid = valid_id(id)?;
     if !signed_in() {
         return Err("GOG sign-in needed".into());
     }
@@ -556,6 +621,32 @@ fn download(
         return Ok(());
     }
     Err(format!("gogdl: {}", problem.unwrap_or(last)))
+}
+
+/// Downloads GOG's Windows components into `to` (what's there already stays).
+fn components(ids: &[String], to: &Path) -> Result<(), String> {
+    let gogdl = ludrift_runtimes::tools::ensure(
+        &ludrift_runtimes::runtimes_dir(),
+        &ludrift_runtimes::tools::GOGDL,
+    )?;
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    // anyone may have them: gogdl wants a sign-in file, an empty one does
+    let nobody = to.join("nobody.json");
+    std::fs::write(&nobody, "{}").map_err(|e| format!("{}: {e}", nobody.display()))?;
+    let mut last = String::new();
+    let mut command = std::process::Command::new(gogdl);
+    command
+        .env("GOGDL_CONFIG_PATH", gogdl_dir())
+        .arg("--auth-config-path")
+        .arg(&nobody)
+        .args(["redist", "--ids", &ids.join(","), "--path"])
+        .arg(to);
+    let status = ludrift_core::runner::follow(&mut command, &|| false, |l| last = l.to_string())
+        .map_err(|e| format!("can't run gogdl: {e}"))?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(format!("gogdl: {last}")),
+    }
 }
 
 pub struct GogStore;
@@ -634,7 +725,9 @@ impl Store for GogStore {
             .join("heroic_gogdl/manifests")
             .join(id)
             .is_file();
-        download(if known { "repair" } else { "update" }, id, &dir, progress)
+        download(if known { "repair" } else { "update" }, id, &dir, progress)?;
+        setup::again(&dir);
+        Ok(())
     }
 
     /// The game is where its folder is: nothing else keeps its place.
@@ -662,13 +755,36 @@ impl Store for GogStore {
 
     /// From the game's own files: no launcher.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
-        let gid: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
-        let dir = installed_everywhere().remove(&gid).ok_or("not installed")?;
-        let info: Value = std::fs::read_to_string(dir.join(format!("goggame-{id}.info")))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
+        let (dir, info) = own_info(id)?;
         command_for(&dir, &info)
+    }
+
+    fn setup_key(&self, id: &str) -> Option<String> {
+        setup::key(&gogdl_dir(), id, &folder_of(valid_id(id).ok()?).ok()?)
+    }
+
+    fn setup(&self, id: &str) -> Result<Vec<LaunchCommand>, String> {
+        let dir = folder_of(valid_id(id)?)?;
+        let tools = ludrift_runtimes::runtimes_dir().join("tools");
+        setup::steps(&gogdl_dir(), id, &dir, &tools, &components)
+    }
+
+    fn ways(&self, id: &str) -> Vec<ludrift_core::StoreWay> {
+        own_info(id)
+            .map(|(dir, info)| ways_of(&dir, &info))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(way, _)| way)
+            .collect()
+    }
+
+    fn launch_way(&self, id: &str, way: &str) -> Result<LaunchCommand, String> {
+        let (dir, info) = own_info(id)?;
+        let (_, task) = ways_of(&dir, &info)
+            .into_iter()
+            .find(|(w, _)| w.name == way)
+            .ok_or_else(|| format!("It can't be started as “{way}” any more."))?;
+        task_command(&dir, &task)
     }
 }
 
@@ -941,6 +1057,27 @@ mod tests {
     }
 
     use serde_json::json;
+
+    #[test]
+    fn a_games_other_programs() {
+        let d = tempfile::tempdir().unwrap();
+        let info = json!({ "playTasks": [
+            { "name": "Settings", "type": "FileTask", "category": "tool", "path": "setup\\config.exe" },
+            { "name": "Alone", "type": "FileTask", "category": "game", "isPrimary": true,
+              "path": "DOSBOX\\DOSBox.exe",
+              "arguments": "-conf \"..\\a b.conf\" -c exit \"\"", "workingDir": "DOSBOX" },
+            { "name": "Manual", "type": "FileTask", "category": "document", "path": "manual.pdf" },
+            { "name": "Forum", "type": "URLTask", "link": "https://gog.com" },
+            { "name": "Patch", "type": "FileTask", "path": "p.exe", "isHidden": true },
+        ]});
+        let ways = ways_of(d.path(), &info);
+        let names: Vec<&str> = ways.iter().map(|(w, _)| w.name.as_str()).collect();
+        assert_eq!(names, ["Alone", "Settings"]);
+        assert_eq!(ways[1].0.detail, "setup/config.exe");
+        let cmd = task_command(d.path(), &ways[0].1).unwrap();
+        assert_eq!(cmd.program, d.path().join("DOSBOX/DOSBox.exe"));
+        assert_eq!(cmd.args, ["-conf", "..\\a b.conf", "-c", "exit", ""]);
+    }
 
     #[test]
     fn installers_and_extras() {

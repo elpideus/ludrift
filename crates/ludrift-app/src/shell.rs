@@ -448,6 +448,20 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// The ways a game can be started.
+    pub fn ways(
+        &mut self,
+        game: i64,
+        name: String,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| crate::ways::Ways::new(engine, game, name, folder, window, cx));
+        self.show_dialog(dialog, cx);
+    }
+
     /// The installers and extras of a game owned on GOG (its id there).
     pub fn installers(&mut self, name: String, id: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();

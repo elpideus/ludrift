@@ -111,6 +111,8 @@ pub struct PrefsPanel {
     runtimes: Vec<Runtime>,
     /// The newest GE-Proton, to offer.
     latest: Option<Release>,
+    /// The bytes that files shared between Windows games save.
+    shared: u64,
     /// A build being installed (its progress is in `jobs`).
     installing: Option<String>,
     jobs: Entity<Jobs>,
@@ -145,6 +147,7 @@ impl PrefsPanel {
             position: drag::Position::default(),
             runtimes: Vec::new(),
             latest: None,
+            shared: 0,
             installing: None,
             jobs,
             _subscriptions: subscriptions,
@@ -627,6 +630,15 @@ impl PrefsPanel {
                 this.latest = r.ok().and_then(|l| l.into_iter().next());
             },
         );
+        data::call(
+            &self.engine,
+            "prefix.shared",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<Value, String>, _| {
+                this.shared = r.ok().and_then(|v| v["saved_bytes"].as_u64()).unwrap_or(0);
+            },
+        );
     }
 
     fn install(&mut self, name: String, cx: &mut Context<Self>) {
@@ -754,6 +766,37 @@ impl PrefsPanel {
                         .into_any_element(),
                 );
             }
+        }
+        // worth a line from a hundred megabytes on
+        if self.shared > 100_000_000 {
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child("Shared files"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_dim())
+                                    .child("What Windows games have in common is stored once."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(format!("{} saved", data::size(self.shared))),
+                    )
+                    .into_any_element(),
+            );
         }
         out
     }

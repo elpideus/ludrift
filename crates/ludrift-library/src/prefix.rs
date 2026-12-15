@@ -98,21 +98,24 @@ pub fn command(
 ) -> Result<LaunchCommand, String> {
     let p = locate(info);
     own(&p)?;
-    let umu = umu::umu_program(cx)?;
-    if let Some(parent) = p.path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    // the game's own Proton build, as its launches use
+    let copy = info.copies.iter().find(|c| c.store != "steam");
+    let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
+    let mut env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
+    if let Some(c) = copy
+        && let Err(e) = umu::ready(cx, c, &info.summary.name, &env, &|| false)
+    {
+        eprintln!("ludrift: {}'s prefix: {e}", info.summary.name);
     }
-    let mut cmd = LaunchCommand::new(umu);
+    let umu = umu::umu(cx, env.get("PROTONPATH").map(String::as_str))?;
+    env.extend(umu.env);
+    // what winetricks downloads is kept for the next game
+    let downloads = ludrift_core::dirs::cache().join("winetricks");
+    env.insert("W_CACHE".into(), downloads.display().to_string());
+    let mut cmd = LaunchCommand::new(umu.program);
     cmd.args.push(program.to_string());
     cmd.args.extend(args.iter().cloned());
-    // the game's own Proton build, as its launches use
-    let runtime = info
-        .copies
-        .iter()
-        .find(|c| c.store != "steam")
-        .and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
-    cmd.env
-        .extend(umu::env_for(cx, &info.summary.name, runtime.as_deref()));
+    cmd.env = env;
     cmd.working_dir = Path::new(program).parent().map(Path::to_path_buf);
     Ok(cmd)
 }

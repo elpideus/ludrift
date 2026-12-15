@@ -4,6 +4,7 @@
 //! - `entries`: one row per store copy of a game (a game owned on Steam and GOG has two).
 //! - `custom`: how your own games (store `custom`) start.
 //! - `sessions`: play sessions Ludrift tracked.
+//! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
@@ -67,6 +68,18 @@ const MIGRATIONS: &[&str] = &[
     ",
     // 2: the newer version there is of an installed copy
     "ALTER TABLE entries ADD COLUMN update_version TEXT;",
+    // 3: the user's own ways to start a game, and which way Play takes
+    "
+    CREATE TABLE ways (
+        id INTEGER PRIMARY KEY,
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        program TEXT,
+        args TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX ways_game ON ways(game);
+    ALTER TABLE games ADD COLUMN way TEXT;
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

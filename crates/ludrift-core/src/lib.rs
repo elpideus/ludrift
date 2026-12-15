@@ -36,5 +36,5 @@ pub use module::{Module, ModuleInfo, Registrar};
 pub use runner::LaunchCommand;
 pub use store::{
     Art, GameDetails, News, Offer, Prices, Progress, Question, Rating, Review, ReviewPage,
-    ReviewQuery, STOPPED, Store, StoreGame, Trailer,
+    ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
 };

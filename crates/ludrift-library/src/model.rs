@@ -126,7 +126,7 @@ pub struct GameSummary {
 }
 
 /// One store copy of a game.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Copy {
     pub store: String,
     pub store_id: String,

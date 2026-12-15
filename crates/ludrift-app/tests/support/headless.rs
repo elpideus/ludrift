@@ -35,6 +35,10 @@ pub struct View {
     pub downloading: bool,
     /// A few pretend downloads (links and torrents) in the list.
     pub links: bool,
+    /// A pretend game has several ways to start.
+    pub ways: bool,
+    /// The dialog of the selected game's ways to start is open.
+    pub managing: bool,
     /// The dialog that adds a download is open.
     pub adding: bool,
     /// The installers of this GOG game are offered (uses the network and the sign-in).
@@ -179,6 +183,36 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             })
         });
         cx.run_until_parked();
+    }
+    if view.ways {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let list = ["Play", "with DirectX 11", "Level editor"].map(|name| {
+                    ludrift_app::ways::Way {
+                        id: format!("store:{name}"),
+                        name: name.into(),
+                        default: name == "Play",
+                        ..Default::default()
+                    }
+                });
+                l.ways.insert(l.selected.unwrap_or(1), list.to_vec());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if view.managing
+        && let Some(shell) = &shell_entity
+    {
+        let id = cx.update(|cx| games.read(cx).selected).unwrap_or(1);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |s, cx| s.ways(id, "Cuphead".into(), None, window, cx))
+        })
+        .map_err(|e| e.to_string())?;
+        for _ in 0..4 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     if view.updates {
         cx.update(|cx| {

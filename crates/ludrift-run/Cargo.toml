@@ -13,5 +13,6 @@ path = "src/main.rs"
 ludrift-core.workspace = true
 ludrift-ipc.workspace = true
 ludrift-settings.workspace = true
+ludrift-steam.workspace = true
 libc.workspace = true
 serde_json.workspace = true

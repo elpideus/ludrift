@@ -13,6 +13,7 @@
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
 //! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
+//! - [`ways`]: the ways a game can be started.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
 //! - [`libraries`]: which library a game goes to, when there's a choice.
@@ -48,6 +49,7 @@ pub mod shell;
 pub mod store;
 pub mod theme;
 pub mod tray;
+pub mod ways;
 
 /// The window's starting size, in logical pixels.
 pub const WINDOW_SIZE: (f32, f32) = (1320., 840.);

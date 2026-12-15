@@ -736,6 +736,11 @@ fn play_bar(
         && library
             .read_with(cx, |l, _| l.can_move())
             .unwrap_or_default();
+    let ways = library
+        .read_with(cx, |l, _| l.ways.get(&id).cloned())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let in_menu = info.and_then(|i| {
         let of = |l: &Library| l.menu.as_ref().map(|m| (m.every, m.has(i)));
         match library.read_with(cx, |l, _| of(l)).ok()?? {
@@ -809,6 +814,30 @@ fn play_bar(
                     }
                 })),
         )
+        // the other ways to start it
+        .when(installed && *state == State::Idle && ways.len() > 1, |d| {
+            let library = library.clone();
+            d.child(
+                Button::new("ways")
+                    .ghost()
+                    .icon(IconName::ChevronDown)
+                    .tooltip("Other ways to start it")
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for w in &ways {
+                            let (library, way) = (library.clone(), w.id.clone());
+                            menu = menu.item(
+                                PopupMenuItem::new(w.name.clone())
+                                    .checked(w.default)
+                                    .on_click(move |_, _, cx| {
+                                        let way = Some(way.clone());
+                                        library.update(cx, |l, cx| l.launch_way(id, way, cx)).ok();
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            )
+        })
         .when_some(
             game.update
                 .clone()
@@ -990,6 +1019,19 @@ fn more_menu(
                     PopupMenuItem::new("Open folder")
                         .icon(IconName::FolderOpen)
                         .on_click(move |_, _, _| open(&dir)),
+                );
+            }
+            if installed {
+                let (shell, name, folder) = (shell.clone(), name.clone(), folder.clone());
+                menu = menu.item(
+                    PopupMenuItem::new("Ways to start…")
+                        .icon(IconName::Play)
+                        .on_click(move |_, window, cx| {
+                            let (name, folder) = (name.clone(), folder.clone());
+                            shell
+                                .update(cx, |s, cx| s.ways(id, name, folder, window, cx))
+                                .ok();
+                        }),
                 );
             }
             {

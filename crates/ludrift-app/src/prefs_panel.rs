@@ -6,6 +6,7 @@
 
 use crate::data;
 use crate::drag;
+use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
 use crate::theme;
@@ -42,10 +43,10 @@ struct Release {
 fn source_name(source: &str) -> &str {
     match source {
         "ludrift" => "Ludrift",
-        "steam" => "Ludrift's Steam",
-        "steam-system" => "Steam (system)",
+        "steam" => t("prefs-panel-source-steam"),
+        "steam-system" => t("prefs-panel-source-steam-system"),
         "valve" => "Valve",
-        "system" => "System",
+        "system" => t("prefs-panel-source-system"),
         other => other,
     }
 }
@@ -68,15 +69,19 @@ struct Access {
     offered_actions: usize,
 }
 
-/// The AI access levels: (value, label, what it means).
+/// The AI access levels: (value, label, what it means); label and meaning are message ids.
 const LEVELS: [(&str, &str, &str); 4] = [
-    ("off", "Off", "No access."),
-    ("read_only", "Read only", "Can look. Can't change anything."),
-    ("ask", "Ask", "Can look. Each change needs your approval."),
+    ("off", "prefs-panel-ai-off", "prefs-panel-ai-off-meaning"),
+    (
+        "read_only",
+        "prefs-panel-ai-read-only",
+        "prefs-panel-ai-read-only-meaning",
+    ),
+    ("ask", "prefs-panel-ai-ask", "prefs-panel-ai-ask-meaning"),
     (
         "allow",
-        "Allow",
-        "Can look and change. Until Ludrift closes.",
+        "prefs-panel-ai-allow",
+        "prefs-panel-ai-allow-meaning",
     ),
 ];
 
@@ -247,35 +252,35 @@ impl PrefsPanel {
         [
             (
                 "pause_downloads",
-                "Pause downloads",
+                t("prefs-panel-pause-downloads"),
                 g.pause_downloads,
                 true,
-                "Installs and updates go on when it's closed.",
+                t("prefs-panel-pause-downloads-what"),
                 "",
             ),
             (
                 "performance",
-                "Performance power profile",
+                t("prefs-panel-performance"),
                 g.performance,
                 g.has_performance,
-                "Not on battery.",
-                "This PC has no such profile.",
+                t("prefs-panel-performance-what"),
+                t("prefs-panel-performance-why-not"),
             ),
             (
                 "quiet",
-                "Do Not Disturb",
+                t("prefs-panel-quiet"),
                 g.quiet,
                 g.has_quiet,
-                "Other programs stay quiet. Ludrift's notifications still show.",
-                "This desktop can't be kept quiet by a program.",
+                t("prefs-panel-quiet-what"),
+                t("prefs-panel-quiet-why-not"),
             ),
             (
                 "gamemode",
                 "GameMode",
                 g.gamemode,
                 g.has_gamemode,
-                "Puts the game before other programs.",
-                "It isn't installed (gamemode).",
+                t("prefs-panel-gamemode-what"),
+                t("prefs-panel-gamemode-why-not"),
             ),
         ]
         .into_iter()
@@ -310,10 +315,9 @@ impl PrefsPanel {
     fn application_menu(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let menu = self.menu.as_ref()?;
         let detail = match (menu.every, menu.games.len()) {
-            (true, _) => "Your desktop's menu starts them too.".to_string(),
-            (_, 0) => "Or add a game from its ⋯ menu.".into(),
-            (_, 1) => "1 game added from its ⋯ menu.".into(),
-            (_, n) => format!("{n} games added from their ⋯ menus."),
+            (true, _) => t("prefs-panel-menu-every-on").to_string(),
+            (_, 0) => t("prefs-panel-menu-none").into(),
+            (_, n) => tf("prefs-panel-menu-added", &[("count", n.into())]),
         };
         Some(
             div()
@@ -326,7 +330,7 @@ impl PrefsPanel {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().child("Every installed game"))
+                        .child(div().text_sm().child(t("prefs-panel-menu-every")))
                         .child(div().text_xs().text_color(theme::text_dim()).child(detail)),
                 )
                 .child(
@@ -375,7 +379,7 @@ impl PrefsPanel {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add library".into()),
+            prompt: Some(t("prefs-panel-add-library-prompt").into()),
         });
         cx.spawn(async move |this, cx| {
             let answer = picked.await;
@@ -386,7 +390,10 @@ impl PrefsPanel {
                     }
                 }
                 Ok(Err(e)) => {
-                    this.error = Some(format!("The folder picker didn't open: {e}"));
+                    this.error = Some(tf(
+                        "prefs-panel-picker-failed",
+                        &[("error", e.to_string().into())],
+                    ));
                     cx.notify();
                 }
                 _ => {}
@@ -403,14 +410,16 @@ impl PrefsPanel {
             .iter()
             .map(|p| {
                 let games = match p.games {
-                    0 => "no games".to_string(),
-                    1 => "1 game".to_string(),
-                    n => format!("{n} games"),
+                    0 => t("prefs-panel-no-games").to_string(),
+                    n => tf("prefs-panel-games", &[("count", n.into())]),
                 };
                 let detail = if p.there {
-                    format!("{} free · {games}", data::size(p.free))
+                    tf(
+                        "prefs-panel-library-free",
+                        &[("size", data::size(p.free).into()), ("games", games.into())],
+                    )
                 } else {
-                    "Its drive isn't connected.".into()
+                    t("prefs-panel-library-away").into()
                 };
                 let folder = p.folder.clone();
                 div()
@@ -426,7 +435,7 @@ impl PrefsPanel {
                             .child(div().text_sm().truncate().child(p.name()))
                             .child(div().text_xs().text_color(theme::text_dim()).child(
                                 if p.main {
-                                    format!("Main · {detail}")
+                                    tf("prefs-panel-library-main", &[("detail", detail.into())])
                                 } else {
                                     detail
                                 },
@@ -441,9 +450,9 @@ impl PrefsPanel {
                                 .icon(IconName::Delete)
                                 .disabled(kept || self.places_busy)
                                 .tooltip(if kept {
-                                    "Move or uninstall its games first"
+                                    t("prefs-panel-library-kept")
                                 } else {
-                                    "Remove from Ludrift (the folder stays)"
+                                    t("prefs-panel-library-remove")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.change_places("libraries.remove", folder.clone(), cx)
@@ -460,8 +469,8 @@ impl PrefsPanel {
                     Button::new("add-library")
                         .small()
                         .icon(IconName::Plus)
-                        .label("Add library…")
-                        .tooltip("A folder for games, on another drive")
+                        .label(t("prefs-panel-add-library"))
+                        .tooltip(t("prefs-panel-add-library-tip"))
                         .disabled(self.places_busy)
                         .on_click(cx.listener(|this, _, _, cx| this.pick_library(cx))),
                 )
@@ -527,17 +536,20 @@ impl PrefsPanel {
         let signed = |v: &Option<Value>| v.as_ref().is_some_and(|v| v["signed_in"] == true);
         let steam = match &l.steam {
             None => "…".to_string(),
-            Some(v) if v["installed"] != true => "Not installed.".into(),
-            Some(v) if v["account"].is_null() => "Installed. Not signed in.".into(),
-            Some(_) => "Signed in.".into(),
+            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
+            Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
+            Some(_) => t("prefs-panel-signed-in").into(),
         };
         let twintail = match &l.twintail {
             None => "…".to_string(),
-            Some(v) if v["installed"] != true => "Not installed.".into(),
+            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
             Some(v) => format!(
-                "{} · {} games",
-                v["version"].as_str().unwrap_or("Installed"),
-                v["games"].as_u64().unwrap_or(0)
+                "{} · {}",
+                v["version"].as_str().unwrap_or(t("prefs-panel-installed")),
+                tf(
+                    "prefs-panel-games",
+                    &[("count", v["games"].as_u64().unwrap_or(0).into())]
+                )
             ),
         };
         let mut rows = vec![launcher_line("Steam", steam, None)];
@@ -554,15 +566,29 @@ impl PrefsPanel {
             let on = signed(status);
             let text = match status {
                 None => "…",
-                Some(_) if on => "Signed in.",
-                Some(_) => "Not signed in.",
+                Some(_) if on => t("prefs-panel-signed-in"),
+                Some(_) => t("prefs-panel-signed-out"),
             };
             let busy = self.launcher_busy == Some(which);
             let button = status.as_ref().map(|_| {
                 let (label, act) = if on {
-                    (if busy { "Signing out…" } else { "Sign out" }, action)
+                    (
+                        if busy {
+                            t("prefs-panel-signing-out")
+                        } else {
+                            t("prefs-panel-sign-out")
+                        },
+                        action,
+                    )
                 } else {
-                    (if busy { "Signing in…" } else { "Sign in" }, sign_in)
+                    (
+                        if busy {
+                            t("prefs-panel-signing-in")
+                        } else {
+                            t("prefs-panel-sign-in")
+                        },
+                        sign_in,
+                    )
                 };
                 Button::new(SharedString::from(format!("account-{which}")))
                     .ghost()
@@ -584,9 +610,9 @@ impl PrefsPanel {
                     .ghost()
                     .xsmall()
                     .label(if self.launcher_busy == Some("twintail") {
-                        "Updating…"
+                        t("prefs-panel-updating")
                     } else {
-                        "Update"
+                        t("prefs-panel-update")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.launcher_action("twintail", "twintail.install", cx)
@@ -600,8 +626,8 @@ impl PrefsPanel {
                 .child(
                     Button::new("open-setup")
                         .small()
-                        .label("Set up launchers…")
-                        .tooltip("Install, sign in, move games in")
+                        .label(t("prefs-panel-set-up-launchers"))
+                        .tooltip(t("prefs-panel-set-up-launchers-tip"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSetup))),
                 )
                 .into_any_element(),
@@ -707,7 +733,7 @@ impl PrefsPanel {
                             .ghost()
                             .small()
                             .icon(IconName::Delete)
-                            .tooltip("Remove")
+                            .tooltip(t("prefs-panel-remove"))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.remove(name.clone(), cx)),
                             ),
@@ -726,10 +752,12 @@ impl PrefsPanel {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_xs().child(format!(
-                            "Installing {}: {}%",
-                            l.name,
-                            (fraction * 100.0).round()
+                        .child(div().text_xs().child(tf(
+                            "prefs-panel-installing",
+                            &[
+                                ("name", l.name.as_str().into()),
+                                ("percent", (fraction * 100.0).round().into()),
+                            ],
                         )))
                         .child(
                             div()
@@ -752,7 +780,10 @@ impl PrefsPanel {
                     div()
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child(format!("{}: installed. Newest GE-Proton.", l.name))
+                        .child(tf(
+                            "prefs-panel-newest-installed",
+                            &[("name", l.name.as_str().into())],
+                        ))
                         .into_any_element(),
                 );
             } else {
@@ -761,7 +792,13 @@ impl PrefsPanel {
                     Button::new("get-ge-proton")
                         .small()
                         .icon(IconName::Plus)
-                        .label(format!("Get {} ({})", l.name, data::size(l.size_bytes)))
+                        .label(tf(
+                            "prefs-panel-get",
+                            &[
+                                ("name", l.name.as_str().into()),
+                                ("size", data::size(l.size_bytes).into()),
+                            ],
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| this.install(name.clone(), cx)))
                         .into_any_element(),
                 );
@@ -780,12 +817,12 @@ impl PrefsPanel {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().child("Shared files"))
+                            .child(div().text_sm().child(t("prefs-panel-shared")))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(theme::text_dim())
-                                    .child("What Windows games have in common is stored once."),
+                                    .child(t("prefs-panel-shared-what")),
                             ),
                     )
                     .child(
@@ -793,7 +830,10 @@ impl PrefsPanel {
                             .flex_none()
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child(format!("{} saved", data::size(self.shared))),
+                            .child(tf(
+                                "prefs-panel-shared-saved",
+                                &[("size", data::size(self.shared).into())],
+                            )),
                     )
                     .into_any_element(),
             );
@@ -805,15 +845,19 @@ impl PrefsPanel {
     fn motion(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         use crate::looks::Motion;
         let now = crate::looks::motion();
-        let choice = |motion: Motion, label: &'static str| {
-            Button::new(SharedString::from(format!("motion-{label}")))
+        // the element ids stay the English words, whatever the language
+        let choice = |motion: Motion, id: &'static str, label: &'static str| {
+            Button::new(SharedString::from(format!("motion-{id}")))
                 .small()
                 .label(label)
                 .when(now == motion, |b| b.primary())
                 .when(now != motion, |b| b.ghost())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Err(e) = crate::looks::set_motion(motion, true, cx) {
-                        this.error = Some(format!("not saved: {e}"));
+                        this.error = Some(tf(
+                            "prefs-panel-not-saved",
+                            &[("error", e.to_string().into())],
+                        ));
                     }
                     cx.notify();
                 }))
@@ -828,15 +872,19 @@ impl PrefsPanel {
                     .w(px(110.))
                     .flex_none()
                     .text_color(theme::text_dim())
-                    .child("Motion"),
+                    .child(t("prefs-panel-motion")),
             )
             .child(
                 div()
                     .flex()
                     .gap_1()
-                    .child(choice(Motion::Desktop, "Like the desktop"))
-                    .child(choice(Motion::Less, "Less"))
-                    .child(choice(Motion::Full, "Full")),
+                    .child(choice(
+                        Motion::Desktop,
+                        "Like the desktop",
+                        t("prefs-panel-like-desktop"),
+                    ))
+                    .child(choice(Motion::Less, "Less", t("prefs-panel-motion-less")))
+                    .child(choice(Motion::Full, "Full", t("prefs-panel-motion-full"))),
             )
             .into_any_element()
     }
@@ -855,7 +903,10 @@ impl PrefsPanel {
             .when(chosen.as_deref() != code, |b| b.ghost())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Err(e) = crate::looks::set_language(code, cx) {
-                    this.error = Some(format!("not saved: {e}"));
+                    this.error = Some(tf(
+                        "prefs-panel-not-saved",
+                        &[("error", e.to_string().into())],
+                    ));
                 }
                 cx.notify();
             }))
@@ -864,7 +915,7 @@ impl PrefsPanel {
             .flex()
             .flex_wrap()
             .gap_1()
-            .child(choice(None, "Like the desktop"));
+            .child(choice(None, t("prefs-panel-like-desktop")));
         for (code, name) in crate::i18n::LANGUAGES {
             row = row.child(choice(Some(code), name));
         }
@@ -878,7 +929,7 @@ impl PrefsPanel {
                     .w(px(110.))
                     .flex_none()
                     .text_color(theme::text_dim())
-                    .child("Language"),
+                    .child(t("prefs-panel-language")),
             )
             .child(row)
             .into_any_element()
@@ -976,8 +1027,13 @@ impl Render for PrefsPanel {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().child(label))
-                            .child(div().text_xs().text_color(theme::text_dim()).child(meaning)),
+                            .child(div().text_sm().child(t(label)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_dim())
+                                    .child(t(meaning)),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.set_access(value, cx)))
             })
@@ -986,9 +1042,9 @@ impl Render for PrefsPanel {
             .access
             .as_ref()
             .map(|a| {
-                format!(
-                    "{} actions offered to AI. Connect with: ludrift mcp",
-                    a.offered_actions
+                tf(
+                    "prefs-panel-ai-offered",
+                    &[("count", a.offered_actions.into())],
                 )
             })
             .unwrap_or_default();
@@ -1004,14 +1060,14 @@ impl Render for PrefsPanel {
                         .flex_1()
                         .text_lg()
                         .font_weight(FontWeight::BOLD)
-                        .child("Settings"),
+                        .child(t("prefs-panel-title")),
                 )
                 .child(
                     Button::new("prefs-close")
                         .ghost()
                         .small()
                         .icon(IconName::Close)
-                        .tooltip("Close")
+                        .tooltip(t("prefs-panel-close"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 ),
             gpui_kit::point(px(16.), px(16.)),
@@ -1060,35 +1116,33 @@ impl Render for PrefsPanel {
                             .flex_col()
                             .gap_2()
                             .pr_2()
-                            .child(section("Libraries"))
+                            .child(section(t("prefs-panel-libraries")))
                             .children(libraries)
                             .when(!while_playing.is_empty(), |d| {
-                                d.child(section("While a game runs"))
+                                d.child(section(t("prefs-panel-while-playing")))
                                     .children(while_playing)
                             })
-                            .child(section("Downloads"))
+                            .child(section(t("prefs-panel-downloads")))
                             .child(self.downloads.clone())
                             .when_some(menu, |d, menu| {
-                                d.child(section("Application menu")).child(menu)
+                                d.child(section(t("prefs-panel-application-menu")))
+                                    .child(menu)
                             })
-                            .child(section("Launchers"))
+                            .child(section(t("prefs-panel-launchers")))
                             .children(launchers)
-                            .child(section("AI assistants"))
+                            .child(section(t("prefs-panel-ai")))
                             .children(levels)
                             .child(div().text_xs().text_color(theme::text_dim()).child(offered))
-                            .child(section("Compatibility"))
+                            .child(section(t("prefs-panel-compatibility")))
                             .children(compatibility)
-                            .child(section("Theme"))
-                            .child(line(
-                                "Mode",
-                                "Follows the desktop: dark or light, and its accent colour.",
-                            ))
+                            .child(section(t("prefs-panel-theme")))
+                            .child(line(t("prefs-panel-mode"), t("prefs-panel-mode-value")))
                             .child(self.motion(cx))
                             .child(self.language(cx))
-                            .child(section("About"))
-                            .child(line("Version", self.version.clone()))
+                            .child(section(t("prefs-panel-about")))
+                            .child(line(t("prefs-panel-version"), self.version.clone()))
                             .child(line(
-                                "Preferences",
+                                t("prefs-panel-preferences"),
                                 ludrift_core::prefs::path().display().to_string(),
                             )),
                     ),

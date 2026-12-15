@@ -123,6 +123,8 @@ pub struct PrefsPanel {
     /// A build being installed (its progress is in `jobs`).
     installing: Option<String>,
     jobs: Entity<Jobs>,
+    /// In a window of its own (it fills it), not floating in Ludrift's.
+    pub popped: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,6 +135,10 @@ impl drag::Movable for PrefsPanel {
 }
 
 impl EventEmitter<DismissEvent> for PrefsPanel {}
+impl EventEmitter<PopOut> for PrefsPanel {}
+
+/// The panel asks to go into a window of its own.
+pub struct PopOut;
 impl EventEmitter<OpenSetup> for PrefsPanel {}
 
 impl PrefsPanel {
@@ -161,6 +167,7 @@ impl PrefsPanel {
             shared: 0,
             installing: None,
             jobs,
+            popped: false,
             _subscriptions: subscriptions,
         };
         panel.load(cx);
@@ -895,6 +902,48 @@ impl PrefsPanel {
             .into_any_element()
     }
 
+    /// How close together covers and lines are: comfortable or compact.
+    fn density(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let compact = theme::is_dense();
+        let choice = |dense: bool, id: &'static str, label: &'static str| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .when(compact == dense, |b| b.primary())
+                .when(compact != dense, |b| b.ghost())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(e) = crate::looks::set_compact(dense, cx) {
+                        this.error = Some(tf("prefs-panel-not-saved", &[("error", e.into())]));
+                    }
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_none()
+                    .text_color(theme::text_dim())
+                    .child(t("prefs-panel-density")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(choice(
+                        false,
+                        "density-comfortable",
+                        t("prefs-panel-comfortable"),
+                    ))
+                    .child(choice(true, "density-compact", t("prefs-panel-compact"))),
+            )
+            .into_any_element()
+    }
+
     /// The window's language: the desktop's, or one Ludrift speaks.
     fn language(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let chosen = crate::looks::Looks::load().language;
@@ -1070,13 +1119,31 @@ impl Render for PrefsPanel {
                         .font_weight(FontWeight::BOLD)
                         .child(t("prefs-panel-title")),
                 )
+                .when(!self.popped, |d| {
+                    d.child(
+                        Button::new("prefs-pop-out")
+                            .ghost()
+                            .small()
+                            .icon(gpui_kit::component::Icon::new(
+                                gpui_kit::assets::IconName::ExternalLink,
+                            ))
+                            .tooltip(t("prefs-panel-pop-out"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PopOut))),
+                    )
+                })
                 .child(
                     Button::new("prefs-close")
                         .ghost()
                         .small()
                         .icon(IconName::Close)
                         .tooltip(t("prefs-panel-close"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.popped {
+                                window.remove_window();
+                            } else {
+                                cx.emit(DismissEvent)
+                            }
+                        })),
                 ),
             gpui_kit::point(px(16.), px(16.)),
             cx,
@@ -1088,20 +1155,27 @@ impl Render for PrefsPanel {
         let while_playing = self.while_playing(cx);
         let max_h = window.viewport_size().height - at.y - px(16.);
         let root = div()
-            .absolute()
-            .left(at.x)
-            .top(at.y)
-            .w(px(theme::PANEL_WIDTH))
-            .max_h(max_h)
+            .map(|d| match self.popped {
+                // its own window: it fills it
+                true => d.size_full(),
+                false => d
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y)
+                    .w(px(theme::PANEL_WIDTH))
+                    .max_h(max_h)
+                    .rounded_2xl()
+                    .border_1()
+                    .border_color(theme::edge())
+                    .shadow_lg(),
+            })
             .flex()
             .flex_col()
             .gap_2()
             .p_4()
-            .rounded_2xl()
             .bg(theme::flyout())
-            .border_1()
-            .border_color(theme::edge())
-            .shadow_lg()
+            .font_family(theme::ui_font())
+            .text_color(theme::text())
             .occlude()
             .child(header)
             .children(self.error.clone().map(|e| {
@@ -1150,6 +1224,7 @@ impl Render for PrefsPanel {
                             .child(section(t("prefs-panel-theme")))
                             .child(line(t("prefs-panel-mode"), t("prefs-panel-mode-value")))
                             .child(self.motion(cx))
+                            .child(self.density(cx))
                             .child(self.language(cx))
                             .child(section(t("prefs-panel-about")))
                             .child(line(t("prefs-panel-version"), self.version.clone()))

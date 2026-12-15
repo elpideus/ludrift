@@ -25,6 +25,8 @@ pub struct Looks {
     pub motion: Motion,
     /// The window's language (`it`); unset: the desktop's.
     pub language: Option<String>,
+    /// Covers and lines closer together, smaller.
+    pub compact: bool,
 }
 
 fn path() -> PathBuf {
@@ -94,11 +96,22 @@ pub fn set_language(code: Option<&str>, cx: &mut gpui_kit::App) -> Result<(), St
     looks.save()
 }
 
+/// Uses the compact density (or the comfortable one) and saves it.
+pub fn set_compact(compact: bool, cx: &mut gpui_kit::App) -> Result<(), String> {
+    crate::theme::set_dense(compact);
+    cx.refresh_windows();
+    let mut looks = Looks::load();
+    looks.compact = compact;
+    looks.save()
+}
+
 /// Takes the saved choice, and follows the desktop's setting through the XDG settings portal (KDE
 /// and GNOME both tell it). Without a portal, the desktop asks for nothing.
 pub fn follow(cx: &mut gpui_kit::App) {
     use futures::StreamExt as _;
-    let _ = set_motion(Looks::load().motion, false, cx);
+    let looks = Looks::load();
+    crate::theme::set_dense(looks.compact);
+    let _ = set_motion(looks.motion, false, cx);
     let take = |m: ashpd::desktop::settings::ReducedMotion, cx: &mut gpui_kit::App| {
         let less = m == ashpd::desktop::settings::ReducedMotion::ReducedMotion;
         DESKTOP_LESS.store(less, Ordering::Relaxed);
@@ -131,9 +144,10 @@ mod tests {
         let text = toml::to_string(&Looks {
             motion: Motion::Less,
             language: None,
+            compact: false,
         })
         .unwrap();
-        assert_eq!(text.trim(), "motion = \"less\"");
+        assert_eq!(text.trim(), "motion = \"less\"\ncompact = false");
         assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
         assert_eq!(
             toml::from_str::<Looks>("motion = \"full\"\nother = 1")

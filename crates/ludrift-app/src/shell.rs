@@ -335,6 +335,16 @@ impl Shell {
         }
     }
 
+    /// Opens Settings in a window of its own (for tests and pictures; the panel's button does it
+    /// otherwise).
+    pub fn pop_out_settings(&mut self, cx: &mut Context<Self>) {
+        let panel = self.prefs(cx);
+        self.panel = None;
+        self.prefs = None;
+        pop_out(panel, cx);
+        cx.notify();
+    }
+
     /// The games' place in the keyboard's focus (for tests and pictures).
     pub fn games_focus(&self) -> gpui_kit::FocusHandle {
         self.games_focus.clone()
@@ -545,6 +555,13 @@ impl Shell {
             cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.panel = None;
                 this.prefs = None;
+                cx.notify();
+            }),
+            // into a window of its own: this window's panel closes, the panel goes on there
+            cx.subscribe(&panel, |this, panel, _: &crate::prefs_panel::PopOut, cx| {
+                this.panel = None;
+                this.prefs = None;
+                pop_out(panel, cx);
                 cx.notify();
             }),
             // Settings → Launchers → "Set up launchers": the setup again
@@ -1588,6 +1605,33 @@ impl Render for Shell {
             .children(self.question(cx))
             .children(self.approval(cx))
     }
+}
+
+/// Puts Ludrift's Settings into a window of its own (Wayland doesn't let a program say where).
+fn pop_out(panel: Entity<PrefsPanel>, cx: &mut gpui_kit::App) {
+    use gpui_kit::{TitlebarOptions, WindowOptions, size};
+    let bounds = gpui_kit::Bounds::centered(None, size(px(480.), px(760.)), cx);
+    gpui_kit::open_window(
+        WindowOptions {
+            window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(crate::i18n::t("prefs-panel-window-title").into()),
+                ..Default::default()
+            }),
+            app_id: Some("ludrift".into()),
+            window_min_size: Some(size(px(380.), px(420.))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            panel.update(cx, |p, cx| {
+                p.popped = true;
+                cx.notify();
+            });
+            panel
+        },
+    )
+    .detach();
 }
 
 /// Sets up the window's keys (Ctrl+K: the command palette; the rest: [`keys`]). Call once, at

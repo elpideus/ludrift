@@ -355,13 +355,33 @@ pub const LIBRARY_MIN: f32 = 240.;
 pub const LIBRARY_MAX: f32 = 720.;
 /// A floating panel's width.
 pub const PANEL_WIDTH: f32 = 420.;
+/// Covers and lines closer together, smaller (the Compact density).
+static DENSE: AtomicBool = AtomicBool::new(false);
+
+/// Uses the compact density, or the comfortable one.
+pub fn set_dense(dense: bool) {
+    DENSE.store(dense, Ordering::Relaxed);
+}
+
+pub fn is_dense() -> bool {
+    DENSE.load(Ordering::Relaxed)
+}
+
 /// A cover in the library column (2:3, Steam's capsule shape).
-pub const COVER_W: f32 = 92.;
-pub const COVER_H: f32 = 138.;
+pub fn cover_w() -> f32 {
+    if is_dense() { 72. } else { 92. }
+}
+
+pub fn cover_h() -> f32 {
+    cover_w() * 1.5
+}
+
 /// The space between covers.
-pub const COVER_GAP: f32 = 12.;
+pub fn cover_gap() -> f32 {
+    if is_dense() { 8. } else { 12. }
+}
 
 /// How many covers fit in a row of this width (at least one).
 pub fn covers_per_row(width: f32) -> usize {
-    (((width + COVER_GAP) / (COVER_W + COVER_GAP)).floor() as usize).max(1)
+    (((width + cover_gap()) / (cover_w() + cover_gap())).floor() as usize).max(1)
 }

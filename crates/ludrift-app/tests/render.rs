@@ -365,6 +365,26 @@ fn the_window_answers_the_keyboard() {
 }
 
 #[test]
+fn settings_go_into_a_window_of_their_own() {
+    let image = match draw(View {
+        empty: true,
+        popped: true,
+        ..View::default()
+    }) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("skipped: no headless renderer here ({e})");
+            return;
+        }
+    };
+    // its own window's size, filled by the panel's colour
+    let scale = image.height() / 760;
+    assert!(scale >= 1);
+    assert_eq!(image.width(), 480 * scale);
+    assert_eq!(hex(&image, 4, image.height() - 4), DARK_FLYOUT);
+}
+
+#[test]
 fn failures_and_updates_show() {
     let view = View {
         empty: true,

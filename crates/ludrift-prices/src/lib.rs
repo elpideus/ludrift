@@ -6,20 +6,25 @@
 //!   in dollars.
 //! - **IsThereAnyDeal** comes when a key can be set (docs/QUESTIONS.md, question 7).
 //!
+//! `prices.history` is the price over time: AllKeyShop's own history, CheapShark's lowest price
+//! when AllKeyShop has no page (`history.rs`).
+//!
 //! An answer is kept for 12 hours. When the network fails, an older answer is used. Every request
 //! carries Ludrift's neutral User-Agent and nothing about the user.
 
 mod allkeyshop;
 mod cheapshark;
+mod history;
 mod sellers;
 
-use ludrift_core::{ActionError, Module, ModuleInfo, Prices, Registrar, Safety, action};
+use ludrift_core::{ActionError, Context, Module, ModuleInfo, Prices, Registrar, Safety, action};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 pub use allkeyshop::slug;
+pub use history::history;
 
 /// Sent with every request: names the program, nothing about the user.
 pub const USER_AGENT: &str = "Ludrift/0.1 (Linux game launcher)";
@@ -138,6 +143,9 @@ fn fetch(url: &str) -> Result<Option<String>, String> {
     match agent.get(url).call() {
         Ok(mut r) => r
             .body_mut()
+            .with_config()
+            // a long-sold game's price history is a few megabytes
+            .limit(32 * 1024 * 1024)
             .read_to_string()
             .map(Some)
             .map_err(|e| format!("{host}: unreadable answer: {e}.")),
@@ -153,8 +161,26 @@ fn cache_dir() -> PathBuf {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CompareInput {
-    /// A game in the library (`#12` or its name), or any game's name.
+    /// A game in the library (`#12` or its name), a store id (`steam:46500`), or any game's name.
     game: String,
+}
+
+/// A library game or a store's id (steam:46500): its name and Steam app id; anything else is taken
+/// as a name.
+fn title_and_steam_id(cx: &Context, game: &str) -> (String, Option<String>) {
+    match cx.call("game.copies", serde_json::json!({ "game": game })) {
+        Ok(info) => (
+            info["name"].as_str().unwrap_or(game).to_string(),
+            info["copies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|c| c[0] == "steam")
+                .and_then(|c| c[1].as_str())
+                .map(str::to_string),
+        ),
+        Err(_) => (game.to_string(), None),
+    }
 }
 
 pub struct PricesModule;
@@ -164,7 +190,7 @@ impl Module for PricesModule {
         ModuleInfo {
             id: "prices",
             name: "Store comparison",
-            summary: "What a game costs in every store: official stores and key resellers, cheapest first.",
+            summary: "What a game costs in every store, official stores and key resellers, cheapest first, and its price over time.",
         }
     }
 
@@ -174,22 +200,17 @@ impl Module for PricesModule {
             "Compares what a game costs in every store, official stores and key resellers, cheapest first (uses the network).",
             Safety::Reads,
             |cx, i: CompareInput| {
-                // a library game: its name and Steam app id; anything else is taken as a name
-                let (title, steam_id) =
-                    match cx.call("game.info", serde_json::json!({ "game": i.game })) {
-                        Ok(info) => (
-                            info["name"].as_str().unwrap_or(&i.game).to_string(),
-                            info["copies"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|c| c["store"] == "steam")
-                                .and_then(|c| c["store_id"].as_str())
-                                .map(str::to_string),
-                        ),
-                        Err(_) => (i.game.clone(), None),
-                    };
+                let (title, steam_id) = title_and_steam_id(cx, &i.game);
                 compare(&title, steam_id.as_deref(), &cache_dir()).map_err(ActionError::failed)
+            },
+        ));
+        r.action(action(
+            "prices.history",
+            "Shows a game's price over time: the cheapest official store and the cheapest key shop of each day, and the lowest ever (uses the network).",
+            Safety::Reads,
+            |cx, i: CompareInput| {
+                let (title, steam_id) = title_and_steam_id(cx, &i.game);
+                history(&title, steam_id.as_deref(), &cache_dir()).map_err(ActionError::failed)
             },
         ));
     }

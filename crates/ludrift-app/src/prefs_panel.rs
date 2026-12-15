@@ -238,6 +238,10 @@ pub struct PrefsPanel {
     query: String,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
+    /// A group a message sent the user to: its heading, lit for a moment.
+    lit: Option<SharedString>,
+    /// Scrolls the tab's groups (to the lit one).
+    body: gpui_kit::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -285,6 +289,8 @@ impl PrefsPanel {
             tab: Tab::Library,
             search: None,
             query: String::new(),
+            lit: None,
+            body: gpui_kit::ScrollHandle::new(),
             popped: false,
             _subscriptions: subscriptions,
         };
@@ -1202,6 +1208,33 @@ impl PrefsPanel {
         state
     }
 
+    /// Shows a group of settings a message sent the user to: its tab, scrolled to it, lit for a
+    /// moment.
+    pub fn go_to(
+        &mut self,
+        tab: Tab,
+        group: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tab(tab, window, cx);
+        let title = SharedString::from(t(group).to_string());
+        self.lit = Some(title.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(2400))
+                .await;
+            this.update(cx, |p, cx| {
+                if p.lit.as_ref() == Some(&title) {
+                    p.lit = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Shows a tab, leaving the search.
     pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
@@ -1350,7 +1383,25 @@ impl Render for PrefsPanel {
                     .child(self.tab.label())
                     .into_any_element(),
             );
-            body.extend(shown.into_iter().map(|g| help::group(g.title, g.rows)));
+            for g in shown {
+                let lit = self.lit.as_ref() == Some(&g.title);
+                if lit {
+                    // after the heading of the tab
+                    self.body.scroll_to_item(body.len());
+                }
+                let group = help::group(g.title, g.rows);
+                body.push(if lit {
+                    div()
+                        .rounded_xl()
+                        .p_1()
+                        .border_2()
+                        .border_color(theme::accent())
+                        .child(group)
+                        .into_any_element()
+                } else {
+                    group
+                });
+            }
         }
 
         let root = div()
@@ -1399,8 +1450,14 @@ impl Render for PrefsPanel {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            .track_scroll(&self.body)
                             .overflow_y_scrollbar()
-                            .child(div().flex().flex_col().gap_5().pr_3().pb_2().children(body)),
+                            .flex()
+                            .flex_col()
+                            .gap_5()
+                            .pr_3()
+                            .pb_2()
+                            .children(body),
                     ),
             );
         drag::follow(root, true, cx)

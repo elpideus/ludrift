@@ -196,10 +196,19 @@ impl Render for Pictures {
                 .text_color(theme::text_dim())
                 .child(t("pictures-loading"))
                 .into_any_element(),
+            // a key to give, say: a button that goes there
             Some(Err(e)) => div()
-                .text_sm()
-                .text_color(theme::text_dim())
-                .child(e.clone())
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .text_color(theme::text_dim())
+                        .child(e.clone()),
+                )
+                .children(crate::goto::fix_button("pictures-fix", e))
                 .into_any_element(),
             Some(Ok(list)) if list.is_empty() => div()
                 .text_sm()

@@ -800,7 +800,16 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                 .overflow_y_scrollbar()
                 // whether the Play bar sticks changes as it scrolls
                 .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                .child(hero(&game, ground))
+                .child(hero(
+                    &game,
+                    ground,
+                    // the page's width: the two columns and their margins
+                    main_width + 300. + 16. + 32.,
+                    store
+                        .as_ref()
+                        .and_then(|d| d.as_ref())
+                        .and_then(|d| d.logo_spot.as_ref()),
+                ))
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
                 .child(
@@ -844,7 +853,10 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                                 .flex()
                                 .flex_col()
                                 .gap_4()
-                                .children(verdict_card(verdict.as_ref()))
+                                .children(verdict_card(
+                                    verdict.as_ref(),
+                                    (format!("#{}", game.id), game.name.clone()),
+                                ))
                                 .child(info_card(
                                     shell,
                                     &game,
@@ -871,11 +883,37 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
 }
 
 /// How tall the background picture at the top of a game's page is.
-const HERO_HEIGHT: f32 = 260.;
+pub(crate) const HERO_HEIGHT: f32 = 260.;
 
-/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it.
-fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
-    let background = match &game.art.hero {
+/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it,
+/// where the art leaves room for it (`spot`, as the game's maker placed it), else at the bottom
+/// left.
+pub(crate) fn hero(
+    game: &Game,
+    ground: Rgba,
+    width: f32,
+    spot: Option<&ludrift_core::LogoSpot>,
+) -> impl IntoElement {
+    hero_of(
+        game.art.hero.as_deref(),
+        game.art.logo.as_deref(),
+        &game.name,
+        ground,
+        width,
+        spot,
+    )
+}
+
+/// The same from its parts: the art, the logo, the name (without a logo).
+pub(crate) fn hero_of(
+    art: Option<&str>,
+    logo: Option<&str>,
+    name: &str,
+    ground: Rgba,
+    width: f32,
+    spot: Option<&ludrift_core::LogoSpot>,
+) -> gpui_kit::Div {
+    let background = match art {
         Some(path) => img(PathBuf::from(path))
             .absolute()
             .inset_0()
@@ -892,18 +930,38 @@ fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
             ))
             .into_any_element(),
     };
-    let title = match &game.art.logo {
+    // the maker's spot and size: a share of the art's width and height. The art (Steam's
+    // 3840×1240) fills the page's width, cut top and bottom to the banner's height
+    let spot = spot.filter(|s| s.width_pct > 0. && s.height_pct > 0.);
+    let (high, wide) = match spot {
+        Some(s) => {
+            let art_height = (width / ART_RATIO).max(HERO_HEIGHT);
+            (
+                (s.height_pct / 100. * art_height).clamp(48., HERO_HEIGHT * 0.62),
+                (s.width_pct / 100. * width).clamp(120., width * 0.7),
+            )
+        }
+        None => (110., 360.),
+    };
+    let title = match logo {
         // as wide as its shape asks at this height, a very wide one smaller
         Some(path) => img(PathBuf::from(path))
-            .h(px(110.))
-            .max_w(px(360.))
+            .h(px(high))
+            .max_w(px(wide))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
         None => div()
             .text_3xl()
             .font_weight(FontWeight::BOLD)
-            .child(game.name.clone())
+            .child(name.to_string())
             .into_any_element(),
+    };
+    let place = div().absolute().inset_0().flex().px(px(24.)).child(title);
+    let place = match spot.map(|s| s.pinned.as_str()) {
+        Some("CenterCenter") => place.items_center().justify_center().pb(px(12.)),
+        Some("UpperCenter") => place.items_start().justify_center().pt(px(24.)),
+        Some("BottomCenter") => place.items_end().justify_center().pb(px(12.)),
+        _ => place.items_end().justify_start().pb(px(12.)),
     };
     div()
         .relative()
@@ -918,8 +976,11 @@ fn hero(game: &Game, ground: Rgba) -> impl IntoElement {
             linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
             linear_color_stop(ground, 1.),
         )))
-        .child(div().absolute().left(px(24.)).bottom(px(12.)).child(title))
+        .child(place)
 }
+
+/// The shape of Steam's wide library art (3840×1240), which logo spots are measured on.
+const ART_RATIO: f32 = 3840. / 1240.;
 
 /// Play, favourite, and how much it's been played.
 fn play_bar(
@@ -1141,18 +1202,27 @@ fn play_bar(
                 .child(played),
         )
         .children(notice.map(|n| {
+            let fix = crate::goto::fix_button("notice-fix", &n);
             div()
-                .max_w(px(260.))
-                .text_sm()
-                .truncate()
-                .text_color(theme::text_dim())
-                .child(n)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .max_w(px(260.))
+                        .text_sm()
+                        .truncate()
+                        .text_color(theme::text_dim())
+                        .child(n),
+                )
+                .children(fix)
         }))
 }
 
 /// Why the game's last start failed, under its Play bar, until it's started again or closed.
 fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoElement {
     let (report, close) = (library.clone(), library);
+    let fix = crate::goto::fix_button("failure-fix", &why);
     div()
         .mx_4()
         .mb_4()
@@ -1173,6 +1243,7 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
                 .text_sm()
                 .child(tf("pages-didnt-start", &[("why", why.into())])),
         )
+        .children(fix)
         .child(
             Button::new("copy-report")
                 .ghost()
@@ -1473,7 +1544,7 @@ fn play_mark(size: f32) -> impl IntoElement {
 
 /// Media: trailers and screenshots, one big (in its own shape, 16:9 until known) and all as
 /// thumbnails. It moves on by itself (`Library::tick_media`); a picture opens over the window.
-fn media(
+pub(crate) fn media(
     items: &[MediaItem],
     shown: usize,
     size: Option<(u32, u32)>,
@@ -1636,7 +1707,7 @@ fn media(
 pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let library = shell.library.read(cx);
     let shown = library.lightbox?;
-    let id = library.selected?;
+    let id = library.current()?;
     let items = library
         .details
         .get(&id)
@@ -1649,10 +1720,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         MediaItem::Video { index, .. } => Some(*index),
         MediaItem::Picture(_) => None,
     };
-    let name = library
-        .selected_game()
-        .map(|g| g.name.clone())
-        .unwrap_or_default();
+    let name = library.current_name().unwrap_or_default();
     let step = |forward: bool| {
         move |this: &mut Shell,
               _: &gpui_kit::ClickEvent,
@@ -1820,7 +1888,7 @@ const NEWS_CARD_MIN: f32 = 220.;
 /// News: cards with the post's picture, its title and the start of it, in columns (each card goes
 /// under the shortest). Filters: Steam's own posts (first, when there are some), each site, all. A
 /// card opens the whole post over the window.
-fn news_section(
+pub(crate) fn news_section(
     game: i64,
     news: &[ludrift_core::News],
     width: f32,
@@ -2155,7 +2223,7 @@ fn news_who(n: &ludrift_core::News) -> gpui_kit::Div {
 pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let library = shell.library.read(cx);
     let index = library.reading?;
-    let id = library.selected?;
+    let id = library.current()?;
     let n = library.news.get(&id)?.get(index)?.clone();
     let close = |this: &mut Shell, cx: &mut Context<Shell>| {
         this.library.update(cx, |l, cx| {
@@ -2326,7 +2394,7 @@ fn pill(
 }
 
 /// Reviews: what players wrote, most helpful or newest, with filters, more on request.
-fn reviews_card(
+pub(crate) fn reviews_card(
     game: i64,
     reviews: &[ludrift_core::Review],
     q: &ludrift_core::ReviewQuery,
@@ -2497,7 +2565,7 @@ fn reviews_card(
 }
 
 /// About: the store's description, a paragraph per block.
-fn about(
+pub(crate) fn about(
     shell: &Shell,
     game: i64,
     store: Option<&Option<GameDetails>>,
@@ -2607,7 +2675,7 @@ pub fn read_more(id: &'static str, open: impl Fn(&mut App) + 'static) -> AnyElem
 }
 
 /// System requirements, as the store lists them.
-fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
+pub(crate) fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div> {
     let store = store?;
     let parts: Vec<_> = [
         (t("pages-minimum"), &store.requirements_minimum),
@@ -2791,6 +2859,14 @@ fn links_row(
     if let Some(site) = store.and_then(|d| d.website.clone()) {
         links.push(("Website", t("pages-website"), site));
     }
+    links_line(links, cx)
+}
+
+/// Links to a game elsewhere as a row of chips, each with its site's icon: (key, words, address).
+pub(crate) fn links_line(
+    links: Vec<(&'static str, &'static str, String)>,
+    cx: &mut App,
+) -> Option<gpui_kit::Div> {
     if links.is_empty() {
         return None;
     }
@@ -2848,7 +2924,7 @@ fn links_row(
 }
 
 /// Percent-encoding for a query value.
-fn query(text: &str) -> String {
+pub(crate) fn query(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -2861,7 +2937,10 @@ fn query(text: &str) -> String {
 
 /// "Will it run here?": the verdict as a badge, this PC part by part as ticks, and what else it
 /// rests on as chips (ProtonDB's medal, anti-cheat, Steam Deck). Always open.
-fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div> {
+pub(crate) fn verdict_card(
+    verdict: Option<&Option<data::Verdict>>,
+    game: (String, String),
+) -> Option<gpui_kit::Div> {
     let v = match verdict? {
         None => {
             return Some(
@@ -2931,11 +3010,22 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                 "video_memory" => (t("pages-video-memory"), Lucide::Monitor),
                 _ => (t("pages-storage"), Lucide::HardDrive),
             };
-            let have = if c.part == "graphics" {
-                short_card(&c.have)
-            } else {
-                c.have.clone()
+            let graphics = c.part == "graphics";
+            let short = |v: &str| {
+                if graphics {
+                    short_card(v)
+                } else {
+                    v.to_string()
+                }
             };
+            // yours / what it's held against (the recommended level, else the minimum)
+            let target = (!c.target.is_empty()).then(|| short(&c.target));
+            let have = if target.is_some() {
+                short(c.have.trim_end_matches(" free"))
+            } else {
+                short(&c.have)
+            };
+            let minimum = c.target_level == "minimum";
             let need = c.need.clone();
             let how = match c.meets.as_str() {
                 "recommended" => t("pages-meets-recommended"),
@@ -2967,7 +3057,39 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                         .text_color(theme::text_dim())
                         .child(part),
                 )
-                .child(div().flex_1().min_w_0().text_xs().truncate().child(have))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .child(div().flex_none().child(have))
+                        .children(target.map(|t| {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme::text_dim())
+                                .child(format!("/ {t}"))
+                        }))
+                        // held against the minimum: the recommended level is out of reach
+                        .when(minimum, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(Rgba {
+                                        a: 0.15,
+                                        ..theme::warning()
+                                    })
+                                    .text_color(theme::warning())
+                                    .text_size(px(10.))
+                                    .child(t("pages-min-short")),
+                            )
+                        }),
+                )
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
@@ -2984,7 +3106,7 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
             t("pages-native-tip").into(),
         ));
     } else if let Some(tier) = v.protondb.as_deref() {
-        chips.push(protondb_chip(tier));
+        chips.push(protondb_chip(tier, game));
     }
     match &v.anticheat {
         Some(a) => {
@@ -3056,7 +3178,24 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
             .gap_3()
             .child(badge)
             .when(!checks.is_empty(), |d| {
-                d.child(div().flex().flex_col().children(checks))
+                // what the values are: yours, then the game's
+                let held = v.checks.iter().any(|c| !c.target.is_empty());
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(held, |d| {
+                            d.child(
+                                div()
+                                    .pl(px(144.))
+                                    .pb_1()
+                                    .text_size(px(10.))
+                                    .text_color(theme::text_dim())
+                                    .child(t("pages-yours-needed")),
+                            )
+                        })
+                        .children(checks),
+                )
             })
             .child(div().flex().flex_wrap().gap_1p5().children(chips))
             .when(!v.checks.is_empty(), |d| {
@@ -3099,18 +3238,16 @@ fn chip(
 }
 
 /// ProtonDB's tier as its medal: the tier's own colour, as ProtonDB shows it.
-pub(crate) fn protondb_chip(tier: &str) -> AnyElement {
-    let medal = match tier {
-        "platinum" => gpui_kit::rgb(0xb4c7dc),
-        "gold" => gpui_kit::rgb(0xcfb53b),
-        "silver" => gpui_kit::rgb(0xa6a6a6),
-        "bronze" => gpui_kit::rgb(0xcd7f32),
-        "borked" => gpui_kit::rgb(0xff5c5c),
-        _ => theme::text_dim(),
-    };
+/// A click opens what players report (`game`: the game as the engine names it, and its name).
+pub(crate) fn protondb_chip(tier: &str, game: (String, String)) -> AnyElement {
+    let medal = crate::proton::medal(tier);
     let tip = tf("pages-protondb-tip", &[("tier", capitalised(tier).into())]);
     div()
         .id("chip-protondb")
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            crate::proton::open(game.0.clone(), game.1.clone(), window, cx)
+        })
         .flex()
         .items_center()
         .rounded_full()
@@ -3188,7 +3325,7 @@ fn short_card(name: &str) -> String {
 const MAX_OFFERS: usize = 8;
 
 /// Prices: what the game costs in every store, cheapest first. A row opens that offer.
-fn prices_card(
+pub(crate) fn prices_card(
     prices: Option<&Option<Result<ludrift_core::Prices, String>>>,
 ) -> Option<gpui_kit::Div> {
     let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
@@ -3217,7 +3354,7 @@ fn store_name(id: &str) -> String {
     }
 }
 
-fn card(title: &'static str) -> gpui_kit::Div {
+pub(crate) fn card(title: &'static str) -> gpui_kit::Div {
     div()
         .flex()
         .flex_col()

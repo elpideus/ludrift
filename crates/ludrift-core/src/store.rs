@@ -71,6 +71,8 @@ pub struct Art {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GameDetails {
+    /// The game's name, as the store writes it.
+    pub title: Option<String>,
     /// "game", "dlc", "music", "demo"… as the store says.
     pub kind: Option<String>,
     /// Plain text (paragraphs separated by blank lines).
@@ -100,9 +102,25 @@ pub struct GameDetails {
     /// ProtonDB's tier for it ("platinum", "gold"…), when the store's id is a Steam app id.
     #[serde(default)]
     pub protondb_tier: Option<String>,
+    /// Where the logo sits on the wide art (`hero`), as the game's maker placed it.
+    pub logo_spot: Option<LogoSpot>,
+    /// The game's title as a transparent picture (an https URL), for a page of a game that isn't
+    /// in the library.
+    pub logo: Option<String>,
     /// The store sells a Linux version.
     #[serde(default)]
     pub native_linux: bool,
+}
+
+/// Where a game's logo sits on its wide art: the art leaves room for it there.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LogoSpot {
+    /// `BottomLeft`, `UpperCenter`, `CenterCenter` or `BottomCenter` (Steam's names).
+    pub pinned: String,
+    /// The logo's size, in percent of the art's width and height.
+    pub width_pct: f32,
+    pub height_pct: f32,
 }
 
 /// A rating on Ludrift's one scale: 0 to 5 stars in half-star steps.

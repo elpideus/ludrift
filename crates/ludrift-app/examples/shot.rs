@@ -5,8 +5,12 @@
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
+//! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer.
+//! SHOT_SIZE=WxH draws a window of that size (logical pixels).
+//! SHOT_GAME="a game" opens that game of the library.
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
+//! SHOT_THEN_SCROLL=x,y,pixels scrolls again after the click and the keys.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
 //! SHOT_DIALOG=pictures|backups opens that dialog of the selected game.
 //! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
@@ -74,6 +78,16 @@ fn main() {
         compare: std::env::var("SHOT_COMPARE")
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
+        size: std::env::var("SHOT_SIZE")
+            .ok()
+            .and_then(|s| {
+                let (w, h) = s.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .unwrap_or((0., 0.)),
+        game: std::env::var("SHOT_GAME")
+            .ok()
+            .map(|n| &*Box::leak(n.into_boxed_str())),
         focus_games: false,
         popped: std::env::var("SHOT_POPPED")
             .ok()
@@ -99,10 +113,18 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 3).then(|| ((n[0], n[1]), n[2]))
         }),
+        then_scroll: std::env::var("SHOT_THEN_SCROLL").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 3).then(|| ((n[0], n[1]), n[2]))
+        }),
         wait: std::env::var("SHOT_WAIT")
             .ok()
             .and_then(|w| w.parse().ok())
             .unwrap_or(0.),
+        then_click: std::env::var("SHOT_THEN_CLICK").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 2).then(|| (n[0], n[1]))
+        }),
         drag: std::env::var("SHOT_DRAG").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))

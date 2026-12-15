@@ -17,6 +17,7 @@
 //! See `docs/architecture.md` for how to add, change or remove a module.
 
 pub mod action;
+pub mod buying;
 pub mod dirs;
 pub mod engine;
 pub mod event;
@@ -24,6 +25,7 @@ pub mod files;
 pub mod module;
 pub mod playing;
 pub mod prefs;
+pub mod protondb;
 pub mod rich;
 pub mod runner;
 pub mod store;
@@ -31,13 +33,17 @@ pub mod text;
 pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};
+pub use buying::{
+    Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video,
+};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
 pub use module::{Module, ModuleInfo, Registrar};
+pub use protondb::{ProtonFault, ProtonNote, ProtonReport, ProtonReports, ProtonSummary};
 pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{
-    Art, GameDetails, News, Offer, Prices, Progress, Question, Rating, Review, ReviewPage,
-    ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
+    Art, GameDetails, LogoSpot, News, Offer, Prices, Progress, Question, Rating, Review,
+    ReviewPage, ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
 };
 pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

@@ -5273,6 +5273,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-buying"
+version = "0.1.0"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "ludrift-cli"
 version = "0.1.0"
 dependencies = [
@@ -5389,6 +5401,7 @@ dependencies = [
 name = "ludrift-modules"
 version = "0.1.0"
 dependencies = [
+ "ludrift-buying",
  "ludrift-clips",
  "ludrift-core",
  "ludrift-detect",

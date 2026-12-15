@@ -45,3 +45,5 @@ game-settings-share-submit = Submit to the community…
 game-settings-copied = Copied.
 game-settings-saved = Saved: { $file }
 game-settings-submitted = Opened in your browser. Give each suggestion its why, then send it.
+game-settings-reports = Doesn't run right? See how other players run it
+game-settings-reports-more = Players' reports on ProtonDB: the Proton build, launch options and fixes that worked.

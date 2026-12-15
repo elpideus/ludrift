@@ -93,9 +93,7 @@ pub fn reviews(id: &str, cache_dir: &Path) -> Result<(Option<Rating>, Vec<Review
         return Err(format!("“{id}” isn't a Steam app id"));
     }
     let v = cached_json(
-        &format!(
-            "https://store.steampowered.com/appreviews/{id}?json=1&filter=all&language=all&purchase_type=all&num_per_page=20"
-        ),
+        &review_url(id, &ReviewQuery::default()),
         &cache_dir.join(format!("reviews-{id}.json")),
         DAY,
     )?;
@@ -119,6 +117,7 @@ pub fn review_page(id: &str, q: &ReviewQuery, cache_dir: &Path) -> Result<Review
     if let Some(h) = q.min_hours {
         reviews.retain(|r| r.playtime_minutes >= u64::from(h) * 60);
     }
+    let v = &v["response"];
     let cursor = v["cursor"]
         .as_str()
         .filter(|c| !c.is_empty() && Some(*c) != q.cursor.as_deref())
@@ -127,7 +126,9 @@ pub fn review_page(id: &str, q: &ReviewQuery, cache_dir: &Path) -> Result<Review
     Ok(ReviewPage { reviews, cursor })
 }
 
-/// Steam's review address for a query.
+/// Steam's review address for a query: its public review service (`IUserReviewsService/
+/// GetAppReviews`, no key), which replaced `store.steampowered.com/appreviews`. Its filters are
+/// numbers: `filter` 1 is newest first, `review_type` 1 positive and 2 negative.
 fn review_url(id: &str, q: &ReviewQuery) -> String {
     let encode = |s: &str| -> String {
         s.bytes()
@@ -144,21 +145,27 @@ fn review_url(id: &str, q: &ReviewQuery) -> String {
         .as_deref()
         .filter(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase()))
         .unwrap_or("all");
-    let mut url = format!(
-        "https://store.steampowered.com/appreviews/{id}?json=1&purchase_type=all&num_per_page=20&filter={}&language={language}&review_type={}&filter_offtopic_activity={}&cursor={}",
-        if q.newest { "recent" } else { "all" },
-        match q.positive {
-            Some(true) => "positive",
-            Some(false) => "negative",
-            None => "all",
-        },
-        if q.with_bombs { 0 } else { 1 },
-        encode(q.cursor.as_deref().unwrap_or("*")),
-    );
-    if let Some(h) = q.min_hours {
-        url.push_str(&format!("&playtime_filter_min={h}"));
+    let mut input = serde_json::json!({
+        "appid": id.parse::<u64>().unwrap_or(0),
+        "num_per_page": 20,
+        "languages": [language],
+    });
+    if q.newest {
+        input["filter"] = 1.into();
     }
-    url
+    if let Some(up) = q.positive {
+        input["review_type"] = if up { 1 } else { 2 }.into();
+    }
+    if q.with_bombs {
+        input["filter_offtopic_activity"] = false.into();
+    }
+    if let Some(c) = q.cursor.as_deref().filter(|c| *c != "*") {
+        input["cursor"] = c.into();
+    }
+    format!(
+        "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json={}",
+        encode(&input.to_string())
+    )
 }
 
 /// A short, stable hash for cache names (FNV-1a).
@@ -169,6 +176,12 @@ fn fnv(text: &str) -> u64 {
 }
 
 fn parse_reviews(v: &Value) -> (Option<Rating>, Vec<Review>) {
+    // the service's answer is wrapped (the old address's wasn't)
+    let v = if v.get("response").is_some() {
+        &v["response"]
+    } else {
+        v
+    };
     let s = &v["query_summary"];
     let total = s["total_reviews"].as_u64().unwrap_or(0);
     let positive = s["total_positive"].as_u64().unwrap_or(0);
@@ -352,6 +365,61 @@ pub fn protondb(id: &str, cache_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Where a game's logo sits on its wide art, from steamcmd.net's copy of Steam's app info (for
+/// games Ludrift's own Steam hasn't met; only the app id is sent). Kept a month.
+pub fn logo_spot(id: &str, cache_dir: &Path) -> Option<ludrift_core::LogoSpot> {
+    logo_spot_in(&app_info(id, cache_dir)?)
+}
+
+/// The game's logo on Steam's servers (English, the larger one when there is one), from a copy of
+/// Steam's app info on the web (steamcmd.net, kept a month).
+pub fn logo(id: &str, cache_dir: &Path) -> Option<String> {
+    logo_in(id, &app_info(id, cache_dir)?)
+}
+
+/// A copy of Steam's app info for an app, from steamcmd.net (kept a month).
+fn app_info(id: &str, cache_dir: &Path) -> Option<Value> {
+    let v = cached_json(
+        &format!("https://api.steamcmd.net/v1/info/{id}"),
+        &cache_dir.join(format!("appinfo-{id}.json")),
+        DAY * 30,
+    )
+    .ok()?;
+    Some(v["data"][id].clone()).filter(|a| a.is_object())
+}
+
+/// The logo in an app's info: `common/library_assets_full/library_logo`, else the plain
+/// `logo.png` of older games.
+fn logo_in(id: &str, app: &Value) -> Option<String> {
+    let base = format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/");
+    let full = &app["common"]["library_assets_full"]["library_logo"];
+    let file = full["image2x"]["english"]
+        .as_str()
+        .or_else(|| full["image"]["english"].as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            app["common"]["library_assets"]["library_logo"]
+                .is_string()
+                .then(|| "logo.png".to_string())
+        })?;
+    Some(format!("{base}{file}"))
+}
+
+/// The logo spot in an app's info: `common/library_assets/logo_position`.
+fn logo_spot_in(app: &Value) -> Option<ludrift_core::LogoSpot> {
+    let p = &app["common"]["library_assets"]["logo_position"];
+    let number = |v: &Value| {
+        v.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| v.as_f64().map(|f| f as f32))
+    };
+    Some(ludrift_core::LogoSpot {
+        pinned: p["pinned_position"].as_str()?.to_string(),
+        width_pct: number(&p["width_pct"])?,
+        height_pct: number(&p["height_pct"])?,
+    })
+}
+
 /// The app's entry of the API's answer: `{"success": true, "data": {…}}`.
 fn fetch(id: &str) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -413,6 +481,7 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
     .find(|b| !b.is_empty())
     .unwrap_or_default();
     Some(GameDetails {
+        title: d["name"].as_str().map(|n| n.trim().to_string()),
         kind: d["type"].as_str().map(str::to_string),
         description: text(&d["about_the_game"]).or_else(|| text(&d["short_description"])),
         about,
@@ -491,13 +560,57 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
 mod tests {
 
     #[test]
-    fn review_queries_become_steam_addresses() {
-        let all = review_url("367520", &ReviewQuery::default());
+    fn a_logo_spot_is_read_from_app_info() {
+        let app = serde_json::json!({ "common": { "library_assets": { "logo_position":
+            { "height_pct": "99.3", "pinned_position": "CenterCenter", "width_pct": "100" } } } });
+        let spot = super::logo_spot_in(&app).unwrap();
+        assert_eq!(spot.pinned, "CenterCenter");
+        assert!((spot.height_pct - 99.3).abs() < 0.01 && spot.width_pct == 100.);
+        assert!(super::logo_spot_in(&serde_json::json!({ "common": {} })).is_none());
+        let app = serde_json::json!({ "common": { "library_assets_full": { "library_logo": {
+            "image": { "english": "d18a/logo.png" },
+            "image2x": { "english": "d18a/logo_2x.png" } } } } });
+        assert_eq!(
+            super::logo_in("4732690", &app).as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4732690/d18a/logo_2x.png"
+            )
+        );
+        let old = serde_json::json!({ "common": { "library_assets": { "library_logo": "en" } } });
         assert!(
-            all.contains(
-                "filter=all&language=all&review_type=all&filter_offtopic_activity=1&cursor=%2A"
-            ),
-            "{all}"
+            super::logo_in("10", &old)
+                .unwrap()
+                .ends_with("/apps/10/logo.png")
+        );
+        assert!(super::logo_in("10", &serde_json::json!({ "common": {} })).is_none());
+    }
+
+    #[test]
+    fn review_queries_become_steam_addresses() {
+        // the query Steam's review service is given
+        let input = |url: &str| -> serde_json::Value {
+            let json = url.split_once("input_json=").unwrap().1;
+            let bytes = json.as_bytes();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%' {
+                    out.push(u8::from_str_radix(&json[i + 1..i + 3], 16).unwrap());
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            serde_json::from_slice(&out).unwrap()
+        };
+        let all = review_url("367520", &ReviewQuery::default());
+        assert!(all.starts_with(
+            "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json="
+        ));
+        assert_eq!(
+            input(&all),
+            serde_json::json!({ "appid": 367520, "num_per_page": 20, "languages": ["all"] })
         );
         let q = ReviewQuery {
             positive: Some(false),
@@ -507,17 +620,35 @@ mod tests {
             min_hours: Some(10),
             cursor: Some("AoJ4+abc=".into()),
         };
-        let url = review_url("367520", &q);
-        assert!(
-            url.contains("filter=recent&language=italian&review_type=negative&filter_offtopic_activity=0&cursor=AoJ4%2Babc%3D&playtime_filter_min=10"),
-            "{url}"
+        assert_eq!(
+            input(&review_url("367520", &q)),
+            serde_json::json!({
+                "appid": 367520, "num_per_page": 20, "languages": ["italian"], "filter": 1,
+                "review_type": 2, "filter_offtopic_activity": false, "cursor": "AoJ4+abc="
+            })
         );
         // a language that isn't a plain word is ignored
         let odd = ReviewQuery {
             language: Some("en&x=1".into()),
             ..Default::default()
         };
-        assert!(review_url("1", &odd).contains("language=all"));
+        assert_eq!(input(&review_url("1", &odd))["languages"][0], "all");
+    }
+
+    #[test]
+    fn the_review_services_answer_is_read() {
+        let v = serde_json::json!({ "response": {
+            "query_summary": { "total_reviews": 4, "total_positive": 3,
+                "review_score_desc": "Positive" },
+            "reviews": [{ "review": "Good.", "voted_up": true, "votes_up": 2,
+                "timestamp_created": 1, "language": "english",
+                "author": { "playtime_at_review": 90 } }],
+            "cursor": "next"
+        }});
+        let (rating, reviews) = parse_reviews(&v);
+        assert_eq!(rating.unwrap().reviews, 4);
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].playtime_minutes, 90);
     }
 
     #[test]

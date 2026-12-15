@@ -296,6 +296,41 @@ pub struct StoreWay {
     pub detail: String,
 }
 
+/// A game's extra content in one store (`game.dlc`): what its row shows, and whether you have it.
+/// Prices are the user's region's, as the store gives them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Dlc {
+    /// `steam`, `epic` or `gog`.
+    pub store: String,
+    /// The store's own id for it (Steam app id, Epic catalog id, GOG product id).
+    pub id: String,
+    pub name: String,
+    /// Wide picture (an https URL): Steam's 460×215 header, GOG's tile, Epic's wide art.
+    pub picture: Option<String>,
+    /// What it costs now, in the currency's units. None: free, not sold, or not known.
+    pub price: Option<f64>,
+    /// The price before the discount. None: no discount.
+    pub regular: Option<f64>,
+    /// The discount in percent; 0: none.
+    pub discount: u8,
+    /// ISO 4217 code of the prices: EUR, USD.
+    pub currency: Option<String>,
+    pub free: bool,
+    /// Not out yet.
+    pub coming_soon: bool,
+    /// When it came out or comes out, as the store writes it ("3 Sep, 2019", "Coming soon").
+    pub release: Option<String>,
+    /// A soundtrack (Steam sells those as DLC).
+    pub soundtrack: bool,
+    /// The account has it (Steam: also when a family member shares it). None: can't tell.
+    pub owned: Option<bool>,
+    /// It's on this PC with the game. None: can't tell.
+    pub installed: Option<bool>,
+    /// Its page in the store.
+    pub url: Option<String>,
+}
+
 /// A store.
 pub trait Store: Send + Sync {
     /// Lowercase id, also used in the library: `steam`, `epic`, `gog`, `twintail`.
@@ -337,6 +372,12 @@ pub trait Store: Send + Sync {
     }
     /// News posts about a game, newest first. Empty when the store has none.
     fn news(&self, _id: &str) -> Result<Vec<News>, String> {
+        Ok(Vec::new())
+    }
+    /// A game's DLC in this store, in the store's order, each marked owned and installed when the
+    /// store can tell. What the store no longer sells is left out unless the account has it. Empty
+    /// when the store has none or doesn't know the game.
+    fn dlc(&self, _id: &str) -> Result<Vec<Dlc>, String> {
         Ok(Vec::new())
     }
     /// Installs one of its games into a library (`<library>/PC_Games/<Store>`), telling its progress as

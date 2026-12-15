@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod dlc;
 mod setup;
 
 const CLIENT_ID: &str = "46899977096215655";
@@ -687,6 +688,11 @@ impl Store for GogStore {
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
         let id: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
         Ok(product(id).map(|v| details_of(&v)))
+    }
+
+    /// From GOG's public product and price APIs (kept a day), owned as the account's list says.
+    fn dlc(&self, id: &str) -> Result<Vec<ludrift_core::Dlc>, String> {
+        dlc::dlc(id)
     }
 
     /// gogdl downloads it into `PC_Games/GOG`, telling its progress.

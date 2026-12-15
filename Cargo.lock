@@ -5260,6 +5260,7 @@ dependencies = [
  "ludrift-core",
  "ludrift-ipc",
  "ludrift-modules",
+ "ludrift-video",
  "raw-window-handle",
  "serde",
  "serde_json",

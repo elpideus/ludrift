@@ -21,6 +21,7 @@
 //! - [`palette`]: the command palette (Ctrl+K).
 //! - [`setup`]: the first-start setup (stores found, main folder, system check).
 //! - [`approvals`]: AI changes waiting for your approval, shown as a dialog.
+//! - [`video`]: a video inside the window (trailers, store clips), with its controls.
 //!
 //! The views live in this library so that tools can use them without a screen: the `shot` example
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
@@ -61,6 +62,7 @@ pub mod store;
 pub mod theme;
 pub mod tint;
 pub mod tray;
+pub mod video;
 pub mod ways;
 
 /// The window's starting size, in logical pixels.

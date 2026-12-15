@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod appinfo;
 mod apps;
 mod launch_options;
-pub use appinfo::{AppInfo, Eula, LaunchOption, app_info, owned_games};
+pub use appinfo::{AppInfo, Eula, LaunchOption, LogoSpot, app_info, logo_spot, owned_games};
 pub use apps::{Art, InstalledApp, UserApp, active_user, art, installed_apps, is_tool, user_apps};
 pub use launch_options::{
     launch_options, localconfig_path, running_app, set_launch_options, steam_running, with_wrapper,

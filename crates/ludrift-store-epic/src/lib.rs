@@ -304,6 +304,10 @@ pub fn details_from(owned: &Value, id: &str) -> Option<GameDetails> {
         .find(|g| g["app_name"].as_str() == Some(id))?;
     let meta = &g["metadata"];
     Some(GameDetails {
+        title: g["app_title"]
+            .as_str()
+            .or_else(|| meta["title"].as_str())
+            .map(str::to_string),
         kind: Some("game".into()),
         description: meta["description"]
             .as_str()

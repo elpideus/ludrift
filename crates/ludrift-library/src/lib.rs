@@ -403,6 +403,57 @@ fn with_game<T>(
     f(&conn, id).map_err(failed)
 }
 
+/// A game a store action reads about: one in the library (its copies), or one it doesn't have, named
+/// by a store's id (`steam:46500`, a game in the Store).
+#[derive(Clone, Debug, serde::Serialize)]
+struct Subject {
+    /// Its library id, when it's in the library.
+    id: Option<i64>,
+    name: String,
+    /// The store you picked for it, when you did.
+    preferred_store: Option<String>,
+    /// Its copies: (store, the store's id).
+    copies: Vec<(String, String)>,
+}
+
+/// The game a reference names: in the library, else a store's id for a game outside it.
+fn subject(cx: &Context, reference: &str) -> Result<Subject, ActionError> {
+    match with_game(reference, queries::info) {
+        Ok(info) => Ok(Subject {
+            id: Some(info.summary.id),
+            name: info.summary.name.clone(),
+            preferred_store: info.preferred_store.clone(),
+            copies: info
+                .copies
+                .iter()
+                .map(|c| (c.store.clone(), c.store_id.clone()))
+                .collect(),
+        }),
+        Err(e) => {
+            let Some((store, id)) = reference.trim().split_once(':') else {
+                return Err(e);
+            };
+            let Some(s) = cx.engine().store(store) else {
+                return Err(e);
+            };
+            let id = id.trim().to_string();
+            // its name, from the store's page (kept by the store)
+            let name = s
+                .details(&id)
+                .ok()
+                .flatten()
+                .and_then(|d| d.title)
+                .unwrap_or_else(|| reference.to_string());
+            Ok(Subject {
+                id: None,
+                name,
+                preferred_store: None,
+                copies: vec![(store.to_string(), id)],
+            })
+        }
+    }
+}
+
 fn set_field(
     cx: &Context,
     reference: &str,
@@ -657,26 +708,32 @@ impl Module for LibraryModule {
             |_, g: GameRef| with_game(&g.game, queries::info),
         ));
         r.action(action(
+            "game.copies",
+            "Names a game and its copies on each store: one in the library, or one it doesn't have given by a store's id (steam:46500).",
+            Safety::Reads,
+            |cx, g: GameRef| subject(cx, &g.game),
+        ));
+        r.action(action(
             "game.details",
-            "Shows a game's store page details: description, developers, release date, genres, requirements, trailers (may use the network).",
+            "Shows a game's store page details: description, developers, release date, genres, requirements, trailers (may use the network). Also for games outside the library, by a store's id (steam:46500).",
             Safety::Reads,
             |cx, g: LaunchInput| {
-                let info = with_game(&g.game, queries::info)?;
+                let info = subject(cx, &g.game)?;
                 let copy = match &g.store {
-                    Some(s) => info.copies.iter().find(|c| &c.store == s),
+                    Some(s) => info.copies.iter().find(|(c, _)| c == s),
                     // your pick, else Steam (its store data is the richest), else any store
                     None => info
                         .preferred_store
                         .as_deref()
-                        .and_then(|p| info.copies.iter().find(|c| c.store == p))
-                        .or_else(|| info.copies.iter().find(|c| c.store == "steam"))
-                        .or_else(|| info.copies.iter().find(|c| c.store != "custom")),
+                        .and_then(|p| info.copies.iter().find(|(c, _)| c == p))
+                        .or_else(|| info.copies.iter().find(|(c, _)| c == "steam"))
+                        .or_else(|| info.copies.iter().find(|(c, _)| c != "custom")),
                 };
-                let Some(copy) = copy else {
+                let Some((store, store_id)) = copy else {
                     return Ok(None);
                 };
-                match cx.engine().store(&copy.store) {
-                    Some(store) => store.details(&copy.store_id).map_err(failed),
+                match cx.engine().store(store) {
+                    Some(s) => s.details(store_id).map_err(failed),
                     None => Ok(None),
                 }
             },
@@ -686,7 +743,7 @@ impl Module for LibraryModule {
             "Shows a page of players' reviews of a game from its stores: most helpful or newest, positive or negative, a language, review bombs left out (may use the network).",
             Safety::Reads,
             |cx, g: ReviewsInput| {
-                let info = with_game(&g.game, queries::info)?;
+                let info = subject(cx, &g.game)?;
                 let query = ludrift_core::ReviewQuery {
                     positive: g.positive,
                     language: g.language,
@@ -697,13 +754,13 @@ impl Module for LibraryModule {
                 };
                 // the first store copy that has reviews
                 let mut last_error = None;
-                for copy in info
+                for (store, store_id) in info
                     .copies
                     .iter()
-                    .filter(|c| g.store.as_deref().is_none_or(|s| s == c.store))
+                    .filter(|(c, _)| g.store.as_deref().is_none_or(|s| s == c))
                 {
-                    if let Some(store) = cx.engine().store(&copy.store) {
-                        match store.reviews(&copy.store_id, &query) {
+                    if let Some(store) = cx.engine().store(store) {
+                        match store.reviews(store_id, &query) {
                             Ok(page) if !page.reviews.is_empty() => return Ok(page),
                             Ok(_) => {}
                             Err(e) => last_error = Some(e),
@@ -721,15 +778,15 @@ impl Module for LibraryModule {
             "Shows news posts about a game from its stores, newest first: the developers' own and the press's (may use the network).",
             Safety::Reads,
             |cx, g: NewsInput| {
-                let info = with_game(&g.game, queries::info)?;
+                let info = subject(cx, &g.game)?;
                 let mut last_error = None;
-                for copy in info
+                for (store, store_id) in info
                     .copies
                     .iter()
-                    .filter(|c| g.store.as_deref().is_none_or(|s| s == c.store))
+                    .filter(|(c, _)| g.store.as_deref().is_none_or(|s| s == c))
                 {
-                    if let Some(store) = cx.engine().store(&copy.store) {
-                        match store.news(&copy.store_id) {
+                    if let Some(store) = cx.engine().store(store) {
+                        match store.news(store_id) {
                             Ok(mut list) if !list.is_empty() => {
                                 if !g.body {
                                     list.iter_mut().for_each(|n| n.body.clear());

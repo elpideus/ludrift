@@ -526,14 +526,15 @@ impl Module for VerdictModule {
             "Says whether a game will run on this PC (Runs great here, Should run, Might struggle, Won't work) and why (may use the network).",
             Safety::Reads,
             |cx, i: VerdictInput| {
-                let info = cx.call("game.info", json!({ "game": i.game }))?;
+                // a library game, or one in the Store (steam:46500)
+                let info = cx.call("game.copies", json!({ "game": i.game }))?;
                 let name = info["name"].as_str().unwrap_or(&i.game).to_string();
                 let steam_id = info["copies"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .find(|c| c["store"] == "steam")
-                    .and_then(|c| c["store_id"].as_str())
+                    .find(|c| c[0] == "steam")
+                    .and_then(|c| c[1].as_str())
                     .map(str::to_string);
                 let details: GameDetails = cx
                     .call("game.details", json!({ "game": i.game }))

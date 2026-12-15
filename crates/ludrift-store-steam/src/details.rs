@@ -413,6 +413,7 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
     .find(|b| !b.is_empty())
     .unwrap_or_default();
     Some(GameDetails {
+        title: d["name"].as_str().map(|n| n.trim().to_string()),
         kind: d["type"].as_str().map(str::to_string),
         description: text(&d["about_the_game"]).or_else(|| text(&d["short_description"])),
         about,

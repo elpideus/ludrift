@@ -174,17 +174,18 @@ impl Module for PricesModule {
             "Compares what a game costs in every store, official stores and key resellers, cheapest first (uses the network).",
             Safety::Reads,
             |cx, i: CompareInput| {
-                // a library game: its name and Steam app id; anything else is taken as a name
+                // a library game or a store's id (steam:46500): its name and Steam app id;
+                // anything else is taken as a name
                 let (title, steam_id) =
-                    match cx.call("game.info", serde_json::json!({ "game": i.game })) {
+                    match cx.call("game.copies", serde_json::json!({ "game": i.game })) {
                         Ok(info) => (
                             info["name"].as_str().unwrap_or(&i.game).to_string(),
                             info["copies"]
                                 .as_array()
                                 .into_iter()
                                 .flatten()
-                                .find(|c| c["store"] == "steam")
-                                .and_then(|c| c["store_id"].as_str())
+                                .find(|c| c[0] == "steam")
+                                .and_then(|c| c[1].as_str())
                                 .map(str::to_string),
                         ),
                         Err(_) => (i.game.clone(), None),

@@ -368,6 +368,7 @@ pub fn details_of(v: &Value) -> GameDetails {
         .flatten()
         .any(|s| s["operatingSystem"]["name"].as_str() == Some("linux"));
     GameDetails {
+        title: e["product"]["title"].as_str().map(|t| t.trim().to_string()),
         native_linux,
         kind: Some("game".into()),
         description: v["description"]

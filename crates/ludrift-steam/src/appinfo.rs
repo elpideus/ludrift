@@ -13,7 +13,7 @@ const V28: u32 = 0x0756_4428;
 const V29: u32 = 0x0756_4429;
 
 /// What appinfo says about one app.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppInfo {
     pub name: String,
     /// "game", "application", "tool", "demo", "dlc", "music"… (lower case)
@@ -26,6 +26,19 @@ pub struct AppInfo {
     pub launch: Vec<LaunchOption>,
     /// The compatibility tools it lists (Steam Play's manifest app): (name, display name).
     pub compat_tools: Vec<(String, String)>,
+    /// Where its library logo sits on its library hero, as its maker placed it.
+    pub logo: Option<LogoSpot>,
+}
+
+/// Where a game's logo sits on its wide library art (`common/library_assets/logo_position`): the
+/// art leaves room for it there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LogoSpot {
+    /// `BottomLeft`, `UpperCenter`, `CenterCenter` or `BottomCenter`.
+    pub pinned: String,
+    /// The logo's size, in percent of the art's width and height.
+    pub width_pct: f32,
+    pub height_pct: f32,
 }
 
 /// One license (EULA) of an app, as appinfo lists it.
@@ -236,6 +249,20 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
                 {
                     info.compat_tools.push((path[3].clone(), value.to_string()));
                 }
+                // appinfo/common/library_assets/logo_position/{pinned_position,width_pct,height_pct}
+                if path.len() == 4
+                    && path[1] == "common"
+                    && path[2] == "library_assets"
+                    && path[3] == "logo_position"
+                {
+                    let spot = info.logo.get_or_insert_with(LogoSpot::default);
+                    match key.as_str() {
+                        "pinned_position" => spot.pinned = value.to_string(),
+                        "width_pct" => spot.width_pct = value.parse().unwrap_or(0.),
+                        "height_pct" => spot.height_pct = value.parse().unwrap_or(0.),
+                        _ => {}
+                    }
+                }
                 let in_common = path.len() == 2 && path[1] == "common";
                 if in_common && key.eq_ignore_ascii_case("name") {
                     info.name = value.to_string();
@@ -282,6 +309,33 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
 /// What the app cache says about one app.
 pub fn app_info(steam_root: &Path, id: u64) -> Option<AppInfo> {
     read(steam_root).ok()?.remove(&u32::try_from(id).ok()?)
+}
+
+/// Where a game's logo sits on its wide art, as the app cache says. The cache is read once and
+/// again when it changes.
+pub fn logo_spot(steam_root: &Path, id: u64) -> Option<LogoSpot> {
+    use std::sync::Mutex;
+    type Spots = (
+        std::path::PathBuf,
+        Option<std::time::SystemTime>,
+        HashMap<u32, LogoSpot>,
+    );
+    static KEPT: Mutex<Option<Spots>> = Mutex::new(None);
+    let file = steam_root.join("appcache/appinfo.vdf");
+    let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = kept
+        .as_ref()
+        .is_some_and(|(f, at, _)| *f == file && *at == changed);
+    if !fresh {
+        let spots = read(steam_root)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, info)| info.logo.map(|l| (id, l)))
+            .collect();
+        *kept = Some((file, changed, spots));
+    }
+    kept.as_ref()?.2.get(&u32::try_from(id).ok()?).cloned()
 }
 
 /// Reads `appcache/appinfo.vdf` of a Steam install.
@@ -400,6 +454,7 @@ mod tests {
                 eulas: Vec::new(),
                 launch: Vec::new(),
                 compat_tools: Vec::new(),
+                logo: None,
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
@@ -470,6 +525,40 @@ mod tests {
         assert_eq!(first.systems, "windows");
         assert_eq!(info.launch[1].kind, "editor");
         assert_eq!(info.launch[1].branches, "staging");
+    }
+
+    #[test]
+    fn the_logo_spot_is_read() {
+        // appinfo/common/library_assets/logo_position (v28)
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let position = map(
+            "logo_position",
+            vec![
+                text("pinned_position", "CenterCenter"),
+                text("width_pct", "41.5"),
+                text("height_pct", "60"),
+            ],
+        );
+        let common = map(
+            "common",
+            vec![
+                text("name", "Game"),
+                map("library_assets", vec![text("library_logo", "en"), position]),
+            ],
+        );
+        let body = [map("appinfo", vec![common]), vec![8]].concat();
+        let info = read_entry(&body, false, &[]);
+        assert_eq!(
+            info.logo,
+            Some(LogoSpot {
+                pinned: "CenterCenter".into(),
+                width_pct: 41.5,
+                height_pct: 60.,
+            })
+        );
     }
 
     #[test]

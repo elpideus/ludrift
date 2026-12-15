@@ -1,10 +1,12 @@
 //! AllKeyShop (allkeyshop.com): official stores and key resellers in one list, in euros.
 //!
-//! It has no public API. Its game pages carry schema.org data for search engines (a `Product` with an
-//! `AggregateOffer`), and that is what Ludrift reads, not the page's layout. Its search runs in the
-//! browser, so the page address is built from the title, and the page's product name must match it.
+//! It has no public API. Its game pages carry schema.org data for search engines (a `Product`), and
+//! the offer list the page's own script reads (`gamePageTrans`): each offer with its edition, region
+//! and coupon. That is what Ludrift reads, not the page's layout; older pages listed the offers in
+//! the schema.org data. Its search runs in the browser, so the page address is built from the title,
+//! and the page's product name must match it.
 
-use crate::Get;
+use crate::{Get, sellers};
 use ludrift_core::{Offer, Prices};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -105,14 +107,131 @@ fn fold(c: char) -> Option<&'static str> {
     })
 }
 
-/// The prices in a game page: the lowest in-stock offer of each seller, cheapest first.
+/// The prices in a game page: the lowest offer of each seller, cheapest first.
 pub fn parse(html: &str, page: &str, steam_id: Option<&str>) -> Option<Prices> {
     let product = structured_data(html)
         .into_iter()
         .find(|v| is_type(v, "Product") && v["offers"].is_object())?;
-    let offers = &product["offers"];
-    let mut best: HashMap<String, f64> = HashMap::new();
-    let mut currency = offers["priceCurrency"].as_str().map(str::to_string);
+    let mut currency = product["offers"]["priceCurrency"]
+        .as_str()
+        .map(str::to_string);
+    let all = match page_offers(html, steam_id, currency.as_deref().unwrap_or("EUR")) {
+        Some(list) => list,
+        None => schema_offers(&product["offers"], page, steam_id, &mut currency),
+    };
+    let mut best: HashMap<String, Offer> = HashMap::new();
+    for offer in all {
+        match best.get(&offer.seller) {
+            Some(o) if o.price <= offer.price => {}
+            _ => {
+                best.insert(offer.seller.clone(), offer);
+            }
+        }
+    }
+    let mut list: Vec<Offer> = best.into_values().collect();
+    list.sort_by(|a, b| a.price.total_cmp(&b.price).then(a.seller.cmp(&b.seller)));
+    Some(Prices {
+        title: product["name"].as_str().unwrap_or("").to_string(),
+        source: SOURCE.to_string(),
+        page: page.to_string(),
+        currency: currency.unwrap_or_else(|| "EUR".to_string()),
+        offers: list,
+        lowest_ever: None,
+    })
+}
+
+/// An offer of `seller`, with what Ludrift knows of it.
+fn offer(seller: &str, price: f64, url: String, official: bool) -> Offer {
+    let known = sellers::known(seller);
+    Offer {
+        seller: seller.to_string(),
+        price,
+        regular: None,
+        url,
+        site: known.map(|k| k.site.to_string()),
+        official: official || known.is_some_and(|k| k.official),
+        ..Default::default()
+    }
+}
+
+/// Steam's offer opens its store page, when the game's app id is known.
+fn steam_page(seller: &str, steam_id: Option<&str>) -> Option<String> {
+    steam_id
+        .filter(|_| seller.eq_ignore_ascii_case("steam"))
+        .map(|id| format!("https://store.steampowered.com/app/{id}/"))
+}
+
+/// The offers in the page's own data (`var gamePageTrans = {…};`). Accounts (a login to a shared
+/// account, not a key) and what is out of stock are left out, as AllKeyShop's page does. The price
+/// is what a card pays: the coupon counted, the seller's fees in.
+fn page_offers(html: &str, steam_id: Option<&str>, currency: &str) -> Option<Vec<Offer>> {
+    let at = html.find("var gamePageTrans")?;
+    let start = at + html[at..].find('{')?;
+    let data: Value = serde_json::Deserializer::from_str(&html[start..])
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
+    let list = data["prices"].as_array()?;
+    let key = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let offers = list
+        .iter()
+        .filter(|p| p["account"].as_bool() != Some(true))
+        .filter(|p| !matches!(number(&p["dispo"]), Some(d) if d <= 0.0))
+        .filter_map(|p| {
+            let merchant = key(&p["merchant"]);
+            let seller = p["merchantName"]
+                .as_str()
+                .or_else(|| data["merchants"][&merchant]["name"].as_str())?
+                .trim();
+            let price = number(&p["priceCard"]).or_else(|| number(&p["price"]))?;
+            if seller.is_empty() || price < 0.0 {
+                return None;
+            }
+            let coupon = p["voucher_code"]
+                .as_str()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string);
+            let url = steam_page(seller, steam_id).unwrap_or_else(|| {
+                let mut url = format!(
+                    "https://www.allkeyshop.com/redirection/offer/{}/{}?locale=en&merchant={}",
+                    currency.to_ascii_lowercase(),
+                    key(&p["id"]),
+                    encode(&merchant)
+                );
+                if let Some(c) = &coupon {
+                    url.push_str(&format!("&coupon={}", encode(c)));
+                }
+                url
+            });
+            let official = p["isOfficial"].as_bool() == Some(true)
+                || data["merchants"][&merchant]["official"].as_bool() == Some(true);
+            Some(Offer {
+                edition: data["editions"][key(&p["edition"])]["name"]
+                    .as_str()
+                    .map(str::to_string),
+                region: data["regions"][key(&p["region"])]["filter_name"]
+                    .as_str()
+                    .map(quieter),
+                coupon,
+                ..offer(seller, price, url, official)
+            })
+        })
+        .collect();
+    Some(offers)
+}
+
+/// The offers older pages listed in their schema.org data.
+fn schema_offers(
+    offers: &Value,
+    page: &str,
+    steam_id: Option<&str>,
+    currency: &mut Option<String>,
+) -> Vec<Offer> {
+    let mut list = Vec::new();
     for o in offers["offers"].as_array().into_iter().flatten() {
         if o["availability"]
             .as_str()
@@ -128,39 +247,46 @@ pub fn parse(html: &str, page: &str, steam_id: Option<&str>) -> Option<Prices> {
             continue;
         }
         if currency.is_none() {
-            currency = o["priceCurrency"].as_str().map(str::to_string);
+            *currency = o["priceCurrency"].as_str().map(str::to_string);
         }
-        best.entry(seller.to_string())
-            .and_modify(|p| *p = p.min(price))
-            .or_insert(price);
+        let url = steam_page(seller, steam_id).unwrap_or_else(|| page.to_string());
+        list.push(offer(seller, price, url, false));
     }
-    let mut list: Vec<Offer> = best
-        .into_iter()
-        .map(|(seller, price)| {
-            let url = match steam_id {
-                Some(id) if seller.eq_ignore_ascii_case("steam") => {
-                    format!("https://store.steampowered.com/app/{id}/")
-                }
-                _ => page.to_string(),
-            };
-            Offer {
-                seller,
-                price,
-                regular: None,
-                url,
-                ..Default::default()
-            }
+    list
+}
+
+/// AllKeyShop's region names in quieter letters: `STEAM GIFT EU` → `Steam Gift EU`,
+/// `XBOX/PC  EUROPE` → `Xbox/PC Europe`.
+fn quieter(name: &str) -> String {
+    name.split_whitespace()
+        .map(|word| {
+            word.split('/')
+                .map(|part| {
+                    let shout = !part.chars().any(|c| c.is_lowercase());
+                    if part.chars().count() <= 3 || !shout {
+                        return part.to_string();
+                    }
+                    let mut chars = part.chars();
+                    let first = chars.next().map(|c| c.to_uppercase().to_string());
+                    first.unwrap_or_default() + &chars.as_str().to_lowercase()
+                })
+                .collect::<Vec<_>>()
+                .join("/")
         })
-        .collect();
-    list.sort_by(|a, b| a.price.total_cmp(&b.price).then(a.seller.cmp(&b.seller)));
-    Some(Prices {
-        title: product["name"].as_str().unwrap_or("").to_string(),
-        source: SOURCE.to_string(),
-        page: page.to_string(),
-        currency: currency.unwrap_or_else(|| "EUR".to_string()),
-        offers: list,
-        lowest_ever: None,
-    })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Percent-encoding for a query value.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Every schema.org item in a page's `application/ld+json` blocks.
@@ -246,6 +372,63 @@ mod tests {
         );
         assert_eq!(p.offers[0].url, "https://aks/page");
         assert_eq!(p.offers[2].url, "https://store.steampowered.com/app/4242/");
+        assert!(p.offers[2].official && !p.offers[0].official);
+        assert_eq!(p.offers[0].site, None);
+    }
+
+    #[test]
+    fn the_pages_own_offer_list() {
+        // AllKeyShop's page of December 2026, trimmed: its schema.org data has no offers any more
+        let html = include_str!("../tests/fixtures/allkeyshop-baldurs-gate-3.html");
+        let page = "https://www.allkeyshop.com/blog/buy-baldurs-gate-3-cd-key-compare-prices/";
+        let p = parse(html, page, Some("1086940")).unwrap();
+        assert_eq!(p.title, "Baldur's Gate 3");
+        assert_eq!(p.currency, "EUR");
+        let list: Vec<(&str, f64)> = p
+            .offers
+            .iter()
+            .map(|o| (o.seller.as_str(), o.price))
+            .collect();
+        // the account offers are left out; each seller's cheapest, with card fees
+        assert_eq!(
+            list,
+            [
+                ("G2A", 26.52),
+                ("Driffle", 26.53),
+                ("GAMIVO", 26.6),
+                ("Gog.com", 59.99),
+                ("Instant Gaming", 59.99),
+                ("Steam", 59.99)
+            ]
+        );
+        let g2a = &p.offers[0];
+        assert_eq!(
+            g2a.url,
+            "https://www.allkeyshop.com/redirection/offer/eur/133238216?locale=en&merchant=61&coupon=AKSG2AB8"
+        );
+        assert_eq!(g2a.coupon.as_deref(), Some("AKSG2AB8"));
+        assert_eq!(g2a.edition.as_deref(), Some("Standard"));
+        assert_eq!(g2a.region.as_deref(), Some("Steam Gift EU"));
+        assert_eq!(g2a.site.as_deref(), Some("https://www.g2a.com"));
+        assert!(!g2a.official);
+        let steam = &p.offers[5];
+        assert!(steam.official);
+        assert_eq!(steam.url, "https://store.steampowered.com/app/1086940/");
+        assert_eq!(steam.region.as_deref(), Some("Steam Global"));
+        assert_eq!(steam.coupon, None);
+        let gog = &p.offers[3];
+        assert!(gog.official);
+        assert_eq!(gog.site.as_deref(), Some("https://www.gog.com"));
+        assert_eq!(gog.region.as_deref(), Some("GOG Global"));
+        assert!(!p.offers[4].official, "Instant Gaming resells keys");
+    }
+
+    #[test]
+    fn region_names_in_quieter_letters() {
+        assert_eq!(quieter("XBOX/PC  EUROPE"), "Xbox/PC Europe");
+        assert_eq!(quieter("STEAM GIFT ROW"), "Steam Gift ROW");
+        assert_eq!(quieter("BATTLE.NET GLOBAL"), "Battle.net Global");
+        assert_eq!(quieter("XBOX X|S EUROPE"), "Xbox X|S Europe");
     }
 
     #[test]

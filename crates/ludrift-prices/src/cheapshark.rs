@@ -2,7 +2,7 @@
 //! AllKeyShop has no page for a game or doesn't answer. Free, no key; it asks for a real User-Agent.
 
 use crate::allkeyshop::slug;
-use crate::{Get, WEEK, cached};
+use crate::{Get, WEEK, cached, sellers};
 use ludrift_core::{Offer, Prices};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -95,11 +95,15 @@ pub fn parse(data: &Value, stores: &HashMap<String, String>) -> Prices {
             "https://www.cheapshark.com/redirect?dealID={}",
             d["dealID"].as_str().unwrap_or("")
         );
+        // CheapShark follows official stores only
+        let known = sellers::known(&seller);
         let offer = Offer {
             seller: seller.clone(),
             price,
             regular,
             url,
+            site: known.map(|k| k.site.to_string()),
+            official: known.is_none_or(|k| k.official),
             ..Default::default()
         };
         match best.get(&seller) {
@@ -188,6 +192,13 @@ mod tests {
             p.offers[1].url,
             "https://www.cheapshark.com/redirect?dealID=a%2Fb"
         );
+        assert_eq!(p.offers[0].site.as_deref(), Some("https://www.gog.com"));
+        assert_eq!(
+            p.offers[1].site.as_deref(),
+            Some("https://store.steampowered.com")
+        );
+        assert!(p.offers.iter().all(|o| o.official));
+        assert_eq!(p.offers[2].site, None);
     }
 
     #[test]

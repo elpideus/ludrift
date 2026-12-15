@@ -75,6 +75,7 @@ fn main() {
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
         focus_games: false,
+        switch_to: None,
         popped: std::env::var("SHOT_POPPED")
             .ok()
             .map(|p| &*Box::leak(p.into_boxed_str())),

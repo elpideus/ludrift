@@ -42,10 +42,20 @@ impl Work {
     }
 }
 
-/// The games something is done to now, in this Ludrift, and whether the user stopped it.
-static BUSY: Mutex<BTreeMap<i64, (Work, bool)>> = Mutex::new(BTreeMap::new());
+/// Whether the user stopped a piece of work, and what becomes of what it downloaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    No,
+    /// It stays: doing it again goes on from there.
+    Keep,
+    /// An install's is deleted.
+    Discard,
+}
 
-fn busy_games() -> MutexGuard<'static, BTreeMap<i64, (Work, bool)>> {
+/// The games something is done to now, in this Ludrift, and whether the user stopped it.
+static BUSY: Mutex<BTreeMap<i64, (Work, Stop)>> = Mutex::new(BTreeMap::new());
+
+fn busy_games() -> MutexGuard<'static, BTreeMap<i64, (Work, Stop)>> {
     BUSY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -72,21 +82,39 @@ impl Hold {
         if let Some((w, _)) = games.get(&game) {
             return Err(format!("{name} is already being {}.", w.doing()));
         }
-        games.insert(game, (work, false));
+        games.insert(game, (work, Stop::No));
         Ok(Hold(game))
     }
 
     fn stopped(&self) -> bool {
-        busy_games().get(&self.0).is_some_and(|(_, stop)| *stop)
+        busy_games()
+            .get(&self.0)
+            .is_some_and(|(_, stop)| *stop != Stop::No)
+    }
+
+    /// The user stopped an install and wants nothing of it kept.
+    fn discarding(&self) -> bool {
+        busy_games()
+            .get(&self.0)
+            .is_some_and(|(_, stop)| *stop == Stop::Discard)
     }
 }
 
-/// Stops what is being done to a game. What was downloaded stays, so it can go on later.
-pub fn stop(game: i64, name: &str) -> Result<(), String> {
+/// What is being done to a game now, in this Ludrift.
+pub fn doing(game: i64) -> Option<Work> {
+    busy_games().get(&game).map(|(w, _)| *w)
+}
+
+/// Stops what is being done to a game. What was downloaded stays, so it can go on later; with
+/// `discard`, what an install downloaded is deleted.
+pub fn stop(game: i64, name: &str, discard: bool) -> Result<(), String> {
     match busy_games().get_mut(&game) {
         Some((Work::Uninstall, _)) => Err(format!("{name} is being uninstalled.")),
-        Some((_, stop)) => {
-            *stop = true;
+        Some((work, stop)) => {
+            *stop = match (discard, *work) {
+                (true, Work::Install) => Stop::Discard,
+                _ => Stop::Keep,
+            };
             Ok(())
         }
         None => Err(format!("Nothing is being done to {name}.")),
@@ -283,6 +311,8 @@ pub fn work(
     if result.is_ok() || work == Work::Move {
         let _ = cx.call("library.refresh", serde_json::Value::Null);
     }
+    // stopped, and the user wants nothing kept: deleted while the game is still held
+    let discarded = (hold.discarding() && result.is_err()).then(|| s.discard(&copy.store_id));
     // finished either way, and the library knows: it leaves Downloads
     at(1, 1);
     if result.is_ok() && work == Work::Install {
@@ -290,6 +320,10 @@ pub fn work(
     }
     if !hold.stopped() {
         tell(cx, &name, &copy, work, &result);
+    }
+    if let Some(Err(why)) = discarded {
+        let kept = Err(format!("Stopped. What was downloaded stays: {why}"));
+        tell(cx, &name, &copy, work, &kept);
     }
     result?;
     Ok(Done {
@@ -537,9 +571,16 @@ mod tests {
         );
         assert!(busy(game, "Cuphead").is_err());
         assert!(!hold.stopped());
-        stop(game, "Cuphead").unwrap();
-        assert!(hold.stopped());
+        // only an install's download is deleted
+        stop(game, "Cuphead", true).unwrap();
+        assert!(hold.stopped() && !hold.discarding());
         drop(hold);
+        let hold = Hold::on(game, "Cuphead", Work::Install).unwrap();
+        assert_eq!(doing(game), Some(Work::Install));
+        stop(game, "Cuphead", true).unwrap();
+        assert!(hold.stopped() && hold.discarding());
+        drop(hold);
+        assert_eq!(doing(game), None);
         assert!(busy(game, "Cuphead").is_ok());
         assert!(Hold::on(game, "Cuphead", Work::Repair).is_ok());
     }

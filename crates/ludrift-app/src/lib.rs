@@ -41,6 +41,7 @@ pub mod data;
 pub mod downloads;
 pub mod drag;
 pub mod game_settings;
+pub mod goto;
 pub mod help;
 pub mod i18n;
 pub mod jobs;

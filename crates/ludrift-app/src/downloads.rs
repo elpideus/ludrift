@@ -512,9 +512,18 @@ fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<
 pub(crate) fn error_line(error: Option<&String>) -> Option<AnyElement> {
     error.map(|e| {
         div()
-            .text_sm()
-            .text_color(theme::danger())
-            .child(e.clone())
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(theme::danger())
+                    .child(e.clone()),
+            )
+            // one that asks for a setting or a sign-in: a button that goes there
+            .children(crate::goto::fix_button("error-fix", e))
             .into_any_element()
     })
 }

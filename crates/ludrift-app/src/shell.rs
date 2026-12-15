@@ -234,6 +234,8 @@ impl Shell {
         // pictures and site icons from the web, kept for the whole program
         crate::remote::init(library.read(cx).engine().clone(), cx);
         crate::remote::follow(cx);
+        // messages that ask for a setting open Settings there
+        crate::goto::init(cx.entity().downgrade(), cx);
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
         let links = crate::downloads::follow(&library.read(cx).engine().clone(), cx);
         // the first-start setup, when it isn't done
@@ -361,6 +363,30 @@ impl Shell {
             notices,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Opens Settings on a place a message asked for (or the launcher setup), closing the dialog
+    /// that asked.
+    pub fn open_setting(
+        &mut self,
+        to: crate::goto::Goto,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog = None;
+        match to.place() {
+            None => {
+                self.panel = None;
+                self.prefs = None;
+                self.setup_wanted = true;
+            }
+            Some((tab, group)) => {
+                self.panel = Some(Panel::Settings);
+                let panel = self.prefs(cx);
+                panel.update(cx, |p, cx| p.go_to(tab, group, window, cx));
+            }
+        }
+        cx.notify();
     }
 
     /// Opens Settings in a window of its own (for tests and pictures; the panel's button does it
@@ -1641,6 +1667,15 @@ impl Shell {
                                 .child(n.body.clone()),
                         )
                     })
+                    // one that asks for a setting or a sign-in: a button that goes there
+                    .children(
+                        crate::goto::fix_for(&format!("{} {}", n.title, n.body)).map(|to| {
+                            div().pt_1().child(crate::goto::button(
+                                SharedString::from(format!("alert-fix-{}", n.id)),
+                                to,
+                            ))
+                        }),
+                    )
             })
             .collect();
         let empty = rows.is_empty();

@@ -1199,18 +1199,27 @@ fn play_bar(
                 .child(played),
         )
         .children(notice.map(|n| {
+            let fix = crate::goto::fix_button("notice-fix", &n);
             div()
-                .max_w(px(260.))
-                .text_sm()
-                .truncate()
-                .text_color(theme::text_dim())
-                .child(n)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .max_w(px(260.))
+                        .text_sm()
+                        .truncate()
+                        .text_color(theme::text_dim())
+                        .child(n),
+                )
+                .children(fix)
         }))
 }
 
 /// Why the game's last start failed, under its Play bar, until it's started again or closed.
 fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoElement {
     let (report, close) = (library.clone(), library);
+    let fix = crate::goto::fix_button("failure-fix", &why);
     div()
         .mx_4()
         .mb_4()
@@ -1231,6 +1240,7 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
                 .text_sm()
                 .child(tf("pages-didnt-start", &[("why", why.into())])),
         )
+        .children(fix)
         .child(
             Button::new("copy-report")
                 .ghost()

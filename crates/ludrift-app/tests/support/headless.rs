@@ -326,6 +326,19 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
+    if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
+        cx.update_window(window.into(), |_, _, cx| {
+            shell.update(cx, |s, cx| match d {
+                "pictures" => s.pictures(1, "Cuphead".into(), cx),
+                _ => s.backups(1, "Cuphead".into(), cx),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+        for _ in 0..4 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     let scroll = |cx: &mut HeadlessAppContext, ((x, y), down): ((f32, f32), f32)| {
         use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
         let event = PlatformInput::Scroll(ScrollEvent {
@@ -382,19 +395,6 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             click_count: 1,
             ..Default::default()
         }));
-    }
-    if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
-        cx.update_window(window.into(), |_, _, cx| {
-            shell.update(cx, |s, cx| match d {
-                "pictures" => s.pictures(1, "Cuphead".into(), cx),
-                _ => s.backups(1, "Cuphead".into(), cx),
-            })
-        })
-        .map_err(|e| e.to_string())?;
-        for _ in 0..4 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
     if let (true, Some(shell)) = (view.focus_games, &shell_entity) {
         cx.update_window(window.into(), |_, window, cx| {

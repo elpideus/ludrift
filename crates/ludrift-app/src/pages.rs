@@ -75,15 +75,12 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         ))
         .child(drag::column_handle("library-edge", cx))
     };
-    // the room the game page's left column has (less the right column and the paddings)
-    let main = f32::from(window.viewport_size().width)
+    // the game page's width
+    let area = f32::from(window.viewport_size().width)
         - theme::RAIL_WIDTH
         - if folded { 0. } else { width + 8. }
-        - 16.
-        - 300.
-        - 16.
-        - 32.;
-    page.child(details(shell, main, cx))
+        - 16.;
+    page.child(details(shell, area, cx))
 }
 
 // ---- the library column ----
@@ -667,7 +664,8 @@ fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Any
 
 // ---- the details area ----
 
-fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl IntoElement {
+fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElement {
+    let columns = crate::layout::columns(wide);
     let folded = shell.library.read(cx).folded;
     let area = div()
         .relative()
@@ -713,14 +711,15 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
     });
     let state = library.play.of(game.id, job);
     let failure = crate::play::failure(game.id);
-    let reviews = library.reviews.get(&game.id).cloned().unwrap_or_default();
-    let review_query = library.review_query.clone();
-    let has_reviews = library.has_reviews.contains(&game.id);
-    let more_reviews = library.review_cursor.contains_key(&game.id);
-    let review_error = library.review_error.get(&game.id).cloned();
+    let reviews = ReviewsShown::of(library, game.id);
     let prices = library.prices.get(&game.id).cloned();
     let verdict = library.verdicts.get(&game.id).cloned();
     let news = library.news.get(&game.id).cloned().unwrap_or_default();
+    let players = library.buying.players.get(&game.id).cloned();
+    let videos = library.buying.videos.get(&game.id).cloned();
+    let critics = library.buying.critics.get(&game.id).cloned();
+    let recent_players = library.buying.recent_players;
+    let video_kind = library.buying.video_kind.clone();
     let shot = library.screenshot;
     let items = store
         .as_ref()
@@ -728,12 +727,23 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
         .map(media_items)
         .unwrap_or_default();
     let pictures: Vec<String> = items.iter().filter_map(|i| i.picture().cloned()).collect();
+    let video_thumbs: Vec<String> = videos
+        .as_ref()
+        .and_then(|v| v.as_ref())
+        .and_then(|v| v.as_ref().ok())
+        .map(|v| v.iter().map(|v| v.thumbnail.clone()).collect())
+        .unwrap_or_default();
     let wanted: Vec<String> = [&game.art.hero, &game.art.logo]
         .into_iter()
         .flatten()
         .chain(pictures.iter())
         .filter(|u| u.starts_with("https://"))
         .cloned()
+        .chain(
+            video_thumbs
+                .into_iter()
+                .filter(|u| !library.fetched.contains_key(u)),
+        )
         .collect();
     if !wanted.is_empty() {
         shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
@@ -761,7 +771,7 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
     });
     let ground = crate::tint::page(theme::island(), tint, theme::is_light());
     // scrolled past the background picture: the Play bar stays at the top
-    let stuck = f32::from(shell.details_scroll.offset().y) < -HERO_HEIGHT;
+    let stuck = f32::from(shell.details_scroll.offset().y) < -crate::layout::hero_height(wide);
     let bar = |cx: &mut Context<Shell>, main: bool| {
         play_bar(
             &game,
@@ -773,7 +783,13 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
         )
         .into_any_element()
     };
-    let news_cards = news_section(game.id, &news, main_width, shell.library.downgrade(), cx);
+    let news_cards = news_section(
+        game.id,
+        &news,
+        columns.second,
+        shell.library.downgrade(),
+        cx,
+    );
     let about_card = about(
         shell,
         game.id,
@@ -790,6 +806,61 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
     let prices_card = prices_card(prices.as_ref());
     let top_bar = stuck.then(|| bar(cx, false));
     let main_bar = bar(cx, true);
+    let lib = shell.library.downgrade();
+    let media_card = media(
+        &items,
+        shot,
+        ratio,
+        lib.clone(),
+        (game.id, shell.trailer.as_ref(), cx.entity().downgrade()),
+        columns.lead,
+    );
+    let videos = crate::game_cards::videos_card(
+        videos.as_ref(),
+        (video_kind.as_deref(), "trailer"),
+        &shell.library.read(cx).fetched,
+        columns.second,
+        lib.clone(),
+    );
+    use crate::layout::Place::{First, Second};
+    let cards: Vec<(crate::layout::Place, AnyElement)> = [
+        about_card.map(|c| (First, c.into_any_element())),
+        requirements(store.as_ref().and_then(|d| d.as_ref()))
+            .map(|c| (First, c.into_any_element())),
+        videos.map(|c| (Second, c)),
+        news_cards.map(|c| (Second, c.into_any_element())),
+        reviews_card(reviews, columns.second, lib.clone()).map(|c| (Second, c.into_any_element())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let side: Vec<AnyElement> = [
+        verdict_card(
+            verdict.as_ref(),
+            (format!("#{}", game.id), game.name.clone()),
+        )
+        .map(|c| c.into_any_element()),
+        Some(
+            info_card(
+                shell,
+                &game,
+                info.as_ref(),
+                store.as_ref().and_then(|d| d.as_ref()),
+                links,
+            )
+            .into_any_element(),
+        ),
+        crate::game_cards::scores_card(
+            critics.as_ref(),
+            store.as_ref().and_then(|d| d.as_ref()),
+            cx,
+        ),
+        crate::game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
+        prices_card.map(|c| c.into_any_element()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     area.bg(ground)
         .child(
             div()
@@ -803,8 +874,7 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                 .child(hero(
                     &game,
                     ground,
-                    // the page's width: the two columns and their margins
-                    main_width + 300. + 16. + 32.,
+                    wide,
                     store
                         .as_ref()
                         .and_then(|d| d.as_ref())
@@ -812,61 +882,12 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                 ))
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_4()
-                        .px_4()
-                        .pb_4()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .children(media(
-                                    &items,
-                                    shot,
-                                    ratio,
-                                    shell.library.downgrade(),
-                                    (game.id, shell.trailer.as_ref(), cx.entity().downgrade()),
-                                ))
-                                .children(about_card)
-                                .children(requirements(store.as_ref().and_then(|d| d.as_ref())))
-                                .children(news_cards)
-                                .children(reviews_card(
-                                    game.id,
-                                    &reviews,
-                                    &review_query,
-                                    has_reviews,
-                                    more_reviews,
-                                    review_error,
-                                    shell.library.downgrade(),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .w(px(300.))
-                                .flex_none()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .children(verdict_card(
-                                    verdict.as_ref(),
-                                    (format!("#{}", game.id), game.name.clone()),
-                                ))
-                                .child(info_card(
-                                    shell,
-                                    &game,
-                                    info.as_ref(),
-                                    store.as_ref().and_then(|d| d.as_ref()),
-                                    links,
-                                ))
-                                .children(prices_card),
-                        ),
-                ),
+                .child(div().px_4().pb_4().child(crate::layout::arrange(
+                    &columns,
+                    media_card.map(|c| c.into_any_element()),
+                    cards,
+                    side,
+                ))),
         )
         .children(top_bar.map(|b| {
             div()
@@ -881,9 +902,6 @@ fn details(shell: &Shell, main_width: f32, cx: &mut Context<Shell>) -> impl Into
                 .child(b)
         }))
 }
-
-/// How tall the background picture at the top of a game's page is.
-pub(crate) const HERO_HEIGHT: f32 = 260.;
 
 /// The top of the page: the game's wide art fading into the page, with its logo (or name) on it,
 /// where the art leaves room for it (`spot`, as the game's maker placed it), else at the bottom
@@ -933,11 +951,12 @@ pub(crate) fn hero_of(
     // the maker's spot and size: a share of the art's width and height. The art (Steam's
     // 3840×1240) fills the page's width, cut top and bottom to the banner's height
     let spot = spot.filter(|s| s.width_pct > 0. && s.height_pct > 0.);
+    let banner = crate::layout::hero_height(width);
     let (high, wide) = match spot {
         Some(s) => {
-            let art_height = (width / ART_RATIO).max(HERO_HEIGHT);
+            let art_height = (width / ART_RATIO).max(banner);
             (
-                (s.height_pct / 100. * art_height).clamp(48., HERO_HEIGHT * 0.62),
+                (s.height_pct / 100. * art_height).clamp(48., banner * 0.62),
                 (s.width_pct / 100. * width).clamp(120., width * 0.7),
             )
         }
@@ -966,7 +985,7 @@ pub(crate) fn hero_of(
     div()
         .relative()
         .w_full()
-        .h(px(HERO_HEIGHT))
+        .h(px(banner))
         .flex_none()
         .overflow_hidden()
         .child(background)
@@ -1542,65 +1561,118 @@ fn play_mark(size: f32) -> impl IntoElement {
         )
 }
 
-/// Media: trailers and screenshots, one big (in its own shape, 16:9 until known) and all as
-/// thumbnails. It moves on by itself (`Library::tick_media`); a picture opens over the window.
+/// How the media lays out in `room` (the card's inner width) with `count` items: the shown one
+/// `high` tall (16:9), and beside it `columns` columns of two thumbnails, as many as the width
+/// takes at a height that stays modest. `None`: too narrow; the shown one goes over a row of
+/// thumbnails.
+fn mosaic(room: f32, count: usize) -> Option<(f32, usize)> {
+    const GAP: f32 = 8.;
+    // never taller than this, whatever the width
+    const MOST: f32 = 400.;
+    const LEAST: f32 = 200.;
+    // with c columns of 16:9 thumbnails, two to a column, filling the width exactly:
+    // room = high·16/9 + c·((high − gap)/2·16/9 + gap)
+    let fits = |c: usize| {
+        let c = c as f32;
+        (9. * room - c * GAP) / (16. + 8. * c)
+    };
+    if count < 2 || fits(1) < LEAST {
+        return None;
+    }
+    // no more columns than there are items for
+    let most_columns = count.div_ceil(2);
+    let columns = (1..=most_columns)
+        .find(|&c| fits(c) <= MOST)
+        .unwrap_or(most_columns);
+    Some((fits(columns).min(MOST).floor(), columns))
+}
+
+/// Which items the thumbnails show in `slots`: the page with the shown one, and when more come
+/// after it, a last tile with the next one that counts them (its index). Pages are always full:
+/// the last ends with the last item.
+fn media_page(shown: usize, count: usize, slots: usize) -> (std::ops::Range<usize>, Option<usize>) {
+    if count <= slots {
+        return (0..count, None);
+    }
+    // the last slot is the "more" tile
+    let per = (slots - 1).max(1);
+    let start = shown / per * per;
+    if count - start <= slots {
+        return (count - slots..count, None);
+    }
+    (start..start + per, Some(start + per))
+}
+
+/// Media: trailers and screenshots. On most widths, the shown one beside a grid of thumbnails, no
+/// taller than about 440 pixels however wide the page is; on narrow ones, the shown one (in its
+/// own shape) over a row of thumbnails. It moves on by itself (`Library::tick_media`); a picture
+/// opens over the window. `width`: the card's.
 pub(crate) fn media(
     items: &[MediaItem],
     shown: usize,
     size: Option<(u32, u32)>,
     library: WeakEntity<Library>,
     (game, trailer, shell): (i64, Option<&crate::shell::Trailer>, WeakEntity<Shell>),
+    width: f32,
 ) -> Option<gpui_kit::Div> {
     if items.is_empty() {
         return None;
     }
-    let shown = shown.min(items.len() - 1);
+    let count = items.len();
+    let shown = shown.min(count - 1);
+    // the card's padding and border
+    let room = width - 34.;
+    let layout = mosaic(room, count);
     // the trailer playing here, when it's this item's
     let playing = trailer.filter(|t| t.game == game && t.item == shown);
-    // very tall or very wide pictures are kept to a sensible frame; a trailer takes its own
-    let ratio = playing
-        .and_then(|t| t.ratio)
-        .or_else(|| {
-            size.filter(|(w, h)| *w > 0 && *h > 0)
-                .map(|(w, h)| w as f32 / h as f32)
-        })
-        .map_or(16. / 9., |r| r.clamp(1.0, 2.4));
-    let thumbs: Vec<_> = items
-        .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let library = library.clone();
-            div()
-                .id(ElementId::from(("shot", i as u64)))
-                .relative()
-                .w(px(112.))
-                .h(px(63.))
-                .flex_none()
-                .rounded_md()
-                .overflow_hidden()
-                .border_2()
-                .border_color(if i == shown {
-                    theme::accent()
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..theme::accent()
-                    }
-                })
-                .bg(theme::control())
-                .cursor_pointer()
-                .when(i != shown, |d| d.opacity(0.7).hover(|s| s.opacity(1.)))
-                .children(item.picture().map(|p| picture(p, ObjectFit::Cover)))
-                .when(matches!(item, MediaItem::Video { .. }), |d| {
-                    d.child(play_mark(24.))
-                })
-                .on_click(move |_, _, cx| {
-                    library.update(cx, |l, cx| l.show_media(i, cx)).ok();
-                })
-        })
-        .collect();
+    let thumb = |i: usize, item: &MediaItem, (w, h): (f32, f32), more: Option<usize>| {
+        let library = library.clone();
+        div()
+            .id(ElementId::from(("shot", i as u64)))
+            .relative()
+            .w(px(w))
+            .h(px(h))
+            .flex_none()
+            .rounded_md()
+            .overflow_hidden()
+            .border_2()
+            .border_color(if i == shown {
+                theme::accent()
+            } else {
+                Rgba {
+                    a: 0.,
+                    ..theme::accent()
+                }
+            })
+            .bg(theme::control())
+            .cursor_pointer()
+            .when(i != shown, |d| d.opacity(0.75).hover(|s| s.opacity(1.)))
+            .children(item.picture().map(|p| picture(p, ObjectFit::Cover)))
+            .when(matches!(item, MediaItem::Video { .. }), |d| {
+                d.child(play_mark(if h > 90. { 32. } else { 24. }))
+            })
+            // more after this page: how many, and a click goes on to them
+            .children(more.map(|n| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(Rgba {
+                        a: 0.6,
+                        ..gpui_kit::rgb(0x000000)
+                    })
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui_kit::rgb(0xffffff))
+                    .child(format!("+{n}"))
+            }))
+            .on_click(move |_, _, cx| {
+                library.update(cx, |l, cx| l.show_media(i, cx)).ok();
+            })
+    };
     let item = &items[shown];
-    let count = items.len();
     let (hover, open, prev, next) = (
         library.clone(),
         library.clone(),
@@ -1634,8 +1706,6 @@ pub(crate) fn media(
         .id("media-main")
         .group("media-main")
         .relative()
-        .w_full()
-        .aspect_ratio(ratio)
         .rounded_lg()
         .overflow_hidden()
         .bg(gpui_kit::rgb(0x000000))
@@ -1691,16 +1761,76 @@ pub(crate) fn media(
                     .child(format!("{} / {count}", shown + 1)),
             )
         });
-    Some(
-        card(t("pages-media")).child(main).child(
+    let body = match layout {
+        // the shown one beside its page of thumbnails, two to a column
+        Some((high, columns)) => {
+            const GAP: f32 = 8.;
+            let wide = high * 16. / 9.;
+            let slots = columns * 2;
+            let (page, next) = media_page(shown, count, slots);
+            let rest = (room - wide - GAP).max(0.);
+            let tile_w = ((rest - GAP * (columns as f32 - 1.)) / columns as f32)
+                .min((high - GAP) / 2. * 16. / 9.)
+                .floor();
+            let tile_h = ((high - GAP) / 2.).floor();
+            let tiles: Vec<_> = page
+                .map(|i| thumb(i, &items[i], (tile_w, tile_h), None))
+                .chain(next.map(|i| thumb(i, &items[i], (tile_w, tile_h), Some(count - i))))
+                .collect();
             div()
-                .id("shots")
                 .flex()
-                .gap_2()
-                .overflow_x_scroll()
-                .children(thumbs),
-        ),
-    )
+                .justify_center()
+                .gap(px(GAP))
+                .child(main.w(px(wide)).h(px(high)).flex_none())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_wrap()
+                        .h(px(high))
+                        .gap(px(GAP))
+                        .children(tiles),
+                )
+        }
+        // one alone, no larger than it would be beside thumbnails
+        None if count == 1 => {
+            let high = (room * 9. / 16.).min(400.);
+            div()
+                .flex()
+                .justify_center()
+                .child(main.w(px(high * 16. / 9.)).h(px(high)))
+        }
+        // narrow: the shown one in its own shape (a sensible frame for very tall or wide ones; a
+        // trailer takes its own), over a row of thumbnails
+        None => {
+            let ratio = playing
+                .and_then(|t| t.ratio)
+                .or_else(|| {
+                    size.filter(|(w, h)| *w > 0 && *h > 0)
+                        .map(|(w, h)| w as f32 / h as f32)
+                })
+                .map_or(16. / 9., |r| r.clamp(1.0, 2.4));
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(main.w_full().aspect_ratio(ratio))
+                .child(
+                    div()
+                        .id("shots")
+                        .flex()
+                        .gap_2()
+                        .overflow_x_scroll()
+                        .children(
+                            items
+                                .iter()
+                                .enumerate()
+                                .map(|(i, item)| thumb(i, item, (112., 63.), None)),
+                        ),
+                )
+        }
+    };
+    Some(card(t("pages-media")).child(body))
 }
 
 /// The selected game's media item over the whole window: ← → move, Esc or a click outside closes.
@@ -2358,7 +2488,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
     )
 }
 
-/// A filter of the Reviews card: a small pill, accent when on.
+/// A filter that's on or off ("Played 10+ h"): on, it's ticked.
 fn pill(
     id: &'static str,
     label: String,
@@ -2368,9 +2498,12 @@ fn pill(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .flex()
+        .items_center()
+        .gap_1()
         .px_2()
-        .py(px(2.))
-        .rounded_full()
+        .py_1()
+        .rounded_md()
         .border_1()
         .text_xs()
         .cursor_pointer()
@@ -2381,6 +2514,7 @@ fn pill(
             theme::text_dim()
         })
         .hover(|s| s.bg(theme::hover()))
+        .when(on, |d| d.child(Icon::new(IconName::Check).xsmall()))
         .child(label)
         .on_click(move |_, _, cx| {
             library
@@ -2393,61 +2527,210 @@ fn pill(
         })
 }
 
-/// Reviews: what players wrote, most helpful or newest, with filters, more on request.
+/// A choice of a review filter: its id, its words, whether it's in use, and what picking it does.
+type Choice = (
+    &'static str,
+    &'static str,
+    bool,
+    fn(&mut ludrift_core::ReviewQuery),
+);
+
+/// One choice among a few, side by side ("All · Positive · Negative"): the one in use is raised.
+fn segments(choices: &[Choice], library: &WeakEntity<Library>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .p_0p5()
+        .gap_0p5()
+        .rounded_lg()
+        .bg(theme::control())
+        .children(choices.iter().map(|&(id, words, on, change)| {
+            let library = library.clone();
+            div()
+                .id(id)
+                .px_2p5()
+                .py_1()
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.bg(theme::card())
+                        .text_color(theme::text())
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!on, |d| {
+                    d.text_color(theme::text_dim())
+                        .hover(|d| d.text_color(theme::text()))
+                })
+                .child(words)
+                .on_click(move |_, _, cx| {
+                    library
+                        .update(cx, |l, cx| {
+                            let mut q = l.review_query.clone();
+                            change(&mut q);
+                            l.set_review_query(q, cx);
+                        })
+                        .ok();
+                })
+        }))
+}
+
+/// What the reviews card shows of a game.
+pub(crate) struct ReviewsShown {
+    pub game: i64,
+    pub reviews: Vec<ludrift_core::Review>,
+    pub query: ludrift_core::ReviewQuery,
+    /// Some were found once (so the filters stay when none match).
+    pub has_reviews: bool,
+    /// Another page can be asked for.
+    pub more: bool,
+    pub error: Option<String>,
+    /// What players say overall: Steam's players, all time and the last 30 days (else the store's
+    /// own rating).
+    pub scores: Vec<ludrift_core::Score>,
+    /// The reviews read whole.
+    pub open: std::collections::HashSet<usize>,
+}
+
+impl ReviewsShown {
+    pub fn of(l: &Library, game: i64) -> ReviewsShown {
+        let mut scores: Vec<ludrift_core::Score> = match l.buying.critics.get(&game) {
+            Some(Some(Ok(c))) => c
+                .scores
+                .iter()
+                .filter(|s| s.kind == "players" && s.source == "Steam")
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        if scores.is_empty()
+            && let Some(Some(r)) = l
+                .details
+                .get(&game)
+                .map(|d| d.as_ref().and_then(|d| d.player_rating.as_ref()))
+        {
+            scores.push(ludrift_core::Score {
+                kind: "players".into(),
+                label: r.summary.clone(),
+                score: r.stars as f64,
+                out_of: 5.,
+                count: Some(r.reviews),
+                ..Default::default()
+            });
+        }
+        ReviewsShown {
+            game,
+            reviews: l.reviews.get(&game).cloned().unwrap_or_default(),
+            query: l.review_query.clone(),
+            has_reviews: l.has_reviews.contains(&game),
+            more: l.review_cursor.contains_key(&game),
+            error: l.review_error.get(&game).cloned(),
+            scores,
+            open: l.review_open.clone(),
+        }
+    }
+}
+
+/// Reviews: what players say overall, then what they wrote (most helpful or newest, with
+/// filters), more on request. Two columns of them when the card is `width` wide enough.
 pub(crate) fn reviews_card(
-    game: i64,
-    reviews: &[ludrift_core::Review],
-    q: &ludrift_core::ReviewQuery,
-    has_reviews: bool,
-    more: bool,
-    error: Option<String>,
+    r: ReviewsShown,
+    width: f32,
     library: WeakEntity<Library>,
 ) -> Option<gpui_kit::Div> {
-    if reviews.is_empty() && !has_reviews {
+    if r.reviews.is_empty() && !r.has_reviews {
         return None;
     }
+    let q = &r.query;
+    let game = r.game;
     let lib = || library.clone();
+    let summary = (!r.scores.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_x_6()
+            .gap_y_3()
+            .children(r.scores.iter().filter_map(|s| {
+                let score = crate::game_cards::hundred(s.score, s.out_of)?;
+                let words: Vec<String> = [
+                    s.label.clone(),
+                    s.count.map(|n| {
+                        tf(
+                            "store-game-score-count",
+                            &[("count", data::count(n).into())],
+                        )
+                        .to_string()
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(crate::game_cards::score_mark(score, 60.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(
+                                    if s.recent {
+                                        t("pages-reviews-recent")
+                                    } else {
+                                        t("pages-reviews-all-time")
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_dim())
+                                        .child(words.join(" · ")),
+                                ),
+                        ),
+                )
+            }))
+    });
     let mut filters = div()
         .flex()
         .flex_wrap()
+        .items_center()
         .gap_2()
-        .child(pill(
-            "rv-all",
-            t("pages-reviews-all").into(),
-            q.positive.is_none(),
-            lib(),
-            |q| q.positive = None,
+        .child(segments(
+            &[
+                (
+                    "rv-all",
+                    t("pages-reviews-all"),
+                    q.positive.is_none(),
+                    |q| q.positive = None,
+                ),
+                (
+                    "rv-positive",
+                    t("pages-reviews-positive"),
+                    q.positive == Some(true),
+                    |q| q.positive = Some(true),
+                ),
+                (
+                    "rv-negative",
+                    t("pages-reviews-negative"),
+                    q.positive == Some(false),
+                    |q| q.positive = Some(false),
+                ),
+            ],
+            &library,
         ))
-        .child(pill(
-            "rv-positive",
-            t("pages-reviews-positive").into(),
-            q.positive == Some(true),
-            lib(),
-            |q| q.positive = Some(true),
+        .child(segments(
+            &[
+                ("rv-helpful", t("pages-reviews-helpful"), !q.newest, |q| {
+                    q.newest = false
+                }),
+                ("rv-newest", t("pages-reviews-newest"), q.newest, |q| {
+                    q.newest = true
+                }),
+            ],
+            &library,
         ))
-        .child(pill(
-            "rv-negative",
-            t("pages-reviews-negative").into(),
-            q.positive == Some(false),
-            lib(),
-            |q| q.positive = Some(false),
-        ))
-        .child(div().w(px(8.)))
-        .child(pill(
-            "rv-helpful",
-            t("pages-reviews-helpful").into(),
-            !q.newest,
-            lib(),
-            |q| q.newest = false,
-        ))
-        .child(pill(
-            "rv-newest",
-            t("pages-reviews-newest").into(),
-            q.newest,
-            lib(),
-            |q| q.newest = true,
-        ))
-        .child(div().w(px(8.)))
         .child(pill(
             "rv-hours",
             t("pages-reviews-hours").into(),
@@ -2486,72 +2769,54 @@ pub(crate) fn reviews_card(
             },
         ));
     }
-    let items: Vec<_> = reviews
+    let items: Vec<_> = r
+        .reviews
         .iter()
-        .map(|r| {
-            let mut text = r.text.clone();
-            if text.chars().count() > 420 {
-                text = text
-                    .chars()
-                    .take(420)
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-                    + "…";
-            }
-            let meta = tf(
-                "pages-review-meta",
-                &[
-                    ("playtime", data::duration(r.playtime_minutes).into()),
-                    ("helpful", data::count(r.helpful).into()),
-                ],
-            );
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    Icon::new(if r.positive {
-                        IconName::ThumbsUp
-                    } else {
-                        IconName::ThumbsDown
-                    })
-                    .small()
-                    .text_color(if r.positive {
-                        theme::accent()
-                    } else {
-                        theme::text_dim()
-                    }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_xs().text_color(theme::text_dim()).child(meta))
-                        .child(div().text_sm().child(text)),
-                )
-        })
+        .enumerate()
+        .map(|(i, review)| review_block(i, review, r.open.contains(&i), lib()))
         .collect();
-    let empty = reviews.is_empty().then(|| {
+    // side by side when there's room for two readable columns (the card's padding aside)
+    let two = width - 34. >= 860.;
+    let list = if two {
+        let (left, right): (Vec<_>, Vec<_>) =
+            items.into_iter().enumerate().partition(|(i, _)| i % 2 == 0);
+        let column = |items: Vec<(usize, gpui_kit::Div)>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(items.into_iter().map(|(_, d)| d))
+        };
         div()
-            .text_xs()
-            .text_color(theme::text_dim())
-            .child(error.unwrap_or_else(|| t("pages-no-reviews-match").into()))
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(column(left))
+            .child(column(right))
+    } else {
+        div().flex().flex_col().gap_3().children(items)
+    };
+    let empty = r.reviews.is_empty().then(|| {
+        div().text_xs().text_color(theme::text_dim()).child(
+            r.error
+                .unwrap_or_else(|| t("pages-no-reviews-match").into()),
+        )
     });
     Some(
         card(t("pages-reviews"))
             .gap_4()
+            .children(summary)
             .child(filters)
-            .children(items)
+            .child(list)
             .children(empty)
-            .when(more, |d| {
+            .when(r.more, |d| {
                 d.child(
-                    div().child(
+                    div().flex().justify_center().child(
                         Button::new(("rv-more", game as usize))
                             .small()
-                            .ghost()
+                            .icon(IconName::ChevronDown)
                             .label(t("pages-more-reviews"))
                             .on_click(move |_, _, cx| {
                                 library
@@ -2562,6 +2827,145 @@ pub(crate) fn reviews_card(
                 )
             }),
     )
+}
+
+/// How much of a long review shows before "Read more".
+const REVIEW_START: usize = 420;
+
+/// One review: recommended or not, how long they had played, what they wrote (a long one opens
+/// in place), when, and how many found it helpful.
+fn review_block(
+    i: usize,
+    r: &ludrift_core::Review,
+    open: bool,
+    library: WeakEntity<Library>,
+) -> gpui_kit::Div {
+    let (tint, icon, verdict) = if r.positive {
+        (
+            theme::accent(),
+            IconName::ThumbsUp,
+            t("pages-review-recommended"),
+        )
+    } else {
+        (
+            theme::danger(),
+            IconName::ThumbsDown,
+            t("pages-review-not-recommended"),
+        )
+    };
+    let long = r.text.chars().count() > REVIEW_START + 80;
+    let text = if long && !open {
+        r.text
+            .chars()
+            .take(REVIEW_START)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+            + "…"
+    } else {
+        r.text.clone()
+    };
+    let foot: Vec<String> = [
+        (r.helpful > 0).then(|| {
+            tf(
+                "pages-review-helpful",
+                &[("helpful", data::count(r.helpful).into())],
+            )
+            .to_string()
+        }),
+        r.date.map(data::date),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme::edge())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size(px(22.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(Rgba { a: 0.15, ..tint })
+                        .child(Icon::new(icon).xsmall().text_color(tint)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tint)
+                        .child(verdict),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(tf(
+                            "pages-review-played",
+                            &[("playtime", data::duration(r.playtime_minutes).into())],
+                        )),
+                ),
+        )
+        .child(div().text_sm().line_height(relative(1.5)).child(text))
+        .when(long, |d| {
+            d.child(
+                div()
+                    .id(("rv-open", i))
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .text_xs()
+                    .text_color(theme::accent())
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .child(if open {
+                        t("pages-review-less")
+                    } else {
+                        t("pages-read-more")
+                    })
+                    .child(
+                        Icon::new(if open {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .xsmall(),
+                    )
+                    .on_click(move |_, _, cx| {
+                        library
+                            .update(cx, |l, cx| {
+                                if !l.review_open.remove(&i) {
+                                    l.review_open.insert(i);
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+            )
+        })
+        .when(!foot.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(foot.join(" · ")),
+            )
+        })
 }
 
 /// About: the store's description, a paragraph per block.
@@ -2748,24 +3152,6 @@ fn info_card(
         }
         if !d.genres.is_empty() {
             rows.push((t("pages-genres"), d.genres.join(", ")));
-        }
-        if let Some(r) = &d.player_rating {
-            let (stars, reviews) = (r.stars.to_string(), data::count(r.reviews));
-            let value = match &r.summary {
-                Some(s) => tf(
-                    "pages-rating-summary",
-                    &[
-                        ("stars", stars.into()),
-                        ("summary", s.into()),
-                        ("reviews", reviews.into()),
-                    ],
-                ),
-                None => tf(
-                    "pages-rating",
-                    &[("stars", stars.into()), ("reviews", reviews.into())],
-                ),
-            };
-            rows.push((t("pages-players"), value));
         }
         if let Some(t) = &d.protondb_tier {
             let mut tier = t.clone();
@@ -3096,6 +3482,8 @@ pub(crate) fn verdict_card(
         })
         .collect();
     let mut chips: Vec<AnyElement> = Vec::new();
+    // ProtonDB's reports: a row of its own, a button to them
+    let mut proton = None;
     if v.native {
         chips.push(chip(
             "chip-native",
@@ -3106,7 +3494,7 @@ pub(crate) fn verdict_card(
             t("pages-native-tip").into(),
         ));
     } else if let Some(tier) = v.protondb.as_deref() {
-        chips.push(protondb_chip(tier, game));
+        proton = Some(protondb_chip(tier, game));
     }
     match &v.anticheat {
         Some(a) => {
@@ -3197,6 +3585,7 @@ pub(crate) fn verdict_card(
                         .children(checks),
                 )
             })
+            .children(proton)
             .child(div().flex().flex_wrap().gap_1p5().children(chips))
             .when(!v.checks.is_empty(), |d| {
                 d.child(
@@ -3244,37 +3633,49 @@ pub(crate) fn protondb_chip(tier: &str, game: (String, String)) -> AnyElement {
     let tip = tf("pages-protondb-tip", &[("tier", capitalised(tier).into())]);
     div()
         .id("chip-protondb")
+        .group("protondb")
         .cursor_pointer()
         .on_click(move |_, window, cx| {
             crate::proton::open(game.0.clone(), game.1.clone(), window, cx)
         })
         .flex()
         .items_center()
-        .rounded_full()
-        .overflow_hidden()
+        .gap_2()
+        .px_2p5()
+        .py_1p5()
+        .rounded_lg()
         .border_1()
-        .border_color(medal)
+        .border_color(Rgba { a: 0.45, ..medal })
+        .bg(Rgba { a: 0.08, ..medal })
+        .hover(|d| d.bg(Rgba { a: 0.16, ..medal }).border_color(medal))
+        .child(Icon::new(Lucide::Atom).small().text_color(medal))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("ProtonDB"),
+        )
+        .child(
+            div()
+                .px_1p5()
+                .rounded_sm()
+                .bg(medal)
+                .text_size(px(10.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui_kit::rgb(0x161616))
+                .child(tier.to_uppercase()),
+        )
+        .child(div().flex_1())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_1()
-                .pl_2()
-                .pr_1p5()
-                .py(px(3.))
-                .child(Icon::new(Lucide::Atom).xsmall().text_color(medal))
-                .child(div().text_xs().child("Proton")),
-        )
-        .child(
-            div()
-                .px_2()
-                .py(px(3.))
-                .rounded_r_full()
-                .bg(medal)
+                .gap_0p5()
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(gpui_kit::rgb(0x161616))
-                .child(tier.to_uppercase()),
+                .text_color(theme::text_dim())
+                .group_hover("protondb", |d| d.text_color(theme::text()))
+                .child(t("pages-protondb-reports"))
+                .child(Icon::new(IconName::ChevronRight).xsmall().flex_none()),
         )
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -3386,4 +3787,36 @@ pub fn later(title: &'static str, text: &'static str) -> impl IntoElement {
         .bg(theme::island())
         .child(div().text_2xl().font_weight(FontWeight::BOLD).child(title))
         .child(div().text_sm().text_color(theme::text_dim()).child(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_media_stays_low_however_wide_the_page() {
+        // narrow: the shown one over a row of thumbnails
+        assert_eq!(mosaic(400., 20), None);
+        // a single item has no thumbnails beside it
+        assert_eq!(mosaic(1200., 1), None);
+        // wider pages take more columns of thumbnails, never more height
+        let (normal, few) = mosaic(1130., 20).unwrap();
+        let (wide, many) = mosaic(2700., 20).unwrap();
+        assert!(normal <= 400. && wide <= 400.);
+        assert!(many > few);
+        // no more columns than there are items for
+        assert_eq!(mosaic(2700., 3).unwrap().1, 2);
+    }
+
+    #[test]
+    fn the_thumbnails_page_with_the_shown_one() {
+        // all of them fit
+        assert_eq!(media_page(2, 4, 4), (0..4, None));
+        // the shown one's page, and a tile counting the rest
+        assert_eq!(media_page(1, 21, 2), (1..2, Some(2)));
+        assert_eq!(media_page(2, 21, 12), (0..11, Some(11)));
+        // the last page is full and ends with the last item
+        assert_eq!(media_page(20, 21, 2), (19..21, None));
+        assert_eq!(media_page(11, 21, 12), (9..21, None));
+    }
 }

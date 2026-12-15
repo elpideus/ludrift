@@ -212,8 +212,8 @@ fn not_running(info: &GameInfo) -> Result<(), String> {
 const KEPT: usize = 5;
 
 /// Archives a prefix folder into `dir` (zstd when it's there, else gzip). Only the newest [`KEPT`]
-/// backups stay.
-fn archive(root: &Path, dir: &Path) -> Result<Backup, String> {
+/// backups stay, and `keep` (the one being put back).
+fn archive(root: &Path, dir: &Path, keep: Option<&Path>) -> Result<Backup, String> {
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(dir).map_err(|e| told(dir, e))?;
     let zstd = which("zstd");
@@ -252,7 +252,9 @@ fn archive(root: &Path, dir: &Path) -> Result<Backup, String> {
     }
     std::fs::rename(&part, &file).map_err(|e| told(&file, e))?;
     for old in in_dir(dir).into_iter().skip(KEPT) {
-        let _ = std::fs::remove_file(old.file);
+        if Some(old.file.as_path()) != keep {
+            let _ = std::fs::remove_file(old.file);
+        }
     }
     Ok(Backup {
         size_bytes: std::fs::metadata(&file).map_or(0, |m| m.len()),
@@ -273,7 +275,7 @@ pub fn backup(info: &GameInfo) -> Result<Backup, String> {
         return Err(format!("{} has no prefix.", p.game));
     }
     not_running(info)?;
-    archive(&root_of(&p), &backups_dir(&p))
+    archive(&root_of(&p), &backups_dir(&p), None)
 }
 
 /// A game's prefix backups, newest first.
@@ -350,7 +352,7 @@ pub fn restore(info: &GameInfo, file: &Path) -> Result<Option<Backup>, String> {
         return Err(format!("{} didn't unpack.", file.display()));
     }
     let before = match p.exists {
-        true => Some(archive(&root, &dir)?),
+        true => Some(archive(&root, &dir, Some(file))?),
         false => None,
     };
     if root.exists() {
@@ -361,8 +363,8 @@ pub fn restore(info: &GameInfo, file: &Path) -> Result<Option<Backup>, String> {
     Ok(before)
 }
 
-/// Makes a Ludrift prefix new (from the prepared one of its Proton build), keeping the user's folder
-/// (saves, settings of the game). What was there is backed up first. Gives that backup.
+/// Makes a Ludrift prefix new (from the prepared one of its Proton build), keeping what's the
+/// user's and the game's ([`bring_back`]). What was there is backed up first. Gives that backup.
 pub fn reset(cx: &Context, info: &GameInfo) -> Result<Backup, String> {
     let p = locate(info);
     own(&p)?;
@@ -370,36 +372,142 @@ pub fn reset(cx: &Context, info: &GameInfo) -> Result<Backup, String> {
         return Err(format!("{} has no prefix.", p.game));
     }
     not_running(info)?;
-    let before = archive(&p.path, &backups_dir(&p))?;
+    let before = archive(&p.path, &backups_dir(&p), None)?;
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    let old = p.path.with_file_name(format!(
-        ".{}.old",
-        p.path.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    let _ = std::fs::remove_dir_all(&old);
+    let old = beside(&p.path, "old");
+    // one a reset cut short left: kept, under another name
+    if old.exists() {
+        let kept = beside(&p.path, &format!("old-{}", now()));
+        std::fs::rename(&old, &kept).map_err(|e| told(&old, e))?;
+    }
     std::fs::rename(&p.path, &old).map_err(|e| told(&p.path, e))?;
     let copy = info.copies.iter().find(|c| c.store != "steam");
     let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
     let env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
     let made = match copy {
-        Some(c) => umu::ready(cx, c, &info.summary.name, &env, &|| false),
+        Some(_) => umu::make_new(cx, &info.summary.name, &env),
         None => Err("it has no copy to start".into()),
     };
-    if let Err(e) = made {
+    if let Err(e) = made.and_then(|()| match p.path.join("system.reg").is_file() {
+        true => Ok(()),
+        false => Err("there's no Proton build to make it with".into()),
+    }) {
         // as it was
         let _ = std::fs::remove_dir_all(&p.path);
-        let _ = std::fs::rename(&old, &p.path);
+        std::fs::rename(&old, &p.path).map_err(|e| told(&p.path, e))?;
         return Err(format!("{}'s prefix wasn't made new: {e}", p.game));
     }
-    // the user's folder comes back
-    let users = Path::new("drive_c/users/steamuser");
-    let (from, to) = (old.join(users), p.path.join(users));
+    bring_back(&old, &p.path).map_err(|e| {
+        format!(
+            "{}'s prefix was made new, but what was in it didn't all come back: {e}. It's in {}.",
+            p.game,
+            old.display()
+        )
+    })?;
+    let _ = std::fs::remove_dir_all(&old);
+    // what the store wants done once runs again in the new one (else at the next start)
+    if let Some(c) = copy {
+        let _ = umu::ready(cx, c, &info.summary.name, &env, &|| false);
+    }
+    Ok(before)
+}
+
+/// A hidden folder beside a prefix: `.<its name>.<what>`.
+pub(crate) fn beside(prefix: &Path, what: &str) -> PathBuf {
+    prefix.with_file_name(format!(
+        ".{}.{what}",
+        prefix.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+/// The parts of HKEY_CURRENT_USER that are Windows's and Wine's own: a new prefix's stay.
+const SYSTEM_KEYS: [&str; 5] = ["Wine", "Microsoft", "Classes", "Policies", "Valve"];
+
+/// Moves what's the user's and the games' from an old prefix into a new one: the users' folders
+/// whole (saves, settings), what the new one hasn't in `ProgramData`, and the registry keys games
+/// keep in HKEY_CURRENT_USER (Unity's saves, for one).
+pub(crate) fn bring_back(old: &Path, new: &Path) -> Result<(), String> {
+    let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let users = Path::new("drive_c/users");
+    let (from, to) = (old.join(users), new.join(users));
     if from.is_dir() {
         let _ = std::fs::remove_dir_all(&to);
         std::fs::rename(&from, &to).map_err(|e| told(&to, e))?;
     }
-    let _ = std::fs::remove_dir_all(&old);
-    Ok(before)
+    let data = Path::new("drive_c/ProgramData");
+    add_missing(&old.join(data), &new.join(data))?;
+    let (from, to) = (old.join("user.reg"), new.join("user.reg"));
+    if let (Ok(was), Ok(is)) = (std::fs::read(&from), std::fs::read(&to)) {
+        std::fs::write(&to, with_game_keys(&is, &was)).map_err(|e| told(&to, e))?;
+    }
+    Ok(())
+}
+
+/// Moves into `to` what's in `from` that `to` hasn't, folder by folder.
+fn add_missing(from: &Path, to: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let (a, b) = (e.path(), to.join(e.file_name()));
+        let is_dir = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
+        if b.symlink_metadata().is_err() {
+            if let Some(dir) = b.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            std::fs::rename(&a, &b).map_err(|e| format!("{}: {e}", b.display()))?;
+        } else if is_dir(&a) && is_dir(&b) {
+            add_missing(&a, &b)?;
+        }
+    }
+    Ok(())
+}
+
+/// A registry file's sections (`[key] time` and its values), as bytes: Wine's files aren't always
+/// UTF-8. The first is what comes before any key.
+fn sections(text: &[u8]) -> Vec<&[u8]> {
+    let mut starts = vec![0];
+    let mut at = 0;
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        if at > 0 && line.first() == Some(&b'[') {
+            starts.push(at);
+        }
+        at += line.len();
+    }
+    starts.push(text.len());
+    starts.windows(2).map(|w| &text[w[0]..w[1]]).collect()
+}
+
+/// A section's key, as the file writes it (`Software\\Unity\\Game`).
+fn key_of(section: &[u8]) -> Option<&[u8]> {
+    let line = section.split(|b| *b == b'\n').next()?;
+    let end = line.iter().rposition(|b| *b == b']')?;
+    (line.first() == Some(&b'[')).then(|| &line[1..end])
+}
+
+/// A game's own key: under `Software\\`, not Windows's or Wine's.
+fn games_key(key: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(key).to_lowercase();
+    let Some(rest) = text.strip_prefix("software\\\\") else {
+        return false;
+    };
+    let first = rest.split("\\\\").next().unwrap_or_default();
+    !first.is_empty() && !SYSTEM_KEYS.iter().any(|k| k.to_lowercase() == first)
+}
+
+/// A new prefix's `user.reg`, with the games' keys of the old one that it hasn't.
+fn with_game_keys(new: &[u8], old: &[u8]) -> Vec<u8> {
+    let has: Vec<&[u8]> = sections(new).into_iter().filter_map(key_of).collect();
+    let mut out = new.to_vec();
+    for section in sections(old) {
+        let Some(key) = key_of(section) else {
+            continue;
+        };
+        if games_key(key) && !has.contains(&key) {
+            if !out.ends_with(b"\n\n") {
+                out.extend_from_slice(if out.ends_with(b"\n") { b"\n" } else { b"\n\n" });
+            }
+            out.extend_from_slice(section);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -428,7 +536,7 @@ mod tests {
         std::fs::write(&save, b"level 3").unwrap();
         std::os::unix::fs::symlink(".", root.join("pfx")).unwrap();
         let dir = d.path().join("Backups/Prefixes/Doom");
-        let b = archive(&root, &dir).unwrap();
+        let b = archive(&root, &dir, None).unwrap();
         assert!(b.size_bytes > 0 && b.file.starts_with(&dir));
         let name = b.file.file_name().unwrap().to_string_lossy().to_string();
         assert!(
@@ -440,11 +548,15 @@ mod tests {
         for n in 0..7 {
             std::fs::write(dir.join(format!("2000-01-0{n} 00.00.00.tar.gz")), b"x").unwrap();
         }
-        let again = archive(&root, &dir).unwrap();
+        let again = archive(&root, &dir, None).unwrap();
         let left = in_dir(&dir);
         assert_eq!(left.len(), KEPT);
         assert_eq!(left[0].file, again.file);
         assert_eq!(left[1].file, b.file);
+        // the oldest one, being put back, stays
+        let oldest = left[KEPT - 1].file.clone();
+        archive(&root, &dir, Some(&oldest)).unwrap();
+        assert!(oldest.exists());
         // the game breaks its prefix
         std::fs::write(&save, b"broken").unwrap();
         std::fs::write(root.join("junk.reg"), b"x").unwrap();
@@ -482,6 +594,63 @@ mod tests {
             Path::new(".")
         );
         assert!(!unpacked.join("Doom/junk.reg").exists());
+    }
+
+    #[test]
+    fn a_new_prefix_gets_back_saves_wherever_games_keep_them() {
+        let d = tempfile::tempdir().unwrap();
+        let (old, new) = (d.path().join("old"), d.path().join("new"));
+        let put = |p: &Path, text: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put(
+            &old.join("drive_c/users/steamuser/AppData/Roaming/Game/save"),
+            b"1",
+        );
+        put(&old.join("drive_c/users/Public/Documents/Game/save"), b"2");
+        put(&old.join("drive_c/ProgramData/Game/save"), b"3");
+        put(&old.join("drive_c/ProgramData/Microsoft/fresh"), b"broken");
+        put(&new.join("drive_c/users/steamuser/Desktop/x"), b"");
+        put(&new.join("drive_c/ProgramData/Microsoft/fresh"), b"y");
+        let header = b"WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n\n#arch=win64\n";
+        let unity = b"[Software\\\\Team Cherry\\\\Hollow Knight] 1700000000\n#time=1\n\"slot_h1\"=hex:01,\\\n  02\n\n";
+        let wine = b"[Software\\\\Wine\\\\DllOverrides] 1700000000\n\"d3d9\"=\"native\"\n\n";
+        put(
+            &old.join("user.reg"),
+            &[&header[..], b"\n", wine, unity].concat(),
+        );
+        let fresh = [&header[..], b"\n[Software\\\\Wine] 1\n\n"].concat();
+        put(&new.join("user.reg"), &fresh);
+        bring_back(&old, &new).unwrap();
+        let read = |p: &str| std::fs::read(new.join(p)).ok();
+        assert_eq!(
+            read("drive_c/users/steamuser/AppData/Roaming/Game/save").as_deref(),
+            Some(&b"1"[..])
+        );
+        assert_eq!(
+            read("drive_c/users/Public/Documents/Game/save").as_deref(),
+            Some(&b"2"[..])
+        );
+        assert_eq!(
+            read("drive_c/ProgramData/Game/save").as_deref(),
+            Some(&b"3"[..])
+        );
+        assert_eq!(
+            read("drive_c/ProgramData/Microsoft/fresh").as_deref(),
+            Some(&b"y"[..])
+        );
+
+        let reg = read("user.reg").unwrap();
+        assert!(
+            reg.starts_with(&fresh),
+            "the new one's keys stay as they are"
+        );
+        assert!(reg.ends_with(unity), "the game's key came, with its values");
+        assert!(
+            !String::from_utf8_lossy(&reg).contains("d3d9"),
+            "Wine's own keys stay new"
+        );
     }
 
     #[test]

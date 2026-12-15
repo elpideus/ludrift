@@ -759,14 +759,19 @@ impl Store for GogStore {
         command_for(&dir, &info)
     }
 
-    fn setup_key(&self, id: &str) -> Option<String> {
-        setup::key(&gogdl_dir(), id, &folder_of(valid_id(id).ok()?).ok()?)
+    fn setup_key(&self, id: &str, prepared: bool) -> Option<String> {
+        setup::key(
+            &gogdl_dir(),
+            id,
+            &folder_of(valid_id(id).ok()?).ok()?,
+            prepared,
+        )
     }
 
-    fn setup(&self, id: &str) -> Result<Vec<LaunchCommand>, String> {
+    fn setup(&self, id: &str, prepared: bool) -> Result<Vec<LaunchCommand>, String> {
         let dir = folder_of(valid_id(id)?)?;
         let tools = ludrift_runtimes::runtimes_dir().join("tools");
-        setup::steps(&gogdl_dir(), id, &dir, &tools, &components)
+        setup::steps(&gogdl_dir(), id, &dir, &tools, prepared, &components)
     }
 
     fn ways(&self, id: &str) -> Vec<ludrift_core::StoreWay> {

@@ -23,6 +23,8 @@ gpui-kit.workspace = true
 ludrift-core.workspace = true
 ludrift-ipc.workspace = true
 ludrift-modules.workspace = true
+# trailers and store clips, played inside the window (GStreamer)
+ludrift-video.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

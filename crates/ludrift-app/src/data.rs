@@ -4,6 +4,7 @@
 //! The window only talks to actions, like every front end: these structs mirror the fields of the
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
+use crate::i18n::{t, tf};
 use gpui_kit::Context;
 use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery};
 use serde::Deserialize;
@@ -102,9 +103,9 @@ impl Sort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sort::Name => "Name",
-            Sort::LastPlayed => "Last played",
-            Sort::Playtime => "Playtime",
+            Sort::Name => t("data-sort-name"),
+            Sort::LastPlayed => t("data-sort-last-played"),
+            Sort::Playtime => t("data-sort-playtime"),
         }
     }
 }
@@ -668,7 +669,7 @@ impl Library {
                     Ok(v) => {
                         let text = v["report"].as_str().unwrap_or_default().to_string();
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-                        "Report copied.".into()
+                        t("data-report-copied").into()
                     }
                     Err(e) => e,
                 });
@@ -778,7 +779,7 @@ impl Library {
                 this.play.working(id, None);
                 if this.selected == Some(id) {
                     this.notice = Some(match result {
-                        Ok(_) => crate::i18n::t(done).into(),
+                        Ok(_) => t(done).into(),
                         Err(e) => e,
                     });
                 }
@@ -789,10 +790,10 @@ impl Library {
 
     /// Puts a game in the desktop's application menu, or takes it out.
     pub fn set_in_menu(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
-        let (action, done) = if on {
-            ("shortcuts.add", "In the application menu.")
+        let action = if on {
+            "shortcuts.add"
         } else {
-            ("shortcuts.remove", "Out of the application menu.")
+            "shortcuts.remove"
         };
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
@@ -801,7 +802,8 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, _| {
                 this.notice = Some(match result {
-                    Ok(_) => done.into(),
+                    Ok(_) if on => t("data-in-menu").into(),
+                    Ok(_) => t("data-out-of-menu").into(),
                     Err(e) => e,
                 });
             },
@@ -822,7 +824,7 @@ impl Library {
             cx,
             |this, result: Result<Prefix, String>, _| match result {
                 Ok(p) if p.exists => crate::pages::open(&p.path),
-                Ok(_) => this.notice = Some("No prefix yet.".into()),
+                Ok(_) => this.notice = Some(t("data-no-prefix").into()),
                 Err(e) => this.notice = Some(e),
             },
         );
@@ -892,10 +894,16 @@ pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
 /// Minutes as people say them: "41 min", "12 h", "345 h".
 pub fn playtime(minutes: u64) -> String {
     match minutes {
-        0 => "Never played".into(),
-        m if m < 60 => format!("{m} min played"),
-        m if m < 600 => format!("{:.1} h played", m as f64 / 60.0),
-        m => format!("{} h played", m / 60),
+        0 => t("data-never-played").into(),
+        m if m < 60 => tf("data-minutes-played", &[("minutes", m.into())]),
+        m if m < 600 => tf(
+            "data-hours-played",
+            &[("hours", format!("{:.1}", m as f64 / 60.0).into())],
+        ),
+        m => tf(
+            "data-hours-played",
+            &[("hours", (m / 60).to_string().into())],
+        ),
     }
 }
 
@@ -953,8 +961,9 @@ pub struct VerdictAntiCheat {
     pub names: Vec<String>,
 }
 
-/// The desktop's language as Steam names it ("italian" for it_IT), for "Only Italian". None for
-/// English (most reviews are) and languages Steam doesn't list.
+/// The desktop's language as Steam names it ("italian" for it_IT), and its name in the window's
+/// language, for "Only Italian". None for English (most reviews are) and languages Steam doesn't
+/// list.
 pub fn steam_language() -> Option<(&'static str, &'static str)> {
     let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -962,32 +971,32 @@ pub fn steam_language() -> Option<(&'static str, &'static str)> {
     let code = lang.split(['.', '@']).next().unwrap_or("");
     let (main, region) = code.split_once('_').unwrap_or((code, ""));
     Some(match (main, region) {
-        ("it", _) => ("italian", "Italian"),
-        ("de", _) => ("german", "German"),
-        ("fr", _) => ("french", "French"),
-        ("es", "ES") | ("es", "") => ("spanish", "Spanish"),
-        ("es", _) => ("latam", "Spanish"),
-        ("pt", "BR") => ("brazilian", "Portuguese"),
-        ("pt", _) => ("portuguese", "Portuguese"),
-        ("ru", _) => ("russian", "Russian"),
-        ("pl", _) => ("polish", "Polish"),
-        ("nl", _) => ("dutch", "Dutch"),
-        ("sv", _) => ("swedish", "Swedish"),
-        ("fi", _) => ("finnish", "Finnish"),
-        ("da", _) => ("danish", "Danish"),
-        ("nb" | "no" | "nn", _) => ("norwegian", "Norwegian"),
-        ("tr", _) => ("turkish", "Turkish"),
-        ("uk", _) => ("ukrainian", "Ukrainian"),
-        ("cs", _) => ("czech", "Czech"),
-        ("hu", _) => ("hungarian", "Hungarian"),
-        ("ro", _) => ("romanian", "Romanian"),
-        ("el", _) => ("greek", "Greek"),
-        ("ja", _) => ("japanese", "Japanese"),
-        ("ko", _) => ("koreana", "Korean"),
-        ("zh", "TW" | "HK") => ("tchinese", "Chinese"),
-        ("zh", _) => ("schinese", "Chinese"),
-        ("th", _) => ("thai", "Thai"),
-        ("vi", _) => ("vietnamese", "Vietnamese"),
+        ("it", _) => ("italian", t("data-language-italian")),
+        ("de", _) => ("german", t("data-language-german")),
+        ("fr", _) => ("french", t("data-language-french")),
+        ("es", "ES") | ("es", "") => ("spanish", t("data-language-spanish")),
+        ("es", _) => ("latam", t("data-language-spanish")),
+        ("pt", "BR") => ("brazilian", t("data-language-portuguese")),
+        ("pt", _) => ("portuguese", t("data-language-portuguese")),
+        ("ru", _) => ("russian", t("data-language-russian")),
+        ("pl", _) => ("polish", t("data-language-polish")),
+        ("nl", _) => ("dutch", t("data-language-dutch")),
+        ("sv", _) => ("swedish", t("data-language-swedish")),
+        ("fi", _) => ("finnish", t("data-language-finnish")),
+        ("da", _) => ("danish", t("data-language-danish")),
+        ("nb" | "no" | "nn", _) => ("norwegian", t("data-language-norwegian")),
+        ("tr", _) => ("turkish", t("data-language-turkish")),
+        ("uk", _) => ("ukrainian", t("data-language-ukrainian")),
+        ("cs", _) => ("czech", t("data-language-czech")),
+        ("hu", _) => ("hungarian", t("data-language-hungarian")),
+        ("ro", _) => ("romanian", t("data-language-romanian")),
+        ("el", _) => ("greek", t("data-language-greek")),
+        ("ja", _) => ("japanese", t("data-language-japanese")),
+        ("ko", _) => ("koreana", t("data-language-korean")),
+        ("zh", "TW" | "HK") => ("tchinese", t("data-language-chinese")),
+        ("zh", _) => ("schinese", t("data-language-chinese")),
+        ("th", _) => ("thai", t("data-language-thai")),
+        ("vi", _) => ("vietnamese", t("data-language-vietnamese")),
         _ => return None,
     })
 }
@@ -995,7 +1004,7 @@ pub fn steam_language() -> Option<(&'static str, &'static str)> {
 /// A price with its currency: "€1.55", "$2.59", "1.55 CHF". Free: "Free".
 pub fn money(price: f64, currency: &str) -> String {
     if price <= 0.0 {
-        return "Free".into();
+        return t("data-free").into();
     }
     match currency {
         "EUR" => format!("€{price:.2}"),
@@ -1034,10 +1043,14 @@ pub fn date(secs: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+    tf(
+        "data-date",
+        &[
+            ("day", day.to_string().into()),
+            ("month", month.into()),
+            ("year", year.to_string().into()),
+        ],
+    )
 }
 
 #[cfg(test)]

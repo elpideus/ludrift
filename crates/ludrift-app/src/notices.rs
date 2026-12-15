@@ -4,6 +4,7 @@
 //! and stays in the Notifications panel of the window. Nothing goes through the desktop's
 //! notification service: its Do Not Disturb doesn't hide them, and they look like Ludrift.
 
+use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
@@ -58,7 +59,13 @@ impl Notice {
     /// "Ana (3 messages)".
     pub fn heading(&self) -> String {
         if self.count > 1 {
-            format!("{} ({} messages)", self.title, self.count)
+            tf(
+                "notices-heading",
+                &[
+                    ("title", (&self.title).into()),
+                    ("count", self.count.into()),
+                ],
+            )
         } else {
             self.title.clone()
         }
@@ -106,11 +113,11 @@ pub fn add(list: &mut Vec<Notice>, note: &Notification, now: u64, last_id: &mut 
 pub fn ago(at: u64, now: u64) -> String {
     let s = now.saturating_sub(at);
     match s {
-        0..60 => "now".into(),
-        60..3600 => format!("{} min ago", s / 60),
-        3600..86_400 => format!("{} h ago", s / 3600),
-        86_400..172_800 => "yesterday".into(),
-        _ => format!("{} days ago", s / 86_400),
+        0..60 => t("notices-now").into(),
+        60..3600 => tf("notices-minutes-ago", &[("minutes", (s / 60).into())]),
+        3600..86_400 => tf("notices-hours-ago", &[("hours", (s / 3600).into())]),
+        86_400..172_800 => t("notices-yesterday").into(),
+        _ => tf("notices-days-ago", &[("days", (s / 86_400).into())]),
     }
 }
 

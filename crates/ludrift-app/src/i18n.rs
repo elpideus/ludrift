@@ -60,15 +60,22 @@ pub fn language() -> &'static str {
 
 /// Uses a language, by its code; `None`: the desktop's (English when Ludrift doesn't speak it).
 pub fn set_language(code: Option<&str>) {
-    let wanted = code.map(str::to_string).or_else(desktop_language);
-    let found = wanted
-        .as_deref()
+    let found = pick(
+        code.map(str::to_string)
+            .or_else(desktop_language)
+            .as_deref(),
+    );
+    *LANGUAGE.write().unwrap_or_else(|e| e.into_inner()) = found;
+}
+
+/// The language Ludrift speaks for a wanted one (`it_IT.UTF-8`, `it`…): English when it speaks none.
+fn pick(wanted: Option<&str>) -> &'static str {
+    wanted
         .and_then(|w| {
             let w = w.split(['-', '_', '.']).next().unwrap_or(w).to_lowercase();
             LANGUAGES.iter().find(|(c, _)| *c == w)
         })
-        .map_or("en", |(c, _)| *c);
-    *LANGUAGE.write().unwrap_or_else(|e| e.into_inner()) = found;
+        .map_or("en", |(c, _)| *c)
 }
 
 /// The desktop's language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`.
@@ -279,17 +286,20 @@ mod tests {
 
     #[test]
     fn words_come_in_the_chosen_language_else_in_english() {
-        set_language(Some("it"));
-        assert_eq!(language(), "it");
-        let italian = t("jobs-installing");
-        set_language(Some("en"));
-        assert_eq!(t("jobs-installing"), "Installing");
-        assert_ne!(italian, "Installing");
-        set_language(Some("it_IT.UTF-8"));
-        assert_eq!(language(), "it");
-        set_language(Some("fr"));
-        assert_eq!(language(), "en", "a language Ludrift doesn't speak");
+        // (the language in use is the program's: tests only read it, others run meanwhile)
+        assert_eq!(words("en", "jobs-installing", None).unwrap(), "Installing");
+        assert_ne!(words("it", "jobs-installing", None).unwrap(), "Installing");
+        assert_eq!(pick(Some("it_IT.UTF-8")), "it");
+        assert_eq!(pick(Some("it")), "it");
+        assert_eq!(pick(Some("fr")), "en", "a language Ludrift doesn't speak");
+        assert_eq!(pick(None), "en");
         assert_eq!(t("no-such-message"), "no-such-message");
+        let mut args = FluentArgs::new();
+        args.set("percent", FluentValue::from(43));
+        assert_eq!(
+            words("en", "jobs-paused", Some(&args)).unwrap(),
+            "Paused 43%"
+        );
         assert_eq!(tf("jobs-paused", &[("percent", 43.into())]), "Paused 43%");
     }
 }

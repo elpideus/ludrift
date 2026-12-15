@@ -191,8 +191,9 @@
   tool), other arguments, or both, in the same prefix and with the game's settings.
   - From the stores: Steam's launch options (the ones that fit this PC and are on the drive; Ludrift
     answers Steam's question itself), GOG's tasks (the game, its settings program, its editor).
-  - Checked with Ludrift's Cuphead in an invisible session: started with arguments of its own, and as
-    another program in its place.
+  - Checked in an invisible session: Ludrift's Cuphead with arguments of its own, and another program in
+    its place; Timberborn (installed for the test, then removed) in Steam's Safe Mode and plainly; a GOG
+    game (Alone in the Dark) and its graphics setup program.
 - **Windows games share what they have in common** (Settings → Compatibility says how much that saves):
   - **A prepared Windows folder per Proton build** (`Prefixes/.base`): every Visual C++ runtime since
     2005 and DirectX's extra parts with XAudio, by Microsoft's own installers (checksums verified) as
@@ -205,11 +206,14 @@
     never while a game runs; a game's user folder (saves) is left alone. `prefix share` does it now.
   - One download cache for all of it, winetricks included.
   - Checked on full copies of Ludrift's four Steam prefixes and two Proton builds: 4.4 GB became 2.4 GB
-    in 13 s, and all 39,205 files, links, times and modes were as before.
+    in 13 s, and all 39,205 files, links, times and modes were as before. Then on Ludrift's own folders:
+    1.2 GB freed in 4 s, all 152,197 entries as before.
 - **GOG games get their setup** (what Galaxy does when it installs one), once, in their own prefix: GOG's
   script program or the setup the game brings (settings files, registry values), and the components it
   needs that aren't there yet (PhysX, XNA, OpenAL…). Without it, old games started and closed at once.
-  Again after an update or a repair. Windows programs never add to the application menu.
+  Again after an update or a repair. Windows programs never add to the application menu. Checked with
+  Alone in the Dark: installed, set up in the background (its settings files and registry values), then
+  played; before, it closed at once.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
   **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
@@ -224,7 +228,7 @@
   - Checked with real games, file by file: a GOG game repaired, uninstalled, updated from GOG's
     older build, stopped halfway and finished; an Epic game installed, repaired, updated (from a
     pretended older version) and uninstalled; Ludrift's Cuphead repaired twice.
-- Not tried end to end yet: starting an Epic or GOG game, a Steam game with a license to accept,
+- Not tried end to end yet: starting an Epic game, a Steam game with a license to accept,
   moving your games in, the folder picker of Add library. Epic games that other launchers run (EA's)
   can't be installed.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
@@ -262,7 +266,7 @@
 
 ## Checks
 
-252 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+275 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

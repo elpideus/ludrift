@@ -944,52 +944,6 @@ impl PrefsPanel {
             .into_any_element()
     }
 
-    /// The window's language: the desktop's, or one Ludrift speaks.
-    fn language(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let chosen = crate::looks::Looks::load().language;
-        let choice = |code: Option<&'static str>, label: &'static str| {
-            Button::new(SharedString::from(format!(
-                "language-{}",
-                code.unwrap_or("desktop")
-            )))
-            .small()
-            .label(label)
-            .when(chosen.as_deref() == code, |b| b.primary())
-            .when(chosen.as_deref() != code, |b| b.ghost())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Err(e) = crate::looks::set_language(code, cx) {
-                    this.error = Some(tf(
-                        "prefs-panel-not-saved",
-                        &[("error", e.to_string().into())],
-                    ));
-                }
-                cx.notify();
-            }))
-        };
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .child(choice(None, t("prefs-panel-like-desktop")));
-        for (code, name) in crate::i18n::LANGUAGES {
-            row = row.child(choice(Some(code), name));
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .child(
-                div()
-                    .w(px(110.))
-                    .flex_none()
-                    .text_color(theme::text_dim())
-                    .child(t("prefs-panel-language")),
-            )
-            .child(row)
-            .into_any_element()
-    }
-
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
         data::call(
             &self.engine,
@@ -1225,7 +1179,6 @@ impl Render for PrefsPanel {
                             .child(line(t("prefs-panel-mode"), t("prefs-panel-mode-value")))
                             .child(self.motion(cx))
                             .child(self.density(cx))
-                            .child(self.language(cx))
                             .child(section(t("prefs-panel-about")))
                             .child(line(t("prefs-panel-version"), self.version.clone()))
                             .child(line(

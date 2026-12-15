@@ -7,7 +7,6 @@
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
-//! SHOT_LANGUAGE=it draws it in that language (else English).
 //! SHOT_DIALOG=pictures|backups opens that dialog of the selected game.
 //! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
@@ -22,9 +21,6 @@ use ludrift_app::shell::{Page, Panel};
 fn main() {
     // the window's own preferences: its density
     ludrift_app::theme::set_dense(ludrift_app::looks::Looks::load().compact);
-    ludrift_app::i18n::set_language(Some(
-        std::env::var("SHOT_LANGUAGE").as_deref().unwrap_or("en"),
-    ));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = args
         .first()
@@ -75,7 +71,6 @@ fn main() {
             .ok()
             .map(|n| &*Box::leak(n.into_boxed_str())),
         focus_games: false,
-        switch_to: None,
         popped: std::env::var("SHOT_POPPED")
             .ok()
             .map(|p| &*Box::leak(p.into_boxed_str())),

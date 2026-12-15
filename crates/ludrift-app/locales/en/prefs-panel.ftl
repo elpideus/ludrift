@@ -101,7 +101,6 @@ prefs-panel-motion = Motion
 prefs-panel-like-desktop = Like the desktop
 prefs-panel-motion-less = Less
 prefs-panel-motion-full = Full
-prefs-panel-language = Language
 
 ## About
 prefs-panel-about = About

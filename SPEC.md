@@ -182,7 +182,7 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **Theming:** dark/light, accent colour (synced with the system accent through the XDG portal), density.
   No theme files. **v1**
 - **Reduce motion** setting that follows the system setting. **v1** **Full keyboard control.** **v1**
-  Screen readers **later**. **Translations** through Fluent. **v1**
+  Screen readers **later**. Words through Fluent **v1**, English only at first; **translations later**.
 
 ### Library column
 - Search bar, a **Filters** button, and a **View** button (Grid/List/Details, sorting, density).

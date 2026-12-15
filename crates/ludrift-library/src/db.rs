@@ -110,6 +110,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (game, kind)
     );
     ",
+    // 6: another computer's session, with the game it is here (found again at each sync)
+    "
+    ALTER TABLE remote_sessions ADD COLUMN local INTEGER;
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

@@ -20,7 +20,11 @@ The shot tool reads the real library; point `LUDRIFT_LIBRARY` at a scratch datab
 `LUDRIFT_CONFIG_DIR` at a scratch folder to keep your own files out of it. `game` opens the selected
 game's settings panel, `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
 `SHOT_WAIT=seconds` lets the network answer longer before the picture (the Store, a game's news and
-prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click.
+prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click,
+`SHOT_THEN_SCROLL` after it, and `SHOT_THEN_CLICK=x,y` clicks again once the first click has had its
+answer. `SHOT_GAME="a game"` opens that game, `SHOT_COMPARE="a game"` its Store page, and
+`SHOT_SIZE=WxH` draws a window of that size. A bar that sticks once scrolled (Play, Buy) doesn't show
+in a picture: the tool doesn't draw again after scrolling.
 The shot tool sets `LUDRIFT_SILENT`, which makes every video silent: a trailer clicked in a picture
 plays without sound.
 

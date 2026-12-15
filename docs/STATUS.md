@@ -1,6 +1,6 @@
 # Where development stands
 
-15 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** Today's work: the redesign from your review of 15 December (grouping, a graphical "Will it run here?", media that fits its shape and moves on, store descriptions with their pictures and clips, news cards, site icons, settings with tabs and a search, a real Store, videos inside the window). See
+15 Dec 2026. **Milestones 1 and 2 are done (own launchers, own sign-ins, moving games in), game installs, store comparison and the Clips page are in; parts of 3 and 6 are in.** Today's work, from your second review of 15 December: the Store's game page now looks like the library's and helps decide on buying (price history, players, scores, YouTube videos); ProtonDB reports in a window; one click to any setting a message asks for; "Will it run here?" as "this PC / the game"; no empty space after descriptions; the banner's logo where the game's art leaves room. See
 [SPEC.md](../SPEC.md) section 5 for the plan, and [QUESTIONS.md](QUESTIONS.md) for what waits on you
 (nothing blocks: each question has a default).
 
@@ -367,9 +367,31 @@
 - **Brand:** Pip L; the brand kit in `branding/kit/`; `scripts/install-desktop.sh` puts Ludrift in the
   application menu.
 
+- **A Store game's page** (your review of 15 Dec 2026): drawn by the library page's own parts
+  (banner with the logo where Steam places it, media with trailers, description, requirements,
+  reviews, news, "Will it run here?"), with a buy bar (Buy on Steam, or the library's copy) and what
+  helps decide: every store's price, the price history (cheapest official store and cheapest key
+  shop over time, lowest ever; from AllKeyShop, else CheapShark), Steam's players' score (all time
+  and the last 30 days) and Metacritic's critics and users, players now, today's peak, the record
+  and the monthly or daily average (Steam, SteamCharts), and YouTube videos by kind (before you buy
+  first, then trailers, gameplay, reviews; a click opens the browser). OpenCritic and HowLongToBeat
+  aren't there: OpenCritic needs a paid key, and HowLongToBeat blocks programs.
+- **ProtonDB reports** in a window: the game's medal, then each player's report (medal, Proton build,
+  launch options to copy, what was changed, what went wrong, their words, their hardware), by device
+  or with launch options only, 40 more at a time. Opened from the Proton chip and from a game's
+  Compatibility settings ("Doesn't run right? See how other players run it").
+- **One click to a setting**: a message that asks for something (a SteamGridDB key, a sign-in, the
+  launcher setup, a Proton build) comes with a button that opens Settings there, scrolled to it and
+  lit for a moment: in dialogs, a game that didn't start, the Play bar's note, Alerts.
+- **Players' reviews read again**: Steam retired the address Ludrift used (it now sends everyone to
+  its front page); Ludrift uses Steam's review service instead.
+- **Ludrift's Steam leaves no crash reporter behind**: a crash of its web part left
+  `steamerrorreporter` waiting for ever (Discord showed it as a game being played); Ludrift now ends
+  its own Steam's reporters when it stops it and before it starts it.
+
 ## Checks
 
-370 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+420 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its
@@ -386,6 +408,4 @@ yours: add the secret `LUDRIFT_PROFILES_KEY` to `elpideus/ludrift-profiles` (the
 `~/.local/share/ludrift-signing/profiles.key`), then re-run its checks. Until then, the profile
 download fails quietly and nothing else changes.
 
-Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
-trailers on the Store's game pages (they have screenshots only; the library's game pages play
-trailers).
+Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail.

@@ -1,12 +1,14 @@
 # Testing Ludrift
 
-Four kinds of checks. All of them run without touching the screen, so they're safe while someone uses
+Several kinds of checks. All of them run without touching the screen, so they're safe while someone uses
 the PC.
 
 | What | Command | Checks |
 |---|---|---|
 | Unit tests | `cargo test` | The engine, modules, the terminal's argument parsing, MCP |
 | Render tests | `cargo test -p ludrift-app` | Every page and panel renders; key pixels have the theme's colours |
+| Video tests | `cargo test -p ludrift-video` | Clips made on the spot play, pause, seek, loop and end; always without sound |
+| Video probe | `cargo run -p ludrift-video --example probe -- URL [seconds] [--loop] [--width N] [--seek S]` | A real trailer or clip, without sound: first frame time, size, frames, errors |
 | Screenshots | `cargo run -p ludrift-app --example shot -- out.png [library\|store\|clips] [stats\|downloads\|settings\|game\|none] [empty] [palette] [ai]` | A picture of the window, to look at |
 | Compositor check | `scripts/bench.sh` | The window really opens under a real Wayland compositor |
 | Style | `cargo clippy --workspace --all-targets` and `cargo fmt --all -- --check` | Lints and formatting |

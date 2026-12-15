@@ -25,10 +25,10 @@ fn manifest(gogdl: &Path, id: &str) -> Option<Value> {
 }
 
 /// What tells a setup that was done from one that has to be: the build, and the last repair.
-/// `None`: this game needs none.
-pub fn key(gogdl: &Path, id: &str, dir: &Path) -> Option<String> {
+/// `None`: this game needs none (`prepared`: the prefix has Visual C++ and DirectX already).
+pub fn key(gogdl: &Path, id: &str, dir: &Path, prepared: bool) -> Option<String> {
     let m = manifest(gogdl, id)?;
-    if commands(&m, id, dir, Path::new("")).is_empty() && components(&m).is_empty() {
+    if commands(&m, id, dir, Path::new("")).is_empty() && components(&m, prepared).is_empty() {
         return None;
     }
     let build = super::build_of(dir, id.parse().ok()?)
@@ -53,17 +53,19 @@ pub fn again(dir: &Path) {
 /// Downloads some of GOG's components into a folder.
 pub type Fetch<'a> = &'a dyn Fn(&[String], &Path) -> Result<(), String>;
 
-/// The steps of a game's setup; what they need is downloaded first.
+/// The steps of a game's setup; what they need is downloaded first. `prepared`: the prefix has
+/// Visual C++ and DirectX already.
 pub fn steps(
     gogdl_dir: &Path,
     id: &str,
     dir: &Path,
     tools: &Path,
+    prepared: bool,
     fetch: Fetch,
 ) -> Result<Vec<LaunchCommand>, String> {
     let m = manifest(gogdl_dir, id).ok_or("There's no record of its install.")?;
     let there = tools.join("gog");
-    let mut want = components(&m);
+    let mut want = components(&m, prepared);
     if m["scriptInterpreter"] == true {
         want.push(SCRIPTS.into());
     }
@@ -176,8 +178,9 @@ fn english_name(code: &str) -> &'static str {
     }
 }
 
-/// The components a build needs that its Windows folder doesn't have from the start.
-fn components(m: &Value) -> Vec<String> {
+/// The components GOG says a game needs that Ludrift installs (`prepared`: Visual C++ and DirectX
+/// are in the prefix already).
+fn components(m: &Value, prepared: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let second = m["dependencies"].as_array().into_iter().flatten();
     let first = m["product"]["depots"]
@@ -186,8 +189,9 @@ fn components(m: &Value) -> Vec<String> {
         .flatten()
         .map(|d| &d["redist"]);
     for name in second.chain(first).filter_map(Value::as_str) {
-        let here = (name.starts_with("MSVC20") && !name.starts_with("MSVC2026"))
-            || ["DirectX", "UE4REDIST"].contains(&name)
+        let here = (prepared
+            && ((name.starts_with("MSVC20") && !name.starts_with("MSVC2026"))
+                || ["DirectX", "UE4REDIST"].contains(&name)))
             // Proton's own .NET; installing Microsoft's over it breaks more than it helps
             || ["dotNet3", "dotNet4"].iter().any(|n| name.starts_with(n))
             // what GOG puts in the game's folder itself, and a PDF reader
@@ -273,18 +277,20 @@ mod tests {
             "products": [{"productId": "12"}, {"productId": "13"}, {"productId": "14"}]});
         let g = Game::new("12", &m);
         assert_eq!(
-            key(&g.gogdl(), "12", &g.dir()),
+            key(&g.gogdl(), "12", &g.dir(), true),
             None,
             "no script, nothing to do"
         );
+        // a prefix without Visual C++ and DirectX has their installs to do
+        assert!(key(&g.gogdl(), "12", &g.dir(), false).is_some());
         g.file("goggame-12.script", "{}");
         g.file("goggame-13.info", "{}");
         g.file("goggame-13.script", "{}");
-        let k = key(&g.gogdl(), "12", &g.dir()).unwrap();
+        let k = key(&g.gogdl(), "12", &g.dir(), true).unwrap();
         assert_eq!(k, "gog 12 520953 0");
         let tools = g.d.path().join("tools");
         let asked = std::cell::RefCell::new(Vec::new());
-        let steps = steps(&g.gogdl(), "12", &g.dir(), &tools, &|want, to| {
+        let steps = steps(&g.gogdl(), "12", &g.dir(), &tools, true, &|want, to| {
             asked.borrow_mut().extend(want.to_vec());
             assert_eq!(to, tools.join("gog"));
             Ok(())
@@ -305,7 +311,7 @@ mod tests {
         assert!(steps[1].args.contains(&"/ProductId=13".to_string()));
         // a repair may undo it
         again(&g.dir());
-        assert_ne!(key(&g.gogdl(), "12", &g.dir()).unwrap(), k);
+        assert_ne!(key(&g.gogdl(), "12", &g.dir(), true).unwrap(), k);
     }
 
     #[test]
@@ -327,7 +333,14 @@ mod tests {
         g.file("gog-support/8/galaxy_dark.exe", "MZ");
         let c = commands(&m, "8", &g.dir(), Path::new(""));
         assert_eq!(c.len(), 1);
-        assert_eq!(components(&m), ["PHYSXLEGACY"]);
+        assert_eq!(components(&m, true), ["PHYSXLEGACY"]);
+        // a prefix without Visual C++ and DirectX gets GOG's
+        let m = json!({"dependencies": ["MSVC2015", "DirectX", "PHYSXLEGACY"]});
+        assert_eq!(components(&m, true), ["PHYSXLEGACY"]);
+        assert_eq!(
+            components(&m, false),
+            ["MSVC2015", "DirectX", "PHYSXLEGACY"]
+        );
     }
 
     #[test]

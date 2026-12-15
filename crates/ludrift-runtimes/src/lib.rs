@@ -730,7 +730,11 @@ impl Module for RuntimesModule {
                     .ok_or_else(|| failed("There's no Proton build yet.".into()))?;
                 base::prepare(cx, &proton, WINDOWS_FILES).map_err(failed)?;
                 let dir = base::dir_of(&Prefs::load().prefixes(), &proton);
-                Ok(serde_json::json!({ "proton": proton, "folder": dir }))
+                Ok(serde_json::json!({
+                    "proton": proton,
+                    "folder": dir,
+                    "missing": base::missing(&dir),
+                }))
             },
         ));
         r.action(action(

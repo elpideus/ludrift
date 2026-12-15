@@ -35,6 +35,16 @@ fn kind_ok(kind: &str) -> Result<()> {
     }
 }
 
+/// SteamGridDB said no to the key.
+const BAD_KEY: &str = "SteamGridDB doesn't take this key.";
+/// There's no key.
+const NO_KEY: &str = "Give a SteamGridDB key in Settings first.";
+
+/// An error that would be the same for every game: no use going on.
+fn stops_all(e: &str) -> bool {
+    e == BAD_KEY || e == NO_KEY
+}
+
 /// Where your SteamGridDB key is kept (only you can read it).
 fn key_file() -> PathBuf {
     ludrift_core::dirs::config().join("steamgriddb.key")
@@ -128,7 +138,7 @@ fn ask(key: &str, path: &str) -> Result<serde_json::Value> {
         .header("Authorization", &format!("Bearer {key}"))
         .call()
         .map_err(|e| match e {
-            ureq::Error::StatusCode(401) => "SteamGridDB doesn't take this key.".to_string(),
+            ureq::Error::StatusCode(401) => BAD_KEY.to_string(),
             ureq::Error::StatusCode(404) => "SteamGridDB doesn't know this game.".to_string(),
             e => format!("can't reach SteamGridDB: {e}"),
         })?;
@@ -184,7 +194,7 @@ fn escaped(s: &str) -> String {
 /// SteamGridDB's pictures of a kind for a game: by its Steam id when it has one, else by its name.
 pub fn pictures(name: &str, steam_id: Option<&str>, kind: &str) -> Result<Vec<Picture>> {
     kind_ok(kind)?;
-    let key = key().ok_or("Give a SteamGridDB key in Settings first.")?;
+    let key = key().ok_or(NO_KEY)?;
     let (what, sizes) = endpoint(kind);
     let game = match steam_id {
         Some(id) => format!("steam/{id}"),
@@ -318,7 +328,7 @@ pub fn update(conn: &Connection, only_missing: bool, at: &dyn Fn(usize, usize)) 
                     Some(_) => out.failed += 1,
                     None => out.missing += 1,
                 },
-                Err(e) if e.contains("key") => return Err(e),
+                Err(e) if stops_all(&e) => return Err(e),
                 Err(_) => out.failed += 1,
             }
             // SteamGridDB asks to be gentle
@@ -332,6 +342,15 @@ pub fn update(conn: &Connection, only_missing: bool, at: &dyn Fn(usize, usize)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_key_stops_an_update() {
+        assert!(stops_all(BAD_KEY) && stops_all(NO_KEY));
+        assert!(!stops_all(
+            "SteamGridDB knows no game called “The Secret of Monkey Island”."
+        ));
+        assert!(!stops_all("can't reach SteamGridDB: timed out"));
+    }
 
     #[test]
     fn steamgriddbs_answer_gives_still_pictures() {

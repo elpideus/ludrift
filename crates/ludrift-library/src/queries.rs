@@ -216,20 +216,17 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
 type SessionStats = (u64, u64, Option<i64>);
 
 fn sessions(conn: &Connection) -> rusqlite::Result<HashMap<i64, SessionStats>> {
-    // this computer's own sessions, and the other computers' (crate::sync), by the game's store copy
-    // or, for a game of your own, its name
+    // this computer's own sessions, and the other computers' (crate::sync: the game each is here was
+    // found when they came in); one that is also here (a library copied from there) counts once
     let mut stmt = conn.prepare(
         "SELECT game, COUNT(*), COALESCE(SUM(MAX(COALESCE(ended, started) - started, 0)), 0) / 60,
                 MAX(started)
          FROM (
             SELECT game, started, ended FROM sessions
             UNION ALL
-            SELECT e.game, r.started, r.ended FROM remote_sessions r
-            JOIN entries e ON (e.store || ':' || e.store_id) = r.game
-            UNION ALL
-            SELECT g.id, r.started, r.ended FROM remote_sessions r
-            JOIN games g ON ('custom:' || lower(trim(g.name))) = r.game
-            WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game = g.id AND e.store = 'custom')
+            SELECT r.local, r.started, r.ended FROM remote_sessions r
+            WHERE r.local IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM sessions s WHERE s.game = r.local AND s.started = r.started)
          ) GROUP BY game",
     )?;
     stmt.query_map([], |r| {
@@ -762,7 +759,8 @@ pub fn delete_collection(conn: &Connection, name: &str) -> Result<()> {
         "deleted",
         Some("1"),
     )?;
-    Ok(())
+    // its games are out of it too: one made again with its name starts empty everywhere
+    crate::sync::note_emptied(conn, name)
 }
 
 /// Puts a game in a manual collection (`add`), or takes it out.
@@ -787,8 +785,8 @@ pub fn collect(conn: &Connection, collection: &str, game: i64, add: bool) -> Res
         "DELETE FROM collection_games WHERE collection = ?1 AND game = ?2"
     };
     conn.execute(sql_text, params![id, game]).map_err(sql)?;
-    if let Ok(key) = crate::sync::member_key(conn, collection, game) {
-        crate::sync::note(conn, &key, "in", Some(if add { "1" } else { "0" }))?;
+    if let Ok(keys) = crate::sync::member_keys(conn, collection, game) {
+        crate::sync::note_all(conn, &keys, "in", Some(if add { "1" } else { "0" }))?;
     }
     Ok(())
 }

@@ -17,8 +17,16 @@ use std::time::{Duration, Instant};
 
 /// The folder of the prepared prefixes, in the one of the games' prefixes.
 pub const FOLDER: &str = ".base";
-/// In a prepared prefix: what it's made of ([`recipe`]).
+/// In a prepared prefix: what it's made of ([`recipe`]), then the installers that couldn't be had
+/// (`missing <file> <file>…`), if any.
 const MARK: &str = ".ludrift-base";
+/// In a game's prefix: it was made without some of the prepared prefix (`all` of it, or the
+/// installers that were missing there). It's made again from a whole one when there is one.
+pub const UNPREPARED: &str = ".ludrift-unprepared";
+/// A prepared prefix that is missing installers is made again after this long.
+const AGAIN_AFTER: Duration = Duration::from_secs(24 * 3600);
+/// After a prepared prefix couldn't be made, the next try waits this long.
+const WAIT_AFTER_FAILING: Duration = Duration::from_secs(3600);
 /// Counted up when what goes in changes.
 const CONTENTS: u32 = 2;
 
@@ -73,14 +81,19 @@ const DIRECTX: Piece = piece(
 /// Where the installers stand while they work, seen from Windows and in the prefix.
 const STAGE: (&str, &str) = ("C:\\ludrift-setup", "drive_c/ludrift-setup");
 
-/// Where a build's prepared prefix is.
+/// Where a build's prepared prefix is: its folder's name, and a short sum of where it is (two builds
+/// in folders of the same name don't share one).
 pub fn dir_of(prefixes: &Path, proton: &Path) -> PathBuf {
+    use sha2::Digest as _;
+    use std::os::unix::ffi::OsStrExt as _;
     let name = proton.file_name().unwrap_or_default().to_string_lossy();
     let name: String = name
         .chars()
         .map(|c| if c.is_whitespace() { '_' } else { c })
         .collect();
-    prefixes.join(FOLDER).join(name)
+    let sum = sha2::Sha256::digest(proton.as_os_str().as_bytes());
+    let short: String = sum.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    prefixes.join(FOLDER).join(format!("{name}-{short}"))
 }
 
 /// What a build's prefix is made of now: Proton's prefix version and what goes in. `None`: not a
@@ -99,20 +112,42 @@ fn recipe(proton: &Path) -> Option<String> {
     ))
 }
 
-/// Whether a build's prepared prefix is there, and still as it would be made now.
+/// Whether a build's prepared prefix is there, and still as it would be made now (it may miss
+/// installers that couldn't be had: [`missing`]).
 pub fn ready(prefixes: &Path, proton: &Path) -> bool {
     recipe(proton).is_some_and(|want| {
-        std::fs::read_to_string(dir_of(prefixes, proton).join(MARK)).is_ok_and(|has| has == want)
+        std::fs::read_to_string(dir_of(prefixes, proton).join(MARK))
+            .is_ok_and(|has| has == want || has.starts_with(&format!("{want}\nmissing ")))
     })
 }
 
-/// Removes the prepared prefixes of builds that are gone.
+/// The installers a prepared prefix was made without.
+pub fn missing(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join(MARK))
+        .ok()
+        .and_then(|m| {
+            m.lines()
+                .find_map(|l| l.strip_prefix("missing "))
+                .map(|l| l.split_whitespace().map(String::from).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a file was written less than `long` ago.
+fn within(file: &Path, long: Duration) -> bool {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < long))
+}
+
+/// Removes the prepared prefixes of builds that are gone, and those no longer where they go.
 pub fn tidy(prefixes: &Path) {
     for dir in crate::list_dirs(&prefixes.join(FOLDER)) {
         let Ok(mark) = std::fs::read_to_string(dir.join(MARK)) else {
             continue;
         };
-        if !mark.lines().nth(2).is_some_and(|p| Path::new(p).is_dir()) {
+        let proton = mark.lines().nth(2).map(Path::new);
+        if !proton.is_some_and(|p| p.is_dir() && dir_of(prefixes, p) == dir) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
@@ -133,6 +168,12 @@ pub fn start(cx: &Context, proton: &Path, to: &Path, name: &str) -> Result<(), S
     }
     let prefixes = Prefs::load().prefixes();
     prepare(cx, proton, name)?;
+    // not while another Ludrift makes it again
+    let parent = prefixes.join(FOLDER);
+    let _turn = files::lock(&parent.join(".lock"), &stopped)?.ok_or(ludrift_core::STOPPED)?;
+    if !ready(&prefixes, proton) {
+        return Err("The prepared Windows folder went away. Try again.".into());
+    }
     copy(&dir_of(&prefixes, proton), to)
 }
 
@@ -144,8 +185,14 @@ fn copy(base: &Path, to: &Path) -> Result<(), String> {
     ));
     let _ = std::fs::remove_dir_all(&part);
     let skip = |p: &Path| [MARK, "pfx.lock"].iter().any(|n| p == Path::new(n));
+    let without = missing(base);
     let done = files::clone_folder(base, &part, &skip)
         .and_then(|()| own_identity(&part))
+        .and_then(|()| match without.is_empty() {
+            true => Ok(()),
+            false => std::fs::write(part.join(UNPREPARED), without.join(" "))
+                .map_err(|e| format!("{}: {e}", part.display())),
+        })
         .and_then(|()| std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display())));
     if done.is_err() {
         let _ = std::fs::remove_dir_all(&part);
@@ -175,14 +222,27 @@ fn own_identity(prefix: &Path) -> Result<(), String> {
     std::fs::write(&file, new).map_err(told)
 }
 
-/// Prepares a build's prefix, unless it's ready. Another Ludrift that's at it is waited for.
+/// Prepares a build's prefix, unless it's ready (one missing installers is made again a day later).
+/// Another Ludrift that's at it is waited for. When it can't be made, the one there is used; the
+/// next try waits an hour.
 pub fn prepare(cx: &Context, proton: &Path, name: &str) -> Result<(), String> {
     let prefixes = Prefs::load().prefixes();
-    if ready(&prefixes, proton) {
+    let dir = dir_of(&prefixes, proton);
+    let due = || {
+        !ready(&prefixes, proton)
+            || (!missing(&dir).is_empty() && !within(&dir.join(MARK), AGAIN_AFTER))
+    };
+    if !due() {
         return Ok(());
     }
+    let failed = dir.with_extension("failed");
+    if within(&failed, WAIT_AFTER_FAILING) {
+        return match ready(&prefixes, proton) {
+            true => Ok(()),
+            false => Err(std::fs::read_to_string(&failed).unwrap_or_default()),
+        };
+    }
     let want = recipe(proton).ok_or_else(|| format!("{} isn't a Proton.", proton.display()))?;
-    let dir = dir_of(&prefixes, proton);
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let parent = prefixes.join(FOLDER);
     std::fs::create_dir_all(&parent).map_err(|e| told(&parent, e))?;
@@ -195,13 +255,17 @@ pub fn prepare(cx: &Context, proton: &Path, name: &str) -> Result<(), String> {
     at(0);
     let result = (|| {
         let _turn = files::lock(&parent.join(".lock"), &stopped)?.ok_or(ludrift_core::STOPPED)?;
-        if ready(&prefixes, proton) {
+        if !due() {
             return Ok(());
         }
         let part = dir.with_extension("new");
         let _ = std::fs::remove_dir_all(&part);
-        let made = make(cx, proton, &part, &at).and_then(|()| {
-            std::fs::write(part.join(MARK), &want).map_err(|e| told(&part, e))?;
+        let made = make(cx, proton, &part, &at).and_then(|without| {
+            let mark = match without.is_empty() {
+                true => want.clone(),
+                false => format!("{want}\nmissing {}", without.join(" ")),
+            };
+            std::fs::write(part.join(MARK), mark).map_err(|e| told(&part, e))?;
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::rename(&part, &dir).map_err(|e| told(&dir, e))
         });
@@ -211,11 +275,30 @@ pub fn prepare(cx: &Context, proton: &Path, name: &str) -> Result<(), String> {
         made
     })();
     at(100);
-    result
+    match result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&failed);
+            Ok(())
+        }
+        Err(e) if e == ludrift_core::STOPPED => Err(e),
+        Err(e) => {
+            let _ = std::fs::write(&failed, &e);
+            match ready(&prefixes, proton) {
+                true => Ok(()),
+                false => Err(e),
+            }
+        }
+    }
 }
 
-/// Makes one, in `prefix`.
-fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<(), String> {
+/// Makes one, in `prefix`. Gives the installers it was made without: one that can't be downloaded
+/// (Microsoft took it away) leaves out only itself.
+fn make(
+    cx: &Context,
+    proton: &Path,
+    prefix: &Path,
+    at: &dyn Fn(u64),
+) -> Result<Vec<&'static str>, String> {
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let cache = ludrift_core::dirs::cache().join("redistributables");
     // everything is here before anything is made
@@ -225,10 +308,24 @@ fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<
         pieces.push(&DIRECTX);
     }
     let mut files = Vec::new();
+    let mut without = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
-        files.push((get(cx, p, &cache)?, p.file));
+        match get(cx, p, &cache) {
+            Ok(file) => files.push((file, p.file)),
+            Err(e) if e == ludrift_core::STOPPED => return Err(e),
+            Err(_) => without.push(p.file),
+        }
         at((i as u64 + 1) * 35 / pieces.len() as u64);
     }
+    if files.is_empty() {
+        return Err("None of Microsoft's installers could be downloaded.".into());
+    }
+    let has = |file: &str| !without.contains(&file);
+    let directx = match &steams_directx {
+        Some(_) => Some(false),
+        None if has(DIRECTX.file) => Some(true),
+        None => None,
+    };
     let runtimes = crate::runtimes_dir();
     let umu = match umu::find(&runtimes) {
         Some(p) => p,
@@ -269,20 +366,21 @@ fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<
         files::clone_folder(d, &stage.join("directx"), &|_| false)?;
     }
     let script = stage.join("setup.bat");
-    std::fs::write(&script, setup_script(steams_directx.is_none()))
-        .map_err(|e| told(&script, e))?;
+    let visual_cpp: Vec<&Piece> = VISUAL_CPP.iter().filter(|p| has(p.file)).collect();
+    std::fs::write(&script, setup_script(&visual_cpp, directx)).map_err(|e| told(&script, e))?;
     let shell = "C:\\windows\\system32\\cmd.exe";
     let steps = stage.join("steps");
+    let total = visual_cpp.len() as u64 + u64::from(directx.is_some());
     windows.run(shell, &["/c", &format!("{}\\setup.bat", STAGE.0)], &|_| {
         let done = std::fs::metadata(&steps).map_or(0, |m| m.len());
-        at(45 + done.min(STEPS) * 50 / STEPS);
+        at(45 + done.min(total) * 50 / total.max(1));
     })?;
     std::fs::remove_dir_all(&stage).map_err(|e| told(&stage, e))?;
-    for (what, file) in [
-        ("Visual C++", "mfc140.dll"),
-        ("DirectX", "D3DCompiler_43.dll"),
+    for (what, file, wanted) in [
+        ("Visual C++", "mfc140.dll", has(VISUAL_CPP[11].file)),
+        ("DirectX", "D3DCompiler_43.dll", directx.is_some()),
     ] {
-        if !there(&prefix.join("drive_c/windows/system32"), file) {
+        if wanted && !there(&prefix.join("drive_c/windows/system32"), file) {
             return Err(format!(
                 "{what} didn't install (its log: {}).",
                 log_file().display()
@@ -302,26 +400,26 @@ fn make(cx: &Context, proton: &Path, prefix: &Path, at: &dyn Fn(u64)) -> Result<
             let _ = std::fs::remove_file(p);
         }
     }
-    Ok(())
+    Ok(without)
 }
 
-/// How many lines the script adds to its `steps` file, one character each.
-const STEPS: u64 = VISUAL_CPP.len() as u64 + 1;
-
-/// The script that runs the installers. `unpack`: DirectX is the archive, else its folder is there.
-fn setup_script(unpack: bool) -> String {
+/// The script that runs the installers; each adds a character to its `steps` file when done.
+/// `directx`: none, its folder (false), or the archive to unpack first (true).
+fn setup_script(visual_cpp: &[&Piece], directx: Option<bool>) -> String {
     let mut lines = vec!["@echo off".to_string(), format!("cd /d {}", STAGE.0)];
     let step = "<nul set /p=.>>steps".to_string();
-    for p in &VISUAL_CPP {
+    for p in visual_cpp {
         lines.push(format!("start /wait {} {}", p.file, p.args));
         lines.push(step.clone());
     }
-    if unpack {
-        let to = format!("{}\\directx", STAGE.0);
-        lines.push(format!("start /wait {} /Q /T:{to}", DIRECTX.file));
+    if let Some(unpack) = directx {
+        if unpack {
+            let to = format!("{}\\directx", STAGE.0);
+            lines.push(format!("start /wait {} /Q /T:{to}", DIRECTX.file));
+        }
+        lines.push(format!("start /wait directx\\DXSETUP.exe {}", DIRECTX.args));
+        lines.push(step);
     }
-    lines.push(format!("start /wait directx\\DXSETUP.exe {}", DIRECTX.args));
-    lines.push(step);
     lines.join("\r\n") + "\r\n"
 }
 
@@ -481,13 +579,41 @@ mod tests {
         let prefixes = d.path().join("Prefixes");
         let build = proton(d.path(), "11.0-100");
         let dir = dir_of(&prefixes, &build);
-        assert_eq!(dir, prefixes.join(".base/Proton_-_Experimental"));
+        let name = dir.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            name.starts_with("Proton_-_Experimental-") && name.len() == 30,
+            "{name}"
+        );
+        // another build in a folder of the same name has its own
+        let other = d.path().join("elsewhere/Proton - Experimental");
+        assert_ne!(dir_of(&prefixes, &other), dir);
         assert!(!ready(&prefixes, &build));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(MARK), recipe(&build).unwrap()).unwrap();
         assert!(ready(&prefixes, &build));
         tidy(&prefixes);
         assert!(dir.exists());
+        // one made where an older Ludrift put them goes
+        let before = prefixes.join(".base/Proton_-_Experimental");
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(before.join(MARK), recipe(&build).unwrap()).unwrap();
+        tidy(&prefixes);
+        assert!(!before.exists() && dir.exists());
+        // one made without an installer is ready, and says so; a game's copy of it says so too
+        std::fs::write(
+            dir.join(MARK),
+            format!("{}\nmissing vc2005_x86.exe", recipe(&build).unwrap()),
+        )
+        .unwrap();
+        assert!(ready(&prefixes, &build));
+        assert_eq!(missing(&dir), ["vc2005_x86.exe"]);
+        let game = prefixes.join("Cuphead");
+        std::fs::write(dir.join("system.reg"), "").unwrap();
+        copy(&dir, &game).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(game.join(UNPREPARED)).unwrap(),
+            "vc2005_x86.exe"
+        );
         // a newer Proton makes its prefixes another way
         proton(d.path(), "11.0-200");
         assert!(!ready(&prefixes, &build));
@@ -549,13 +675,18 @@ mod tests {
 
     #[test]
     fn one_script_runs_the_installers() {
-        let script = setup_script(false);
+        let all: Vec<&Piece> = VISUAL_CPP.iter().collect();
+        let script = setup_script(&all, Some(false));
         assert!(script.contains("start /wait vc2005_x86.exe /q\r\n"));
         assert!(script.contains("start /wait vc2022_x64.exe /install /quiet /norestart\r\n"));
         assert!(script.ends_with("directx\\DXSETUP.exe /silent\r\n<nul set /p=.>>steps\r\n"));
         assert!(!script.contains("/T:"));
-        assert!(setup_script(true).contains("/Q /T:C:\\ludrift-setup\\directx\r\n"));
-        assert_eq!(script.matches(">>steps").count() as u64, STEPS);
+        assert!(setup_script(&all, Some(true)).contains("/Q /T:C:\\ludrift-setup\\directx\r\n"));
+        assert_eq!(script.matches(">>steps").count(), 13);
+        // without what couldn't be had
+        let some = setup_script(&all[2..], None);
+        assert!(!some.contains("vc2005") && !some.contains("DXSETUP"));
+        assert_eq!(some.matches(">>steps").count(), 10);
     }
 
     #[test]

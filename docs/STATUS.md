@@ -199,7 +199,12 @@
     2005 and DirectX's extra parts with XAudio, by Microsoft's own installers (checksums verified) as
     Steam does for its games; the fonts are Proton's own. A new game outside Steam starts from a copy of
     it: on btrfs 0.1 s and 4 MB instead of 660 MB. It's made after the first install, or at the first
-    start ("Preparing 45%"), in about half a minute, once per Proton prefix version.
+    start ("Preparing 45%"), in about half a minute, once per Proton prefix version. An installer
+    Microsoft no longer serves leaves out only itself (that one is tried again a day later); a prefix
+    made without (all of) it is made again from a whole one at a later start, with what's the user's
+    and the game's kept, and GOG's setup puts in GOG's own Visual C++ and DirectX meanwhile. After a
+    failure the next try waits an hour. Checked live in scratch folders: made, copied, a prefix marked
+    as made without it made again with its save, ProgramData file and registry key kept.
   - **What's the same is stored once** on btrfs, XFS and bcachefs: the prefixes of Ludrift's games and
     of its Steam's, Proton and Wine builds, Linux runtimes. The file system compares the bytes itself
     before it joins two files. At most once a day, when something new came, at the lowest priority,
@@ -243,8 +248,10 @@
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
   winetricks inside Ludrift's prefixes, delete one; **back one up** and **restore** it (`prefix backup`,
   `backups`, `restore`: `Backups/Prefixes/<game>/<date>.tar.zst`, the newest five kept, what's there
-  backed up before a restore); **reset** one (`prefix reset`: made new from the prepared prefix, the
-  user folder with its saves kept, the old one backed up first). Checked with the GOG test game: a save
+  backed up before a restore, the backup put back is never the one that goes); **reset** one
+  (`prefix reset`: made new from the prepared prefix, the old one backed up first; kept: the users'
+  folders, what games added to ProgramData, and the registry keys games keep in HKEY_CURRENT_USER, such
+  as Unity's saves; a reset that can't make the new one puts the old one back). Checked with the GOG test game: a save
   and a broken file; after the reset the save was there and the broken file gone; the restore brought
   the backup back.
 - **Proton per game:** each game's settings start with Compatibility → "Proton / Wine": the builds
@@ -298,7 +305,13 @@
   (playtime adds up). Games' settings files follow the newest copy (`Ludrift/settings`). Never the
   database. The first sync notes what's already set: older values elsewhere give way, what only the
   others have comes in; a game one computer doesn't have yet takes what was said about it when it
-  comes. Games match by a store copy (`steam:268910`), your own games by name.
+  comes. Games match by any of their store copies (`steam:268910`, `gog:…`: a computer with only the
+  GOG copy syncs with one that has Steam and GOG), your own games by name, in any alphabet. Notes
+  written on two computers before they first synced are both kept. A deleted collection made again
+  starts empty. Two changes in the same second end up the same everywhere, and a computer whose clock
+  is behind still wins with its own new change. Each computer keeps its own preset in use and mouse
+  in `settings.toml`; conflict copies and files that don't read stay where they are, and a settings
+  file replaced is kept in `.backup` first.
   - Checked with two scratch libraries, from the terminal and in tests: statuses, notes, favourites,
     collections made, filled and deleted, an hour played on each counting as two, a settings file
     changed on either side.
@@ -316,7 +329,7 @@
 
 ## Checks
 
-295 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+305 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

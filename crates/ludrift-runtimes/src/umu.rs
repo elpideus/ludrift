@@ -211,6 +211,18 @@ fn same_runtime(steams: &Path, ours: &Path, busy: bool) -> Result<(), String> {
     if version(ours).as_ref() == Some(&want) || (busy && ours.is_dir()) {
         return Ok(());
     }
+    // one Ludrift at a time (two games starting at once would take each other's folders away)
+    if let Some(dir) = ours.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let lock = ours.with_file_name(format!(
+        ".{}.lock",
+        ours.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _turn = files::lock(&lock, &|| false)?;
+    if version(ours).as_ref() == Some(&want) {
+        return Ok(());
+    }
     let told = |e: std::io::Error| format!("{}: {e}", ours.display());
     let part = ours.with_extension("new");
     let old = ours.with_extension("old");
@@ -281,10 +293,13 @@ mod tests {
         same_runtime(&steams, &ours, false).unwrap();
         assert_eq!(version(), "steamrt4 2\n");
         assert!(!ours.join(".installed.ok").exists());
-        assert_eq!(
-            std::fs::read_dir(ours.parent().unwrap()).unwrap().count(),
-            1
-        );
+        // nothing else is left there (but the hidden lock)
+        let left = std::fs::read_dir(ours.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .count();
+        assert_eq!(left, 1);
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod instance;
 pub mod libraries;
 pub mod notes;
 pub mod private_net;
+mod storefront;
 pub mod ways;
 
 use instance::Instance;
@@ -159,6 +160,7 @@ impl Module for SteamModule {
             Safety::Reads,
             move |_, _: NoInput| Ok(status(&Instance::ludrift())),
         ));
+        storefront::register(r);
     }
 }
 

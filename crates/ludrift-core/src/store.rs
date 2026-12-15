@@ -334,3 +334,73 @@ pub trait Store: Send + Sync {
         ))
     }
 }
+
+/// A game in a store's shop window (`storefront.*`): what its tile shows. Prices are the user's
+/// region's, as the store gives them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreItem {
+    /// The Steam app id.
+    pub app_id: String,
+    pub name: String,
+    /// Wide picture, about 460×215 (an https URL, like the others).
+    pub header: Option<String>,
+    /// Large picture, about 616×353.
+    pub capsule: Option<String>,
+    /// Portrait box art, 600×900 (300×450 when the store has no bigger one).
+    pub portrait: Option<String>,
+    /// The wide art behind the game's page, without its title, about 1920×620.
+    pub hero: Option<String>,
+    /// What it costs now, in the currency's units (19.99). None: free, or no price yet.
+    pub price: Option<f64>,
+    /// The price before the discount. None: no discount.
+    pub regular: Option<f64>,
+    /// The discount in percent; 0: none.
+    pub discount: u8,
+    /// ISO 4217 code of the prices: EUR, USD.
+    pub currency: Option<String>,
+    /// Free to play.
+    pub free: bool,
+    /// Not out yet.
+    pub coming_soon: bool,
+    /// When it came out or comes out, as the store writes it ("11 Dec, 2026", "Q2 2027",
+    /// "To be announced").
+    pub release: Option<String>,
+    /// The store sells a Linux version.
+    pub linux: bool,
+    /// The store sells a Windows version.
+    pub windows: bool,
+    /// Steam Deck rating: "Verified", "Playable" or "Unsupported".
+    pub deck: Option<String>,
+    /// Extra content for another game, not a game of its own.
+    pub dlc: bool,
+}
+
+/// A row of games in the shop window: "Top sellers", a category.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreSection {
+    /// "top-sellers", "specials", a category's id…
+    pub id: String,
+    pub title: String,
+    pub items: Vec<StoreItem>,
+}
+
+/// The shop window's front page (`storefront.home`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreHome {
+    /// The games the store features, for the big pictures at the top.
+    pub featured: Vec<StoreItem>,
+    /// The rows below, in their order.
+    pub sections: Vec<StoreSection>,
+}
+
+/// A category to browse the shop window by (`storefront.categories`): a genre or a tag.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StoreCategory {
+    /// What `storefront.category` takes: Steam's tag id.
+    pub id: String,
+    pub name: String,
+}

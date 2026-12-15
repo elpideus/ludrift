@@ -12,4 +12,5 @@ gstreamer-app = "0.25"
 gstreamer-video = "0.25"
 
 [dev-dependencies]
+ludrift-buying.workspace = true
 tempfile.workspace = true

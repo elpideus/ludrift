@@ -1,12 +1,14 @@
 [package]
 name = "ludrift-buying"
-description = "Buying help: how many play a game (Steam, SteamCharts), videos about it (YouTube), and what critics and players think (Steam, Metacritic)"
+description = "Buying help: how many play a game (Steam, SteamCharts), videos about it (YouTube, and their streams for Ludrift's player), and what critics and players think (Steam, Metacritic)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 ludrift-core.workspace = true
+ludrift-runtimes.workspace = true
+libc.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

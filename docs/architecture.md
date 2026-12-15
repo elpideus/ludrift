@@ -199,14 +199,14 @@ only where they're shown.
 | `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in |
 | `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`) |
 | `ludrift-store-twintail` | core | Games of Ludrift's own Twintail; started directly when nothing is lost |
-| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary and gogdl (`umu.rs`, `tools.rs`); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
+| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary, gogdl and yt-dlp (`umu.rs`, `tools.rs`: yt-dlp checked against its release's sums, and for a newer release once a day); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-prices` | core | Store comparison: AllKeyShop (the offer list in its pages), CheapShark as the fallback; the sellers' sites and which are official stores; the price over time (`history.rs`: AllKeyShop's own history, CheapShark's lowest price) |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
 | `ludrift-downloads` | core | Links, torrents, a store's installers, through aria2; the window program hosts the loop (`downloads.host`) |
 | `ludrift-shortcuts` | core | Games in the desktop's application menu: an entry each, kept in step with the library |
 | `ludrift-verdict` | core, detect | "Will it run here?": this PC against the requirements, ProtonDB, anti-cheat, Steam Deck; `protondb.reports`: the players' ProtonDB reports for a Steam game, 40 to a page (`protondb.rs`: the site has no API, so the page's file name is its own hash of the app id, `/data/counts.json` and the page, ported from its JavaScript; types in `ludrift_core::protondb`) |
-| `ludrift-buying` | core | Buying help for the Store's game page: how many play a game (Steam, SteamCharts), YouTube videos about it (before you buy, trailers, gameplay, reviews), Steam's and Metacritic's scores. Its types are `ludrift_core::buying` |
+| `ludrift-buying` | core, runtimes | Buying help for the Store's game page: how many play a game (Steam, SteamCharts), YouTube videos about it (before you buy, trailers, gameplay, reviews), Steam's and Metacritic's scores. `videos.stream` (`stream.rs`): what Ludrift's player plays for a YouTube video, from Ludrift's own yt-dlp: an HLS playlist of its own, in the cache, naming YouTube's picture streams up to 1080p and the sound apart. Its types are `ludrift_core::buying` |
 | `ludrift-steam` | (std only) | Reads Steam's files: libraries, manifests, users, playtime, artwork, shortcuts |
 | `ludrift-settings` | core, steam | GSet's engine; `module.rs` is its Ludrift module; `community.rs` downloads the community's signed profiles and shares yours |
 | `ludrift-run` | settings | The `%command%` launch wrapper. Kept small and fast: no window, no async |
@@ -214,7 +214,7 @@ only where they're shown.
 | `ludrift-cli` | modules, mcp | The `ludrift` command. Commands come from the action list |
 | `ludrift-mcp` | core | MCP server (rmcp). Tools come from the action list |
 | `ludrift-ipc` | core | The local socket: the window serves its engine on it; the terminal and MCP use it when it's there |
-| `ludrift-video` | core, GStreamer | Videos inside the window: trailers (HLS, mp4, webm) and store clips decoded into BGRA frames. Needs GStreamer's development files; only the window uses it, so a plain `cargo build` leaves it out |
+| `ludrift-video` | core, GStreamer | Videos inside the window: trailers (HLS, mp4, webm), store clips and YouTube videos (the HLS playlist from `videos.stream`, its sound apart) decoded into BGRA frames. Needs GStreamer's development files; only the window uses it, so a plain `cargo build` leaves it out |
 | `ludrift-app` | modules, ipc, video, gpui | The window (`ludrift-gui`). A Store game's page (`store_game.rs`) is drawn by the library page's parts (`pages.rs`) through a stand-in id, the Steam app id below zero, which the engine is given as `steam:ID` (`data::reference`); `goto.rs` takes a message that asks for a setting to its place in Settings; `proton.rs` is the ProtonDB reports window. Reads AVIF pictures as they come (Steam's store pictures are only AVIF): the `image` crate's `avif-native`, which reaches gpui's decoder, needs the system's dav1d |
 
 Nothing in the engine depends on the window, so everything works headless and over SSH.

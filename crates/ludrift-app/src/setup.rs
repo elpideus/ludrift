@@ -4,6 +4,7 @@
 //! the main Ludrift folder, and a system check of what needs root.
 
 use crate::data;
+use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -94,9 +95,10 @@ impl EventEmitter<DismissEvent> for Setup {}
 impl Setup {
     pub fn new(engine: Arc<Engine>, window: &mut Window, cx: &mut Context<Self>) -> Setup {
         let folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/Games/Ludrift"));
-        let epic_code = cx.new(|cx| InputState::new(window, cx).placeholder("What the page shows"));
+        let epic_code =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("setup-epic-code-placeholder")));
         let gog_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder("The address the page ends on"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("setup-gog-code-placeholder")));
         data::call(
             &engine,
             "setup.status",
@@ -300,7 +302,7 @@ impl Setup {
     fn move_in_step(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if let Some(moved) = &self.moved {
-            out.push(heading("Games moved in").into_any_element());
+            out.push(heading(t("setup-moved-in")).into_any_element());
             for (i, m) in moved.iter().enumerate() {
                 let name = m.name.clone();
                 out.push(
@@ -341,7 +343,7 @@ impl Setup {
                                     .small()
                                     .ghost()
                                     .icon(IconName::Play)
-                                    .label("Play")
+                                    .label(t("setup-play"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.play(name.clone(), cx)
                                     })),
@@ -355,9 +357,7 @@ impl Setup {
                     div()
                         .pt_1()
                         .text_sm()
-                        .child(
-                            "Check that each one starts. Then you can uninstall your old launchers: Ludrift will take it from here.",
-                        )
+                        .child(t("setup-moved-check"))
                         .into_any_element(),
                 );
             }
@@ -374,17 +374,15 @@ impl Setup {
             .map(|c| format!("{} ({})", c.name, c.launcher))
             .collect();
         if n > 5 {
-            names.push(format!("and {} more", n - 5));
+            names.push(tf("setup-and-more", &[("count", (n - 5).into())]));
         }
         let busy = self.busy == Some("move");
-        out.push(heading("Games from other launchers").into_any_element());
+        out.push(heading(t("setup-other-launchers")).into_any_element());
         out.push(
             div()
                 .text_xs()
                 .text_color(theme::text_dim())
-                .child(format!(
-                    "{n} games can move into Ludrift's folders, each on its own drive: instant, nothing downloaded. Close your own Steam first. Epic games need the Epic sign-in."
-                ))
+                .child(tf("setup-move-intro", &[("count", n.into())]))
                 .into_any_element(),
         );
         out.push(div().text_sm().child(names.join(", ")).into_any_element());
@@ -395,7 +393,11 @@ impl Setup {
                 .child(
                     Button::new("setup-move-in")
                         .small()
-                        .label(if busy { "Moving…" } else { "Move them in" })
+                        .label(if busy {
+                            t("setup-moving")
+                        } else {
+                            t("setup-move-in")
+                        })
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.move_in(cx))),
                 )
@@ -462,24 +464,28 @@ impl Setup {
         let (state, button): (&str, Option<(&str, &'static str, &'static str)>) =
             match (&self.steam.installed, &self.steam.account) {
                 (false, _) => (
-                    "Not installed.",
-                    Some(("Install", "steam.install", "Installed. Now sign in.")),
-                ),
-                (true, None) => (
-                    "Installed. Sign in once.",
+                    t("setup-not-installed"),
                     Some((
-                        "Sign in",
-                        "steam.sign-in",
-                        "Sign in in Steam's window, then close it.",
+                        t("setup-install"),
+                        "steam.install",
+                        t("setup-steam-installed"),
                     )),
                 ),
-                (true, Some(_)) => ("Signed in.", None),
+                (true, None) => (
+                    t("setup-steam-sign-in-once"),
+                    Some((
+                        t("setup-sign-in"),
+                        "steam.sign-in",
+                        t("setup-steam-sign-in-window"),
+                    )),
+                ),
+                (true, Some(_)) => (t("setup-signed-in"), None),
             };
         let controls = button
             .map(|(label, action, done)| {
                 Button::new("setup-steam")
                     .small()
-                    .label(if busy { "Working…" } else { label })
+                    .label(if busy { t("setup-working") } else { label })
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act("steam", action, Value::Null, done, cx)
@@ -494,41 +500,48 @@ impl Setup {
     /// Twintail (Genshin Impact, Honkai, Zenless Zone Zero…): fetch it, then open it to install games.
     fn twintail_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.busy == Some("twintail");
-        let t = &self.twintail;
-        let state = if !t.installed {
-            "For Genshin Impact, Honkai, Zenless Zone Zero. Not installed.".to_string()
-        } else if !t.missing.is_empty() {
-            format!("Needs system packages: {}.", t.missing.join(", "))
-        } else if t.games == 0 {
-            "Installed. Install games in it.".to_string()
+        let tw = &self.twintail;
+        let state = if !tw.installed {
+            t("setup-twintail-for").to_string()
+        } else if !tw.missing.is_empty() {
+            tf(
+                "setup-twintail-missing",
+                &[("packages", tw.missing.join(", ").into())],
+            )
+        } else if tw.games == 0 {
+            t("setup-twintail-empty").to_string()
         } else {
-            format!("{} games.", t.games)
+            tf("setup-twintail-games", &[("count", tw.games.into())])
         };
-        let button = if t.installed {
+        let button = if tw.installed {
             Button::new("setup-twintail")
                 .small()
                 .ghost()
-                .label("Open")
+                .label(t("setup-open"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.act(
                         "twintail",
                         "twintail.open",
                         Value::Null,
-                        "Install games in Twintail. They show here afterwards.",
+                        t("setup-twintail-opened"),
                         cx,
                     )
                 }))
         } else {
             Button::new("setup-twintail")
                 .small()
-                .label(if busy { "Installing…" } else { "Install" })
+                .label(if busy {
+                    t("setup-installing")
+                } else {
+                    t("setup-install")
+                })
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.act(
                         "twintail",
                         "twintail.install",
                         Value::Null,
-                        "Installed.",
+                        t("setup-installed"),
                         cx,
                     )
                 }))
@@ -552,7 +565,7 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if status.signed_in {
-            return self.launcher(name, which, "Signed in.", Vec::new());
+            return self.launcher(name, which, t("setup-signed-in"), Vec::new());
         }
         let page = status.sign_in_page.clone();
         let busy = self.busy == Some(which);
@@ -563,16 +576,20 @@ impl Setup {
         };
         let sign_in = Button::new(SharedString::from(format!("setup-{which}-window")))
             .small()
-            .label(if busy { "Signing in…" } else { "Sign in" })
+            .label(if busy {
+                t("setup-signing-in")
+            } else {
+                t("setup-sign-in")
+            })
             .disabled(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.act(which, action, json!({}), "Signed in.", cx)
+                this.act(which, action, json!({}), t("setup-signed-in"), cx)
             }))
             .into_any_element();
         let state = if busy {
-            "Sign in in the window that opened."
+            t("setup-sign-in-window")
         } else {
-            "Not signed in."
+            t("setup-signed-out")
         };
         let row = self.launcher(name, which, state, vec![sign_in]);
         if !self.paste.contains(which) {
@@ -589,7 +606,7 @@ impl Setup {
                             .text_color(theme::text_dim())
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::text()))
-                            .child("Paste a code instead")
+                            .child(t("setup-paste-instead"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.paste.insert(which);
                                 cx.notify();
@@ -603,7 +620,7 @@ impl Setup {
             .small()
             .ghost()
             .icon(IconName::ExternalLink)
-            .label("Open sign-in page")
+            .label(t("setup-open-page"))
             .on_click(move |_, _, _| crate::pages::open(&page));
         div()
             .flex()
@@ -620,11 +637,21 @@ impl Setup {
                     .child(
                         Button::new(SharedString::from(format!("setup-{which}-sign-in")))
                             .small()
-                            .label(if busy { "Working…" } else { "Use code" })
+                            .label(if busy {
+                                t("setup-working")
+                            } else {
+                                t("setup-use-code")
+                            })
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let text = code_entity.read(cx).value().to_string();
-                                this.act(which, action, json!({ "code": text }), "Signed in.", cx)
+                                this.act(
+                                    which,
+                                    action,
+                                    json!({ "code": text }),
+                                    t("setup-signed-in"),
+                                    cx,
+                                )
                             })),
                     ),
             )
@@ -733,37 +760,37 @@ impl Render for Setup {
                                 div()
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
-                                    .child("Set up Ludrift"),
+                                    .child(t("setup-title")),
                             ),
                     )
-                    .child(heading("Main folder"))
+                    .child(heading(t("setup-main-folder")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child("Launchers, games, prefixes, runtimes and clips go here. Set it before installing."),
+                            .child(t("setup-main-folder-what")),
                     )
                     .child(Input::new(&self.folder))
-                    .child(heading("Launchers"))
+                    .child(heading(t("setup-launchers")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child("Ludrift's own, apart from any you have. Sign in once each."),
+                            .child(t("setup-launchers-what")),
                     )
                     .child(steam)
                     .child(epic)
                     .child(gog)
                     .child(twintail)
                     .children(move_in)
-                    .child(heading("System check"))
+                    .child(heading(t("setup-system-check")))
                     .children(check_rows)
                     .children(self.error.clone().map(|e| div().text_sm().child(e)))
                     .child(
                         div().pt_3().flex().justify_end().child(
                             Button::new("setup-done")
                                 .primary()
-                                .label("Done")
+                                .label(t("setup-done"))
                                 .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
                         ),
                     ),

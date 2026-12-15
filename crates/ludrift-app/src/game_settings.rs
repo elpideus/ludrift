@@ -4,6 +4,7 @@
 
 use crate::data::{self, GameInfo};
 use crate::drag;
+use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -98,9 +99,9 @@ impl Setting {
             return c.label.clone();
         }
         match value {
-            Value::Bool(true) => "On".into(),
-            Value::Bool(false) => "Off".into(),
-            Value::String(s) if s.is_empty() => "(none)".into(),
+            Value::Bool(true) => t("game-settings-on").into(),
+            Value::Bool(false) => t("game-settings-off").into(),
+            Value::String(s) if s.is_empty() => t("game-settings-none").into(),
             Value::String(s) => s.clone(),
             Value::Number(n) => match &self.unit {
                 Some(u) => format!("{n} {u}"),
@@ -399,9 +400,13 @@ impl GameSettings {
 
     fn row(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let badge = match s.source.kind.as_str() {
-            "game" => Some("This game".to_string()),
-            "all_games" => Some("All games".to_string()),
-            "preset" | "game_preset" => s.source.preset.clone().map(|p| format!("Preset: {p}")),
+            "game" => Some(t("game-settings-this-game").to_string()),
+            "all_games" => Some(t("game-settings-all-games").to_string()),
+            "preset" | "game_preset" => s
+                .source
+                .preset
+                .clone()
+                .map(|p| tf("game-settings-preset", &[("preset", p.into())])),
             _ => None,
         };
         let own = s.own.is_some();
@@ -420,7 +425,13 @@ impl GameSettings {
                         .min_w_0()
                         .text_xs()
                         .text_color(theme::accent())
-                        .child(format!("Suggested: {}. {}", s.show(&sg.value), sg.why)),
+                        .child(tf(
+                            "game-settings-suggested",
+                            &[
+                                ("value", s.show(&sg.value).into()),
+                                ("why", sg.why.as_str().into()),
+                            ],
+                        )),
                 )
                 .child(
                     Button::new(ElementId::from(SharedString::from(format!(
@@ -429,7 +440,7 @@ impl GameSettings {
                     ))))
                     .ghost()
                     .small()
-                    .label("Use")
+                    .label(t("game-settings-use"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),
                 )
         });
@@ -504,7 +515,7 @@ impl GameSettings {
                             .ghost()
                             .small()
                             .icon(IconName::Undo2)
-                            .tooltip("Reset")
+                            .tooltip(t("game-settings-reset"))
                             .on_click(cx.listener(move |this, _, _, cx| this.reset(&key, cx))),
                         )
                     }),
@@ -560,13 +571,15 @@ impl Render for GameSettings {
                         .child(div().text_xs().text_color(theme::text_dim()).child(
                             match &self.page {
                                 Some(p) if p.key.is_none() => {
-                                    "Defaults. Saved on first change.".to_string()
+                                    t("game-settings-defaults").to_string()
                                 }
                                 Some(p) => match &p.profile {
-                                    Some(profile) => format!("Community profile: {profile}"),
-                                    None => "No community profile.".into(),
+                                    Some(profile) => {
+                                        tf("game-settings-profile", &[("profile", profile.into())])
+                                    }
+                                    None => t("game-settings-no-profile").into(),
                                 },
-                                None => "Loading…".into(),
+                                None => t("game-settings-loading").into(),
                             },
                         )),
                 )
@@ -577,7 +590,7 @@ impl Render for GameSettings {
                             .ghost()
                             .small()
                             .icon(IconName::Undo2)
-                            .tooltip("Undo the last change")
+                            .tooltip(t("game-settings-undo"))
                             .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                     )
                 })
@@ -586,7 +599,7 @@ impl Render for GameSettings {
                         div()
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child("Saving…"),
+                            .child(t("game-settings-saving")),
                     )
                 })
                 .child(
@@ -594,7 +607,7 @@ impl Render for GameSettings {
                         .ghost()
                         .small()
                         .icon(IconName::Close)
-                        .tooltip("Close")
+                        .tooltip(t("game-settings-close"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 );
 

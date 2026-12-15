@@ -1,0 +1,109 @@
+# Ludrift's Settings panel: its sections, rows, buttons and tooltips.
+prefs-panel-title = Settings
+prefs-panel-close = Close
+prefs-panel-not-saved = not saved: { $error }
+
+## Libraries
+prefs-panel-libraries = Libraries
+prefs-panel-no-games = no games
+prefs-panel-games =
+    { $count ->
+        [one] 1 game
+       *[other] { $count } games
+    }
+prefs-panel-library-free = { $size } free · { $games }
+prefs-panel-library-away = Its drive isn't connected.
+prefs-panel-library-main = Main · { $detail }
+prefs-panel-library-kept = Move or uninstall its games first
+prefs-panel-library-remove = Remove from Ludrift (the folder stays)
+prefs-panel-add-library = Add library…
+prefs-panel-add-library-tip = A folder for games, on another drive
+prefs-panel-add-library-prompt = Add library
+prefs-panel-picker-failed = The folder picker didn't open: { $error }
+
+## While a game runs
+prefs-panel-while-playing = While a game runs
+prefs-panel-pause-downloads = Pause downloads
+prefs-panel-pause-downloads-what = Installs and updates go on when it's closed.
+prefs-panel-performance = Performance power profile
+prefs-panel-performance-what = Not on battery.
+prefs-panel-performance-why-not = This PC has no such profile.
+prefs-panel-quiet = Do Not Disturb
+prefs-panel-quiet-what = Other programs stay quiet. Ludrift's notifications still show.
+prefs-panel-quiet-why-not = This desktop can't be kept quiet by a program.
+prefs-panel-gamemode-what = Puts the game before other programs.
+prefs-panel-gamemode-why-not = It isn't installed (gamemode).
+
+## Downloads
+prefs-panel-downloads = Downloads
+
+## Application menu
+prefs-panel-application-menu = Application menu
+prefs-panel-menu-every = Every installed game
+prefs-panel-menu-every-on = Your desktop's menu starts them too.
+prefs-panel-menu-none = Or add a game from its ⋯ menu.
+prefs-panel-menu-added =
+    { $count ->
+        [one] 1 game added from its ⋯ menu.
+       *[other] { $count } games added from their ⋯ menus.
+    }
+
+## Launchers
+prefs-panel-launchers = Launchers
+prefs-panel-not-installed = Not installed.
+prefs-panel-installed = Installed
+prefs-panel-installed-signed-out = Installed. Not signed in.
+prefs-panel-signed-in = Signed in.
+prefs-panel-signed-out = Not signed in.
+prefs-panel-sign-in = Sign in
+prefs-panel-signing-in = Signing in…
+prefs-panel-sign-out = Sign out
+prefs-panel-signing-out = Signing out…
+prefs-panel-update = Update
+prefs-panel-updating = Updating…
+prefs-panel-set-up-launchers = Set up launchers…
+prefs-panel-set-up-launchers-tip = Install, sign in, move games in
+
+## AI assistants
+prefs-panel-ai = AI assistants
+prefs-panel-ai-off = Off
+prefs-panel-ai-off-meaning = No access.
+prefs-panel-ai-read-only = Read only
+prefs-panel-ai-read-only-meaning = Can look. Can't change anything.
+prefs-panel-ai-ask = Ask
+prefs-panel-ai-ask-meaning = Can look. Each change needs your approval.
+prefs-panel-ai-allow = Allow
+prefs-panel-ai-allow-meaning = Can look and change. Until Ludrift closes.
+prefs-panel-ai-offered =
+    { $count ->
+        [one] 1 action offered to AI. Connect with: ludrift mcp
+       *[other] { $count } actions offered to AI. Connect with: ludrift mcp
+    }
+
+## Compatibility
+prefs-panel-compatibility = Compatibility
+prefs-panel-source-steam = Ludrift's Steam
+prefs-panel-source-steam-system = Steam (system)
+prefs-panel-source-system = System
+prefs-panel-remove = Remove
+prefs-panel-installing = Installing { $name }: { $percent }%
+prefs-panel-newest-installed = { $name }: installed. Newest GE-Proton.
+prefs-panel-get = Get { $name } ({ $size })
+prefs-panel-shared = Shared files
+prefs-panel-shared-what = What Windows games have in common is stored once.
+prefs-panel-shared-saved = { $size } saved
+
+## Theme
+prefs-panel-theme = Theme
+prefs-panel-mode = Mode
+prefs-panel-mode-value = Follows the desktop: dark or light, and its accent colour.
+prefs-panel-motion = Motion
+prefs-panel-like-desktop = Like the desktop
+prefs-panel-motion-less = Less
+prefs-panel-motion-full = Full
+prefs-panel-language = Language
+
+## About
+prefs-panel-about = About
+prefs-panel-version = Version
+prefs-panel-preferences = Preferences

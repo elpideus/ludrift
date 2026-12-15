@@ -25,6 +25,30 @@ pub struct Looks {
     pub motion: Motion,
     /// Covers and lines closer together, smaller.
     pub compact: bool,
+    /// How the library column shows games.
+    pub library: LibraryView,
+}
+
+/// How the library column shows games: kept between starts.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryView {
+    pub group: crate::data::Group,
+    pub sort: crate::data::Sort,
+    pub layout: crate::data::Layout,
+    /// Names under the covers.
+    pub names: bool,
+}
+
+impl Default for LibraryView {
+    fn default() -> Self {
+        LibraryView {
+            group: crate::data::Group::Installed,
+            sort: crate::data::Sort::Name,
+            layout: crate::data::Layout::Covers,
+            names: true,
+        }
+    }
 }
 
 fn path() -> PathBuf {
@@ -133,9 +157,16 @@ mod tests {
         let text = toml::to_string(&Looks {
             motion: Motion::Less,
             compact: false,
+            library: LibraryView::default(),
         })
         .unwrap();
-        assert_eq!(text.trim(), "motion = \"less\"\ncompact = false");
+        assert!(
+            text.starts_with("motion = \"less\"\ncompact = false\n"),
+            "{text}"
+        );
+        assert!(text.contains("group = \"installed\""), "{text}");
+        let back: Looks = toml::from_str(&text).unwrap();
+        assert_eq!(back.library, LibraryView::default());
         assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
         assert_eq!(
             toml::from_str::<Looks>("motion = \"full\"\nother = 1")

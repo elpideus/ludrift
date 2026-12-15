@@ -1,7 +1,7 @@
 //! What each page shows. Pages read everything through the library model ([`crate::data`]), which
 //! talks to the engine's actions like every front end.
 
-use crate::data::{self, Game, Layout, Library, Sort};
+use crate::data::{self, Game, Group, Layout, Library, Sort};
 use crate::drag;
 use crate::i18n::{t, tf};
 use crate::play::State;
@@ -17,10 +17,8 @@ use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
     SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
-    uniform_list,
 };
 use ludrift_core::GameDetails;
-use std::ops::Range;
 use std::path::PathBuf;
 
 /// The Library page: the library column on the left, the selected game's details on the right
@@ -102,13 +100,36 @@ fn library_column(
     } else if count == 0 {
         message(t("pages-no-matches"), "")
     } else {
-        let scroll = shell.games_scroll.clone();
-        let list = match library.layout {
-            Layout::Covers | Layout::Grid => {
-                cover_grid(count, per_row, &scroll, cx).into_any_element()
-            }
-            Layout::List => game_list(count, &scroll, cx).into_any_element(),
+        let per_row = match library.layout {
+            Layout::List => 1,
+            Layout::Covers | Layout::Grid => per_row,
         };
+        let rows = library.rows(per_row);
+        // the lines are measured again only when their shape changes; the scroll stays near
+        let shape = {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            library.layout.hash(&mut h);
+            theme::is_dense().hash(&mut h);
+            for r in &rows {
+                match r {
+                    data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
+                    data::Row::Games(ids) => (1u8, ids.len()).hash(&mut h),
+                }
+            }
+            h.finish()
+        };
+        if shape != shell.rows_shape.get() {
+            shell.rows_shape.set(shape);
+            let top = shell.games_list.logical_scroll_top();
+            shell.games_list.reset(rows.len());
+            shell.games_list.scroll_to(gpui_kit::ListOffset {
+                item_ix: top.item_ix.min(rows.len().saturating_sub(1)),
+                offset_in_item: top.offset_in_item,
+            });
+        }
+        *shell.game_rows.borrow_mut() = rows;
+        let list = game_lines(shell.games_list.clone(), cx).into_any_element();
         // one stop of Tab: the arrows choose among them (crate::keys)
         div()
             .id("games")
@@ -241,9 +262,9 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
             let Some(l) = library.upgrade() else {
                 return menu;
             };
-            let (sort, names, layout) = {
+            let (sort, names, layout, grouping) = {
                 let l = l.read(cx);
-                (l.sort, l.show_names, l.layout)
+                (l.sort, l.show_names, l.layout, l.group)
             };
             let mut menu = menu
                 .item(PopupMenuItem::label(t("pages-show-as")))
@@ -270,6 +291,15 @@ fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
             for s in Sort::ALL {
                 menu = menu.item(toggle(&library, s.label(), sort == s, move |l| l.sort = s));
             }
+            menu = menu
+                .item(PopupMenuItem::separator())
+                .item(PopupMenuItem::label(t("pages-group-by")));
+            for g in Group::ALL {
+                menu = menu.item(toggle(&library, g.label(), grouping == g, move |l| {
+                    l.group = g;
+                    l.folded_groups.clear();
+                }));
+            }
             menu.item(PopupMenuItem::separator()).item(toggle(
                 &library,
                 t("pages-names-under-covers"),
@@ -293,106 +323,129 @@ fn toggle(
             library
                 .update(cx, |l, cx| {
                     change(l);
+                    l.save_view();
                     cx.notify();
                 })
                 .ok();
         })
 }
 
-/// The covers, a row at a time. Only the rows on screen are built, so big libraries stay fast.
-fn cover_grid(
-    count: usize,
-    per_row: usize,
-    scroll: &gpui_kit::UniformListScrollHandle,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement {
-    let rows = count.div_ceil(per_row);
-    uniform_list(
-        "covers",
-        rows,
-        cx.processor(move |this: &mut Shell, range: Range<usize>, _, cx| {
+/// The column's lines: group headings, rows of covers, or one line per game. Only the lines on
+/// screen are built, so big libraries stay fast.
+fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoElement {
+    gpui_kit::list(
+        state,
+        cx.processor(move |this: &mut Shell, ix: usize, _, cx| {
+            let Some(row) = this.game_rows.borrow().get(ix).cloned() else {
+                return div().into_any_element();
+            };
+            let ids = match row {
+                data::Row::Heading {
+                    key,
+                    label,
+                    count,
+                    folded,
+                } => return heading(key, label, count, folded, cx),
+                data::Row::Games(ids) => ids,
+            };
             let library = this.library.read(cx);
-            let selected = library.selected;
-            let names = library.show_names;
-            let visible = library.visible();
-            let rows: Vec<Vec<Game>> = range
-                .map(|row| {
-                    let start = row * per_row;
-                    let end = (start + per_row).min(visible.len());
-                    visible[start.min(end)..end]
-                        .iter()
-                        .map(|g| (*g).clone())
-                        .collect()
-                })
-                .collect();
-            // web covers on screen are fetched into the cache
-            let wanted: Vec<String> = rows
+            let (selected, names, layout) = (library.selected, library.show_names, library.layout);
+            let games: Vec<Game> = ids
                 .iter()
-                .flatten()
-                .filter_map(|g| g.art.cover.clone())
+                .filter_map(|id| library.game(*id).cloned())
+                .collect();
+            // web pictures on screen are fetched into the cache
+            let wanted: Vec<String> = games
+                .iter()
+                .filter_map(|g| match layout {
+                    Layout::List => g.art.icon.clone().or_else(|| g.art.cover.clone()),
+                    _ => g.art.cover.clone(),
+                })
                 .filter(|u| u.starts_with("https://"))
                 .collect();
             if !wanted.is_empty() {
                 this.library.update(cx, |l, cx| l.want_art(wanted, cx));
             }
-            let mut out = Vec::with_capacity(rows.len());
-            for games in rows {
-                let mut covers = Vec::with_capacity(games.len());
-                for g in &games {
-                    let on = selected == Some(g.id);
-                    covers.push(cover(g, on, names || on, cx));
-                }
-                out.push(
-                    div()
-                        .w_full()
-                        .flex()
-                        .gap(px(theme::cover_gap()))
-                        .pb_3()
-                        .children(covers),
-                );
+            if layout == Layout::List {
+                return match games.first() {
+                    Some(g) => list_row(g, selected == Some(g.id), cx).into_any_element(),
+                    None => div().into_any_element(),
+                };
             }
-            out
+            let covers: Vec<_> = games
+                .iter()
+                .map(|g| {
+                    let on = selected == Some(g.id);
+                    cover(g, on, names || on, cx)
+                })
+                .collect();
+            div()
+                .w_full()
+                .flex()
+                .gap(px(theme::cover_gap()))
+                .pb_3()
+                .children(covers)
+                .into_any_element()
         }),
     )
-    .track_scroll(scroll)
     .flex_1()
     .min_h_0()
 }
 
-/// The list: one line per game. Only the lines on screen are built.
-fn game_list(
+/// A group's heading: its name and how many games; a click folds the group away or brings it back.
+fn heading(
+    key: String,
+    label: String,
     count: usize,
-    scroll: &gpui_kit::UniformListScrollHandle,
+    folded: bool,
     cx: &mut Context<Shell>,
-) -> impl IntoElement {
-    uniform_list(
-        "game-list",
-        count,
-        cx.processor(|this: &mut Shell, range: Range<usize>, _, cx| {
-            let library = this.library.read(cx);
-            let selected = library.selected;
-            let games: Vec<Game> = library.visible()[range]
-                .iter()
-                .map(|g| (*g).clone())
-                .collect();
-            let wanted: Vec<String> = games
-                .iter()
-                .filter_map(|g| g.art.icon.clone().or_else(|| g.art.cover.clone()))
-                .filter(|u| u.starts_with("https://"))
-                .collect();
-            if !wanted.is_empty() {
-                this.library.update(cx, |l, cx| l.want_art(wanted, cx));
-            }
-            let mut rows = Vec::with_capacity(games.len());
-            for g in &games {
-                rows.push(list_row(g, selected == Some(g.id), cx));
-            }
-            rows
-        }),
-    )
-    .track_scroll(scroll)
-    .flex_1()
-    .min_h_0()
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("group-{key}")))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pt_1()
+        .pb_2()
+        .cursor_pointer()
+        .group("heading")
+        .child(
+            Icon::new(if folded {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            })
+            .xsmall()
+            .text_color(theme::text_dim()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_dim())
+                .group_hover("heading", |s| s.text_color(theme::text()))
+                .child(label),
+        )
+        .child(
+            div()
+                .px_1p5()
+                .rounded_full()
+                .bg(theme::control())
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(count.to_string()),
+        )
+        .child(div().flex_1().h(px(1.)).bg(theme::edge()))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.library.update(cx, |l, cx| {
+                if !l.folded_groups.remove(&key) {
+                    l.folded_groups.insert(key.clone());
+                }
+                cx.notify();
+            })
+        }))
+        .into_any_element()
 }
 
 fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

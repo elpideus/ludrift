@@ -25,6 +25,7 @@ pages-covers = Covers
 pages-list = List
 pages-grid = Grid (whole page)
 pages-sort-by = Sort by
+pages-group-by = Group by
 pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus

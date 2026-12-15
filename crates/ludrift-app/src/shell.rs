@@ -174,8 +174,13 @@ pub struct Shell {
     rail_focus: Vec<(RailItem, gpui_kit::FocusHandle)>,
     /// The game page's scroll: past its background picture, the Play bar stays at the top.
     pub(crate) details_scroll: gpui_kit::ScrollHandle,
-    /// Scrolls the games to the one chosen by the arrows.
-    pub(crate) games_scroll: gpui_kit::UniformListScrollHandle,
+    /// The games' list (its scroll, the heights of its lines): scrolls to the one chosen by the
+    /// arrows.
+    pub(crate) games_list: gpui_kit::ListState,
+    /// The column's lines as last drawn: headings and rows of games.
+    pub(crate) game_rows: std::cell::RefCell<Vec<crate::data::Row>>,
+    /// The shape of those lines, to measure them again only when it changes.
+    pub(crate) rows_shape: std::cell::Cell<u64>,
     /// How many covers a row holds, as last drawn.
     pub(crate) per_row: std::cell::Cell<usize>,
     /// Long jobs and their progress.
@@ -315,7 +320,9 @@ impl Shell {
                 .chain(RAIL_BOTTOM.iter())
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
-            games_scroll: gpui_kit::UniformListScrollHandle::new(),
+            games_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
+            game_rows: Default::default(),
+            rows_shape: Default::default(),
             details_scroll: gpui_kit::ScrollHandle::new(),
             per_row: std::cell::Cell::new(1),
             jobs,
@@ -1233,25 +1240,30 @@ impl Shell {
 
     /// The arrows, Home and End in the games.
     pub(crate) fn move_in_games(&mut self, key: keys::Move, cx: &mut Context<Self>) {
-        let per_row = match self.library.read(cx).layout {
-            crate::data::Layout::List => 1,
-            _ => self.per_row.get(),
-        };
-        let (at, ids) = {
-            let l = self.library.read(cx);
-            let ids: Vec<i64> = l.visible().iter().map(|g| g.id).collect();
-            (
-                l.selected.and_then(|s| ids.iter().position(|i| *i == s)),
-                ids,
-            )
-        };
-        let Some(to) = keys::step(at, ids.len(), per_row, key) else {
+        let rows = self.game_rows.borrow().clone();
+        let selected = self.library.read(cx).selected;
+        let lens: Vec<usize> = rows
+            .iter()
+            .map(|r| match r {
+                crate::data::Row::Games(ids) => ids.len(),
+                crate::data::Row::Heading { .. } => 0,
+            })
+            .collect();
+        let at = selected.and_then(|s| {
+            rows.iter().enumerate().find_map(|(r, row)| match row {
+                crate::data::Row::Games(ids) => ids.iter().position(|i| *i == s).map(|c| (r, c)),
+                crate::data::Row::Heading { .. } => None,
+            })
+        });
+        let Some((r, c)) = keys::step(&lens, at, key) else {
             return;
         };
-        let id = ids[to];
+        let crate::data::Row::Games(ids) = &rows[r] else {
+            return;
+        };
+        let id = ids[c];
         self.library.update(cx, |l, cx| l.select(id, cx));
-        self.games_scroll
-            .scroll_to_item(to / per_row.max(1), gpui_kit::ScrollStrategy::Center);
+        self.games_list.scroll_to_reveal_item(r);
         cx.notify();
     }
 

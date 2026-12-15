@@ -147,6 +147,25 @@ impl Module for SteamModule {
             },
         ));
         r.action(action(
+            "steam.open-page",
+            "Opens a game's page in Ludrift's own Steam window, to buy or install it there.",
+            Safety::NeverForAi,
+            |_, i: AppInput| {
+                let steam = Instance::ludrift();
+                if !steam.installed() {
+                    return Err(ActionError::failed(
+                        "Ludrift's Steam isn't installed. Run: ludrift steam install",
+                    ));
+                }
+                steam
+                    .command()
+                    .arg(format!("steam://store/{}", i.app_id))
+                    .spawn()
+                    .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
+                Ok(serde_json::json!({ "opened": true }))
+            },
+        ));
+        r.action(action(
             "steam.play",
             "Plays a game of Ludrift's Steam: starts that Steam silently when it isn't running, waits for the game to end, then closes it.",
             Safety::NeverForAi,

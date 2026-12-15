@@ -2475,7 +2475,7 @@ fn chip(
 }
 
 /// ProtonDB's tier as its medal: the tier's own colour, as ProtonDB shows it.
-fn protondb_chip(tier: &str) -> AnyElement {
+pub(crate) fn protondb_chip(tier: &str) -> AnyElement {
     let medal = match tier {
         "platinum" => gpui_kit::rgb(0xb4c7dc),
         "gold" => gpui_kit::rgb(0xcfb53b),

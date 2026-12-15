@@ -3,6 +3,7 @@
 //!
 //!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [updates] [pretend] [choosing|moving|linked]
 //!
+//! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
@@ -95,6 +96,10 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 3).then(|| ((n[0], n[1]), n[2]))
         }),
+        wait: std::env::var("SHOT_WAIT")
+            .ok()
+            .and_then(|w| w.parse().ok())
+            .unwrap_or(0.),
         drag: std::env::var("SHOT_DRAG").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))

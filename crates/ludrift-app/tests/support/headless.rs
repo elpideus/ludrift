@@ -69,6 +69,8 @@ pub struct View {
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
+    /// Seconds to let the network answer before the picture (0: the usual second).
+    pub wait: f32,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -153,7 +155,11 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     // window's own timers (AI requests, library changes) run on the test clock
     let quick =
         view.empty && !view.ai_request && view.compare.is_none() && view.installers.is_none();
-    let rounds = if quick { 2 } else { 20 };
+    let rounds = if quick {
+        2
+    } else {
+        20.max((view.wait * 1000. / 300.) as usize)
+    };
     for _ in 0..rounds {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
@@ -379,6 +385,14 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
         cx.advance_clock(Duration::from_millis(250));
         cx.run_until_parked();
+    }
+    // what a click or a key asked for comes from the network too
+    if view.wait > 0. && (view.drag.is_some() || !view.keys.is_empty()) {
+        for _ in 0..rounds {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
     }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {

@@ -398,10 +398,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::store::StorePage> {
+        if let Some(store) = &self.store {
+            return store.clone();
+        }
         let engine = self.library.read(cx).engine().clone();
-        self.store
-            .get_or_insert_with(|| cx.new(|cx| crate::store::StorePage::new(engine, window, cx)))
-            .clone()
+        let library = self.library.clone();
+        let store = cx.new(|cx| crate::store::StorePage::new(engine, library, window, cx));
+        // "Show" on a game the library has: its page there
+        cx.subscribe(
+            &store,
+            |this, _, crate::store::ShowInLibrary(id): &crate::store::ShowInLibrary, cx| {
+                let id = *id;
+                this.page = Page::Library;
+                this.library.update(cx, |l, cx| l.select(id, cx));
+                cx.notify();
+            },
+        )
+        .detach();
+        self.store = Some(store.clone());
+        store
     }
 
     /// Opens the Store page on a game's prices.

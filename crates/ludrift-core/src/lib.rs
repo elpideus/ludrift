@@ -38,3 +38,4 @@ pub use store::{
     Art, GameDetails, News, Offer, Prices, Progress, Question, Rating, Review, ReviewPage,
     ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
 };
+pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

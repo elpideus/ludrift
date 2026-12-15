@@ -85,10 +85,10 @@ fn the_light_colours_apply() {
 
 #[test]
 fn a_panel_moves_by_its_header() {
-    // the settings panel opens at the top right; drag its title to the middle of the window
+    // the settings panel opens at the top right; drag its title to the left
     let width = WINDOW_SIZE.0;
-    let from = (width - theme::PANEL_WIDTH - 16. + 60., 36.);
-    let to = (500., 200.);
+    let from = (width - ludrift_app::prefs_panel::WIDTH - 16. + 60., 36.);
+    let to = (160., 200.);
     let Ok(image) = draw(View {
         empty: true,
         panel: Some(Panel::Settings),
@@ -100,11 +100,12 @@ fn a_panel_moves_by_its_header() {
     };
     let scale = image.width() / WINDOW_SIZE.0 as u32;
     let px = |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale);
-    // in the panel's empty margin, left of what it holds: where it was is the page again, where it
-    // went is the panel
-    let there = width - theme::PANEL_WIDTH - 16. + 8.;
+    // in the panel's empty margin, right of what it holds: where it was is the page again; left
+    // of what it holds, where it went, is the panel
+    let there = width - 16. - 8.;
     assert_ne!(px(there, 156.), DARK_FLYOUT);
-    assert_eq!(px(to.0 + 5., to.1 + 120.), DARK_FLYOUT);
+    // the panel's margin, left of its tabs (it lands 10 px left of the pointer)
+    assert_eq!(px(to.0 - 4., to.1 + 120.), DARK_FLYOUT);
 }
 
 #[test]
@@ -378,9 +379,9 @@ fn settings_go_into_a_window_of_their_own() {
         }
     };
     // its own window's size, filled by the panel's colour
-    let scale = image.height() / 760;
+    let scale = image.height() / 720;
     assert!(scale >= 1);
-    assert_eq!(image.width(), 480 * scale);
+    assert_eq!(image.width(), 900 * scale);
     assert_eq!(hex(&image, 4, image.height() - 4), DARK_FLYOUT);
 }
 

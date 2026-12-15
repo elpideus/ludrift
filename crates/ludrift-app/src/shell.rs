@@ -1699,7 +1699,7 @@ impl Poppable for GameSettings {
 /// Puts a panel into a window of its own (Wayland doesn't let a program say where), titled `title`.
 fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui_kit::App) {
     use gpui_kit::{TitlebarOptions, WindowOptions, size};
-    let bounds = gpui_kit::Bounds::centered(None, size(px(480.), px(760.)), cx);
+    let bounds = gpui_kit::Bounds::centered(None, size(px(900.), px(720.)), cx);
     gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
@@ -1708,7 +1708,7 @@ fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui
                 ..Default::default()
             }),
             app_id: Some("ludrift".into()),
-            window_min_size: Some(size(px(380.), px(420.))),
+            window_min_size: Some(size(px(640.), px(420.))),
             ..Default::default()
         },
         cx,

@@ -127,7 +127,7 @@ impl Module for SteamModule {
         ));
         r.action(action(
             "steam.open",
-            "Opens Ludrift's own Steam window (to browse and install games there).",
+            "Opens Ludrift's own Steam window (to browse and install games there), or shows it when that Steam runs out of sight.",
             Safety::NeverForAi,
             |_, _: NoInput| {
                 let steam = Instance::ludrift();
@@ -136,8 +136,10 @@ impl Module for SteamModule {
                         "Ludrift's Steam isn't installed. Run: ludrift steam install",
                     ));
                 }
+                // a Steam already running (out of sight, for a game) is asked to show its window
                 steam
                     .command()
+                    .arg("steam://open/main")
                     .spawn()
                     .map_err(|e| ActionError::failed(format!("can't start Steam: {e}")))?;
                 Ok(serde_json::json!({ "opened": true }))

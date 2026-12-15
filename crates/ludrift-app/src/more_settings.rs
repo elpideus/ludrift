@@ -3,7 +3,7 @@
 //! `art.*`).
 
 use crate::data;
-use crate::downloads::{error_line, pick, setting, short};
+use crate::downloads::{error_note, pick, setting, short};
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -12,7 +12,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Window,
-    div, prelude::*,
+    div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -83,9 +83,9 @@ impl SyncSettings {
 
 impl Render for SyncSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = div().flex().flex_col().gap_2();
+        let list = crate::help::rows();
         let Some(status) = self.status.clone() else {
-            return list.children(error_line(self.error.as_ref()));
+            return list.children(error_note(self.error.as_ref()));
         };
         let about = match &status.folder {
             Some(f) => short(f),
@@ -125,29 +125,27 @@ impl Render for SyncSettings {
                         .on_click(cx.listener(|this, _, _, cx| this.set(String::new(), cx))),
                 )
             });
-        list.child(
-            div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(t("more-settings-sync-about")),
-        )
-        .child(setting(t("more-settings-sync-folder"), about, control))
-        .when(status.folder.is_some(), |d| {
-            d.child(div().text_xs().text_color(theme::text_dim()).child(
-                if status.others.is_empty() {
-                    t("more-settings-sync-alone").to_string()
-                } else {
-                    tf(
-                        "more-settings-sync-others",
-                        &[
-                            ("count", status.others.len().into()),
-                            ("names", status.others.join(", ").into()),
-                        ],
-                    )
-                },
-            ))
-        })
-        .children(error_line(self.error.as_ref()))
+        let others = status.folder.is_some().then(|| {
+            if status.others.is_empty() {
+                t("more-settings-sync-alone").to_string()
+            } else {
+                tf(
+                    "more-settings-sync-others",
+                    &[
+                        ("count", status.others.len().into()),
+                        ("names", status.others.join(", ").into()),
+                    ],
+                )
+            }
+        });
+        list.child(setting(
+            t("more-settings-sync-folder"),
+            about,
+            t("more-settings-sync-about"),
+            control,
+        ))
+        .children(others.map(|o| crate::help::note(o, theme::text_dim())))
+        .children(error_note(self.error.as_ref()))
     }
 }
 
@@ -238,9 +236,9 @@ impl PictureSettings {
 
 impl Render for PictureSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = div().flex().flex_col().gap_2();
+        let list = crate::help::rows();
         let Some(art) = self.art.clone() else {
-            return list.children(error_line(self.error.as_ref()));
+            return list.children(error_note(self.error.as_ref()));
         };
         let key = self
             .key
@@ -257,6 +255,7 @@ impl Render for PictureSettings {
             setting(
                 t("more-settings-key"),
                 t("more-settings-key-kept"),
+                t("more-settings-key-where"),
                 Button::new("art-key-forget")
                     .ghost()
                     .small()
@@ -266,85 +265,70 @@ impl Render for PictureSettings {
                     ),
             )
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_sm().child(t("more-settings-key")))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("more-settings-key-where")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(div().flex_1().child(Input::new(&key).small().mask_toggle()))
-                        .child(
-                            Button::new("art-key-save")
-                                .small()
-                                .label(t("more-settings-key-save"))
-                                .disabled(!typed)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let value = key.read(cx).value().trim().to_string();
-                                    key.update(cx, |k, cx| k.set_value("", window, cx));
-                                    this.act("art.key", json!({ "key": value }), cx);
-                                })),
-                        ),
-                )
-                .into_any_element()
-        };
-        let switches =
-            KINDS.iter().map(|&(kind, label)| {
-                let on = art.steamgriddb_first.iter().any(|k| k == kind);
+            setting(
+                t("more-settings-key"),
+                "",
+                t("more-settings-key-where"),
                 div()
                     .flex()
-                    .items_center()
                     .gap_2()
-                    .child(div().flex_1().text_sm().child(t(label)))
                     .child(
-                        Switch::new(SharedString::from(format!("art-first-{kind}")))
-                            .checked(on && art.steamgriddb_key)
-                            .disabled(!art.steamgriddb_key)
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                this.set_first(kind, *on, cx)
-                            })),
+                        div()
+                            .w(px(200.))
+                            .child(Input::new(&key).small().mask_toggle()),
                     )
-            });
-        list.child(key_row)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(t("more-settings-first")),
+                    .child(
+                        Button::new("art-key-save")
+                            .small()
+                            .label(t("more-settings-key-save"))
+                            .disabled(!typed)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let value = key.read(cx).value().trim().to_string();
+                                key.update(cx, |k, cx| k.set_value("", window, cx));
+                                this.act("art.key", json!({ "key": value }), cx);
+                            })),
+                    ),
             )
+        };
+        let switches = KINDS.iter().map(|&(kind, label)| {
+            let on = art.steamgriddb_first.iter().any(|k| k == kind);
+            setting(
+                t(label),
+                "",
+                "",
+                Switch::new(SharedString::from(format!("art-first-{kind}")))
+                    .checked(on && art.steamgriddb_key)
+                    .disabled(!art.steamgriddb_key)
+                    .on_click(
+                        cx.listener(move |this, on: &bool, _, cx| this.set_first(kind, *on, cx)),
+                    ),
+            )
+        });
+        list.child(key_row)
+            .child(crate::help::note(
+                t("more-settings-first"),
+                theme::text_dim(),
+            ))
             .children(switches)
             .when(
                 art.steamgriddb_key && !art.steamgriddb_first.is_empty(),
                 |d| {
-                    d.child(
-                        div().flex().child(
-                            Button::new("art-update")
-                                .ghost()
-                                .small()
-                                .label(t("more-settings-fetch-now"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.act("art.update", json!({ "only_missing": false }), cx)
-                                })),
-                        ),
-                    )
+                    d.child(crate::help::plain(
+                        Button::new("art-update")
+                            .ghost()
+                            .small()
+                            .label(t("more-settings-fetch-now"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.act("art.update", json!({ "only_missing": false }), cx)
+                            })),
+                    ))
                 },
             )
-            .children(self.note.map(|n| {
-                div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(t(n))
-                    .into_any_element()
-            }))
-            .children(error_line(self.error.as_ref()))
+            .children(
+                self.note
+                    .map(|n| crate::help::note(t(n), theme::text_dim())),
+            )
+            .children(error_note(self.error.as_ref()))
     }
 }
 
@@ -459,9 +443,9 @@ impl ProfileSettings {
 
 impl Render for ProfileSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = div().flex().flex_col().gap_2();
+        let list = crate::help::rows();
         let Some(l) = self.list.clone() else {
-            return list.children(error_line(self.error.as_ref()));
+            return list.children(error_note(self.error.as_ref()));
         };
         let state = match l.updated {
             Some(at) => tf(
@@ -484,6 +468,7 @@ impl Render for ProfileSettings {
         list.child(setting(
             t("more-settings-profiles"),
             state,
+            "",
             Button::new("profiles-update")
                 .ghost()
                 .small()
@@ -494,6 +479,7 @@ impl Render for ProfileSettings {
         ))
         .child(setting(
             t("more-settings-profiles-auto"),
+            "",
             t("more-settings-profiles-auto-what"),
             Switch::new("profiles-auto")
                 .checked(l.automatic)
@@ -501,13 +487,17 @@ impl Render for ProfileSettings {
         ))
         .when(!l.waiting.is_empty() && !l.automatic, |d| {
             let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
-            d.child(div().text_xs().text_color(theme::accent()).child(tf(
-                "more-settings-profiles-waiting",
-                &[("names", names.join(", ").into())],
-            )))
+            d.child(crate::help::note(
+                tf(
+                    "more-settings-profiles-waiting",
+                    &[("names", names.join(", ").into())],
+                ),
+                theme::accent(),
+            ))
         })
         .child(setting(
             t("more-settings-profiles-share"),
+            "",
             t("more-settings-profiles-share-how"),
             Button::new("profiles-repository")
                 .ghost()
@@ -515,13 +505,11 @@ impl Render for ProfileSettings {
                 .label(t("more-settings-profiles-open"))
                 .on_click(move |_, _, _| crate::pages::open(&repository)),
         ))
-        .children(self.note.clone().map(|n| {
-            div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(n)
-                .into_any_element()
-        }))
-        .children(error_line(self.error.as_ref()))
+        .children(
+            self.note
+                .clone()
+                .map(|n| crate::help::note(n, theme::text_dim())),
+        )
+        .children(error_note(self.error.as_ref()))
     }
 }

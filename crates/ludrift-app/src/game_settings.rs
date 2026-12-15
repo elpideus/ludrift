@@ -4,6 +4,7 @@
 
 use crate::data::{self, GameInfo};
 use crate::drag;
+use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,7 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IconName, Selectable as _, Sizable as _};
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, FontWeight,
     IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div,
@@ -23,8 +24,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-/// The width of the settings panel.
-const WIDTH: f32 = 560.;
+/// The width of the settings panel, floating (less when the window is narrower).
+const WIDTH: f32 = 800.;
+/// The tabs' column.
+const SIDEBAR: f32 = 196.;
 
 // What `settings view` returns: the fields the panel needs.
 
@@ -196,8 +199,13 @@ pub struct GameSettings {
     position: drag::Position,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
-    /// Only what differs from Ludrift's defaults (the Changed view).
+    /// Only what differs from Ludrift's defaults (the Changed tab).
     changed_only: bool,
+    /// The group whose tab is shown (else the first).
+    tab: Option<String>,
+    /// The search box (made on the first draw: an input needs the window), and what's in it.
+    search: Option<Entity<InputState>>,
+    query: String,
     /// What the last Share, preset or update did.
     note: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -246,6 +254,9 @@ impl GameSettings {
             position: drag::Position::default(),
             popped: false,
             changed_only: false,
+            tab: None,
+            search: None,
+            query: String::new(),
             note: None,
             _subscriptions: Vec::new(),
         };
@@ -799,10 +810,14 @@ impl GameSettings {
             let key = s.key.clone();
             let value = sg.value.clone();
             div()
-                .mt_1()
                 .flex()
                 .items_center()
                 .gap_2()
+                .child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Sparkles)
+                        .size(px(12.))
+                        .text_color(theme::accent()),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -823,91 +838,115 @@ impl GameSettings {
                         s.key
                     ))))
                     .ghost()
-                    .small()
+                    .xsmall()
                     .label(t("game-settings-use"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),
                 )
         });
         let control = self.control(s, window, cx);
+        let label = Label::new(format!("gs-{}", s.key), s.label.clone())
+            .help(s.help.clone())
+            .detail(if s.applies {
+                String::new()
+            } else {
+                s.off.clone().unwrap_or_default()
+            })
+            .dim(!s.applies)
+            .badge(badge, own);
         div()
             .flex()
-            .items_start()
-            .gap_3()
+            .flex_col()
+            .justify_center()
+            .gap_1()
+            .min_h(px(48.))
+            .px_3()
             .py_2()
-            .border_b_1()
+            .border_t_1()
             .border_color(theme::edge())
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .when(!s.applies, |d| d.opacity(0.55))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_sm().child(s.label.clone()))
-                            .children(badge.map(|b| {
-                                div()
-                                    .px_1p5()
-                                    .rounded_md()
-                                    .bg(theme::control())
-                                    .text_xs()
-                                    .text_color(if own {
-                                        theme::accent()
-                                    } else {
-                                        theme::text_dim()
-                                    })
-                                    .child(b)
-                            })),
-                    )
-                    // a setting that doesn't apply shows only why, to keep the list short
-                    .when(s.applies && !s.help.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(theme::text_dim())
-                                .child(s.help.clone()),
-                        )
-                    })
-                    .when(!s.applies, |d| {
-                        d.children(s.off.clone().map(|why| {
-                            div()
-                                .text_xs()
-                                .italic()
-                                .text_color(theme::text_dim())
-                                .child(why)
-                        }))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_none()
-                    .child(control)
-                    .when(own, |d| {
-                        d.child(
-                            Button::new(ElementId::from(SharedString::from(format!(
-                                "reset-{}",
-                                s.key
-                            ))))
-                            .ghost()
-                            .small()
-                            .icon(IconName::Undo2)
-                            .tooltip(t("game-settings-reset"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.reset(&key, cx))),
-                        )
-                    }),
+                div().flex().items_center().gap_3().child(label).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .flex_none()
+                        .child(control)
+                        .when(own, |d| {
+                            d.child(
+                                Button::new(ElementId::from(SharedString::from(format!(
+                                    "reset-{}",
+                                    s.key
+                                ))))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Undo2)
+                                .tooltip(t("game-settings-reset"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.reset(&key, cx))),
+                            )
+                        }),
+                ),
             )
             .children(suggestion)
-            .flex_wrap()
             .into_any_element()
     }
+
+    /// The search box, made the first time it's drawn.
+    fn search_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(s) = &self.search {
+            return s.clone();
+        }
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(t("prefs-search")));
+        let sub = cx.subscribe(&state, |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.query = state.read(cx).value().trim().to_string();
+                cx.notify();
+            }
+        });
+        self._subscriptions.push(sub);
+        self.search = Some(state.clone());
+        state
+    }
+
+    /// Shows a group's tab (None: the Changed view), leaving the search.
+    fn show_tab(&mut self, tab: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.changed_only = tab.is_none();
+        if tab.is_some() {
+            self.tab = tab;
+        }
+        if !self.query.is_empty() {
+            self.query.clear();
+            if let Some(s) = &self.search {
+                s.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// The icon of a group of settings.
+fn group_icon(id: &str) -> gpui_kit::assets::IconName {
+    use gpui_kit::assets::IconName as I;
+    match id {
+        "runner" => I::Rocket,
+        "compat" => I::Layers,
+        "screen" => I::Monitor,
+        "pacing" => I::Gauge,
+        "overlay" => I::MonitorPlay,
+        "graphics" => I::Sparkles,
+        "mouse" => I::Crosshair,
+        "game" => I::Gamepad2,
+        _ => I::SlidersHorizontal,
+    }
+}
+
+/// The words a search finds a setting by: its name, what it is, its choices, its group.
+fn setting_words(s: &Setting, group: &str) -> String {
+    let mut words = format!("{} {} {} {group}", s.label, s.help, s.key);
+    for c in &s.choices {
+        words.push(' ');
+        words.push_str(&c.label);
+    }
+    words
 }
 
 /// A choice in a setting's menu.
@@ -931,13 +970,15 @@ fn choice_item(
 
 impl Render for GameSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let at = drag::place(&self.position, WIDTH, window);
+        let viewport = window.viewport_size();
+        let width = px(WIDTH).min(viewport.width - px(32.));
+        let at = drag::place(&self.position, f32::from(width), window);
         let header = div()
             .id("game-settings-header")
             .cursor_grab()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1()
             .child(
                 div()
                     .flex_1()
@@ -973,29 +1014,14 @@ impl Render for GameSettings {
                             }),
                     ),
             )
-            // only what differs from Ludrift's defaults, each with its reset
-            .when_some(
-                self.page.as_ref().map(|p| {
-                    p.settings
-                        .iter()
-                        .filter(|s| s.source.kind != "default")
-                        .count()
-                }),
-                |d, changed| {
-                    d.child(
-                        Button::new("game-settings-changed")
-                            .ghost()
-                            .small()
-                            .label(tf("game-settings-changed", &[("count", changed.into())]))
-                            .selected(self.changed_only)
-                            .tooltip(t("game-settings-changed-hint"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.changed_only = !this.changed_only;
-                                cx.notify();
-                            })),
-                    )
-                },
-            )
+            .when(self.saving, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("game-settings-saving")),
+                )
+            })
             // undo the last change (a settings file exists once something was changed)
             .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
                 d.child(
@@ -1005,14 +1031,6 @@ impl Render for GameSettings {
                         .icon(IconName::Undo2)
                         .tooltip(t("game-settings-undo"))
                         .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-                )
-            })
-            .when(self.saving, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("game-settings-saving")),
                 )
             })
             .when(!self.popped, |d| {
@@ -1043,9 +1061,10 @@ impl Render for GameSettings {
             );
 
         let tools = self.tools(cx);
-        let mut body: Vec<AnyElement> = Vec::new();
+        // over both columns: what Share did, a profile update, an error, the profile's notes
+        let mut top: Vec<AnyElement> = Vec::new();
         if let Some(n) = &self.note {
-            body.push(
+            top.push(
                 div()
                     .text_xs()
                     .text_color(theme::accent())
@@ -1053,19 +1072,21 @@ impl Render for GameSettings {
                     .into_any_element(),
             );
         }
-        body.extend(self.update_card(cx));
+        top.extend(self.update_card(cx));
         if let Some(e) = &self.error {
-            body.push(
+            top.push(
                 div()
                     .p_3()
                     .rounded_lg()
                     .bg(theme::card())
                     .text_sm()
+                    .text_color(theme::danger())
                     .child(e.clone())
                     .into_any_element(),
             );
         }
-        if let Some(page) = self.page.clone() {
+        let page = self.page.clone();
+        if let Some(page) = &page {
             // the profile's notes, and the Proton its suggestions were tried with
             let lines: Vec<String> = page
                 .notes
@@ -1078,9 +1099,10 @@ impl Render for GameSettings {
                 )
                 .collect();
             if !lines.is_empty() {
-                body.push(
+                top.push(
                     div()
-                        .p_3()
+                        .px_3()
+                        .py_2()
                         .rounded_lg()
                         .bg(theme::card())
                         .flex()
@@ -1092,46 +1114,140 @@ impl Render for GameSettings {
                         .into_any_element(),
                 );
             }
-            for group in &page.groups {
-                let settings: Vec<&Setting> = page
-                    .settings
-                    .iter()
-                    .filter(|s| s.group == group.id)
-                    .filter(|s| !self.changed_only || s.source.kind != "default")
-                    .collect();
-                if settings.is_empty() {
-                    continue;
-                }
-                body.push(
-                    div()
-                        .pt_3()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::accent())
-                        .child(group.title.clone())
-                        .into_any_element(),
-                );
-                for s in settings {
-                    body.push(self.row(s, window, cx));
-                }
-            }
         }
 
-        if self.changed_only
-            && self
-                .page
-                .as_ref()
-                .is_some_and(|p| p.settings.iter().all(|s| s.source.kind == "default"))
-        {
+        let search = self.search_box(window, cx);
+        let searching = !self.query.is_empty();
+        let groups: Vec<GroupInfo> = page
+            .as_ref()
+            .map(|p| {
+                p.groups
+                    .iter()
+                    .filter(|g| p.settings.iter().any(|s| s.group == g.id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tab = self
+            .tab
+            .clone()
+            .filter(|t| groups.iter().any(|g| &g.id == t))
+            .or_else(|| groups.first().map(|g| g.id.clone()));
+        let changed = |s: &Setting| s.source.kind != "default";
+        // what each group shows: matching the search, only the changed ones, or all of the tab's
+        let shown: Vec<(GroupInfo, Vec<Setting>)> = groups
+            .iter()
+            .map(|g| {
+                let settings = page
+                    .as_ref()
+                    .map(|p| {
+                        p.settings
+                            .iter()
+                            .filter(|s| s.group == g.id)
+                            .filter(|s| {
+                                if searching {
+                                    help::matches(&self.query, &setting_words(s, &g.title))
+                                } else if self.changed_only {
+                                    changed(s)
+                                } else {
+                                    tab.as_deref() == Some(g.id.as_str())
+                                }
+                            })
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (g.clone(), settings)
+            })
+            .filter(|(_, s): &(GroupInfo, Vec<Setting>)| !s.is_empty())
+            .collect();
+        let changed_count = page
+            .as_ref()
+            .map_or(0, |p| p.settings.iter().filter(|s| changed(s)).count());
+
+        let mut sidebar = div()
+            .w(px(SIDEBAR))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(help::search_box(&search));
+        for g in &groups {
+            let n = page.as_ref().map_or(0, |p| {
+                p.settings
+                    .iter()
+                    .filter(|s| s.group == g.id && changed(s))
+                    .count()
+            });
+            let found = !searching || shown.iter().any(|(s, _)| s.id == g.id);
+            let id = g.id.clone();
+            sidebar = sidebar.child(
+                help::tab(
+                    format!("gs-tab-{}", g.id),
+                    group_icon(&g.id),
+                    g.title.clone(),
+                    !searching && !self.changed_only && tab.as_deref() == Some(g.id.as_str()),
+                    found,
+                    (n > 0).then(|| help::count(n)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_tab(Some(id.clone()), window, cx)
+                })),
+            );
+        }
+        if !groups.is_empty() {
+            sidebar = sidebar
+                .child(div().my_1().h(px(1.)).bg(theme::edge()))
+                .child(
+                    help::tab(
+                        "gs-tab-changed",
+                        gpui_kit::assets::IconName::Undo2,
+                        t("game-settings-changed-tab"),
+                        !searching && self.changed_only,
+                        !searching || changed_count > 0,
+                        (changed_count > 0).then(|| help::count(changed_count)),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx))),
+                );
+        }
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        if searching || self.changed_only {
+            // several groups: each under its heading
+            if !searching {
+                body.push(title(t("game-settings-changed-tab")));
+            }
+            for (g, settings) in &shown {
+                let rows: Vec<AnyElement> =
+                    settings.iter().map(|s| self.row(s, window, cx)).collect();
+                body.push(help::group(g.title.clone(), help::rows().children(rows)));
+            }
+            if shown.is_empty() {
+                body.push(
+                    div()
+                        .pt_8()
+                        .flex()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(theme::text_dim())
+                        .child(if searching {
+                            tf("prefs-no-match", &[("query", self.query.as_str().into())])
+                        } else {
+                            t("game-settings-nothing-changed").to_string()
+                        })
+                        .into_any_element(),
+                );
+            }
+        } else if let Some((g, settings)) = shown.first() {
+            body.push(title(&g.title));
+            let rows: Vec<AnyElement> = settings.iter().map(|s| self.row(s, window, cx)).collect();
             body.push(
-                div()
-                    .pt_3()
-                    .text_sm()
-                    .text_color(theme::text_dim())
-                    .child(t("game-settings-nothing-changed"))
+                help::card()
+                    .child(help::rows().children(rows))
                     .into_any_element(),
             );
         }
+
         let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
         let root = div()
             .map(|d| match self.popped {
@@ -1139,10 +1255,10 @@ impl Render for GameSettings {
                 true => d.size_full(),
                 false => d
                     .absolute()
-                    .left(at.x)
+                    .left(at.x.max(px(16.)))
                     .top(px(16.))
                     .bottom(px(16.))
-                    .w(px(WIDTH))
+                    .w(width)
                     .rounded_2xl()
                     .border_1()
                     .border_color(theme::edge())
@@ -1150,7 +1266,7 @@ impl Render for GameSettings {
             })
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .p_4()
             .bg(theme::flyout())
             .font_family(theme::ui_font())
@@ -1158,14 +1274,34 @@ impl Render for GameSettings {
             .occlude()
             .child(header)
             .children(tools)
+            .children(top)
             .child(
                 div()
-                    .id("game-settings-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(div().flex().flex_col().pr_2().children(body)),
+                    .flex()
+                    .gap_4()
+                    .child(sidebar)
+                    .child(
+                        div()
+                            .id("game-settings-body")
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .child(div().flex().flex_col().gap_4().pr_3().pb_2().children(body)),
+                    ),
             );
         drag::follow(root, true, cx)
     }
+}
+
+/// The heading over a tab's settings.
+fn title(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px_1()
+        .text_xl()
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
+        .into_any_element()
 }

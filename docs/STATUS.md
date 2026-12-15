@@ -30,7 +30,7 @@
 - **Ludrift's settings reach every game it starts** (Steam games through their launch options, all
   others through `ludrift-run --game=…`), with custom launch options and variables as the fallback.
 - **Community game profiles** (your answer of 15 Dec 2026: the GitHub repository
-  `elpideus/ludrift-profiles`, prepared in `/mnt/Storage/Development/ludrift-profiles`, not pushed).
+  `elpideus/ludrift-profiles`; Ludrift's own code is public as `elpideus/ludrift`).
   Ludrift downloads the repository's signed bundle a minute after it starts and twice a day (never
   while a game starts), and uses it only when its signature matches the key in its code. A new
   profile goes in at once; a newer version waits in the game's settings with what it changes (Take
@@ -353,11 +353,10 @@
 
 ## Next
 
-Everything the spec lists for version 1 is in. For profiles to reach other people, three steps of
-yours: put Ludrift's code on GitHub as `elpideus/ludrift` (public), create `elpideus/ludrift-profiles`
-and push the prepared folder, and add the repository secret `LUDRIFT_PROFILES_KEY` (the text of
-`~/.local/share/ludrift-signing/profiles.key`). Until then, the profile download fails quietly and
-nothing else changes.
+Everything the spec lists for version 1 is in. For profiles to reach other people, one step of
+yours: add the secret `LUDRIFT_PROFILES_KEY` to `elpideus/ludrift-profiles` (the text of
+`~/.local/share/ludrift-signing/profiles.key`), then re-run its checks. Until then, the profile
+download fails quietly and nothing else changes.
 
 Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail,
 trailers (streamed through GStreamer).

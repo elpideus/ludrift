@@ -54,8 +54,14 @@ pub struct View {
     pub linked: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
+    /// The window's size (logical pixels); (0, 0): Ludrift's own first size.
+    pub size: (f32, f32),
+    /// Opens this game of the library (its name) instead of the first one.
+    pub game: Option<&'static str>,
     /// Scrolls at a point (logical pixels) by this many pixels down, before the picture.
     pub scroll: Option<((f32, f32), f32)>,
+    /// Scrolls again after the click and the keys.
+    pub then_scroll: Option<((f32, f32), f32)>,
     /// The games have the keyboard's focus (as after a click on one).
     pub focus_games: bool,
     /// The pretend game selected (by its id: 1, 2, 3), instead of the first.
@@ -74,7 +80,10 @@ pub struct View {
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
-pub fn render(view: View) -> Result<RgbaImage, String> {
+pub fn render(mut view: View) -> Result<RgbaImage, String> {
+    if view.size.0 <= 0. {
+        view.size = WINDOW_SIZE;
+    }
     // the colours are process-wide (dark or light): renders take turns
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -96,7 +105,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
     let mut shell_entity = None;
     let window = cx
-        .open_window(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), |window, cx| {
+        .open_window(size(px(view.size.0), px(view.size.1)), |window, cx| {
             let shell = cx.new(|cx| {
                 let shell = Shell::new(library, window, cx).with_view(view.page, view.panel);
                 if view.setup {
@@ -160,10 +169,26 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
     } else {
         20.max((view.wait * 1000. / 300.) as usize)
     };
+    let mut picked = view.game.is_none();
     for _ in 0..rounds {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         cx.advance_clock(Duration::from_millis(250));
+        // the game asked for, once the library has loaded
+        if !picked && let Some(name) = view.game {
+            cx.update(|cx| {
+                let id = games
+                    .read(cx)
+                    .games
+                    .iter()
+                    .find(|g| g.name.eq_ignore_ascii_case(name))
+                    .map(|g| g.id);
+                if let Some(id) = id {
+                    games.update(cx, |l, cx| l.select(id, cx));
+                    picked = true;
+                }
+            });
+        }
     }
     if view.links {
         let link = |id: u64, name: &str, state: &str, done: u64, speed: u64| {
@@ -301,7 +326,7 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
-    if let Some(((x, y), down)) = view.scroll {
+    let scroll = |cx: &mut HeadlessAppContext, ((x, y), down): ((f32, f32), f32)| {
         use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
         let event = PlatformInput::Scroll(ScrollEvent {
             position: point(px(x), px(y)),
@@ -317,6 +342,9 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             std::thread::sleep(Duration::from_millis(50));
             cx.advance_clock(Duration::from_millis(250));
         }
+    };
+    if let Some(s) = view.scroll {
+        scroll(&mut cx, s);
     }
     if let Some((from, to)) = view.drag {
         use gpui_kit::{
@@ -393,6 +421,9 @@ pub fn render(view: View) -> Result<RgbaImage, String> {
             std::thread::sleep(Duration::from_millis(50));
             cx.advance_clock(Duration::from_millis(250));
         }
+    }
+    if let Some(s) = view.then_scroll {
+        scroll(&mut cx, s);
     }
     if view.palette {
         cx.update_window(window.into(), |_, window, cx| {

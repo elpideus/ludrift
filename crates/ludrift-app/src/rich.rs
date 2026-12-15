@@ -220,11 +220,10 @@ fn layout(spans: &[Span]) -> Laid {
 fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool) -> AnyElement {
     let ratio = pic.as_ref().and_then(Picture::ratio).unwrap_or(16. / 9.);
     let width = pic.as_ref().and_then(|p| p.size).map(|(w, _)| w as f32);
-    div()
+    let shape = div()
         .id(id)
         .relative()
         .w_full()
-        .when_some(width, |d, w| d.max_w(px(w)))
         .aspect_ratio(ratio)
         .rounded_md()
         .bg(theme::control())
@@ -256,7 +255,17 @@ fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool
         .when_some(link, |d, link| {
             d.cursor_pointer()
                 .on_click(move |_, _, _| crate::pages::open(&link))
-        })
+        });
+    no_wider(width, shape)
+}
+
+/// A shaped box, never wider than `width`. Two boxes: one that keeps the shape and also has a
+/// maximum width is laid out as tall as it would be at full width, leaving empty space under it.
+fn no_wider(width: Option<f32>, shape: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .when_some(width, |d, w| d.max_w(px(w)))
+        .child(shape)
         .into_any_element()
 }
 
@@ -337,11 +346,10 @@ pub fn clip(
     let ratio = still.and_then(Picture::ratio).unwrap_or(16. / 9.);
     let width = still.and_then(|p| p.size).map(|(w, _)| w as f32);
     let watched = view.clone();
-    div()
+    let shape = div()
         .id(id)
         .relative()
         .w_full()
-        .when_some(width, |d, w| d.max_w(px(w)))
         .aspect_ratio(ratio)
         .rounded_md()
         .overflow_hidden()
@@ -376,8 +384,8 @@ pub fn clip(
                 .absolute()
                 .size_full(),
             )
-        })
-        .into_any_element()
+        });
+    no_wider(width, shape)
 }
 
 #[cfg(test)]

@@ -109,6 +109,23 @@ pub struct Check {
     pub meets: &'static str,
     /// What the requirements ask: "8 GB, 16 GB recommended".
     pub need: String,
+    /// The one level this PC is held against, for "have / target": the recommended one when it
+    /// meets it, else the minimum (the recommended one is out of reach).
+    pub target: String,
+    /// recommended, minimum, or only (the requirements give one level).
+    pub target_level: &'static str,
+}
+
+/// The level a part is held against: the recommended one when it's met (or there's only that),
+/// else the minimum. (value, "recommended" | "minimum" | "only").
+fn target<T: Copy>(meets: &str, min: Option<T>, rec: Option<T>) -> (Option<T>, &'static str) {
+    match (meets, min, rec) {
+        // one level only (storage): nothing to choose
+        (_, Some(m), None) => (Some(m), "only"),
+        (_, None, Some(r)) => (Some(r), "only"),
+        ("recommended" | "unknown", _, Some(r)) => (Some(r), "recommended"),
+        (_, m, _) => (m, "minimum"),
+    }
 }
 
 /// Each part of this PC against the minimum and recommended requirements.
@@ -148,11 +165,14 @@ fn checks(hw: &Hardware, min: Option<&Needs>, rec: Option<&Needs>) -> Vec<Check>
             // only a recommended level, not met
             Some(_) => "minimum",
         };
+        let (target, target_level) = target(meets, min, rec);
         Some(Check {
             part: name,
             have: have_text.unwrap_or_else(|| "–".into()),
             meets,
             need,
+            target: target.map(&shown).unwrap_or_default(),
+            target_level,
         })
     }
     let gb = |v: f64| format!("{} GB", gib(v));
@@ -184,6 +204,13 @@ fn checks(hw: &Hardware, min: Option<&Needs>, rec: Option<&Needs>) -> Vec<Check>
                 (None, Some(r)) => format!("{r} recommended"),
                 (None, None) => String::new(),
             };
+            // the card of the level it's held against
+            let (m, r) = (name(min), name(rec));
+            c.target = match c.target_level {
+                "recommended" => r.or(m),
+                _ => m.or(r),
+            }
+            .unwrap_or_default();
             c
         }),
     );
@@ -586,6 +613,23 @@ mod tests {
 
     fn needs(text: &str) -> Option<Needs> {
         Some(needs::parse(text))
+    }
+
+    #[test]
+    fn each_part_is_held_against_the_level_it_reaches() {
+        let hw = pc("GeForce RTX 3060", 31.1, 12.0);
+        let min = needs("Memory: 8 GB RAM\nGraphics: GTX 970, 4 GB");
+        let rec = needs("Memory: 64 GB RAM\nGraphics: GTX 1660 Super, 6 GB");
+        let list = checks(&hw, min.as_ref(), rec.as_ref());
+        let part = |name: &str| list.iter().find(|c| c.part == name).unwrap();
+        // the card meets the recommended one: held against it
+        assert_eq!(part("graphics").target_level, "recommended");
+        assert!(part("graphics").target.contains("1660"));
+        // 64 GB is out of reach: held against the minimum
+        assert_eq!(
+            (part("memory").target.as_str(), part("memory").target_level),
+            ("8 GB", "minimum")
+        );
     }
 
     #[test]

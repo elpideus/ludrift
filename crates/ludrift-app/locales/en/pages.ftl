@@ -166,3 +166,5 @@ pages-news-open = Open the post
 pages-news-from-steam = Steam
 pages-news-site = Open the post
 pages-read-more = Read more
+pages-min-short = min
+pages-yours-needed = THIS PC / THE GAME

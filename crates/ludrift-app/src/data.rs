@@ -1292,6 +1292,11 @@ pub struct VerdictCheck {
     /// recommended, minimum, short, unknown
     pub meets: String,
     pub need: String,
+    /// The one level it's held against: the recommended one, or the minimum when the recommended
+    /// one is out of reach.
+    pub target: String,
+    /// recommended, minimum, or only (the requirements give one level).
+    pub target_level: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

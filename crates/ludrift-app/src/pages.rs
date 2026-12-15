@@ -2931,11 +2931,22 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                 "video_memory" => (t("pages-video-memory"), Lucide::Monitor),
                 _ => (t("pages-storage"), Lucide::HardDrive),
             };
-            let have = if c.part == "graphics" {
-                short_card(&c.have)
-            } else {
-                c.have.clone()
+            let graphics = c.part == "graphics";
+            let short = |v: &str| {
+                if graphics {
+                    short_card(v)
+                } else {
+                    v.to_string()
+                }
             };
+            // yours / what it's held against (the recommended level, else the minimum)
+            let target = (!c.target.is_empty()).then(|| short(&c.target));
+            let have = if target.is_some() {
+                short(c.have.trim_end_matches(" free"))
+            } else {
+                short(&c.have)
+            };
+            let minimum = c.target_level == "minimum";
             let need = c.need.clone();
             let how = match c.meets.as_str() {
                 "recommended" => t("pages-meets-recommended"),
@@ -2967,7 +2978,39 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
                         .text_color(theme::text_dim())
                         .child(part),
                 )
-                .child(div().flex_1().min_w_0().text_xs().truncate().child(have))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .child(div().flex_none().child(have))
+                        .children(target.map(|t| {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme::text_dim())
+                                .child(format!("/ {t}"))
+                        }))
+                        // held against the minimum: the recommended level is out of reach
+                        .when(minimum, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(Rgba {
+                                        a: 0.15,
+                                        ..theme::warning()
+                                    })
+                                    .text_color(theme::warning())
+                                    .text_size(px(10.))
+                                    .child(t("pages-min-short")),
+                            )
+                        }),
+                )
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
@@ -3056,7 +3099,24 @@ fn verdict_card(verdict: Option<&Option<data::Verdict>>) -> Option<gpui_kit::Div
             .gap_3()
             .child(badge)
             .when(!checks.is_empty(), |d| {
-                d.child(div().flex().flex_col().children(checks))
+                // what the values are: yours, then the game's
+                let held = v.checks.iter().any(|c| !c.target.is_empty());
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(held, |d| {
+                            d.child(
+                                div()
+                                    .pl(px(144.))
+                                    .pb_1()
+                                    .text_size(px(10.))
+                                    .text_color(theme::text_dim())
+                                    .child(t("pages-yours-needed")),
+                            )
+                        })
+                        .children(checks),
+                )
             })
             .child(div().flex().flex_wrap().gap_1p5().children(chips))
             .when(!v.checks.is_empty(), |d| {

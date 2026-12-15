@@ -140,8 +140,10 @@
   shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
 - **Store comparison** (`prices compare`): a Prices card on the game page, every seller cheapest first,
   each row opens its offer. From AllKeyShop (official stores and key resellers, in euros; it has no API,
-  Ludrift reads the schema.org data its pages carry); CheapShark when AllKeyShop has no page (official
-  stores, in dollars). Kept 12 hours, the old answer when offline. The **Store page** does the same
+  Ludrift reads the offer list its pages carry: each offer's edition, region and coupon; shared
+  accounts left out); CheapShark when AllKeyShop has no page (official stores, in dollars). Each offer
+  says its seller's home page and whether it's an official store. `art favicon` gives a site's icon,
+  from the site itself. Kept 12 hours, the old answer when offline. The **Store page** does the same
   for any game: type its name, press Enter.
 - **Libraries on other drives.** Settings → Libraries lists the main folder and the others with their
   free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,

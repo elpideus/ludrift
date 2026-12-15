@@ -12,6 +12,7 @@
 pub mod art;
 pub mod care;
 pub mod db;
+pub mod favicon;
 pub mod folders;
 pub mod gaming;
 pub mod griddb;
@@ -133,6 +134,13 @@ struct ArtInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct FaviconInput {
+    /// Any address on the site (http or https): a link, a seller's home page.
+    url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct GameRef {
     /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -229,6 +237,18 @@ struct LaunchInput {
     game: String,
     /// The store copy to start, for a game owned on several stores (`steam`, `custom`…).
     store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NewsInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Only this store's news (`steam`…).
+    store: Option<String>,
+    /// Each post's whole text too, for reading it here (long).
+    #[serde(default)]
+    body: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -522,6 +542,16 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "art.favicon",
+            "Fetches a website's icon from the site itself into Ludrift's cache (kept 30 days) and gives its local path: a PNG, or an SVG when the site has no other.",
+            Safety::Reads,
+            |_, input: FaviconInput| {
+                favicon::fetch(&input.url)
+                    .map(|p| serde_json::json!({ "path": p.display().to_string() }))
+                    .map_err(failed)
+            },
+        ));
+        r.action(action(
             "art.options",
             "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network).",
             Safety::Reads,
@@ -688,9 +718,9 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.news",
-            "Shows news posts about a game from its stores, newest first (may use the network).",
+            "Shows news posts about a game from its stores, newest first: the developers' own and the press's (may use the network).",
             Safety::Reads,
-            |cx, g: LaunchInput| {
+            |cx, g: NewsInput| {
                 let info = with_game(&g.game, queries::info)?;
                 let mut last_error = None;
                 for copy in info
@@ -700,7 +730,12 @@ impl Module for LibraryModule {
                 {
                     if let Some(store) = cx.engine().store(&copy.store) {
                         match store.news(&copy.store_id) {
-                            Ok(list) if !list.is_empty() => return Ok(list),
+                            Ok(mut list) if !list.is_empty() => {
+                                if !g.body {
+                                    list.iter_mut().for_each(|n| n.body.clear());
+                                }
+                                return Ok(list);
+                            }
                             Ok(_) => {}
                             Err(e) => last_error = Some(e),
                         }

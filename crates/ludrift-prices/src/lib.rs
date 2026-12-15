@@ -1,6 +1,7 @@
 //! Store comparison: what a game costs in every store (SPEC §15).
 //!
-//! - **AllKeyShop** first: official stores and key resellers in one list, in euros.
+//! - **AllKeyShop** first: official stores and key resellers in one list, in euros, with each offer's
+//!   edition, region and coupon.
 //! - **CheapShark** when AllKeyShop has no page for the game or doesn't answer: official stores only,
 //!   in dollars.
 //! - **IsThereAnyDeal** comes when a key can be set (docs/QUESTIONS.md, question 7).
@@ -10,6 +11,7 @@
 
 mod allkeyshop;
 mod cheapshark;
+mod sellers;
 
 use ludrift_core::{ActionError, Module, ModuleInfo, Prices, Registrar, Safety, action};
 use schemars::JsonSchema;
@@ -47,7 +49,8 @@ fn compare_with(
         Some(id) => format!("{}-{id}", slug(title)),
         None => slug(title),
     };
-    let file = cache_dir.join(format!("{key}.json"));
+    // v2: offers with their seller's site, edition and region
+    let file = cache_dir.join(format!("{key}.v2.json"));
     let cached: Option<Prices> = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok());
@@ -250,7 +253,7 @@ mod tests {
         compare_with("Example Quest", None, dir.path(), &online).unwrap();
         assert_eq!(calls.get(), after_first);
         // stale and offline: the old answer
-        let file = dir.path().join("example-quest.json");
+        let file = dir.path().join("example-quest.v2.json");
         let old = SystemTime::now() - Duration::from_secs(13 * 60 * 60);
         std::fs::File::options()
             .write(true)

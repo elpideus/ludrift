@@ -281,7 +281,7 @@
 - **In your language** (Settings → Theme → Language): English and Italian, through Fluent
   (`crates/ludrift-app/locales/<language>/*.ftl`, one file per part of the window); the desktop's
   language by default, English for one Ludrift doesn't speak, and for a message a language lacks. A
-  change shows at once (the search box's hint and the status menu at the next start).
+  change shows at once, everywhere.
   Tests check that every language has every message with the same values, and that every message the
   window asks for exists. What the engine writes (its errors, the stores' words) stays English for
   now; why a download waits comes from the engine as a kind ("game", "until 01:00"), put in words by
@@ -316,7 +316,7 @@
 
 ## Checks
 
-294 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+295 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys);
 `scripts/bench.sh` opens the real window under a private KWin and runs commands against its socket.
 

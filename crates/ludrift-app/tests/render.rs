@@ -406,6 +406,41 @@ fn downloads_and_alerts_go_into_windows_of_their_own() {
 }
 
 #[test]
+fn a_new_language_reaches_the_search_box() {
+    let draw_all = || -> Result<Vec<RgbaImage>, String> {
+        Ok(vec![
+            draw(View {
+                empty: true,
+                ..View::default()
+            })?,
+            draw(View {
+                empty: true,
+                switch_to: Some("it"),
+                ..View::default()
+            })?,
+        ])
+    };
+    let Ok(shots) = draw_all() else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the search box's hint: "Search games…" became "Cerca giochi…"
+    let scale = shots[0].width() / WINDOW_SIZE.0 as u32;
+    let hint = |i: &RgbaImage| {
+        let mut out = Vec::new();
+        for y in 22 * scale..44 * scale {
+            for x in
+                (theme::RAIL_WIDTH as u32 + 40) * scale..(theme::RAIL_WIDTH as u32 + 160) * scale
+            {
+                out.extend(i.get_pixel(x, y).0);
+            }
+        }
+        out
+    };
+    assert_ne!(hint(&shots[0]), hint(&shots[1]));
+}
+
+#[test]
 fn failures_and_updates_show() {
     let view = View {
         empty: true,

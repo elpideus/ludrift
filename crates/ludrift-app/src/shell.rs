@@ -166,6 +166,8 @@ pub struct Shell {
     /// The command palette, while it's open.
     palette: Option<Entity<CommandState>>,
     focus: gpui_kit::FocusHandle,
+    /// The language the search box's hint and the status menu were last put in.
+    language: &'static str,
     /// The games, as one stop of Tab: the arrows move through them.
     pub(crate) games_focus: gpui_kit::FocusHandle,
     /// The selected game's Play button, where Enter in the games goes.
@@ -235,12 +237,8 @@ impl Shell {
             None => crate::asks::follow(&engine, cx),
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("shell-search-games")));
-        // the menu says the statuses in the language of when it's made: a choice is found there
-        let labels: Vec<SharedString> = STATUSES
-            .iter()
-            .map(|(_, l)| SharedString::from(t(l)))
-            .collect();
-        let shown = labels.clone();
+        // a choice is found among the words the menu shows (they change with the language)
+        let labels = status_labels();
         let status = cx.new(|cx| SelectState::new(labels, None, window, cx));
         let subscriptions = vec![
             cx.observe(&jobs, |_, _, cx| cx.notify()),
@@ -268,7 +266,7 @@ impl Shell {
                     let SelectEvent::Confirm(Some(label)) = event else {
                         return;
                     };
-                    let Some((key, _)) = shown
+                    let Some((key, _)) = status_labels()
                         .iter()
                         .position(|l| l == label)
                         .and_then(|i| STATUSES.get(i))
@@ -312,6 +310,7 @@ impl Shell {
             asks,
             palette: None,
             focus,
+            language: crate::i18n::language(),
             games_focus: cx.focus_handle().tab_stop(true),
             play_focus: cx.focus_handle().tab_stop(true),
             rail_focus: RAIL_TOP
@@ -1585,6 +1584,22 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // another language: the words that widgets keep themselves are put in it too
+        if self.language != crate::i18n::language() {
+            self.language = crate::i18n::language();
+            self.search.update(cx, |s, cx| {
+                s.set_placeholder(t("shell-search-games"), window, cx)
+            });
+            let index = self
+                .status_shown
+                .as_ref()
+                .and_then(|(_, s)| STATUSES.iter().position(|(k, _)| k == s))
+                .map(IndexPath::new);
+            self.status.update(cx, |s, cx| {
+                s.set_items(status_labels(), window, cx);
+                s.set_selected_index(index, window, cx);
+            });
+        }
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => self.store_page(window, cx).into_any_element(),
@@ -1698,6 +1713,14 @@ fn pop_out<P: Poppable + 'static>(panel: Entity<P>, title: String, cx: &mut gpui
 pub fn init(cx: &mut gpui_kit::App) {
     cx.bind_keys([gpui_kit::KeyBinding::new("ctrl-k", TogglePalette, None)]);
     keys::bind(cx);
+}
+
+/// The statuses, as the status menu shows them (in the language in use).
+fn status_labels() -> Vec<SharedString> {
+    STATUSES
+        .iter()
+        .map(|(_, l)| SharedString::from(t(l)))
+        .collect()
 }
 
 /// The library's model, for a window: loads the real library, or nothing with `empty`.

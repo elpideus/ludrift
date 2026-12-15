@@ -213,7 +213,8 @@
   needs that aren't there yet (PhysX, XNA, OpenAL…). Without it, old games started and closed at once.
   Again after an update or a repair. Windows programs never add to the application menu. Checked with
   Alone in the Dark: installed, set up in the background (its settings files and registry values), then
-  played; before, it closed at once.
+  played; before, it closed at once. An Epic game too (Astro Duel 2): installed, its Windows folder made
+  from the prepared one, started through umu with legendary's sign-in, stopped, uninstalled.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
   **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
@@ -228,7 +229,7 @@
   - Checked with real games, file by file: a GOG game repaired, uninstalled, updated from GOG's
     older build, stopped halfway and finished; an Epic game installed, repaired, updated (from a
     pretended older version) and uninstalled; Ludrift's Cuphead repaired twice.
-- Not tried end to end yet: starting an Epic game, a Steam game with a license to accept,
+- Not tried end to end yet: a Steam game with a license to accept,
   moving your games in, the folder picker of Add library. Epic games that other launchers run (EA's)
   can't be installed.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,

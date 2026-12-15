@@ -92,6 +92,8 @@ impl Instance {
 
     /// A command running its `steam.sh` in its environment, detached from whoever starts it.
     pub fn command(&self) -> std::process::Command {
+        // what an earlier crash left waits no longer
+        self.end_crash_reporters();
         // a normal start never opens the interface's debugging port (only an install's private
         // network does)
         crate::cdp::disable(&self.root());
@@ -129,12 +131,26 @@ impl Instance {
     pub fn shutdown_and_wait(&self) {
         // `-shutdown` with no Steam running would start one just to close it
         if !self.running() {
+            self.end_crash_reporters();
             return;
         }
         let _ = self.command().arg("-shutdown").status();
         let started = std::time::Instant::now();
         while self.running() && started.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_secs(1));
+        }
+        self.end_crash_reporters();
+    }
+
+    /// Ends the crash reporters its crashes left (`steamerrorreporter`): one waits for ever after
+    /// its Steam has gone, and Discord and the like show it as a game being played. Only this
+    /// Steam's (by the program's file, inside its folder); another Steam's are never touched.
+    pub fn end_crash_reporters(&self) {
+        for pid in crash_reporters(Path::new("/proc"), &self.root()) {
+            // SAFETY: a plain signal to a process found just now
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
         }
     }
 
@@ -312,8 +328,43 @@ fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     subdirs.iter().find_map(|d| find_file(d, name, depth - 1))
 }
 
+/// The crash reporters running from the Steam in `root`: the processes under `proc` whose program
+/// is `steamerrorreporter` inside it.
+fn crash_reporters(proc: &Path, root: &Path) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(proc) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let exe = std::fs::read_link(e.path().join("exe")).ok()?;
+            (exe.starts_with(root) && exe.file_name().is_some_and(|n| n == "steamerrorreporter"))
+                .then_some(pid)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_this_steams_crash_reporters_are_found() {
+        let dir = std::env::temp_dir().join(format!("ludrift-reporters-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (proc, ours, theirs) = (dir.join("proc"), dir.join("ours"), dir.join("theirs"));
+        for (pid, exe) in [
+            ("10", ours.join("linux32/steamerrorreporter")),
+            ("11", theirs.join("linux32/steamerrorreporter")),
+            ("12", ours.join("steamrt64/steam")),
+        ] {
+            std::fs::create_dir_all(proc.join(pid)).unwrap();
+            std::os::unix::fs::symlink(exe, proc.join(pid).join("exe")).unwrap();
+        }
+        std::fs::create_dir_all(proc.join("self")).unwrap();
+        assert_eq!(crash_reporters(&proc, &ours), vec![10]);
+        assert!(crash_reporters(&dir.join("none"), &ours).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_games_folder_becomes_steams_own_library() {

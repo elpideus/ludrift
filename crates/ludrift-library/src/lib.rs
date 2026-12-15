@@ -233,6 +233,18 @@ struct LaunchInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NewsInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Only this store's news (`steam`…).
+    store: Option<String>,
+    /// Each post's whole text too, for reading it here (long).
+    #[serde(default)]
+    body: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlayInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -688,9 +700,9 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.news",
-            "Shows news posts about a game from its stores, newest first (may use the network).",
+            "Shows news posts about a game from its stores, newest first: the developers' own and the press's (may use the network).",
             Safety::Reads,
-            |cx, g: LaunchInput| {
+            |cx, g: NewsInput| {
                 let info = with_game(&g.game, queries::info)?;
                 let mut last_error = None;
                 for copy in info
@@ -700,7 +712,12 @@ impl Module for LibraryModule {
                 {
                     if let Some(store) = cx.engine().store(&copy.store) {
                         match store.news(&copy.store_id) {
-                            Ok(list) if !list.is_empty() => return Ok(list),
+                            Ok(mut list) if !list.is_empty() => {
+                                if !g.body {
+                                    list.iter_mut().for_each(|n| n.body.clear());
+                                }
+                                return Ok(list);
+                            }
                             Ok(_) => {}
                             Err(e) => last_error = Some(e),
                         }

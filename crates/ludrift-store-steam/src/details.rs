@@ -1,6 +1,9 @@
 //! Game details from Steam's public store API (`store.steampowered.com/api/appdetails`), cached on
 //! disk for a week. When the network fails, an older cached copy is used.
 
+mod bbcode;
+
+use ludrift_core::rich::{Block, blocks_from_html, plain_text, web_address};
 use ludrift_core::text::plain_from_html;
 use ludrift_core::{GameDetails, News, Rating, Review, ReviewPage, ReviewQuery, Trailer};
 use serde_json::Value;
@@ -200,19 +203,63 @@ fn parse_reviews(v: &Value) -> (Option<Rating>, Vec<Review>) {
     (rating, list)
 }
 
-/// Steam's news for a game (announcements and press), newest first. Kept six hours.
+/// Steam's news for a game (announcements and press), newest first, whole posts. Kept six hours.
 pub fn news(id: &str, cache_dir: &Path) -> Result<Vec<News>, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err(format!("“{id}” isn't a Steam app id"));
     }
     let v = cached_json(
         &format!(
-            "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={id}&count=8&format=json"
+            "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={id}&count=20&maxlength=0&format=json"
         ),
-        &cache_dir.join(format!("news-full-{id}.json")),
+        &cache_dir.join(format!("news-whole-{id}.json")),
         Duration::from_secs(6 * 60 * 60),
     )?;
     Ok(parse_news(&v))
+}
+
+/// A post as blocks: the developers' posts are BBCode; the press's are HTML, or plain text.
+fn post_blocks(contents: &str, bbcode: bool) -> Vec<Block> {
+    let lower = contents.to_ascii_lowercase();
+    let html = [
+        "<p", "<br", "<img", "<a ", "<div", "<ul", "<h1", "<h2", "<h3",
+    ]
+    .iter()
+    .any(|t| lower.contains(t));
+    if html && !bbcode {
+        blocks_from_html(&bbcode::with_addresses(contents))
+    } else {
+        bbcode::blocks(contents)
+    }
+}
+
+/// The start of a post: about 300 characters of its words, cut at a word.
+fn summary_of(body: &[Block]) -> String {
+    let words = plain_text(body)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.chars().count() <= 300 {
+        return words;
+    }
+    let cut: String = words.chars().take(300).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a);
+    format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
+}
+
+/// A post's first picture: a picture, else a video's still.
+fn first_picture(body: &[Block]) -> Option<String> {
+    body.iter()
+        .find_map(|b| match b {
+            Block::Image { url, .. } => Some(url.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            body.iter().find_map(|b| match b {
+                Block::Video { poster, .. } => poster.clone(),
+                _ => None,
+            })
+        })
 }
 
 fn parse_news(v: &Value) -> Vec<News> {
@@ -224,8 +271,10 @@ fn parse_news(v: &Value) -> Vec<News> {
             let title = n["title"].as_str()?.trim().to_string();
             let app = n["appid"].as_u64().unwrap_or(0);
             let gid = n["gid"].as_str().unwrap_or("");
+            let official = n["feed_type"].as_u64() == Some(1)
+                || n["feedname"].as_str() == Some("steam_community_announcements");
             // the developers' own posts open on Steam's news page
-            let url = if n["feed_type"].as_u64() == Some(1) && app > 0 && !gid.is_empty() {
+            let url = if official && app > 0 && !gid.is_empty() {
                 format!("https://store.steampowered.com/news/app/{app}/view/{gid}")
             } else {
                 n["url"].as_str()?.replace(' ', "%20")
@@ -233,26 +282,16 @@ fn parse_news(v: &Value) -> Vec<News> {
             if !url.starts_with("https://") {
                 return None;
             }
-            // tags become spaces, so list items don't run together ("Patch Notes Added …")
-            let contents = n["contents"].as_str().unwrap_or("").replace('[', " [");
-            let summary = plain_from_bbcode(&plain_from_html(&contents))
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            // the start of the post: about 300 characters, cut at a word
-            let summary = if summary.chars().count() > 300 {
-                let cut: String = summary.chars().take(300).collect();
-                let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a);
-                format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
-            } else {
-                summary
-            };
+            let body = post_blocks(n["contents"].as_str().unwrap_or(""), official);
             Some(News {
                 title,
                 url,
                 date: n["date"].as_i64(),
                 source: n["feedlabel"].as_str().unwrap_or("").to_string(),
-                summary,
+                summary: summary_of(&body),
+                image: first_picture(&body),
+                official,
+                body,
             })
         })
         .collect()
@@ -361,9 +400,16 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
     }
     let d = entry.get("data")?;
     let requirements = &d["pc_requirements"];
+    let about = [&d["about_the_game"], &d["short_description"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .map(blocks_from_html)
+        .find(|b| !b.is_empty())
+        .unwrap_or_default();
     Some(GameDetails {
         kind: d["type"].as_str().map(str::to_string),
         description: text(&d["about_the_game"]).or_else(|| text(&d["short_description"])),
+        about,
         developers: strings(&d["developers"]),
         publishers: strings(&d["publishers"]),
         release_date: d["release_date"]["date"]
@@ -394,10 +440,27 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
                 m.iter()
                     .filter_map(|x| {
                         let stream = x["hls_h264"].as_str().or_else(|| x["dash_h264"].as_str())?;
+                        // older answers had files: {"480": …, "max": …}
+                        let file = |kind: &str| {
+                            x[kind]["max"]
+                                .as_str()
+                                .or_else(|| x[kind]["480"].as_str())
+                                .and_then(web_address)
+                        };
+                        // Steam keeps a few silent seconds of it beside the stream
+                        let folder = stream
+                            .rsplit_once('/')
+                            .map(|(folder, _)| folder)
+                            .filter(|f| f.contains("/store_trailers/"));
+                        let preview = |ext: &str| folder.map(|f| format!("{f}/microtrailer.{ext}"));
                         Some(Trailer {
                             name: x["name"].as_str().unwrap_or("Trailer").to_string(),
                             stream: stream.to_string(),
                             thumbnail: x["thumbnail"].as_str().map(str::to_string),
+                            mp4: file("mp4"),
+                            webm: file("webm"),
+                            preview_mp4: preview("mp4"),
+                            preview_webm: preview("webm"),
                         })
                     })
                     .collect()
@@ -407,6 +470,12 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
             .as_str()
             .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
             .map(str::to_string),
+        header_image: d["header_image"].as_str().and_then(web_address),
+        // as uploaded; Steam's own copy is darkened for its page
+        background: d["background_raw"]
+            .as_str()
+            .or_else(|| d["background"].as_str())
+            .and_then(web_address),
         native_linux: d["platforms"]["linux"].as_bool().unwrap_or(false),
         ..Default::default()
     })
@@ -448,7 +517,7 @@ mod tests {
     #[test]
     fn news_posts_read() {
         let v = serde_json::json!({"appnews": {"newsitems": [
-            {"gid": "18", "title": "Patch 1.5 Now Live", "url": "https://x/a", "contents": "[b]Patch[/b] notes <a href=\"https://y\">here</a>", "feedlabel": "Community Announcements", "date": 1774585536, "feed_type": 1, "appid": 367520},
+            {"gid": "18", "title": "Patch 1.5 Now Live", "url": "https://x/a", "contents": "[b]Patch[/b] notes [url=https://y]here[/url]", "feedlabel": "Community Announcements", "date": 1774585536, "feed_type": 1, "appid": 367520},
             {"gid": "19", "title": "Press piece", "url": "https://steamstore-a.akamaihd.net/news/externalpost/PC Gamer/19", "contents": "Words", "feedlabel": "PC Gamer", "date": 1770586182, "feed_type": 0, "appid": 367520},
             {"gid": "20", "title": "Bad link", "url": "javascript:x", "contents": "", "feed_type": 0, "appid": 367520}
         ]}});
@@ -464,6 +533,251 @@ mod tests {
             "https://steamstore-a.akamaihd.net/news/externalpost/PC%20Gamer/19"
         );
         assert_eq!(news[1].source, "PC Gamer");
+        assert!(news[0].official && !news[1].official);
+    }
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    }
+
+    fn words(spans: &[ludrift_core::Span]) -> String {
+        spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    /// What kind each block is, with its first words: "video", "paragraph: Jianghu…".
+    fn outline(blocks: &[Block]) -> Vec<String> {
+        blocks
+            .iter()
+            .map(|b| match b {
+                Block::Heading { text, .. } => format!("heading: {text}"),
+                Block::Paragraph { spans } => {
+                    format!(
+                        "paragraph: {}",
+                        words(spans).chars().take(24).collect::<String>()
+                    )
+                }
+                Block::List { items, .. } => format!("list of {}", items.len()),
+                Block::Quote { .. } => "quote".into(),
+                Block::Image { .. } => "image".into(),
+                Block::Video { .. } => "video".into(),
+                Block::Rule => "rule".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn where_winds_meet_keeps_its_videos_between_the_words() {
+        // Steam's answer of December 2026, trimmed; its GIFs are silent looping videos now
+        let d = parse(&fixture("appdetails-3564740.json")).unwrap();
+        assert_eq!(
+            outline(&d.about),
+            [
+                "video",
+                "paragraph: Jianghu knows no bounds.",
+                "paragraph: Gameplay content is enti",
+                "video",
+                "heading: A Living Open-World History",
+                "paragraph: Jianghu knows no bounds.",
+            ]
+        );
+        let Block::Video {
+            webm,
+            mp4,
+            poster,
+            looping,
+        } = &d.about[0]
+        else {
+            panic!()
+        };
+        assert!(
+            webm.as_deref()
+                .unwrap()
+                .ends_with("f6c04dcf8267cbf9eb80b68c6f0decb0.webm?t=1794552485")
+        );
+        assert!(
+            mp4.as_deref()
+                .unwrap()
+                .ends_with("f6c04dcf8267cbf9eb80b68c6f0decb0.mp4?t=1794552485")
+        );
+        assert!(
+            poster
+                .as_deref()
+                .unwrap()
+                .ends_with(".poster.avif?t=1794552485")
+        );
+        assert!(looping);
+        let Block::Paragraph { spans } = &d.about[1] else {
+            panic!()
+        };
+        let bold: Vec<&str> = spans
+            .iter()
+            .filter(|s| s.bold)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(bold, ["No pay-to-win."]);
+        // the plain text stays for the terminal and AI
+        assert!(
+            d.description
+                .unwrap()
+                .starts_with("Jianghu knows no bounds.")
+        );
+        assert!(d.header_image.unwrap().contains("header_alt_assets_11.jpg"));
+        assert!(d.background.unwrap().contains("page_bg_raw.jpg"));
+        let t = &d.trailers[0];
+        assert!(t.stream.ends_with("hls_264_master.m3u8?t=1794539114"));
+        assert_eq!(
+            t.preview_webm.as_deref(),
+            Some(
+                "https://video.akamai.steamstatic.com/store_trailers/3564740/43645753/b5c360bb4bd8e051fc0abcd096abc8205ae88a15/1794537588/microtrailer.webm"
+            )
+        );
+        assert!(
+            t.preview_mp4
+                .as_deref()
+                .unwrap()
+                .ends_with("/microtrailer.mp4")
+        );
+        assert_eq!((t.mp4.as_deref(), t.webm.as_deref()), (None, None));
+    }
+
+    #[test]
+    fn hades_ii_keeps_its_picture_and_styles() {
+        let d = parse(&fixture("appdetails-1145350.json")).unwrap();
+        assert_eq!(
+            outline(&d.about),
+            [
+                "video",
+                "paragraph: The first-ever sequel fr",
+                "heading: BATTLE BEYOND THE UNDERWORLD",
+                "paragraph: As the immortal Princess",
+                "paragraph: Thanks to a variety of p",
+                "image",
+                "heading: SIGNATURE SUPERGIANT STYLE",
+                "paragraph: Rich, atmospheric presen",
+            ]
+        );
+        let Block::Paragraph { spans } = &d.about[1] else {
+            panic!()
+        };
+        assert!(spans.iter().any(|s| s.italic && s.text == "god-like "));
+        let Block::Image { url, link } = &d.about[5] else {
+            panic!()
+        };
+        assert!(url.ends_with("47ef79096a49518c61cc4a7e6aaae855.avif?t=1779901265"));
+        assert_eq!(link, &None);
+        // a video with only a webm
+        let Block::Video { webm, mp4, .. } = &d.about[0] else {
+            panic!()
+        };
+        assert!(webm.is_some() && mp4.is_none());
+    }
+
+    #[test]
+    fn whole_news_posts_with_pictures() {
+        let news = parse_news(&fixture("news-whole.json"));
+        assert_eq!(news.len(), 6);
+
+        // the press: HTML, its picture first
+        let press = &news[0];
+        assert!(!press.official);
+        assert_eq!(
+            press.image.as_deref(),
+            Some("https://i.playground.ru/e/JbjfZ4_2dXK5lq2yOVnitg.jpeg")
+        );
+        assert_eq!(
+            outline(&press.body)[..2],
+            ["image", "paragraph: В тизере игры Where Wind"]
+        );
+        assert!(press.summary.starts_with("В тизере игры Where Winds Meet"));
+
+        // the developers: BBCode, a picture only
+        let showcase = &news[1];
+        assert!(showcase.official);
+        assert_eq!(
+            showcase.image.as_deref(),
+            Some(
+                "https://clan.akamai.steamstatic.com/images/45573336/5835602c4f5d9ce62ba9e1f6f1182bf996e824f4.jpg"
+            )
+        );
+        assert_eq!(outline(&showcase.body), ["image"]);
+        assert_eq!(showcase.summary, "");
+
+        // patch notes: no picture, Steam's escaped brackets
+        let notes = &news[2];
+        assert_eq!(notes.image, None);
+        let Block::Paragraph { spans } = &notes.body[0] else {
+            panic!()
+        };
+        assert!(spans[0].bold);
+        assert_eq!(words(spans), "November 27, 2026 Fixes and Optimizations");
+        let Block::Paragraph { spans } = &notes.body[1] else {
+            panic!()
+        };
+        assert!(words(spans).contains("for Set: [Ebon Scales] looped"));
+        assert!(notes.summary.contains("Set: [Ebon Scales]"));
+
+        // a link and a picture at the end
+        let vote = &news[3];
+        assert!(vote.body.iter().any(|b| matches!(b, Block::Paragraph { spans }
+            if spans.iter().any(|s| s.link.as_deref() == Some("https://store.steampowered.com/steamawards/nominations/2026/")))));
+        assert!(matches!(vote.body.last(), Some(Block::Image { .. })));
+        assert!(
+            vote.summary
+                .starts_with("Dear Wanderers, A year has passed")
+        );
+
+        // headings, a linked picture and YouTube previews
+        let hades = &news[4];
+        assert_eq!(
+            outline(&hades.body),
+            [
+                "paragraph: Time flies! Somehow a fu",
+                "paragraph: See below for a few exci",
+                "image",
+                "heading: Noclip Presents: Developing Hell II",
+                "paragraph: We're excited to team up",
+                "image",
+                "paragraph: Please consider supporti",
+                "heading: Ballads of the Underworld",
+                "paragraph: Back in June, we put on ",
+                "image",
+                "paragraph: We're also planning to m",
+            ]
+        );
+        assert_eq!(
+            hades.body[2],
+            Block::Image {
+                url: "https://clan.akamai.steamstatic.com/images/43315153/0f50e2db80ea083a5e4aee744157ac9583c97375.png".into(),
+                link: Some("https://clan.akamai.steamstatic.com/images/43315153/5c87c23476f4c30782d9eb589f6a02dbece7dacf.png".into())
+            }
+        );
+        assert_eq!(
+            hades.body[5],
+            Block::Image {
+                url: "https://img.youtube.com/vi/UWFfmD8n-xA/hqdefault.jpg".into(),
+                link: Some("https://www.youtube.com/watch?v=UWFfmD8n-xA".into())
+            }
+        );
+
+        // videos: the post's picture is the first one's still
+        let cs = &news[5];
+        assert_eq!(
+            cs.image.as_deref(),
+            Some(
+                "https://clan.fastly.steamstatic.com/images/3381077/8e96d2f497ad35d8e7919ee24cfc3c97ebde0dff.png"
+            )
+        );
+        assert!(matches!(
+            &cs.body[0],
+            Block::Video {
+                looping: true,
+                mp4: Some(_),
+                webm: Some(_),
+                ..
+            }
+        ));
+        assert!(cs.body.iter().any(|b| matches!(b, Block::Heading { text, .. } if text == "PGL Major Singapore 2026 Tournament Items")));
     }
     use super::*;
     use serde_json::json;

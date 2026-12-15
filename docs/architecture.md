@@ -192,7 +192,7 @@ only where they're shown.
 
 | Crate | Depends on | What it is |
 |---|---|---|
-| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text` |
+| `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos) |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions |
 | `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB |

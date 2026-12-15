@@ -4,6 +4,7 @@
 //! library module then reads every registered store through this trait, without knowing any of
 //! them: adding or removing a store never touches the library.
 
+use crate::rich::Block;
 use crate::runner::LaunchCommand;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -74,6 +75,8 @@ pub struct GameDetails {
     pub kind: Option<String>,
     /// Plain text (paragraphs separated by blank lines).
     pub description: Option<String>,
+    /// The same description with its headings, styles, links, pictures and videos.
+    pub about: Vec<Block>,
     pub developers: Vec<String>,
     pub publishers: Vec<String>,
     /// As the store writes it ("19 May, 2011").
@@ -87,6 +90,10 @@ pub struct GameDetails {
     pub screenshots: Vec<String>,
     pub trailers: Vec<Trailer>,
     pub website: Option<String>,
+    /// The store's wide banner picture (Steam's 460×215 header).
+    pub header_image: Option<String>,
+    /// The picture behind the store's page.
+    pub background: Option<String>,
     /// What players think, on Ludrift's scale (SPEC.md section 7).
     #[serde(default)]
     pub player_rating: Option<Rating>,
@@ -189,6 +196,15 @@ pub struct News {
     pub source: String,
     /// The start of the post, plain text.
     pub summary: String,
+    /// The post's first picture.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Posted by the game's developers or publisher (Steam: its announcements), not the press.
+    #[serde(default)]
+    pub official: bool,
+    /// The whole post. Empty unless asked for (`game.news` with `body`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Block>,
 }
 
 /// What a game costs in every store (`prices.compare`).
@@ -217,6 +233,21 @@ pub struct Offer {
     pub regular: Option<f64>,
     /// Opens the offer, or the source's page when it has no link per offer.
     pub url: String,
+    /// The seller's home page (for its icon), when Ludrift knows the seller.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// The publisher's own store or one it authorizes (Steam, GOG, Humble…), not a key marketplace.
+    #[serde(default)]
+    pub official: bool,
+    /// The edition sold: "Standard", "Deluxe", "GOTY"…
+    #[serde(default)]
+    pub edition: Option<String>,
+    /// Where and how the key works: "Steam Gift EU", "GOG Global"…
+    #[serde(default)]
+    pub region: Option<String>,
+    /// A code to enter at the seller: the price counts it.
+    #[serde(default)]
+    pub coupon: Option<String>,
 }
 
 /// A trailer, streamed (never saved).
@@ -226,6 +257,16 @@ pub struct Trailer {
     /// An HLS (or DASH) stream URL.
     pub stream: String,
     pub thumbnail: Option<String>,
+    /// The whole trailer as one file, when the store gives one (Steam's answers no longer do).
+    #[serde(default)]
+    pub mp4: Option<String>,
+    #[serde(default)]
+    pub webm: Option<String>,
+    /// A few seconds of it, silent, as one file: Steam's preview for a hover.
+    #[serde(default)]
+    pub preview_mp4: Option<String>,
+    #[serde(default)]
+    pub preview_webm: Option<String>,
 }
 
 /// One way a store starts an installed game: the game itself, its editor, another graphics mode.

@@ -148,6 +148,7 @@ pub fn parse(html: &str, page: &str, steam_id: Option<&str>) -> Option<Prices> {
                 price,
                 regular: None,
                 url,
+                ..Default::default()
             }
         })
         .collect();

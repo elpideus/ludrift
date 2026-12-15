@@ -67,7 +67,8 @@ pub fn plain_from_html(html: &str) -> String {
     text
 }
 
-fn decode_entities(s: &str) -> String {
+/// HTML entities (`&amp;`, `&#8211;`, `&nbsp;`…) as the characters they stand for; unknown ones stay.
+pub fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(amp) = rest.find('&') {
@@ -89,6 +90,18 @@ fn decode_entities(s: &str) -> String {
                 "trade" => Some('™'),
                 "reg" => Some('®'),
                 "copy" => Some('©'),
+                "lsquo" => Some('‘'),
+                "rsquo" => Some('’'),
+                "ldquo" => Some('“'),
+                "rdquo" => Some('”'),
+                "laquo" => Some('«'),
+                "raquo" => Some('»'),
+                "bull" => Some('•'),
+                "middot" => Some('·'),
+                "euro" => Some('€'),
+                "pound" => Some('£'),
+                "times" => Some('×'),
+                "deg" => Some('°'),
                 _ => name
                     .strip_prefix("#x")
                     .and_then(|h| u32::from_str_radix(h, 16).ok())

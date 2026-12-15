@@ -374,6 +374,10 @@ pub fn details_of(v: &Value) -> GameDetails {
             .as_str()
             .map(ludrift_core::text::plain_from_html)
             .filter(|d| !d.is_empty()),
+        about: v["description"]
+            .as_str()
+            .map(ludrift_core::rich::blocks_from_html)
+            .unwrap_or_default(),
         developers: names(&e["developers"]),
         publishers: e["publisher"]["name"]
             .as_str()
@@ -1156,6 +1160,75 @@ mod tests {
         assert_eq!(d.developers, ["CD PROJEKT RED"]);
         let dlc = json!({"_embedded": {"productType": "DLC", "product": {"title": "x"}}});
         assert!(game_of(1, &dlc, None).is_none());
+    }
+
+    #[test]
+    fn descriptions_keep_their_pictures_and_videos() {
+        // GOG's answer of December 2026, trimmed
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/product-1207658924.json"
+        );
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let d = details_of(&v);
+        use ludrift_core::Block;
+        let kinds: Vec<&str> = d
+            .about
+            .iter()
+            .map(|b| match b {
+                Block::Heading { .. } => "heading",
+                Block::Paragraph { .. } => "paragraph",
+                Block::List { .. } => "list",
+                Block::Image { .. } => "image",
+                Block::Video { .. } => "video",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "image",
+                "paragraph",
+                "paragraph",
+                "video",
+                "heading",
+                "paragraph",
+                "list",
+                "video"
+            ]
+        );
+        assert_eq!(
+            d.about[0],
+            Block::Image {
+                url: "https://items.gog.com/the_witcher_4/W4WLEN.png".into(),
+                link: Some("https://www.gog.com/game/the_witcher_4".into())
+            }
+        );
+        assert_eq!(
+            d.about[3],
+            Block::Video {
+                webm: None,
+                mp4: Some("https://items.gog.com/the_witcher/W1_2-2e-gif-bd8f7.mp4".into()),
+                poster: None,
+                looping: true
+            }
+        );
+        assert_eq!(
+            d.about[4],
+            Block::Heading {
+                text: "KEY FEATURES".into(),
+                level: 3
+            }
+        );
+        let Block::List { items, .. } = &d.about[6] else {
+            panic!()
+        };
+        assert_eq!(items.len(), 2);
+        assert!(
+            d.description
+                .unwrap()
+                .starts_with("The Witcher is a role-playing game")
+        );
     }
 
     #[test]

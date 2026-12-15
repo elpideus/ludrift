@@ -100,6 +100,7 @@ pub fn parse(data: &Value, stores: &HashMap<String, String>) -> Prices {
             price,
             regular,
             url,
+            ..Default::default()
         };
         match best.get(&seller) {
             Some(o) if o.price <= price => {}

@@ -73,7 +73,7 @@ fn manifest(app: u64) -> String {
 }
 
 /// A game's name and folder name, from its manifest.
-fn named(apps: &Path, app: u64) -> Result<(String, String), String> {
+pub(crate) fn named(apps: &Path, app: u64) -> Result<(String, String), String> {
     let text = fs::read_to_string(apps.join(manifest(app)))
         .map_err(|_| format!("Steam game {app} isn't installed."))?;
     let v = Vdf::parse(&text);

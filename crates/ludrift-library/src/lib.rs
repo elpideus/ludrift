@@ -1059,7 +1059,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.cancel",
-            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there.",
+            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there (game.discard deletes it).",
             Safety::Changes,
             |_, g: GameRef| {
                 let (id, name) = with_game(&g.game, |conn, id| {
@@ -1067,6 +1067,28 @@ impl Module for LibraryModule {
                 })?;
                 care::stop(id, &name).map_err(failed)?;
                 Ok(serde_json::json!({ "game": name, "stopping": true }))
+            },
+        ));
+        r.action(action(
+            "game.leftover",
+            "What a stopped install left of a game that isn't installed: its folder and how much was downloaded (null: nothing). Installing it goes on from there.",
+            Safety::Reads,
+            |cx, g: GameRef| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                let left = care::leftover(cx, id).map_err(failed)?;
+                Ok(serde_json::json!({ "leftover": left }))
+            },
+        ));
+        r.action(action(
+            "game.discard",
+            "Deletes what a stopped install left of a game that isn't installed (see game.leftover): installing it then starts from nothing.",
+            Safety::NeverForAi,
+            |cx, g: GameRef| {
+                let (id, name) = with_game(&g.game, |conn, id| {
+                    Ok((id, queries::info(conn, id)?.summary.name))
+                })?;
+                let left = care::discard(cx, id, &name).map_err(failed)?;
+                Ok(serde_json::json!({ "game": name, "deleted": left }))
             },
         ));
         r.action(action(

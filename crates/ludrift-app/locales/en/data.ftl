@@ -4,6 +4,7 @@ data-moved = Moved.
 data-up-to-date = Up to date.
 data-files-fine = Its files are fine.
 data-uninstalled = Uninstalled.
+data-discarded = Deleted.
 data-report-copied = Report copied.
 data-in-menu = In the application menu.
 data-out-of-menu = Out of the application menu.

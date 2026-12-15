@@ -433,6 +433,28 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
+    /// What a stopped or failed install left of a game that isn't installed: the next install goes
+    /// on from it. `None`: nothing is left, or the store can't tell.
+    fn leftover(&self, _id: &str) -> Option<Leftover> {
+        None
+    }
+    /// Deletes what [`Store::leftover`] found, and the store's record of it: the next install starts
+    /// from nothing. Never an installed game's files. The user was asked first.
+    fn discard(&self, _id: &str) -> Result<(), String> {
+        Err(format!(
+            "Ludrift can't delete what {} downloaded yet.",
+            self.name()
+        ))
+    }
+}
+
+/// What a stopped install left of a game ([`Store::leftover`]).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Leftover {
+    /// Where it is.
+    pub folder: PathBuf,
+    /// How much was downloaded, in bytes.
+    pub bytes: u64,
 }
 
 /// A game in a store's shop window (`storefront.*`): what its tile shows. Prices are the user's

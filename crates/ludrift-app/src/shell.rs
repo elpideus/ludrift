@@ -816,12 +816,14 @@ impl Shell {
         enum Ask {
             Stop,
             Uninstall,
+            Discard,
             Start,
         }
         let library = self.library.read(cx);
         let (id, ask) = [
             (library.confirm_stop, Ask::Stop),
             (library.confirm_uninstall, Ask::Uninstall),
+            (library.confirm_discard, Ask::Discard),
             (library.confirm_start, Ask::Start),
         ]
         .into_iter()
@@ -832,20 +834,37 @@ impl Shell {
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
             .unwrap_or_else(|| t("shell-this-game").into());
+        let left = library.leftovers.get(&id).cloned().flatten();
         let (title, text, yes) = match ask {
             Ask::Stop => (
                 tf("shell-stop-title", &[("game", name.into())]),
-                t("shell-stop-text"),
+                t("shell-stop-text").to_string(),
                 t("shell-stop"),
             ),
             Ask::Uninstall => (
                 tf("shell-uninstall-title", &[("game", name.into())]),
-                t("shell-uninstall-text"),
+                t("shell-uninstall-text").to_string(),
                 t("shell-uninstall"),
+            ),
+            Ask::Discard => (
+                tf("shell-discard-title", &[("game", name.into())]),
+                left.map_or_else(
+                    || t("shell-discard-text-plain").to_string(),
+                    |l| {
+                        tf(
+                            "shell-discard-text",
+                            &[
+                                ("size", crate::data::size(l.bytes).into()),
+                                ("folder", l.folder.into()),
+                            ],
+                        )
+                    },
+                ),
+                t("shell-discard"),
             ),
             Ask::Start => (
                 tf("shell-start-title", &[("game", name.into())]),
-                t("shell-start-text"),
+                t("shell-start-text").to_string(),
                 t("shell-play"),
             ),
         };
@@ -857,11 +876,13 @@ impl Shell {
                 this.library.update(cx, |l, cx| {
                     l.confirm_stop = None;
                     l.confirm_uninstall = None;
+                    l.confirm_discard = None;
                     l.confirm_start = None;
                     match ask {
                         _ if !accept => {}
                         Ask::Stop => l.stop(id, cx),
                         Ask::Uninstall => l.uninstall(id, cx),
+                        Ask::Discard => l.discard(id, cx),
                         Ask::Start => l.launch(id, cx),
                     }
                     cx.notify();
@@ -1291,6 +1312,7 @@ impl Shell {
             let l = self.library.read(cx);
             l.confirm_stop.is_some()
                 || l.confirm_uninstall.is_some()
+                || l.confirm_discard.is_some()
                 || l.confirm_start.is_some()
                 || l.choice.is_some()
         };
@@ -1312,6 +1334,7 @@ impl Shell {
             self.library.update(cx, |l, cx| {
                 l.confirm_stop = None;
                 l.confirm_uninstall = None;
+                l.confirm_discard = None;
                 l.confirm_start = None;
                 l.choice = None;
                 cx.notify();

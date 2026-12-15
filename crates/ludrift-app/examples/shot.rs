@@ -134,6 +134,7 @@ fn main() {
             (n.len() == 2).then(|| (n[0], n[1]))
         }),
         media: has("media"),
+        leftover: has("leftover"),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

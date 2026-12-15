@@ -714,6 +714,13 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     });
     let state = library.play.of(game.id, job);
     let failure = crate::play::failure(game.id);
+    // what a stopped install left, while nothing is done to the game
+    let leftover = library
+        .leftovers
+        .get(&game.id)
+        .cloned()
+        .flatten()
+        .filter(|_| !game.installed && matches!(state, State::Idle));
     let reviews = ReviewsShown::of(library, game.id);
     let prices = library.prices.get(&game.id).cloned();
     let verdict = library.verdicts.get(&game.id).cloned();
@@ -897,6 +904,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
                 ))
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
+                .children(leftover.map(|l| left_over(game.id, l, shell.library.downgrade())))
                 .child(div().px_4().pb_4().child(crate::layout::arrange(
                     &columns,
                     media_card.map(|c| c.into_any_element()),
@@ -1251,6 +1259,51 @@ fn play_bar(
                 )
                 .children(fix)
         }))
+}
+
+/// What a stopped install left, under the Play bar of a game that isn't installed: Install goes on
+/// from it, or it's deleted (the window asks first).
+fn left_over(id: i64, left: data::Leftover, library: WeakEntity<Library>) -> impl IntoElement {
+    let folder = left.folder.clone();
+    div()
+        .mx_4()
+        .mb_4()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded_xl()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
+        .child(div().flex_1().min_w_0().text_sm().child(tf(
+            "pages-left-over",
+            &[("size", data::size(left.bytes).into())],
+        )))
+        .child(
+            Button::new("open-left-over")
+                .ghost()
+                .small()
+                .label(t("pages-left-over-open"))
+                .tooltip(left.folder)
+                .on_click(move |_, _, _| open(&folder)),
+        )
+        .child(
+            Button::new("discard")
+                .ghost()
+                .small()
+                .label(t("pages-left-over-delete"))
+                .on_click(move |_, _, cx| {
+                    library
+                        .update(cx, |l, cx| {
+                            l.confirm_discard = Some(id);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+        )
 }
 
 /// Why the game's last start failed, under its Play bar, until it's started again or closed.

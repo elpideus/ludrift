@@ -375,6 +375,13 @@
   On a narrow window the library's list of games gives way so the game's page keeps at least
   420 pixels; elsewhere it stays as dragged. The media's ‹ › only move: on a picture they opened
   it big too, and in the big view they closed it (fixed, with a render test that clicks them).
+- **What a stopped install left** shows on the game's page: "21 GB downloaded before. Install goes
+  on from there.", with Show (its folder) and Delete (asked first: "Delete what was downloaded
+  of …?"). Delete removes the folder and the store's own record of it, so the next install starts
+  from nothing (`game.leftover`, `game.discard`). Epic: the folder legendary names, with no
+  installed game in or around it, and legendary's resume file. Steam: a first download only (never
+  fully installed, no depot in place, no build), deleted like an uninstall. GOG can't tell yet: a
+  stopped gogdl download leaves a folder that names no game.
 - **Twintail's Update** (Settings, Stores): Ludrift asks GitHub for Twintail's newest release (at
   most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
   Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
@@ -413,7 +420,7 @@
 
 ## Checks
 
-450 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+454 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

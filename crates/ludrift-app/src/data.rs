@@ -226,6 +226,10 @@ pub struct Library {
     pub play: crate::play::Play,
     /// A running game waiting for "Stop?" to be answered.
     pub confirm_stop: Option<i64>,
+    /// What stopped installs left of games that aren't installed (`None` inside: nothing).
+    pub leftovers: HashMap<i64, Option<Leftover>>,
+    /// A game waiting for "Delete what was downloaded?" to be answered.
+    pub confirm_discard: Option<i64>,
     /// News posts per game (empty: none, or the store didn't answer).
     pub news: HashMap<i64, Vec<News>>,
     /// "Will it run here?" per game; `None` inside: still asking.
@@ -388,6 +392,8 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
+            leftovers: HashMap::new(),
+            confirm_discard: None,
             screenshot: 0,
             lightbox: None,
             news_filter: HashMap::new(),
@@ -510,6 +516,8 @@ impl Library {
             ways: HashMap::new(),
             play: Default::default(),
             confirm_stop: None,
+            leftovers: HashMap::new(),
+            confirm_discard: None,
             screenshot: 0,
             lightbox: None,
             news_filter: HashMap::new(),
@@ -785,7 +793,50 @@ impl Library {
                 this.ways.insert(id, result.unwrap_or_default());
             },
         );
+        self.ask_leftover(id, cx);
         self.load_page(id, cx);
+    }
+
+    /// Asks what a stopped install left of a game that isn't installed.
+    pub fn ask_leftover(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.games.iter().any(|g| g.id == id && g.installed) {
+            self.leftovers.remove(&id);
+            return;
+        }
+        #[derive(Deserialize)]
+        struct Answer {
+            leftover: Option<Leftover>,
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.leftover",
+            game,
+            cx,
+            move |this, result: Result<Answer, String>, cx| {
+                this.leftovers
+                    .insert(id, result.ok().and_then(|a| a.leftover));
+                cx.notify();
+            },
+        );
+    }
+
+    /// Deletes what a stopped install left of a game (the window asked first).
+    pub fn discard(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.discard",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
+                if this.selected == Some(id) {
+                    this.notice = Some(match result {
+                        Ok(_) => t("data-discarded").into(),
+                        Err(e) => e,
+                    });
+                }
+                this.ask_leftover(id, cx);
+            },
+        );
     }
 
     /// What a game's page shows, asked once: reviews, news, the verdict, prices, the store's
@@ -1212,6 +1263,11 @@ impl Library {
                         Err(e) => e,
                     });
                 }
+                // a stopped install leaves what it downloaded; a finished one, nothing
+                this.leftovers.remove(&id);
+                if doing == "install" {
+                    this.ask_leftover(id, cx);
+                }
                 this.reload(false, cx);
             },
         );
@@ -1550,6 +1606,14 @@ pub fn money(price: f64, currency: &str) -> String {
         "GBP" => format!("£{price:.2}"),
         other => format!("{price:.2} {other}"),
     }
+}
+
+/// What a stopped install left of a game (`game.leftover`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Leftover {
+    pub store: String,
+    pub folder: String,
+    pub bytes: u64,
 }
 
 /// Bytes as people say them: "1.4 GB".

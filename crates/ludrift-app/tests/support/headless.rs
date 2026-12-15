@@ -33,6 +33,8 @@ pub struct View {
     pub hover: Option<(f32, f32)>,
     /// The selected pretend game has three pictures (that don't load: only their places show).
     pub media: bool,
+    /// The selected pretend game isn't installed, and a stopped install left 21 GB of it.
+    pub leftover: bool,
     /// Shows the first-start setup when it isn't done (else never).
     pub setup: bool,
     /// A pretend download in progress (a progress event; nothing downloads).
@@ -242,6 +244,26 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     );
                 }
                 l.selected = Some(view.select.unwrap_or(1));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if view.leftover {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let id = l.selected.unwrap_or(1);
+                if let Some(g) = l.games.iter_mut().find(|g| g.id == id) {
+                    g.installed = false;
+                }
+                l.leftovers.insert(
+                    id,
+                    Some(ludrift_app::data::Leftover {
+                        store: "epic".into(),
+                        folder: "/home/you/Games/Ludrift/PC_Games/Epic/rocketleague".into(),
+                        bytes: 22_870_000_000,
+                    }),
+                );
                 cx.notify();
             })
         });

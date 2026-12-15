@@ -797,6 +797,35 @@ impl Store for SteamStore {
         libraries::remove_game(&steam.root(), app)
     }
 
+    /// A first download Steam began and didn't finish (stopped, or Steam closed): it goes on from
+    /// there when the game is installed again.
+    fn leftover(&self, id: &str) -> Option<ludrift_core::Leftover> {
+        let app = app_id(id).ok()?;
+        let apps = libraries::apps_of(&self.root, app)?;
+        let text = std::fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))).ok()?;
+        let bytes = unfinished(&text)?;
+        let (_, dir) = libraries::named(&apps, app).ok()?;
+        Some(ludrift_core::Leftover {
+            folder: apps.join("common").join(dir),
+            bytes,
+        })
+    }
+
+    /// Only what [`Store::leftover`] finds: an installed game is uninstalled, not this.
+    fn discard(&self, id: &str) -> Result<(), String> {
+        let app = app_id(id)?;
+        if self.leftover(id).is_none() {
+            return Err("Steam has nothing of it to delete.".into());
+        }
+        let steam = Instance::ludrift();
+        if steam.running() {
+            return Err(
+                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
+            );
+        }
+        libraries::remove_game(&self.root, app)
+    }
+
     /// Ludrift moves its files and Steam's record of it while Steam is closed: Steam finds it in
     /// its new library when it starts next.
     fn move_to(
@@ -902,6 +931,24 @@ fn download_state(root: &std::path::Path, app: u64) -> Option<Download> {
     let apps = libraries::apps_of(root, app)?;
     let text = std::fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))).ok()?;
     Some(parse_download(&text))
+}
+
+/// How much of a game Steam downloaded, from its manifest, when nothing of it is installed yet:
+/// never fully installed ("fully installed" is a flag an update clears), and no depot of it in
+/// place. `None`: the game is installed, or partly.
+fn unfinished(text: &str) -> Option<u64> {
+    let v = ludrift_steam::Vdf::parse(text);
+    let num = |k: &str| {
+        v.path(&["AppState", k])
+            .and_then(ludrift_steam::Vdf::str)
+            .and_then(|s| s.parse::<u64>().ok())
+    };
+    let depots = v
+        .path(&["AppState", "InstalledDepots"])
+        .is_some_and(|d| !d.entries().is_empty());
+    let built = num("buildid").is_some_and(|b| b != 0);
+    let flags = num("StateFlags").unwrap_or(0);
+    (flags & 4 == 0 && !depots && !built).then(|| num("BytesDownloaded").unwrap_or(0))
 }
 
 fn parse_download(text: &str) -> Download {
@@ -1309,6 +1356,29 @@ mod tests {
         );
         let done = "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n\t\"BytesToDownload\"\t\t\"1000\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n}\n";
         assert!(parse_download(done).done);
+    }
+
+    #[test]
+    fn only_a_first_download_is_left_over() {
+        let manifest = |flags: &str, rest: &str| {
+            format!(
+                "\"AppState\"\n{{\n\t\"StateFlags\"\t\t\"{flags}\"\n\t\"BytesDownloaded\"\t\t\"250\"\n{rest}}}\n"
+            )
+        };
+        // stopped before anything of it was in place
+        assert_eq!(unfinished(&manifest("1026", "")), Some(250));
+        assert_eq!(
+            unfinished(&manifest("1026", "\t\"buildid\"\t\t\"0\"\n")),
+            Some(250)
+        );
+        // installed, or being updated: an installed game's files are never left over
+        assert_eq!(unfinished(&manifest("4", "")), None);
+        assert_eq!(
+            unfinished(&manifest("1026", "\t\"buildid\"\t\t\"123\"\n")),
+            None
+        );
+        let depots = "\t\"InstalledDepots\"\n\t{\n\t\t\"1\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"9\"\n\t\t}\n\t}\n";
+        assert_eq!(unfinished(&manifest("1026", depots)), None);
     }
 
     #[test]

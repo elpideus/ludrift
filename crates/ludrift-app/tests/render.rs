@@ -340,6 +340,40 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
     assert_ne!(hex(&image, x as u32 * scale, y as u32 * scale), DARK_FLYOUT);
 }
 
+/// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room (logical
+/// pixels: left, top, right, bottom).
+const RUNTIME_NAME_END: (u32, u32, u32, u32) = (806, 190, 838, 206);
+
+#[test]
+fn a_long_proton_name_leaves_its_setting_readable() {
+    // a game of its own, whose build has a long name (as Steam names its tools)
+    let games = scratch().join("CONFIG/games");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(
+        games.join("long-proton-name.toml"),
+        "[game]\nname = \"Cuphead\"\nstore = \"epic\"\nstore_id = \"long-proton-name\"\n\
+         [settings]\nruntime = \"proton-cachyos-11.0-20261015 (steam linux runtime)\"\n",
+    )
+    .unwrap();
+    let Ok(image) = draw(View {
+        pretend: true,
+        empty: true,
+        panel: Some(Panel::Game),
+        store_id: Some("long-proton-name"),
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the name reads on one line (the value goes under it), not a letter to a line beside it
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    let (left, top, right, bottom) = RUNTIME_NAME_END;
+    let ground = hex(&image, left * scale, top * scale);
+    let written = (left * scale..right * scale)
+        .any(|x| (top * scale..bottom * scale).any(|y| hex(&image, x, y) != ground));
+    assert!(written, "the setting's name is squeezed");
+}
+
 // Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
 const SETTINGS_FIND: (f32, f32) = (600., 85.);
 const RTSP_SOURCE: (f32, f32) = (784., 600.);

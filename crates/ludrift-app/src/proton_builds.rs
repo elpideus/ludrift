@@ -14,8 +14,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, ParentElement, Render,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, Window, div, prelude::*, px, rgb,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -62,6 +62,9 @@ struct Release {
     size_bytes: u64,
     #[serde(default)]
     published: String,
+    /// Its folder, when it's here.
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -83,6 +86,40 @@ struct Updated {
 struct Kept {
     name: String,
     games: Vec<String>,
+}
+
+/// What could take a build's place for the games that name it (`runtimes replacements`).
+#[derive(Clone, Debug, Deserialize)]
+struct Replacements {
+    name: String,
+    games: Vec<String>,
+    newer: Option<String>,
+    newest: Option<Release>,
+}
+
+/// What removing a build did.
+#[derive(Clone, Debug, Deserialize)]
+struct Removed {
+    name: String,
+    moved: Vec<String>,
+    to: Option<String>,
+}
+
+/// Where a build's Remove was clicked: its row in the builds here, or under its source.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Here,
+    Source,
+}
+
+/// A build games name, about to go: where they go is asked under the row clicked.
+struct Asking {
+    /// The build, as `runtimes remove` takes it (its folder's name).
+    key: String,
+    place: Place,
+    r: Replacements,
+    /// The source's newest, being fetched to take its place.
+    fetching: Option<String>,
 }
 
 /// A source's releases, once asked for.
@@ -108,6 +145,8 @@ pub struct ProtonBuilds {
     used: BTreeMap<String, Vec<String>>,
     /// A release being fetched (an update's, or one picked).
     busy: Option<String>,
+    /// A build games name, about to be removed.
+    asking: Option<Asking>,
     /// The bytes files shared between Windows games save.
     shared: u64,
     note: Option<String>,
@@ -129,6 +168,7 @@ impl ProtonBuilds {
             updates: Vec::new(),
             used: BTreeMap::new(),
             busy: None,
+            asking: None,
             shared: 0,
             note: None,
             error: None,
@@ -310,19 +350,187 @@ impl ProtonBuilds {
         cx.notify();
     }
 
-    fn remove(&mut self, folder: String, cx: &mut Context<Self>) {
+    /// Removes a build; when games name it, asks first where they go.
+    fn ask_remove(&mut self, key: String, place: Place, cx: &mut Context<Self>) {
         self.note = None;
+        self.error = None;
+        self.asking = None;
+        let asked = key.clone();
+        data::call(
+            &self.engine,
+            "runtimes.replacements",
+            json!({ "name": key }),
+            cx,
+            move |this: &mut ProtonBuilds, r: Result<Replacements, String>, cx| match r {
+                Ok(r) if r.games.is_empty() => this.remove(asked, None, cx),
+                Ok(r) => {
+                    this.asking = Some(Asking {
+                        key: asked,
+                        place,
+                        r,
+                        fetching: None,
+                    })
+                }
+                Err(e) => this.error = Some(e),
+            },
+        );
+        cx.notify();
+    }
+
+    /// Removes a build. `games_to`: the build its games get first (a release not here is fetched;
+    /// empty: the default build).
+    fn remove(&mut self, key: String, games_to: Option<String>, cx: &mut Context<Self>) {
+        self.note = None;
+        self.error = None;
+        // the newest, fetched first: its bar shows where the question was
+        let fetching = self.asking.as_ref().and_then(|a| {
+            let n = a.r.newest.as_ref().filter(|n| !n.installed)?;
+            (games_to.as_deref() == Some(n.name.as_str())).then(|| n.name.clone())
+        });
+        match (&mut self.asking, fetching) {
+            (Some(a), Some(name)) => {
+                a.fetching = Some(name.clone());
+                self.busy = Some(name);
+            }
+            _ => self.asking = None,
+        }
         data::call(
             &self.engine,
             "runtimes.remove",
-            json!({ "name": folder }),
+            json!({ "name": key, "games_to": games_to }),
             cx,
-            |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
-                this.error = r.err();
+            |this: &mut ProtonBuilds, r: Result<Removed, String>, cx| {
+                this.busy = None;
+                this.asking = None;
+                match r {
+                    Ok(done) => this.note = Some(removed_note(&done)),
+                    Err(e) => this.error = Some(e),
+                }
                 this.load(cx);
                 this.reload_releases(cx);
             },
         );
+        cx.notify();
+    }
+
+    /// Where the games of a build about to go are asked to go: the closest newer build here, the
+    /// source's newest (fetched when it isn't here), or the default build.
+    fn ask_row(&self, a: &Asking, cx: &mut Context<Self>) -> AnyElement {
+        let indent = |el: gpui_kit::Div| match a.place {
+            Place::Source => inner(el),
+            // in line with the builds' names, past their marks
+            Place::Here => div()
+                .pl(px(56.))
+                .pr_3()
+                .py_2()
+                .border_t_1()
+                .border_color(theme::edge())
+                .child(el),
+        };
+        if let Some(name) = &a.fetching {
+            return indent(self.progress(name, cx)).into_any_element();
+        }
+        let button = |id: String, label: String, to: Option<String>, cx: &mut Context<Self>| {
+            let key = a.key.clone();
+            Button::new(ElementId::from(SharedString::from(id)))
+                .outline()
+                .small()
+                .label(label)
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.remove(key.clone(), to.clone(), cx)),
+                )
+        };
+        let mut choices: Vec<AnyElement> = Vec::new();
+        // the newest may be the closer newer build itself
+        let folder_of = |name: &str| {
+            self.builds
+                .iter()
+                .find(|b| b.name == name)
+                .map(|b| b.folder())
+        };
+        let newest = a.r.newest.as_ref().filter(|n| {
+            a.r.newer.is_none()
+                || n.folder.is_none()
+                || n.folder != a.r.newer.as_deref().and_then(folder_of)
+        });
+        if let Some(newer) = &a.r.newer {
+            let label = match (&a.r.newest, newest) {
+                (Some(_), None) => tf(
+                    "proton-builds-give-newest",
+                    &[("name", newer.as_str().into())],
+                ),
+                _ => newer.clone(),
+            };
+            choices.push(
+                button("give-newer".into(), label, Some(newer.clone()), cx).into_any_element(),
+            );
+        }
+        if let Some(n) = newest {
+            let label = if n.installed {
+                tf(
+                    "proton-builds-give-newest",
+                    &[("name", n.name.as_str().into())],
+                )
+            } else {
+                tf(
+                    "proton-builds-give-newest-get",
+                    &[
+                        ("name", n.name.as_str().into()),
+                        ("size", data::size(n.size_bytes).into()),
+                    ],
+                )
+            };
+            choices.push(
+                button("give-newest".into(), label, Some(n.name.clone()), cx).into_any_element(),
+            );
+        }
+        choices.push(
+            button(
+                "give-default".into(),
+                t("proton-builds-give-default").to_string(),
+                Some(String::new()),
+                cx,
+            )
+            .into_any_element(),
+        );
+        choices.push(
+            Button::new("give-cancel")
+                .ghost()
+                .small()
+                .label(t("proton-builds-cancel"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.asking = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        indent(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_sm().child(tf(
+                    "proton-builds-remove-ask",
+                    &[
+                        ("count", a.r.games.len().into()),
+                        ("games", a.r.games.join(", ").into()),
+                        ("name", a.r.name.as_str().into()),
+                    ],
+                )))
+                .child(div().flex().flex_wrap().gap_2().children(choices)),
+        )
+        .into_any_element()
+    }
+
+    /// The question under a row, when it's that build's.
+    fn asked_under(
+        &self,
+        place: Place,
+        keys: &[&str],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let a = self.asking.as_ref()?;
+        (a.place == place && keys.contains(&a.key.as_str())).then(|| self.ask_row(a, cx))
     }
 
     /// A release on its way: its name, how far, a bar.
@@ -445,6 +653,7 @@ impl ProtonBuilds {
                         .small()
                         .text_color(theme::text_dim()),
                     )
+                    .child(mark(&src.id))
                     .child(
                         Label::new(format!("source-{}-name", src.id), src.name.clone())
                             .detail(about(&src.id))
@@ -481,6 +690,8 @@ impl ProtonBuilds {
                 Some(Listed::Got(list)) => {
                     for (n, r) in list.iter().enumerate() {
                         rows.push(self.release_row(&src.id, r, n == 0, cx));
+                        let folder = r.folder.as_deref().unwrap_or_default();
+                        rows.extend(self.asked_under(Place::Source, &[folder], cx));
                     }
                 }
             }
@@ -499,12 +710,60 @@ impl ProtonBuilds {
         if self.busy.as_deref() == Some(r.name.as_str()) {
             return inner(self.progress(&r.name, cx)).into_any_element();
         }
-        let detail = [r.published.clone(), data::size(r.size_bytes)]
+        let build = r
+            .folder
+            .as_ref()
+            .and_then(|f| self.builds.iter().find(|b| &b.folder() == f));
+        let games = build
+            .and_then(|b| {
+                self.used
+                    .get(&b.name)
+                    .or_else(|| self.used.get(&b.folder()))
+            })
+            .cloned()
+            .unwrap_or_default();
+        let mut detail = vec![r.published.clone(), data::size(r.size_bytes)];
+        if !games.is_empty() {
+            detail.push(tf(
+                "proton-builds-used-by",
+                &[
+                    ("count", games.len().into()),
+                    ("games", games.join(", ").into()),
+                ],
+            ));
+        }
+        let detail = detail
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        let control: AnyElement = if r.installed {
+        let control: AnyElement = if let Some(folder) = r.folder.clone().filter(|_| r.installed) {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(t("proton-builds-here")),
+                )
+                .child(
+                    Button::new(ElementId::from(SharedString::from(format!(
+                        "rm-release-{}",
+                        r.name
+                    ))))
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(gpui_kit::assets::IconName::Trash))
+                    .tooltip(t("prefs-panel-remove"))
+                    .disabled(self.busy.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ask_remove(folder.clone(), Place::Source, cx)
+                    })),
+                )
+                .into_any_element()
+        } else if r.installed {
             div()
                 .text_xs()
                 .text_color(theme::text_dim())
@@ -540,6 +799,121 @@ impl ProtonBuilds {
     }
 }
 
+/// Ludrift's mark for where builds come from: a coloured tile with a short name. Ludrift draws its
+/// own: most of these projects have no logo of their own.
+fn mark(source: &str) -> AnyElement {
+    let (text, color) = match source {
+        "ge-proton" => ("GE", 0xc8582a),
+        "umu-proton" => ("UMU", 0x7457c9),
+        "dw-proton" => ("DW", 0xc4507f),
+        "proton-cachyos" => ("C", 0x16897e),
+        "proton-em" => ("EM", 0xb83c3a),
+        "proton-sarek" => ("S", 0x3467c0),
+        "proton-sarek-async" => ("SA", 0x2a86b8),
+        "proton-rtsp" => ("RT", 0x3a8a47),
+        "valve" => ("V", 0x4d5b6b),
+        "wine" => ("W", 0x6e4a4a),
+        _ => ("P", 0x555555),
+    };
+    div()
+        .flex_none()
+        .size(px(32.))
+        .rounded_md()
+        .bg(rgb(color))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(0xffffff))
+        .child(text)
+        .into_any_element()
+}
+
+/// The mark of a build here: its source's, else one guessed from its name (a build of the
+/// system's), else Valve's, Wine's or Proton's.
+fn build_mark(b: &Build) -> AnyElement {
+    if let Some(from) = &b.from {
+        return mark(from);
+    }
+    let n = b.name.to_lowercase();
+    let guessed = [
+        ("ge-proton", "ge-proton"),
+        ("proton-ge", "ge-proton"),
+        ("umu-proton", "umu-proton"),
+        ("dwproton", "dw-proton"),
+        ("cachyos", "proton-cachyos"),
+        ("proton-em", "proton-em"),
+        ("rtsp", "proton-rtsp"),
+    ]
+    .into_iter()
+    .find(|(part, _)| n.contains(part))
+    .map(|(_, src)| src);
+    let sarek = n.contains("sarek").then(|| {
+        if n.contains("async") {
+            "proton-sarek-async"
+        } else {
+            "proton-sarek"
+        }
+    });
+    let kind = match (b.source.as_str(), b.kind.as_str()) {
+        ("valve", _) => "valve",
+        (_, "wine") => "wine",
+        _ => "proton",
+    };
+    mark(guessed.or(sarek).unwrap_or(kind))
+}
+
+/// One build on a card: its mark, its label, then its control.
+fn marked_row(mark: AnyElement, label: Label, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_h(px(48.))
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(mark)
+        .child(label)
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(control),
+        )
+        .into_any_element()
+}
+
+/// What removing a build did, in a line.
+fn removed_note(done: &Removed) -> String {
+    let mut parts = vec![tf(
+        "proton-builds-removed-one",
+        &[("name", done.name.as_str().into())],
+    )];
+    if !done.moved.is_empty() {
+        let games = done.moved.join(", ");
+        parts.push(match &done.to {
+            Some(to) => tf(
+                "proton-builds-moved",
+                &[
+                    ("count", done.moved.len().into()),
+                    ("games", games.into()),
+                    ("to", to.as_str().into()),
+                ],
+            ),
+            None => tf(
+                "proton-builds-moved-default",
+                &[("count", done.moved.len().into()), ("games", games.into())],
+            ),
+        });
+    }
+    parts.join(" ")
+}
+
 /// What a source's builds are for.
 fn about(source: &str) -> String {
     tf(&format!("proton-builds-about-{source}"), &[])
@@ -551,7 +925,7 @@ fn inner(child: impl IntoElement) -> gpui_kit::Div {
         .flex()
         .flex_col()
         .justify_center()
-        .pl(px(38.))
+        .pl(px(82.))
         .pr_3()
         .py_2()
         .border_t_1()
@@ -629,7 +1003,8 @@ impl Render for ProtonBuilds {
                     ("source", u.source_name.as_str().into()),
                 ],
             );
-            rows.push(help::row(
+            rows.push(marked_row(
+                mark(&u.source),
                 Label::new(format!("update-{}", u.source), u.newest.name.clone()).detail(detail),
                 Button::new(ElementId::from(SharedString::from(format!(
                     "update-{}",
@@ -664,7 +1039,12 @@ impl Render for ProtonBuilds {
             if let Some(v) = b.version.as_ref().filter(|v| **v != b.name) {
                 detail.push(v.clone());
             }
-            let games = self.used.get(&b.name).cloned().unwrap_or_default();
+            let games = self
+                .used
+                .get(&b.name)
+                .or_else(|| self.used.get(&b.folder()))
+                .cloned()
+                .unwrap_or_default();
             if !games.is_empty() {
                 detail.push(tf(
                     "proton-builds-used-by",
@@ -682,23 +1062,20 @@ impl Render for ProtonBuilds {
                 ))))
                 .ghost()
                 .small()
-                .icon(IconName::Delete)
-                .tooltip(if games.is_empty() {
-                    t("prefs-panel-remove").to_string()
-                } else {
-                    tf(
-                        "proton-builds-remove-used",
-                        &[("games", games.join(", ").into())],
-                    )
-                })
+                .icon(Icon::new(gpui_kit::assets::IconName::Trash))
+                .tooltip(t("prefs-panel-remove"))
                 .disabled(self.busy.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| this.remove(folder.clone(), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ask_remove(folder.clone(), Place::Here, cx)
+                }))
             });
-            rows.push(help::row(
+            rows.push(marked_row(
+                build_mark(&b),
                 Label::new(format!("runtime-{}", b.name), b.name.clone())
                     .detail(detail.join(" · ")),
                 div().children(remove),
             ));
+            rows.extend(self.asked_under(Place::Here, &[b.folder().as_str(), b.name.as_str()], cx));
         }
         // worth a line from a hundred megabytes on
         if self.shared > 100_000_000 {

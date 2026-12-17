@@ -242,6 +242,14 @@ pub fn wait_for(id: u64) -> Result<Item, String> {
     }
 }
 
+/// What aria2 calls a download (its file, its torrent) becomes its name in the list. One fetched
+/// for another part of Ludrift keeps its own: that part follows its progress by it.
+fn take_name(item: &mut Item, name: Option<String>) {
+    if let Some(n) = name.filter(|n| !n.is_empty() && !item.quiet) {
+        item.name = n;
+    }
+}
+
 /// The hidden folder a download is made in.
 fn workshop(item: &Item) -> PathBuf {
     item.folder.join(format!(".ludrift-download-{}", item.id))
@@ -777,9 +785,7 @@ impl Work {
                     .flatten()
             });
         edit(item.id, |i| {
-            if let Some(n) = name.clone().filter(|n| !n.is_empty()) {
-                i.name = n;
-            }
+            take_name(i, name.clone());
             if i.state == State::Seeding {
                 i.speed = 0;
             } else if !describes {
@@ -1041,6 +1047,23 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fetched_file_keeps_the_name_its_progress_is_told_by() {
+        let link = || Source::Link {
+            url: "https://example.invalid/dwproton-11.0-19-x86_64.tar.xz".into(),
+        };
+        let mut listed = crate::new_item(link(), "/tmp".into());
+        take_name(&mut listed, Some("dwproton-11.0-19-x86_64.tar.xz".into()));
+        assert_eq!(listed.name, "dwproton-11.0-19-x86_64.tar.xz");
+        let mut fetched = Item {
+            name: "dwproton-11.0-19".into(),
+            quiet: true,
+            ..crate::new_item(link(), "/tmp".into())
+        };
+        take_name(&mut fetched, Some("dwproton-11.0-19-x86_64.tar.xz".into()));
+        assert_eq!(fetched.name, "dwproton-11.0-19");
+    }
 
     #[test]
     fn a_taken_name_gets_a_number() {

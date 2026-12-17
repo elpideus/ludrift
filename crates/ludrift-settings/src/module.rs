@@ -352,6 +352,32 @@ fn builds_named(games: &[config::GameConfig]) -> std::collections::BTreeMap<Stri
     named
 }
 
+/// Gives the games naming one of `from` the build `to` (None: the default), and saves them. Gives
+/// their names.
+fn move_build(
+    games: Vec<config::GameConfig>,
+    from: &[String],
+    to: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut moved = Vec::new();
+    for mut g in games {
+        if g.move_build(from, to) {
+            g.save()?;
+            moved.push(g.info.name.clone());
+        }
+    }
+    Ok(moved)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MoveBuildInput {
+    /// The build's names, as games may name it (its listed name, its folder's name).
+    from: Vec<String>,
+    /// The build they get instead; left out or empty: the default build.
+    to: Option<String>,
+}
+
 fn caller(cx: &ludrift_core::Context) -> &'static str {
     match cx.caller {
         ludrift_core::Caller::Window => "window",
@@ -394,6 +420,16 @@ impl Module for SettingsModule {
                 let paths = Paths::new();
                 let (games, _) = config::all_games(&paths);
                 Ok(builds_named(&games))
+            },
+        ));
+        r.action(action(
+            "settings.move-build",
+            "Gives the games that name a Proton build (in their own settings or their presets) another one, or the default build: before the build is removed.",
+            Safety::Changes,
+            |_, i: MoveBuildInput| {
+                let paths = Paths::new();
+                let (games, _) = config::all_games(&paths);
+                move_build(games, &i.from, i.to.as_deref()).map_err(ActionError::Failed)
             },
         ));
         r.action(action(
@@ -699,6 +735,25 @@ mod tests {
         assert_eq!(ge, ["A", "B"]);
         assert_eq!(named["dwproton-11.0-19"], ["A"]);
         assert_eq!(named.len(), 2);
+        // GE-Proton10-25 goes: A and B get another build; then the dwproton one goes, to the default
+        let from = ["GE-Proton10-25".to_string()];
+        let moved = super::move_build(
+            crate::config::all_games(&paths).0,
+            &from,
+            Some("GE-Proton10-30"),
+        )
+        .unwrap();
+        assert_eq!(moved, ["A", "B"]);
+        let from = ["dwproton-11.0-19".to_string()];
+        let moved = super::move_build(crate::config::all_games(&paths).0, &from, None).unwrap();
+        assert_eq!(moved, ["A"]);
+        let named = super::builds_named(&crate::config::all_games(&paths).0);
+        assert_eq!(named.keys().collect::<Vec<_>>(), ["GE-Proton10-30"]);
+        let a = std::fs::read_to_string(games.join("a.toml")).unwrap();
+        assert!(
+            a.contains("[presets.x.settings]") && !a.contains("dwproton"),
+            "{a}"
+        );
     }
 
     #[test]

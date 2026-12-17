@@ -175,6 +175,12 @@ impl Module for SteamModule {
             },
         ));
         r.action(action(
+            "steam.remove-proton",
+            "Removes one of Valve's Proton builds from Ludrift's Steam (Steam fetches it again for a game that needs it).",
+            Safety::Changes,
+            |_, input: AppInput| remove_proton(input.app_id).map_err(ActionError::Failed),
+        ));
+        r.action(action(
             "steam.status",
             "Shows Ludrift's own Steam: installed, signed in, running, its library folders and how many games are installed.",
             Safety::Reads,
@@ -182,6 +188,24 @@ impl Module for SteamModule {
         ));
         storefront::register(r);
     }
+}
+
+/// Removes a Proton build of Ludrift's Steam: one of its tools with a `proton` program, never a
+/// game. Steam isn't running then, as for an uninstall.
+fn remove_proton(app: u64) -> Result<serde_json::Value, String> {
+    let steam = Instance::ludrift();
+    let found = ludrift_steam::installed_apps(&steam.root())
+        .into_iter()
+        .find(|a| a.id == app)
+        .ok_or_else(|| format!("Steam app {app} isn't installed in Ludrift's Steam."))?;
+    if !found.is_tool() || !found.install_dir.join("proton").is_file() {
+        return Err(format!("{} isn't a Proton build.", found.name));
+    }
+    if steam.running() {
+        return Err("Ludrift's Steam is busy (a game or a download): try again after it.".into());
+    }
+    libraries::remove_game(&steam.root(), app)?;
+    Ok(serde_json::json!({ "removed": found.name, "path": found.install_dir }))
 }
 
 /// Launch options with this ludrift-run in them (a ludrift-run from another place goes), so

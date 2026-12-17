@@ -114,7 +114,7 @@ fn folder(text: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn new_item(from: Source, folder: PathBuf) -> Item {
+pub(crate) fn new_item(from: Source, folder: PathBuf) -> Item {
     Item {
         id: 0,
         name: from.name(),

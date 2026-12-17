@@ -42,6 +42,7 @@ gpui_kit::assets::icon_assets!(
         BadgePercent,
         CalendarClock,
         ShoppingCart,
+        Trash,
         CircleQuestionMark,
         BadgeCheck,
         Monitor,

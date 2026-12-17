@@ -775,9 +775,22 @@ impl Store for SteamStore {
             if progress.stopped() {
                 break Err(ludrift_core::STOPPED.into());
             }
+            let state = download_state(&steam.root(), app);
+            if state.as_ref().is_some_and(|d| d.done) {
+                break Ok(());
+            }
+            // closed before it was done (it crashed, or was closed elsewhere): nothing would go on
+            let gone = match &private {
+                Some(p) => !p.alive(),
+                None => started.elapsed() > Duration::from_secs(60) && !steam.running(),
+            };
+            if gone {
+                break Err(format!(
+                    "Steam closed before {name} was installed. Install it again to go on: what was downloaded stays."
+                ));
+            }
             let live = private.as_ref().and_then(|p| live_progress(p, app));
-            match (download_state(&steam.root(), app), live) {
-                (Some(d), _) if d.done => break Ok(()),
+            match (state, live) {
                 (_, Some((done, total))) => progress.at(done, total),
                 (Some(d), None) => progress.at(d.downloaded, d.to_download),
                 (None, None) if started.elapsed() > Duration::from_secs(15 * 60) => {
@@ -1353,7 +1366,10 @@ mod dev {
             .and_then(|m| m.parse().ok())
             .unwrap_or(5);
         std::thread::sleep(std::time::Duration::from_secs(minutes * 60));
-        steam.shutdown_and_wait();
+        // only this one: once it was closed, a Steam started later (for an install) isn't ours
+        if private.alive() {
+            steam.shutdown_and_wait();
+        }
     }
 
     /// Closes Ludrift's Steam (a [`dev_hidden_steam`] one before its time is up).

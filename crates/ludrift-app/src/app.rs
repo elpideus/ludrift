@@ -38,6 +38,10 @@ const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How often the community's game profiles are downloaded again (first a minute after the start).
 const PROFILES_EVERY: Duration = Duration::from_secs(12 * 3600);
 
+/// Set to quit the program at its next moment (it restarts into a new version: the new one waits
+/// for this one to end).
+static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What the program keeps besides its windows.
 pub struct LudriftApp {
     engine: Arc<Engine>,
@@ -91,15 +95,24 @@ pub enum Arrived {
 }
 
 /// Starts the program: its tray icon and notifications, then its main window unless `background`,
-/// and what it was started for.
-pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx: &mut App) {
+/// and what it was started for. `tray`: it stays in the tray although started without its window
+/// (a restart into a new version while out of sight).
+pub fn start(
+    engine: Arc<Engine>,
+    inbox: Inbox,
+    background: bool,
+    tray: bool,
+    open: Open,
+    cx: &mut App,
+) {
     // GPUI would quit with the last window; Ludrift decides (it stays in the tray)
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     let notices =
         cx.new(|_| Notices::new(Some(ludrift_core::dirs::state().join("notifications.json"))));
     let (asked, tray_asks) = std::sync::mpsc::channel::<TrayAsk>();
+    let stays_in_tray = tray;
     let tray = crate::tray::start(asked).map(|h| Box::new(h) as Box<dyn std::any::Any>);
-    let stays = tray.is_some() && !background;
+    let stays = tray.is_some() && (!background || stays_in_tray);
     let asks = crate::asks::follow(&engine, cx);
     cx.set_global(LudriftApp {
         engine: engine.clone(),
@@ -143,7 +156,10 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
                         TrayAsk::Quit => quit = true,
                     }
                 }
-                (quit, done(cx))
+                (
+                    quit || QUIT.load(std::sync::atomic::Ordering::SeqCst),
+                    done(cx),
+                )
             });
             // idle for a moment, not between two things (an install's answer on its way)
             let (quit, idle) = quit;
@@ -247,6 +263,55 @@ pub fn start(engine: Arc<Engine>, inbox: Inbox, background: bool, open: Open, cx
                 };
                 let told = told.clone();
                 cx.update(|cx| told.update(cx, |list, cx| list.push(n, cx)));
+            }
+        }
+    })
+    .detach();
+    // Ludrift's own updates: a look a few minutes after the start, then every few hours. A ready
+    // version gets one notification, and Ludrift restarts into it once it's in the tray with
+    // nothing going on.
+    let updating = engine.clone();
+    let told_update = notices.clone();
+    cx.spawn(async move |cx| {
+        let mut wait = crate::updates::first();
+        let mut told: Option<String> = None;
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = crate::updates::EVERY;
+            let engine = updating.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move { crate::updates::look(&engine) })
+                .await;
+            let news = match (&found.ready, &found.out) {
+                (Some((v, _)), _) => Some((v.clone(), "app-update-ready", "app-update-ready-body")),
+                (None, Some(v)) => Some((v.clone(), "app-update-out", "app-update-out-body")),
+                _ => None,
+            };
+            if let Some((version, title, body)) = news
+                && told.as_deref() != Some(&version)
+            {
+                let n = ludrift_core::Notification {
+                    title: tf(title, &[("version", version.clone().into())]),
+                    body: t(body).into(),
+                    ..Default::default()
+                };
+                told = Some(version);
+                let told_update = told_update.clone();
+                cx.update(|cx| told_update.update(cx, |list, cx| list.push(n, cx)));
+            }
+            let by_itself = !crate::updates::RESTARTED.load(std::sync::atomic::Ordering::SeqCst);
+            if let Some((_, program)) = found.ready.filter(|_| by_itself) {
+                // once Ludrift can restart into it out of sight (its notification seen first)
+                loop {
+                    cx.background_executor()
+                        .timer(crate::updates::RESTART_LOOK)
+                        .await;
+                    if cx.update(|cx| out_of_sight_and_idle(cx)) {
+                        cx.update(|cx| restart(&program, true, cx));
+                        break;
+                    }
+                }
             }
         }
     })
@@ -433,6 +498,30 @@ fn done(cx: &App) -> bool {
         && crate::play::work().is_empty()
         && !crate::downloads::active()
         && !ludrift_core::playing::anyone()
+}
+
+/// Ludrift is in the tray, out of sight, with nothing going on: no window (a toast included), no
+/// question waiting, no work, no game playing. Only then does it restart by itself into a new
+/// version. A Ludrift that doesn't stay in the tray quits by itself instead.
+fn out_of_sight_and_idle(cx: &App) -> bool {
+    let Some(app) = cx.try_global::<LudriftApp>() else {
+        return false;
+    };
+    app.stays
+        && cx.windows().is_empty()
+        && app.asks.read(cx).is_empty()
+        && crate::play::work().is_empty()
+        && !crate::downloads::active()
+        && !ludrift_core::playing::anyone()
+}
+
+/// Restarts Ludrift into the version that's ready: `program`, its window program, starts once this
+/// one has quit (`tray`: in the tray, without its window). What's being installed stops, as at any
+/// quit; what was downloaded stays.
+pub fn restart(program: &std::path::Path, tray: bool, _cx: &mut App) {
+    if crate::updates::start_after_this(program, tray) {
+        QUIT.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Brings the main window forward (opening it when it's closed), at a game's page when asked; with

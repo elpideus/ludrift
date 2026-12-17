@@ -72,6 +72,7 @@ pub mod store_game;
 pub mod theme;
 pub mod tint;
 pub mod tray;
+pub mod updates;
 pub mod video;
 pub mod watch;
 pub mod ways;

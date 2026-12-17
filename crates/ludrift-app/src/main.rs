@@ -5,6 +5,8 @@
 //!     ludrift-gui --background    no window: for a game's notifications (a play session starts it)
 //!     ludrift-gui --play GAME     starts a game, with no window (its entry in the application menu)
 //!     ludrift-gui LINK            a ludrift:// link: a game's page (see the `open` module)
+//!     ludrift-gui --tray          no window, staying in the tray (a restart into a new version)
+//!     ludrift-gui --after PID     waits for PID to end first (the version it replaces)
 
 use gpui_kit::App;
 use ludrift_app::{app, open::Open, shell, theme};
@@ -27,7 +29,19 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let background = open.play.is_some() || std::env::args().skip(1).any(|a| a == "--background");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let tray = args.iter().any(|a| a == "--tray");
+    let background = open.play.is_some() || tray || args.iter().any(|a| a == "--background");
+    // started by an update in place of the older version: once that one has quit
+    if let Some(pid) = args
+        .iter()
+        .position(|a| a == "--after")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|p| p.parse::<u32>().ok())
+    {
+        ludrift_app::updates::wait_for_end(pid, std::time::Duration::from_secs(30));
+        ludrift_app::updates::RESTARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 
     // Without a display server gpui would run headless: no error, and no window. Say so instead.
     let has_screen = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
@@ -86,6 +100,6 @@ fn main() {
             theme::follow_accent(cx);
             ludrift_app::looks::follow(cx);
             shell::init(cx);
-            app::start(engine.clone(), inbox, background, open.clone(), cx);
+            app::start(engine.clone(), inbox, background, tray, open.clone(), cx);
         });
 }

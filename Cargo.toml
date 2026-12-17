@@ -16,6 +16,7 @@ default-members = [
     "crates/ludrift-mcp",
     "crates/ludrift-ipc",
     "crates/ludrift-cli",
+    "crates/ludrift-update",
 ]
 
 [workspace.package]
@@ -41,6 +42,7 @@ ludrift-shortcuts = { path = "crates/ludrift-shortcuts" }
 ludrift-verdict = { path = "crates/ludrift-verdict" }
 ludrift-buying = { path = "crates/ludrift-buying" }
 ludrift-library = { path = "crates/ludrift-library" }
+ludrift-update = { path = "crates/ludrift-update" }
 ludrift-detect = { path = "crates/ludrift-detect" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)
 ludrift-modules = { path = "crates/ludrift-modules", default-features = false }

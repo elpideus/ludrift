@@ -46,6 +46,8 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_runtimes::RuntimesModule));
     #[cfg(feature = "library")]
     list.push(Box::new(ludrift_library::LibraryModule));
+    #[cfg(feature = "update")]
+    list.push(Box::new(ludrift_update::UpdateModule));
     list
 }
 

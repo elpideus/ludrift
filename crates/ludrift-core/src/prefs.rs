@@ -31,6 +31,22 @@ impl Default for WhilePlaying {
     }
 }
 
+/// How Ludrift keeps itself up to date (a release installed from GitHub; one built from source
+/// updates with its source).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Updates {
+    /// New versions are downloaded and installed by themselves; each starts when Ludrift does.
+    #[default]
+    Automatic,
+    /// Ludrift tells when there is a new version; the user installs it.
+    Notify,
+    /// Ludrift never looks.
+    Off,
+}
+
 /// The preferences file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +75,8 @@ pub struct Prefs {
     /// The kinds of pictures (cover, hero, logo, icon) that come from SteamGridDB first, with your
     /// key; the stores' after it.
     pub art_from_steamgriddb: Vec<String>,
+    /// How Ludrift keeps itself up to date.
+    pub updates: Updates,
 }
 
 /// Where the preferences file is.
@@ -220,6 +238,7 @@ mod tests {
             },
             sync_folder: Some("/home/you/Sync".into()),
             art_from_steamgriddb: vec!["cover".into()],
+            updates: Updates::Notify,
         };
         p.save_to(&file).unwrap();
         assert_eq!(Prefs::load_from(&file), p);

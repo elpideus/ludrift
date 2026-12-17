@@ -236,6 +236,40 @@ fn stopping_an_install_asks_and_dont_stop_only_closes() {
     assert_eq!(px(&closed, RAIL_BLANK), DARK_ISLAND);
 }
 
+/// The Preset button in a game's settings, its "Save these settings as a preset…", and a spot of
+/// the name box that item opens (right of where the menu was).
+const PRESET_BUTTON: (f32, f32) = (573., 105.);
+const PRESET_SAVE: (f32, f32) = (650., 175.);
+const PRESET_NAME: (f32, f32) = (900., 142.);
+
+#[test]
+fn every_game_has_presets_and_a_new_one_is_named_first() {
+    // a game with no presets yet: the button is there all the same
+    let open = View {
+        pretend: true,
+        select: Some(2),
+        panel: Some(Panel::Game),
+        ..View::default()
+    };
+    let Ok(plain) = draw(open) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = plain.width() / WINDOW_SIZE.0 as u32;
+    let px =
+        |image: &RgbaImage, (x, y): (f32, f32)| hex(image, (x as u32) * scale, (y as u32) * scale);
+    assert_ne!(px(&plain, PRESET_BUTTON), DARK_FLYOUT);
+    assert_eq!(px(&plain, PRESET_NAME), DARK_FLYOUT);
+    // its menu's Save asks the name under it
+    let named = draw(View {
+        drag: Some((PRESET_BUTTON, PRESET_BUTTON)),
+        then_click: Some(PRESET_SAVE),
+        ..open
+    })
+    .unwrap();
+    assert_ne!(px(&named, PRESET_NAME), DARK_FLYOUT);
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

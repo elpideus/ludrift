@@ -1,7 +1,7 @@
 //! Your settings, in TOML files you can also edit by hand:
 //!
-//! - `~/.config/ludrift/settings.toml`: Ludrift's own options, your defaults for every game, and the presets
-//! - `~/.config/ludrift/games/<game>.toml`: one file per game, with its values and its preset changes
+//! - `~/.config/ludrift/settings.toml`: Ludrift's own options and your defaults for every game
+//! - `~/.config/ludrift/games/<game>.toml`: one file per game, with its values and its presets
 //!
 //! Saving changes only what was edited: comments, order and formatting stay as they are. The file
 //! before each save is kept in a `.backup` folder beside it (the last 20 per file).
@@ -23,7 +23,9 @@ pub enum NewGames {
     Defaults,
 }
 
-#[derive(Clone, Debug)]
+/// One of a game's presets: a whole set of its settings (its Proton, graphics, variables…), used
+/// in place of the game's settings while it's picked. A preset belongs to one game.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub id: String,
     pub name: String,
@@ -39,10 +41,6 @@ pub struct AppConfig {
     pub new_games: NewGames,
     /// your values for every game; a game's own value wins
     pub defaults: BTreeMap<String, Value>,
-    pub presets: Vec<Preset>,
-    /// the preset every game uses unless it has its own picked ([app] preset): the global quick
-    /// switch ("Streaming", "Battery")
-    pub preset: Option<String>,
     /// the mouse buttons Ludrift remaps through Input Remapper ([remap]): the mouse, and per button
     /// the key it presses and whether that's on
     pub remap: BTreeMap<String, Value>,
@@ -74,42 +72,15 @@ impl AppConfig {
             Some("defaults") => NewGames::Defaults,
             _ => NewGames::Suggested,
         };
-        let mut presets = Vec::new();
-        if let Some(t) = doc.get("presets").and_then(Item::as_table_like) {
-            for (id, item) in t.iter() {
-                let Some(p) = item.as_table_like() else {
-                    continue;
-                };
-                presets.push(Preset {
-                    id: id.to_string(),
-                    name: p
-                        .get("name")
-                        .and_then(Item::as_str)
-                        .unwrap_or(id)
-                        .to_string(),
-                    values: values_of(p.get("settings")),
-                });
-            }
-        }
         Ok(AppConfig {
             check_updates: flag("check_updates", true),
             auto_profile_updates: flag("auto_profile_updates", false),
             new_games,
             defaults: values_of(doc.get("defaults")),
-            presets,
-            preset: app
-                .and_then(|t| t.get("preset"))
-                .and_then(Item::as_str)
-                .filter(|s| !s.is_empty())
-                .map(String::from),
             remap: values_of(doc.get("remap")),
             path,
             doc,
         })
-    }
-
-    pub fn preset(&self, id: &str) -> Option<&Preset> {
-        self.presets.iter().find(|p| p.id == id)
     }
 
     pub fn set_option(&mut self, key: &str, v: Value) {
@@ -142,45 +113,6 @@ impl AppConfig {
             Some(v) => self.remap.insert(key.into(), v),
             None => self.remap.remove(key),
         };
-    }
-
-    /// Sets the global quick switch: the preset every game uses unless it has its own (`None`: no
-    /// preset).
-    pub fn set_global_preset(&mut self, id: Option<&str>) {
-        let app = table(&mut self.doc, &["app"]);
-        match id {
-            Some(id) => app.insert("preset", toml_edit::value(id)),
-            None => app.remove("preset"),
-        };
-        self.preset = id.map(String::from);
-    }
-
-    /// Adds or replaces a preset (its name and values).
-    pub fn put_preset(&mut self, p: Preset) {
-        let t = table(&mut self.doc, &["presets", &p.id]);
-        t.insert("name", toml_edit::value(p.name.as_str()));
-        // GSet's presets could be picked by the screen that's on; Ludrift's are picked by hand
-        t.remove("screen");
-        let mut st = Table::new();
-        for (k, v) in &p.values {
-            st.insert(k, toml_edit::value(v.to_toml()));
-        }
-        t.insert("settings", Item::Table(st));
-        match self.presets.iter_mut().find(|x| x.id == p.id) {
-            Some(slot) => *slot = p,
-            None => self.presets.push(p),
-        }
-    }
-
-    pub fn remove_preset(&mut self, id: &str) {
-        if let Some(t) = self
-            .doc
-            .get_mut("presets")
-            .and_then(Item::as_table_like_mut)
-        {
-            t.remove(id);
-        }
-        self.presets.retain(|p| p.id != id);
     }
 
     pub fn text(&self) -> String {
@@ -222,13 +154,14 @@ pub struct GameConfig {
     pub path: PathBuf,
     doc: DocumentMut,
     pub info: GameInfo,
+    /// the game's settings, without a preset
     pub values: BTreeMap<String, Value>,
-    /// this game's changes to the shared presets
-    pub presets: BTreeMap<String, BTreeMap<String, Value>>,
+    /// the game's presets ([presets.<id>]): each a whole set of its settings
+    pub presets: Vec<Preset>,
     /// suggestions you hid: the suggested value at the time (a different suggestion shows again)
     pub dismissed: BTreeMap<String, Value>,
-    /// a preset used whatever the screen
-    pub pinned: Option<String>,
+    /// the preset in use ([game] preset): its settings are the game's while it's picked
+    pub preset: Option<String>,
 }
 
 impl GameConfig {
@@ -252,9 +185,9 @@ impl GameConfig {
             doc: header.parse().expect("a comment is valid TOML"),
             info: GameInfo::default(),
             values: BTreeMap::new(),
-            presets: BTreeMap::new(),
+            presets: Vec::new(),
             dismissed: BTreeMap::new(),
-            pinned: None,
+            preset: None,
         };
         g.set_info(info);
         g
@@ -298,17 +231,24 @@ impl GameConfig {
             store: s("store"),
             store_id: s("store_id"),
         };
-        let mut presets = BTreeMap::new();
+        let mut presets = Vec::new();
         if let Some(t) = doc.get("presets").and_then(Item::as_table_like) {
             for (id, item) in t.iter() {
-                presets.insert(id.to_string(), values_of(Some(item)));
+                let Some(p) = item.as_table_like() else {
+                    continue;
+                };
+                presets.push(Preset {
+                    id: id.to_string(),
+                    name: p
+                        .get("name")
+                        .and_then(Item::as_str)
+                        .unwrap_or(id)
+                        .to_string(),
+                    values: values_of(p.get("settings")),
+                });
             }
         }
-        let pinned = doc
-            .get("pinned")
-            .and_then(Item::as_str)
-            .filter(|s| !s.is_empty())
-            .map(String::from);
+        let preset = s("preset");
         Ok(GameConfig {
             key,
             path: path.to_path_buf(),
@@ -316,7 +256,7 @@ impl GameConfig {
             values: values_of(doc.get("settings")),
             presets,
             dismissed: values_of(doc.get("dismissed")),
-            pinned,
+            preset,
             doc,
         })
     }
@@ -351,8 +291,32 @@ impl GameConfig {
         self.info = info;
     }
 
-    /// Sets or removes (None) one of this game's values.
+    pub fn preset(&self, id: &str) -> Option<&Preset> {
+        self.presets.iter().find(|p| p.id == id)
+    }
+
+    /// The preset in use, when it's one of the game's.
+    fn used(&self) -> Option<&Preset> {
+        self.preset.as_deref().and_then(|id| self.preset(id))
+    }
+
+    /// The game's settings in use: its preset's, else its own.
+    pub fn own(&self) -> &BTreeMap<String, Value> {
+        self.used().map_or(&self.values, |p| &p.values)
+    }
+
+    /// Sets or removes (None) one of the game's settings in use: in its preset while one is picked.
     pub fn set(&mut self, key: &str, v: Option<Value>) {
+        if let Some(id) = self.used().map(|p| p.id.clone()) {
+            set_in(&mut self.doc, &["presets", &id, "settings"], key, v.clone());
+            if let Some(p) = self.presets.iter_mut().find(|p| p.id == id) {
+                match v {
+                    Some(v) => p.values.insert(key.into(), v),
+                    None => p.values.remove(key),
+                };
+            }
+            return;
+        }
         set_in(&mut self.doc, &["settings"], key, v.clone());
         match v {
             Some(v) => self.values.insert(key.into(), v),
@@ -360,14 +324,48 @@ impl GameConfig {
         };
     }
 
-    /// Sets or removes this game's change to a preset.
-    pub fn set_preset(&mut self, preset: &str, key: &str, v: Option<Value>) {
-        set_in(&mut self.doc, &["presets", preset], key, v.clone());
-        let m = self.presets.entry(preset.into()).or_default();
-        match v {
-            Some(v) => m.insert(key.into(), v),
-            None => m.remove(key),
-        };
+    /// Adds or replaces one of the game's presets (its name and settings).
+    pub fn put_preset(&mut self, p: Preset) {
+        let t = table(&mut self.doc, &["presets", &p.id]);
+        t.insert("name", toml_edit::value(p.name.as_str()));
+        let mut st = Table::new();
+        for (k, v) in &p.values {
+            st.insert(k, toml_edit::value(v.to_toml()));
+        }
+        t.insert("settings", Item::Table(st));
+        match self.presets.iter_mut().find(|x| x.id == p.id) {
+            Some(slot) => *slot = p,
+            None => self.presets.push(p),
+        }
+    }
+
+    /// Deletes one of the game's presets; the game's own settings apply again if it was in use.
+    pub fn remove_preset(&mut self, id: &str) {
+        if let Some(t) = self
+            .doc
+            .get_mut("presets")
+            .and_then(Item::as_table_like_mut)
+        {
+            t.remove(id);
+        }
+        self.presets.retain(|p| p.id != id);
+        if self.preset.as_deref() == Some(id) {
+            self.use_preset(None);
+        }
+    }
+
+    /// Picks the preset in use (None: the game's own settings).
+    pub fn use_preset(&mut self, preset: Option<&str>) {
+        let t = table(&mut self.doc, &["game"]);
+        match preset {
+            Some(p) => {
+                t.insert("preset", toml_edit::value(p));
+            }
+            None => {
+                t.remove("preset");
+            }
+        }
+        self.preset = preset.map(String::from);
     }
 
     pub fn dismiss(&mut self, key: &str, v: Option<Value>) {
@@ -376,18 +374,6 @@ impl GameConfig {
             Some(v) => self.dismissed.insert(key.into(), v),
             None => self.dismissed.remove(key),
         };
-    }
-
-    pub fn pin(&mut self, preset: Option<&str>) {
-        match preset {
-            Some(p) => {
-                self.doc.insert("pinned", toml_edit::value(p));
-            }
-            None => {
-                self.doc.remove("pinned");
-            }
-        }
-        self.pinned = preset.map(String::from);
     }
 
     /// Adds a comment line above a setting (used by the import to say where a value came from).
@@ -593,16 +579,27 @@ mod tests {
         assert_eq!(g.values["render_scale"], Value::Int(75));
         g.set("render_scale", Some(Value::Int(67)));
         g.set("gamescope", None);
-        g.set_preset("work", "render_scale", Some(Value::Int(100)));
+        g.put_preset(Preset {
+            id: "work".into(),
+            name: "Work".into(),
+            values: [("render_scale".to_string(), Value::Int(100))].into(),
+        });
+        g.use_preset(Some("work"));
+        // while it's in use, a change goes into the preset; the game's own settings stay
+        g.set("gamescope", Some(Value::Bool(true)));
         g.save().unwrap();
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(
             saved.contains("# my notes") && saved.contains("# keep me"),
             "{saved}"
         );
-        assert!(saved.contains("render_scale = 67") && !saved.contains("gamescope"));
+        assert!(saved.contains("render_scale = 67"));
         let again = GameConfig::load(&file).unwrap();
-        assert_eq!(again.presets["work"]["render_scale"], Value::Int(100));
+        assert_eq!(again.preset.as_deref(), Some("work"));
+        assert_eq!(again.preset("work").unwrap().name, "Work");
+        assert_eq!(again.own()["render_scale"], Value::Int(100));
+        assert_eq!(again.own()["gamescope"], Value::Bool(true));
+        assert!(!again.values.contains_key("gamescope"));
         assert_eq!(
             std::fs::read_dir(p.games().join(".backup"))
                 .unwrap()
@@ -615,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn app_file_presets() {
+    fn app_file_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let p = paths(dir.path());
         let mut app = AppConfig::load(&p).unwrap();
@@ -623,17 +620,9 @@ mod tests {
             !app.auto_profile_updates,
             "profile updates are manual by default"
         );
-        app.put_preset(Preset {
-            id: "work".into(),
-            name: "Work".into(),
-            values: [("refresh_rate".to_string(), Value::Int(60))].into(),
-        });
         app.set_default("mangohud", Some(Value::Bool(true)));
-        app.set_global_preset(Some("work"));
         app.save().unwrap();
         let again = AppConfig::load(&p).unwrap();
-        assert_eq!(again.preset("work").unwrap().name, "Work");
-        assert_eq!(again.preset.as_deref(), Some("work"));
         assert_eq!(again.defaults["mangohud"], Value::Bool(true));
     }
 }

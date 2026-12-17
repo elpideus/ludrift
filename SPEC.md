@@ -55,9 +55,11 @@ Ludrift uses GSet's words everywhere: code, docs and interface.
 
 - **Profile:** what the community knows about a game (names, store IDs, notes, which settings apply,
   suggested values with a reason). Profiles never hold anyone's values.
-- **Preset:** a named set of values, **picked by hand**: per game ("Quality" or "Performance") or as a
-  global quick switch ("Streaming", "Battery"). Community profiles can include presets (for example
-  "Steam Deck"). There is no automatic choice by screen.
+- **Preset:** a named, complete set of **one game's** settings (its Proton build, graphics settings,
+  environment variables, arguments), **picked by hand** in that game's settings ("Quality",
+  "Performance"). A preset belongs to its game: there is no global preset and no preset shared between
+  games. Community profiles can offer presets for their game (for example "Steam Deck"). There is no
+  automatic choice by screen.
 - **Runner:** how a game is started (Steam, umu, native, Twintail…).
 
 ## 4. Architecture
@@ -310,7 +312,7 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
   Ludrift's current settings, so settings change without restarting Steam. Non-Steam games are started
   by Ludrift with the same engine.
 - **Layers**, each overriding the one before: Ludrift's defaults (change nothing) → your defaults → the
-  game's values → the preset in use, if any. A **Changed** view lists what differs, with reset buttons. **v1**
+  game's values: those of its preset in use, else its own. While a preset is picked, changes go into it. A **Changed** view lists what differs, with reset buttons. **v1**
 - **Settings carried over from GSet:** Gamescope (output, render scale or fixed render size, upscaler,
   refresh rate, adaptive sync, fullscreen, clipboard, extra args), game start resolution, VSync, frame
   cap, MangoHud (and starting it hidden), OBS capture hook, graphics API, DLSS preset, low latency,

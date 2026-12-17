@@ -2,8 +2,9 @@
 //!
 //!     /home/you/.local/bin/ludrift-run %command%
 //!
-//! It finds the game, picks the preset for the screen that's on, builds the command from the game's
-//! settings and replaces itself with it: nothing of Ludrift keeps running while you play.
+//! It finds the game, takes the preset picked in its settings (or the one asked for), builds the
+//! command from the game's settings and replaces itself with it: nothing of Ludrift keeps running
+//! while you play.
 
 use ludrift_settings::config::{self, AppConfig, GameConfig};
 use ludrift_settings::fixes::{self, FixContext};
@@ -391,16 +392,23 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         });
     let schema = Schema::of(profile, runner);
     let screens = screen::screens();
-    let (preset, why) = resolve::pick_preset(&app, &game, profile, o.preset.as_deref());
+    let (preset, why) = resolve::pick_preset(&game, profile, o.preset.as_deref());
     let values = resolve::resolve(&schema, &app, &game, profile, preset.as_deref());
     let host = Host::detect(paths);
     let p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
+    let name = |id: &str| {
+        game.preset(id)
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                profile
+                    .and_then(|p| p.presets.get(id))
+                    .map(|p| p.name.clone())
+            })
+            .unwrap_or_else(|| id.into())
+    };
     let preset_text = match (&preset, &why) {
-        (Some(id), PresetWhy::Global) => {
-            format!("preset {} (quick switch)", preset_name(&app, id))
-        }
-        (Some(id), PresetWhy::Pinned) => format!("preset {} (pinned)", preset_name(&app, id)),
-        (Some(id), _) => format!("preset {} (asked for)", preset_name(&app, id)),
+        (Some(id), PresetWhy::Asked) => format!("preset {} (asked for)", name(id)),
+        (Some(id), _) => format!("preset {}", name(id)),
         (None, _) => "no preset".into(),
     };
 
@@ -542,12 +550,6 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         );
     }
     run(&p, false)
-}
-
-fn preset_name(app: &AppConfig, id: &str) -> String {
-    app.preset(id)
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| id.into())
 }
 
 /// Started from Steam: back to the desktop's environment, which steam.sh keeps in SYSTEM_*, so

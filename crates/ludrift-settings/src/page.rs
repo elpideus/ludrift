@@ -56,7 +56,7 @@ pub struct Item {
     pub suggestion: Option<Suggestion>,
 }
 
-/// A preset the game can use: yours, or one its community profile offers.
+/// A preset the game can use: one of its own, or one its community profile offers.
 #[derive(Debug, Serialize)]
 pub struct PresetInfo {
     pub id: String,
@@ -90,10 +90,8 @@ pub struct Page {
     pub update: Option<ProfileUpdate>,
     /// The profile was updated and `profiles undo` can bring the one before back.
     pub undo_update: bool,
-    /// The preset in use (picked by hand, or none).
+    /// The preset in use (None: the game's own settings).
     pub preset: Option<String>,
-    /// The preset this game picked (else the one for every game applies).
-    pub pinned: Option<String>,
     /// The presets this game can pick.
     pub presets: Vec<PresetInfo>,
     pub groups: Vec<Group>,
@@ -277,9 +275,8 @@ fn page_of(
 ) -> Page {
     let profile = profile_for(profiles, game);
     let schema = Schema::of(profile, Runner::of(&game.info));
-    // the game's own pick, else the global quick switch
-    let preset = game.pinned.as_deref().or(app.preset.as_deref());
-    let resolved = resolve::resolve(&schema, app, game, profile, preset);
+    let picked = resolve::pick_preset(game, profile, None).0;
+    let resolved = resolve::resolve(&schema, app, game, profile, picked.as_deref());
     // what the game's folder and the PC allow (smart filtering): for the page only
     let facts = crate::facts::facts(
         install_dir(game)
@@ -293,7 +290,7 @@ fn page_of(
     let settings = schema
         .settings
         .iter()
-        .filter(|d| !d.hidden || game.values.contains_key(&d.key))
+        .filter(|d| !d.hidden || game.own().contains_key(&d.key))
         .map(|d| Item {
             value: resolved.get(&d.key),
             source: resolved
@@ -301,7 +298,7 @@ fn page_of(
                 .get(&d.key)
                 .cloned()
                 .unwrap_or(Source::Default),
-            own: game.values.get(&d.key).cloned(),
+            own: game.own().get(&d.key).cloned(),
             applies: schema.applies(&d.key, &known),
             suggestion: profile
                 .filter(|_| open.contains(&d.key))
@@ -325,8 +322,7 @@ fn page_of(
         update: None,
         undo_update: false,
         preset: resolved.preset,
-        pinned: game.pinned.clone(),
-        presets: app
+        presets: game
             .presets
             .iter()
             .map(|p| PresetInfo {
@@ -339,7 +335,7 @@ fn page_of(
                 profile
                     .into_iter()
                     .flat_map(|p| &p.presets)
-                    .filter(|(id, _)| app.preset(id).is_none())
+                    .filter(|(id, _)| game.preset(id).is_none())
                     .map(|(id, p)| PresetInfo {
                         id: id.clone(),
                         name: p.name.clone(),
@@ -400,6 +396,7 @@ pub fn set(
         None => new_game(paths, &app, &profiles, which)?,
     };
     let schema = Schema::of(profile_for(&profiles, &game), Runner::of(&game.info));
+    // while one of its presets is picked, a change goes into it
     for (key, v) in values {
         if schema.get(key).is_none() {
             return Err(format!(
@@ -419,7 +416,8 @@ pub fn set(
     Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
 }
 
-/// Removes some (or all) of a game's own values, so they follow the defaults again.
+/// Removes some (or all) of a game's own values (its preset's, while one is picked), so they
+/// follow the defaults again.
 pub fn reset(paths: &Paths, which: &Which, keys: &[String]) -> Result<Page, String> {
     let app = AppConfig::load(paths)?;
     let profiles = profiles(paths);
@@ -427,7 +425,7 @@ pub fn reset(paths: &Paths, which: &Which, keys: &[String]) -> Result<Page, Stri
         return view(paths, which);
     };
     let keys: Vec<String> = if keys.is_empty() {
-        game.values.keys().cloned().collect()
+        game.own().keys().cloned().collect()
     } else {
         keys.to_vec()
     };

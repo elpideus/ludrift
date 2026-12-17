@@ -19,7 +19,8 @@ the PC.
 
 The shot tool reads the real library; point `LUDRIFT_LIBRARY` at a scratch database and
 `LUDRIFT_CONFIG_DIR` at a scratch folder to keep your own files out of it. `game` opens the selected
-game's settings panel, `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
+game's settings panel (with `pretend`, the selected pretend game is an Epic game, so it opens there
+too), `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
 `SHOT_WAIT=seconds` lets the network answer longer before the picture (the Store, a game's news and
 prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click,
 `SHOT_THEN_SCROLL` after it, and `SHOT_THEN_CLICK=x,y` clicks again once the first click has had its

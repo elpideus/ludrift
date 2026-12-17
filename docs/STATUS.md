@@ -41,7 +41,7 @@
   before). **Share** in a game's settings copies the game's settings as a profile, saves it to a
   file, or opens GitHub with it filled in (a new file, or an issue for a change); only settings
   profiles may suggest go in, nothing that names this PC's paths or programs. Commands: `profiles
-  update | list | take | undo | draft | export | automatic`, `settings preset`; `ludrift-run
+  update | list | take | undo | draft | export | automatic`, `presets pick | save | rename | delete`; `ludrift-run
   --sign` and `--new-profiles-key` for the repository's checks. The repository holds GSet's 12
   profiles, the format and a short guide, the CC BY-SA 4.0 license, and the checks (they build the
   checker from Ludrift's code on GitHub, then bundle and sign on `main`). The signing key is in
@@ -306,7 +306,7 @@
 - **Changed** (a game's settings, beside Undo): only what differs from Ludrift's defaults, each with
   its reset button.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:
-  presets picked by hand (per game, or a global quick switch); **smart filtering** (settings the game
+  per-game presets picked by hand (see "Presets" below); **smart filtering** (settings the game
   or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
@@ -387,6 +387,16 @@
   installed game in or around it, and legendary's resume file. Steam: a first download only (never
   fully installed, no depot in place, no build), deleted like an uninstall. GOG can't tell yet: a
   stopped gogdl download leaves a folder that names no game.
+- **Presets, per game** (your answer of 17 Dec 2026: a preset is one game's, there's no global
+  one): a preset is a named, whole set of a game's settings (its Proton, graphics, variables,
+  arguments) in the game's own file (`[presets.<id>]`, the one picked in `[game] preset`). The
+  game's settings show "Preset: None" on every game; its menu picks None (the game's own settings),
+  one of its presets or one its profile offers (copied into the game's presets on picking, over its
+  own settings so its Proton and variables come along), and has "Save these settings as a
+  preset…", "Rename …" and "Delete …" (asked first). While a preset is picked, every change goes
+  into it; None brings the game's own settings back as they were. `presets pick | save | rename |
+  delete`; `ludrift-run --preset=` picks one for a launch. Ludrift's settings have no preset of
+  their own, and sync no longer keeps one per computer.
 - **Twintail's Update** (Settings, Stores): Ludrift asks GitHub for Twintail's newest release (at
   most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
   Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
@@ -425,7 +435,7 @@
 
 ## Checks
 
-456 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+460 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

@@ -246,6 +246,16 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     );
                 }
                 l.selected = Some(view.select.unwrap_or(1));
+                // its settings open (an Epic game's: its settings file is made on the first change)
+                if view.panel == Some(Panel::Game) {
+                    let id = view.select.unwrap_or(1);
+                    let name = ["Cuphead", "Syberia", "Warframe"][(id as usize - 1).min(2)];
+                    l.info = serde_json::from_value(serde_json::json!({ "id": id, "name": name,
+                        "stores": ["epic"], "installed": true, "playtime_minutes": 41,
+                        "copies": [{ "store": "epic", "store_id": name.to_lowercase(),
+                            "installed": true, "install_dir": null, "size_bytes": null }] }))
+                    .ok();
+                }
                 cx.notify();
             })
         });

@@ -1,7 +1,8 @@
-//! Settings → Compatibility: the Proton builds Windows games run with. The default one, newer
-//! builds of the sources this PC has builds from (Update brings one, and removes the older builds
-//! no game names), the builds here, and more to get from each source (GE-Proton, UMU-Proton,
-//! DW-Proton…). The engine's `runtimes` actions do the work; progress comes from the jobs model.
+//! Settings → Proton and Wine: the Proton builds Windows games run with. One card holds the default
+//! build, newer builds of the sources this PC has builds from (Update brings one, and removes the
+//! older builds no game names) and the builds here; a second ([`ProtonSources`]) folds out each
+//! source (GE-Proton, UMU-Proton, DW-Proton…) to its releases, each with a Get button. The engine's
+//! `runtimes` actions do the work; progress comes from the jobs model.
 
 use crate::data;
 use crate::downloads::error_note;
@@ -11,7 +12,7 @@ use crate::jobs::Jobs;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, ParentElement, Render,
     SharedString, Window, div, prelude::*, px,
@@ -19,12 +20,9 @@ use gpui_kit::{
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-/// Releases of a source shown under "Get a build".
-const SHOWN: usize = 4;
 
 #[derive(Clone, Debug, Deserialize)]
 struct Build {
@@ -87,6 +85,13 @@ struct Kept {
     games: Vec<String>,
 }
 
+/// A source's releases, once asked for.
+enum Listed {
+    Looking,
+    Got(Vec<Release>),
+    Failed(String),
+}
+
 pub struct ProtonBuilds {
     engine: Arc<Engine>,
     jobs: Entity<Jobs>,
@@ -95,10 +100,9 @@ pub struct ProtonBuilds {
     chosen: Option<String>,
     default_now: Option<String>,
     sources: Vec<Source>,
-    /// The source whose releases "Get a build" shows.
-    source: String,
-    releases: Vec<Release>,
-    releases_error: Option<String>,
+    /// The sources folded out, and the releases of each asked for so far.
+    open: BTreeSet<String>,
+    releases: BTreeMap<String, Listed>,
     updates: Vec<Update>,
     /// The games that name each build.
     used: BTreeMap<String, Vec<String>>,
@@ -120,9 +124,8 @@ impl ProtonBuilds {
             chosen: None,
             default_now: None,
             sources: Vec::new(),
-            source: "ge-proton".into(),
-            releases: Vec::new(),
-            releases_error: None,
+            open: BTreeSet::new(),
+            releases: BTreeMap::new(),
             updates: Vec::new(),
             used: BTreeMap::new(),
             busy: None,
@@ -131,7 +134,6 @@ impl ProtonBuilds {
             error: None,
         };
         s.load(cx);
-        s.load_releases(cx);
         data::call(
             &s.engine,
             "runtimes.sources",
@@ -147,16 +149,16 @@ impl ProtonBuilds {
     /// The words the settings' search finds this by.
     pub fn words(&self) -> Vec<String> {
         let mut w: Vec<String> = self.builds.iter().map(|b| b.name.clone()).collect();
-        w.extend(self.sources.iter().map(|s| s.name.clone()));
-        w.extend(
-            [
-                "proton-builds-default",
-                "proton-builds-get-title",
-                "prefs-panel-shared",
-            ]
-            .map(|id| t(id).to_string()),
-        );
+        w.extend(["proton-builds-default", "prefs-panel-shared"].map(|id| t(id).to_string()));
         w
+    }
+
+    /// The words "Get a build" is found by: the sources and what they're for.
+    pub fn source_words(&self) -> Vec<String> {
+        self.sources
+            .iter()
+            .flat_map(|s| [s.name.clone(), about(&s.id)])
+            .collect()
     }
 
     /// What's here, the default, what games use, the updates (the network, kept for an hour).
@@ -213,30 +215,42 @@ impl ProtonBuilds {
         );
     }
 
-    fn load_releases(&self, cx: &mut Context<Self>) {
+    fn load_releases(&mut self, source: String, cx: &mut Context<Self>) {
+        self.releases
+            .entry(source.clone())
+            .or_insert(Listed::Looking);
         data::call(
             &self.engine,
             "runtimes.available",
-            json!({ "source": self.source }),
+            json!({ "source": source }),
             cx,
-            |this: &mut ProtonBuilds, r: Result<Vec<Release>, String>, _| match r {
-                Ok(list) => {
-                    this.releases = list;
-                    this.releases_error = None;
-                }
-                Err(e) => {
-                    this.releases = Vec::new();
-                    this.releases_error = Some(e);
-                }
+            move |this: &mut ProtonBuilds, r: Result<Vec<Release>, String>, _| {
+                let listed = match r {
+                    Ok(list) => Listed::Got(list),
+                    Err(e) => Listed::Failed(e),
+                };
+                this.releases.insert(source, listed);
             },
         );
     }
 
-    fn pick_source(&mut self, id: String, cx: &mut Context<Self>) {
-        self.source = id;
-        self.releases = Vec::new();
-        self.releases_error = None;
-        self.load_releases(cx);
+    /// The lists asked for so far again, to show what's here now (kept for an hour: no network).
+    fn reload_releases(&mut self, cx: &mut Context<Self>) {
+        let asked: Vec<String> = self.releases.keys().cloned().collect();
+        for source in asked {
+            self.load_releases(source, cx);
+        }
+    }
+
+    /// Folds a source out (asking for its releases the first time, or after a failure) or in.
+    fn toggle(&mut self, source: String, cx: &mut Context<Self>) {
+        if !self.open.remove(&source) {
+            self.open.insert(source.clone());
+            if !matches!(self.releases.get(&source), Some(Listed::Got(_))) {
+                self.releases.remove(&source);
+                self.load_releases(source, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -253,21 +267,21 @@ impl ProtonBuilds {
         );
     }
 
-    /// Fetches one release of the source shown.
-    fn get(&mut self, name: String, cx: &mut Context<Self>) {
+    /// Fetches one release of a source.
+    fn get(&mut self, source: String, name: String, cx: &mut Context<Self>) {
         self.busy = Some(name.clone());
         self.note = None;
         self.error = None;
         data::call(
             &self.engine,
             "runtimes.install",
-            json!({ "source": self.source, "name": name }),
+            json!({ "source": source, "name": name }),
             cx,
             |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
                 this.busy = None;
                 this.error = r.err();
                 this.load(cx);
-                this.load_releases(cx);
+                this.reload_releases(cx);
             },
         );
         cx.notify();
@@ -290,7 +304,7 @@ impl ProtonBuilds {
                     Err(e) => this.error = Some(e),
                 }
                 this.load(cx);
-                this.load_releases(cx);
+                this.reload_releases(cx);
             },
         );
         cx.notify();
@@ -306,42 +320,40 @@ impl ProtonBuilds {
             |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
                 this.error = r.err();
                 this.load(cx);
-                this.load_releases(cx);
+                this.reload_releases(cx);
             },
         );
     }
 
     /// A release on its way: its name, how far, a bar.
-    fn progress(&self, name: &str, cx: &App) -> AnyElement {
+    fn progress(&self, name: &str, cx: &App) -> gpui_kit::Div {
         let fraction = self.jobs.read(cx).get(name).map_or(0.0, |j| j.fraction());
-        help::plain(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .w_full()
-                .child(div().text_xs().child(tf(
-                    "prefs-panel-installing",
-                    &[
-                        ("name", name.into()),
-                        ("percent", (fraction * 100.0).round().into()),
-                    ],
-                )))
-                .child(
-                    div()
-                        .h(px(6.))
-                        .w_full()
-                        .rounded_full()
-                        .bg(theme::control())
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                .bg(theme::accent())
-                                .w(gpui_kit::relative(fraction)),
-                        ),
-                ),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .child(div().text_xs().child(tf(
+                "prefs-panel-installing",
+                &[
+                    ("name", name.into()),
+                    ("percent", (fraction * 100.0).round().into()),
+                ],
+            )))
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme::control())
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(theme::accent())
+                            .w(gpui_kit::relative(fraction)),
+                    ),
+            )
     }
 
     /// The default build, picked from the Proton builds here.
@@ -396,97 +408,160 @@ impl ProtonBuilds {
         )
     }
 
-    /// The source picker, its site and what its builds are for; then its recent releases.
-    fn get_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        let offered: Vec<Source> = self
-            .sources
-            .iter()
-            .filter(|s| s.kind == "proton")
-            .cloned()
-            .collect();
-        let shown = offered.iter().find(|s| s.id == self.source).cloned();
-        let entity = cx.entity().downgrade();
-        let current = self.source.clone();
-        let menu_sources = offered.clone();
-        let picker = Button::new("proton-source")
-            .outline()
-            .small()
-            .label(
-                shown
-                    .as_ref()
-                    .map_or_else(|| self.source.clone(), |s| s.name.clone()),
-            )
-            .dropdown_menu(move |mut menu, _, _| {
-                for s in &menu_sources {
-                    let entity = entity.clone();
-                    let id = s.id.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(s.name.clone())
-                            .checked(s.id == current)
-                            .on_click(move |_, _, cx| {
-                                entity
-                                    .update(cx, |p, cx| p.pick_source(id.clone(), cx))
-                                    .ok();
-                            }),
-                    );
+    /// Each Proton source on a row that folds out to its releases: Get, or Here.
+    pub fn sources_part(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for src in self.sources.iter().filter(|s| s.kind == "proton") {
+            let open = self.open.contains(&src.id);
+            let here = self
+                .builds
+                .iter()
+                .filter(|b| b.from.as_deref() == Some(src.id.as_str()))
+                .count();
+            let id = src.id.clone();
+            rows.push(
+                div()
+                    .id(ElementId::from(SharedString::from(format!(
+                        "source-{}",
+                        src.id
+                    ))))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_h(px(48.))
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(theme::edge())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(id.clone(), cx)))
+                    .child(
+                        Icon::new(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .small()
+                        .text_color(theme::text_dim()),
+                    )
+                    .child(
+                        Label::new(format!("source-{}-name", src.id), src.name.clone())
+                            .detail(about(&src.id))
+                            .badge(
+                                (here > 0).then(|| {
+                                    tf("proton-builds-here-count", &[("count", here.into())])
+                                }),
+                                false,
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(tf(
+                                "proton-builds-from",
+                                &[("site", src.site.as_str().into())],
+                            )),
+                    )
+                    .into_any_element(),
+            );
+            if !open {
+                continue;
+            }
+            match self.releases.get(&src.id) {
+                None | Some(Listed::Looking) => {
+                    rows.push(inner_note(t("proton-builds-looking"), theme::text_dim()))
                 }
-                menu
-            });
-        let about = tf(&format!("proton-builds-about-{}", self.source), &[]);
-        let site = shown
-            .as_ref()
-            .map(|s| tf("proton-builds-from", &[("site", s.site.as_str().into())]))
-            .unwrap_or_default();
-        rows.push(help::row(
-            Label::new("proton-get", t("proton-builds-get-title")),
+                Some(Listed::Failed(e)) => rows.push(inner_note(e.clone(), theme::danger())),
+                Some(Listed::Got(list)) if list.is_empty() => {
+                    rows.push(inner_note(t("proton-builds-none"), theme::text_dim()))
+                }
+                Some(Listed::Got(list)) => {
+                    for (n, r) in list.iter().enumerate() {
+                        rows.push(self.release_row(&src.id, r, n == 0, cx));
+                    }
+                }
+            }
+        }
+        help::rows().children(rows).into_any_element()
+    }
+
+    /// One release of a folded-out source: its name, date and size, then Get or Here.
+    fn release_row(
+        &self,
+        source: &str,
+        r: &Release,
+        newest: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.busy.as_deref() == Some(r.name.as_str()) {
+            return inner(self.progress(&r.name, cx)).into_any_element();
+        }
+        let detail = [r.published.clone(), data::size(r.size_bytes)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let control: AnyElement = if r.installed {
+            div()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(t("proton-builds-here"))
+                .into_any_element()
+        } else {
+            let (source, name) = (source.to_string(), r.name.clone());
+            Button::new(ElementId::from(SharedString::from(format!(
+                "get-{}",
+                r.name
+            ))))
+            .small()
+            .icon(IconName::Plus)
+            .label(t("proton-builds-get"))
+            .disabled(self.busy.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| this.get(source.clone(), name.clone(), cx)))
+            .into_any_element()
+        };
+        inner(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(div().text_xs().text_color(theme::text_dim()).child(site))
-                .child(picker),
-        ));
-        rows.push(help::note(about, theme::text_dim()));
-        if let Some(e) = &self.releases_error {
-            rows.push(help::note(e.clone(), theme::danger()));
-        }
-        for r in self.releases.iter().take(SHOWN) {
-            if self.busy.as_deref() == Some(r.name.as_str()) {
-                rows.push(self.progress(&r.name, cx));
-                continue;
-            }
-            let detail = [r.published.clone(), data::size(r.size_bytes)]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let control: AnyElement = if r.installed {
-                div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(t("proton-builds-here"))
-                    .into_any_element()
-            } else {
-                let name = r.name.clone();
-                Button::new(ElementId::from(SharedString::from(format!(
-                    "get-{}",
-                    r.name
-                ))))
-                .small()
-                .icon(IconName::Plus)
-                .label(t("proton-builds-get"))
-                .disabled(self.busy.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| this.get(name.clone(), cx)))
-                .into_any_element()
-            };
-            rows.push(help::row(
-                Label::new(format!("release-{}", r.name), r.name.clone()).detail(detail),
-                control,
-            ));
-        }
-        rows
+                .gap_3()
+                .child(
+                    Label::new(format!("release-{}", r.name), r.name.clone())
+                        .detail(detail)
+                        .badge(newest.then(|| t("proton-builds-newest")), true),
+                )
+                .child(div().flex_none().child(control)),
+        )
+        .min_h(px(48.))
+        .into_any_element()
     }
+}
+
+/// What a source's builds are for.
+fn about(source: &str) -> String {
+    tf(&format!("proton-builds-about-{source}"), &[])
+}
+
+/// A row under a folded-out source, in line with its name.
+fn inner(child: impl IntoElement) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .pl(px(38.))
+        .pr_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(child)
+}
+
+/// A line of text under a folded-out source.
+fn inner_note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElement {
+    inner(div().text_xs().text_color(color).child(text.into())).into_any_element()
 }
 
 /// What an update did, in a line.
@@ -536,7 +611,7 @@ impl Render for ProtonBuilds {
         // newer builds of the sources this PC has builds from
         for u in self.updates.clone() {
             if self.busy.as_deref() == Some(u.newest.name.as_str()) {
-                rows.push(self.progress(&u.newest.name, cx));
+                rows.push(help::plain(self.progress(&u.newest.name, cx)));
                 continue;
             }
             let detail = tf(
@@ -625,7 +700,6 @@ impl Render for ProtonBuilds {
                 div().children(remove),
             ));
         }
-        rows.extend(self.get_rows(cx));
         // worth a line from a hundred megabytes on
         if self.shared > 100_000_000 {
             rows.push(help::row(
@@ -638,5 +712,23 @@ impl Render for ProtonBuilds {
             ));
         }
         help::rows().children(rows)
+    }
+}
+
+/// Settings → Proton and Wine → Get a build: the sources' fold-outs, drawn from [`ProtonBuilds`].
+pub struct ProtonSources {
+    builds: Entity<ProtonBuilds>,
+}
+
+impl ProtonSources {
+    pub fn new(builds: Entity<ProtonBuilds>, cx: &mut Context<Self>) -> ProtonSources {
+        cx.observe(&builds, |_, _, cx| cx.notify()).detach();
+        ProtonSources { builds }
+    }
+}
+
+impl Render for ProtonSources {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.builds.update(cx, |b, cx| b.sources_part(cx))
     }
 }

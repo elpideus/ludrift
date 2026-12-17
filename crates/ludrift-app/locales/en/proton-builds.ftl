@@ -18,6 +18,10 @@ proton-builds-get-title = Get a build
 proton-builds-from = From { $site }
 proton-builds-get = Get
 proton-builds-here = Here
+proton-builds-here-count = { $count } here
+proton-builds-newest = Newest
+proton-builds-looking = Looking for builds…
+proton-builds-none = No builds listed.
 
 ## What each source's builds are for
 proton-builds-about-ge-proton = Valve's Proton with extra fixes and media codecs. A good first choice.

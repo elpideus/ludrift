@@ -197,6 +197,7 @@ pub struct PrefsPanel {
     position: drag::Position,
     /// Settings → Compatibility: the Proton builds.
     proton: Entity<crate::proton_builds::ProtonBuilds>,
+    proton_sources: Entity<crate::proton_builds::ProtonSources>,
     /// The tab shown.
     pub tab: Tab,
     /// The search box (made on the first draw: an input needs the window), and what's in it.
@@ -233,6 +234,8 @@ impl PrefsPanel {
         let profiles = cx.new(|cx| crate::more_settings::ProfileSettings::new(engine.clone(), cx));
         let proton =
             cx.new(|cx| crate::proton_builds::ProtonBuilds::new(engine.clone(), jobs.clone(), cx));
+        let proton_sources =
+            cx.new(|cx| crate::proton_builds::ProtonSources::new(proton.clone(), cx));
         let panel = PrefsPanel {
             engine,
             downloads,
@@ -250,6 +253,7 @@ impl PrefsPanel {
             error: None,
             position: drag::Position::default(),
             proton,
+            proton_sources,
             tab: Tab::Library,
             search: None,
             query: String::new(),
@@ -816,17 +820,29 @@ impl PrefsPanel {
         )
     }
 
-    /// Proton: the default build, updates, the builds here, more to get, the shared files.
-    fn compatibility(&self, cx: &mut Context<Self>) -> Group {
+    /// Proton: the default build, updates, the builds here, the shared files; then each source's
+    /// builds to get.
+    fn compatibility(&self, cx: &mut Context<Self>) -> [Group; 2] {
         let words = self.proton.read(cx).words();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        Group::new(
-            Tab::Compatibility,
-            t("prefs-panel-compatibility"),
-            "prefs-find-compatibility",
-            &words,
-            self.proton.clone(),
-        )
+        let more = self.proton.read(cx).source_words();
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        [
+            Group::new(
+                Tab::Compatibility,
+                t("prefs-panel-compatibility"),
+                "prefs-find-compatibility",
+                &words,
+                self.proton.clone(),
+            ),
+            Group::new(
+                Tab::Compatibility,
+                t("proton-builds-get-title"),
+                "prefs-find-compatibility",
+                &more,
+                self.proton_sources.clone(),
+            ),
+        ]
     }
 
     /// How the window looks: its mode, how much it moves, how close together things are.
@@ -1004,7 +1020,7 @@ impl PrefsPanel {
         ));
         all.extend(self.while_playing(cx));
         all.push(self.stores(cx));
-        all.push(self.compatibility(cx));
+        all.extend(self.compatibility(cx));
         all.push(Group::new(
             Tab::Sync,
             t("more-settings-sync-title"),

@@ -296,8 +296,9 @@
   older builds no game names (own settings or presets: `settings builds`) go with their prepared
   prefixes, the ones games name stay, and the default build follows. Settings → Proton and Wine:
   the default build (newest GE-Proton, or one picked), updates, the builds here with the games that
-  use them, and "Get a build" with a source picker, what its builds are for, and its four newest
-  releases. Wine builds are left out of games' Proton lists: umu and Steam start games with Proton
+  use them; then "Get a build": each Proton source on its own row (what its builds are for, its
+  site, how many are here) that folds out to its last 30 releases, each with Get, or Here. A
+  source's list is asked for when it first folds out, and kept for an hour. Wine builds are left out of games' Proton lists: umu and Steam start games with Proton
   only. `runtimes ensure` fetches the build a game names when it isn't here (a recent release, or
   an older one by its tag), one install at a time between Ludrift's processes.
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
@@ -456,7 +457,7 @@
 
 ## Checks
 
-467 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+468 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

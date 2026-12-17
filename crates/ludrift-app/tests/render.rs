@@ -305,6 +305,55 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
     assert_ne!(hex(&image, x as u32 * scale, y as u32 * scale), DARK_FLYOUT);
 }
 
+// Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
+const SETTINGS_FIND: (f32, f32) = (600., 85.);
+const RTSP_SOURCE: (f32, f32) = (784., 600.);
+// under that card: the panel's colour, or the source's releases once it folds out
+const UNDER_SOURCES: (f32, f32) = (1000., 680.);
+
+#[test]
+fn a_source_folds_out_to_its_releases() {
+    // two releases, kept as if fetched a moment ago: nothing asks the network
+    let cache = scratch().join("CACHE/runtimes");
+    std::fs::create_dir_all(&cache).unwrap();
+    let release = |n: u32| {
+        serde_json::json!({
+            "tag_name": format!("proton-rtsp-11.0-{n}"),
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [{
+                "name": format!("proton-rtsp-11.0-{n}.tar.gz"),
+                "size": 500_000_000u64,
+                "browser_download_url": "https://example.invalid/proton-rtsp.tar.gz",
+            }],
+        })
+    };
+    std::fs::write(
+        cache.join("proton-rtsp.30.json"),
+        serde_json::json!([release(2), release(1)]).to_string(),
+    )
+    .unwrap();
+    let under = |open: bool| {
+        let image = draw(View {
+            empty: true,
+            panel: Some(Panel::Settings),
+            drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
+            keys: &["s", "a", "r", "e", "k"],
+            then_click: open.then_some(RTSP_SOURCE),
+            ..View::default()
+        })
+        .ok()?;
+        let scale = image.width() / WINDOW_SIZE.0 as u32;
+        let (x, y) = UNDER_SOURCES;
+        Some(hex(&image, x as u32 * scale, y as u32 * scale))
+    };
+    let Some(folded) = under(false) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert_eq!(folded, DARK_FLYOUT);
+    assert_ne!(under(true).unwrap(), DARK_FLYOUT);
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

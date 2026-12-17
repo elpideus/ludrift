@@ -94,6 +94,217 @@ fn eval_within(page: &str, expression: &str, limit: Duration) -> Result<Value, S
     }
 }
 
+/// One debugging session with a Steam page, for calls that build on each other.
+struct Session {
+    ws: tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    id: u64,
+}
+
+impl Session {
+    fn open(page: &str, limit: Duration) -> Result<Session, String> {
+        // a module's variables come as one large answer
+        let config = tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(512 << 20))
+            .max_frame_size(Some(512 << 20));
+        let (ws, _) = tungstenite::client::connect_with_config(page, Some(config), 3)
+            .map_err(|e| format!("Steam's interface: {e}"))?;
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+            let _ = s.set_read_timeout(Some(limit));
+        }
+        Ok(Session { ws, id: 0 })
+    }
+
+    /// One call of the debugging protocol: its result, or the problem.
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        use tungstenite::Message;
+        self.id += 1;
+        let request = json!({ "id": self.id, "method": method, "params": params });
+        self.ws
+            .send(Message::Text(request.to_string().into()))
+            .map_err(|e| format!("Steam's interface: {e}"))?;
+        loop {
+            let msg = self
+                .ws
+                .read()
+                .map_err(|e| format!("Steam's interface: {e}"))?;
+            let Message::Text(text) = msg else { continue };
+            let mut v: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+            if v["id"] != self.id {
+                continue;
+            }
+            if let Some(e) = v["error"]["message"].as_str() {
+                return Err(format!("Steam's interface: {method}: {e}"));
+            }
+            if let Some(e) = v["result"]["exceptionDetails"]["exception"]["description"].as_str() {
+                return Err(format!("Steam's interface: {e}"));
+            }
+            return Ok(v["result"].take());
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.ws.close(None);
+    }
+}
+
+/// Whether the parts Ludrift drives are at hand: in webpack's modules (the scripts find them), or
+/// kept on the page by [`find_parts`]. Steam's notification store is also on `window`.
+const HAVE_PARTS: &str = r#"(()=>{
+if(window.webpackChunksteamui) return true;
+const p=window.__ludriftParts||(window.__ludriftParts={});
+const n=window.NotificationStore;
+try{ if(!p.notifications&&n&&typeof n.DispatchNextToast==='function'&&typeof n.GetNotificationTargets==='function'&&n.m_mapAppOverlayToasts) p.notifications=n; }catch(e){}
+return !!(p.manager&&p.notifications);
+})()"#;
+
+/// One method of each of the interface's stores on `window`: each was written in one of the
+/// interface's modules, and leads to its variables.
+const STORE_METHODS: &str = r#"(()=>{
+const out=[], seen=new Set();
+for(const k of Object.getOwnPropertyNames(window)){
+  if(!/Store|Manager|App|Cache/.test(k)) continue;
+  let v; try{ v=window[k] }catch(e){ continue }
+  if(!v||typeof v!=='object') continue;
+  const proto=Object.getPrototypeOf(v);
+  if(!proto||proto===Object.prototype||seen.has(proto)) continue;
+  seen.add(proto);
+  for(const m of Object.getOwnPropertyNames(proto)){
+    if(m==='constructor') continue;
+    let f; try{ f=Object.getOwnPropertyDescriptor(proto,m).value }catch(e){ continue }
+    if(typeof f==='function'){ out.push(f); break; }
+  }
+}
+return out;
+})()"#;
+
+/// Keeps the parts among the objects it's given (by their method names) on the page; true once it
+/// has them all.
+const KEEP_PARTS: &str = r#"function(...objects){
+const p=window.__ludriftParts||(window.__ludriftParts={});
+for(const v of objects){ try{
+  if(!p.manager&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function') p.manager=v;
+  if(!p.notifications&&typeof v.DispatchNextToast==='function'&&typeof v.GetNotificationTargets==='function'&&v.m_mapAppOverlayToasts) p.notifications=v;
+}catch(e){} }
+return !!(p.manager&&p.notifications);
+}"#;
+
+/// Finds the parts of Steam's interface Ludrift drives and keeps them on its page, in
+/// `window.__ludriftParts`: `manager` (installs and launches) and `notifications` (Steam's
+/// notification store). Done once per run of Steam's interface; safe to call again.
+///
+/// Until December 2026 the interface was webpack modules, which the scripts look through
+/// themselves. Since then it's ES modules, whose variables the page can't reach. The debugging
+/// protocol still shows them: a function's `[[Scopes]]` holds its module's variables. Ludrift takes
+/// a method of each store the interface puts on `window`, and looks through each such module's
+/// objects for the parts, by their method names.
+pub fn find_parts(page: &str) -> Result<(), String> {
+    let mut s = Session::open(page, Duration::from_secs(60))?;
+    let have = s.call(
+        "Runtime.evaluate",
+        json!({ "expression": HAVE_PARTS, "returnByValue": true }),
+    )?;
+    if have["result"]["value"] == true {
+        return Ok(());
+    }
+    let found = search_modules(&mut s);
+    let _ = s.call(
+        "Runtime.releaseObjectGroup",
+        json!({ "objectGroup": "ludrift-parts" }),
+    );
+    match found? {
+        true => Ok(()),
+        false => Err("Steam changed: its install manager wasn't found".into()),
+    }
+}
+
+/// [`find_parts`]'s search: true once the parts are on the page.
+fn search_modules(s: &mut Session) -> Result<bool, String> {
+    let ids = |v: &Value| -> Vec<(String, Value)> {
+        v["result"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["value"].clone())))
+            .collect()
+    };
+    let list = s.call(
+        "Runtime.evaluate",
+        json!({ "expression": STORE_METHODS, "returnByValue": false, "objectGroup": "ludrift-parts" }),
+    )?;
+    let list = list["result"]["objectId"]
+        .as_str()
+        .ok_or("Steam's interface: no stores")?
+        .to_string();
+    let methods = s.call(
+        "Runtime.getProperties",
+        json!({ "objectId": list, "ownProperties": true }),
+    )?;
+    let methods: Vec<String> = ids(&methods)
+        .into_iter()
+        .filter(|(name, _)| name.parse::<usize>().is_ok())
+        .filter_map(|(_, v)| v["objectId"].as_str().map(str::to_string))
+        .collect();
+    let mut modules = std::collections::HashSet::new();
+    for method in &methods {
+        let inner = s.call(
+            "Runtime.getProperties",
+            json!({ "objectId": method, "ownProperties": true }),
+        )?;
+        let inner = inner["internalProperties"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let internal = |name: &str| {
+            inner
+                .iter()
+                .find(|p| p["name"] == name)
+                .map(|p| &p["value"])
+        };
+        // each module once: several stores come from the same one
+        let script = internal("[[FunctionLocation]]").and_then(|l| l["value"]["scriptId"].as_str());
+        if script.is_some_and(|id| !modules.insert(id.to_string())) {
+            continue;
+        }
+        let Some(scopes) = internal("[[Scopes]]").and_then(|v| v["objectId"].as_str()) else {
+            continue;
+        };
+        let scopes = s.call(
+            "Runtime.getProperties",
+            json!({ "objectId": scopes, "ownProperties": true }),
+        )?;
+        for (_, scope) in ids(&scopes) {
+            let Some(scope) = scope["objectId"]
+                .as_str()
+                .filter(|_| scope["description"] == "Module")
+            else {
+                continue;
+            };
+            let vars = s.call(
+                "Runtime.getProperties",
+                json!({ "objectId": scope, "ownProperties": true }),
+            )?;
+            let objects: Vec<Value> = ids(&vars)
+                .into_iter()
+                .filter(|(_, v)| v["type"] == "object" && v["subtype"].is_null())
+                .filter_map(|(_, v)| Some(json!({ "objectId": v["objectId"].as_str()? })))
+                .collect();
+            for some in objects.chunks(500) {
+                let kept = s.call(
+                    "Runtime.callFunctionOn",
+                    json!({ "objectId": method, "functionDeclaration": KEEP_PARTS,
+                        "arguments": some, "returnByValue": true }),
+                )?;
+                if kept["result"]["value"] == true {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The page that holds `SteamClient` (Steam's shared context), once Steam's interface is up; waits
 /// up to `limit` (Steam may update itself first). Steam may still be connecting then: see
 /// [`wait_online`].
@@ -160,6 +371,7 @@ pub fn install(
     accepted: &[(String, String)],
 ) -> Result<(), String> {
     check_app(app)?;
+    find_parts(page)?;
     wait_online(page, Duration::from_secs(90))?;
     // as JSON: nothing else gets into the call
     let folder = serde_json::to_string(folder).map_err(|e| e.to_string())?;
@@ -252,18 +464,20 @@ return done(seen?'ok':'no answer (state '+s.eInstallState+')');
     }
 }
 
-/// The JavaScript that finds Steam's interface manager for installs and launches (by its method
-/// names, in the interface's webpack modules) into `mgr`; returns early when it isn't there.
-const FIND_MANAGER: &str = r#"const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
-let req; ch.push([[Math.random()],{},r=>{req=r}]);
-if(!req||!req.m) return 'no modules';
-const exportsOf=id=>{ try{ return req.c&&req.c[id]?req.c[id].exports:req(id) }catch(e){ return null } };
-let mgr=null;
-for(const id of Object.keys(req.m)){
-  const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
-  for(const k of Object.keys(ex)){ let v; try{v=ex[k]}catch(e){continue}
-    if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){mgr=v;break} }
-  if(mgr) break;
+/// The JavaScript that finds Steam's interface manager for installs and launches into `mgr`: kept
+/// on the page by [`find_parts`], or (Steam before December 2026) in the interface's webpack
+/// modules, by its method names. Returns early when it isn't there.
+const FIND_MANAGER: &str = r#"let mgr=(window.__ludriftParts||{}).manager||null;
+const ch=window.webpackChunksteamui;
+if(!mgr&&ch){
+  let req; ch.push([[Math.random()],{},r=>{req=r}]);
+  const exportsOf=id=>{ try{ return req.c&&req.c[id]?req.c[id].exports:req(id) }catch(e){ return null } };
+  for(const id of Object.keys((req&&req.m)||{})){
+    const ex=exportsOf(id); if(!ex||typeof ex!=='object') continue;
+    for(const k of Object.keys(ex)){ let v; try{v=ex[k]}catch(e){continue}
+      if(v&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function'){mgr=v;break} }
+    if(mgr) break;
+  }
 }
 if(!mgr) return 'no launch manager';"#;
 
@@ -276,6 +490,7 @@ if(!mgr) return 'no launch manager';"#;
 /// (none: the first): Steam numbers what it offers on this PC, and asks for that number.
 pub fn play(page: &str, app: u64, way: Option<(&str, u8)>) -> Result<(), String> {
     check_app(app)?;
+    find_parts(page)?;
     let (said, kind) = way.unwrap_or_default();
     let wanted = way.is_some();
     // as a JSON string: nothing else gets into the call
@@ -337,6 +552,7 @@ pub fn stop(page: &str, app: u64) -> Result<(), String> {
 /// downloads the damaged ones afterwards by itself. [`verify_state`] follows it.
 pub fn verify(page: &str, app: u64) -> Result<(), String> {
     check_app(app)?;
+    find_parts(page)?;
     wait_online(page, Duration::from_secs(90))?;
     let js = format!(
         r#"(async()=>{{
@@ -410,6 +626,7 @@ pub fn running(page: &str, app: u64) -> Result<bool, String> {
 /// way the user's notification settings in that Steam apply. Its own in-game messages (the
 /// overlay's welcome, broadcasts) are dropped. Safe to run again.
 pub fn take_notifications(page: &str) -> Result<(), String> {
+    find_parts(page)?;
     match eval(page, TAKE_NOTIFICATIONS)?.as_str() {
         Some("ok") => Ok(()),
         Some(why) => Err(format!("Steam's notifications: {why}")),
@@ -432,15 +649,17 @@ pub fn notifications(page: &str) -> Result<Vec<Value>, String> {
 
 const TAKE_NOTIFICATIONS: &str = r#"(()=>{
 if(window.__ludriftNotesTaken) return 'ok';
-const ch=window.webpackChunksteamui; if(!ch) return 'no modules';
-let req; ch.push([[Math.random()],{},r=>{req=r}]);
-if(!req||!req.m) return 'no modules';
-let nt=null;
-for(const id of Object.keys(req.m)){
-  let ex; try{ ex=req(id) }catch(e){ continue } if(!ex||typeof ex!=='object') continue;
-  for(const k of Object.keys(ex)){ let v; try{v=ex[k]}catch(e){continue}
-    if(v&&typeof v.DispatchNextToast==='function'&&typeof v.GetNotificationTargets==='function'&&v.m_mapAppOverlayToasts){nt=v;break} }
-  if(nt) break;
+// kept on the page by find_parts, or (Steam before December 2026) in webpack's modules
+let nt=(window.__ludriftParts||{}).notifications||null;
+const ch=window.webpackChunksteamui;
+if(!nt&&ch){
+  let req; ch.push([[Math.random()],{},r=>{req=r}]);
+  for(const id of Object.keys((req&&req.m)||{})){
+    let ex; try{ ex=req(id) }catch(e){ continue } if(!ex||typeof ex!=='object') continue;
+    for(const k of Object.keys(ex)){ let v; try{v=ex[k]}catch(e){continue}
+      if(v&&typeof v.DispatchNextToast==='function'&&typeof v.GetNotificationTargets==='function'&&v.m_mapAppOverlayToasts){nt=v;break} }
+    if(nt) break;
+  }
 }
 if(!nt) return 'no notification store';
 const kinds=nt.GetNotificationTargets()||{};

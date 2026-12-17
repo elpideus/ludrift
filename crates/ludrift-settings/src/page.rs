@@ -54,6 +54,10 @@ pub struct Item {
     /// What the game's community profile suggests, when that differs from the value and you
     /// haven't hidden it.
     pub suggestion: Option<Suggestion>,
+    /// The value is the one the game's community profile suggests (on this PC): its reason, so
+    /// the page says where the value comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_why: Option<String>,
 }
 
 /// A preset the game can use: one of its own, or one its community profile offers.
@@ -289,6 +293,15 @@ fn page_of(
         crate::facts::Pc::here(),
     );
     let open = resolve::open_suggestions(&schema, profile, game, &resolved, &facts);
+    // the suggestions that hold here and that the game follows
+    let followed: BTreeMap<String, String> = profile
+        .map(|p| {
+            p.suggestions_for(&facts)
+                .filter(|(k, s)| resolved.get(k).same(&s.value))
+                .map(|(k, s)| (k.clone(), s.why.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut known = resolved.values.clone();
     known.extend(facts);
     let settings = schema
@@ -311,6 +324,7 @@ fn page_of(
                     value: s.value.clone(),
                     why: s.why.clone(),
                 }),
+            suggested_why: followed.get(&d.key).cloned(),
             def: d.clone(),
         })
         .collect();
@@ -504,6 +518,47 @@ mod tests {
             .find(|i| i.def.key == "mangohud")
             .unwrap();
         assert!(mangohud.own.is_none());
+    }
+
+    #[test]
+    fn a_value_the_profile_suggests_says_so_and_why() {
+        let (_d, p) = paths();
+        std::fs::create_dir_all(p.config.join("profiles")).unwrap();
+        std::fs::write(
+            p.config.join("profiles/endfield.toml"),
+            "schema = 1\nid = \"endfield\"\nversion = 1\nname = \"Endfield\"\n\
+             steam = [4732690]\nengine = \"unity\"\n[suggest]\n\
+             graphics_api = { value = \"vulkan\", why = \"DirectX 11 hung once.\" }\n",
+        )
+        .unwrap();
+        let which = Which {
+            steam_id: Some(4732690),
+            name: Some("Endfield".into()),
+            ..Default::default()
+        };
+        let api = |page: &Page| {
+            let i = page
+                .settings
+                .iter()
+                .find(|i| i.def.key == "graphics_api")
+                .unwrap();
+            (
+                i.value.as_str().to_string(),
+                i.suggested_why.clone(),
+                i.suggestion.is_some(),
+            )
+        };
+        // a new game starts with the suggestion: the page says where it comes from
+        let page = view(&p, &which).unwrap();
+        assert_eq!(
+            api(&page),
+            ("vulkan".into(), Some("DirectX 11 hung once.".into()), false)
+        );
+        // another value: the suggestion is offered instead
+        let mut values = BTreeMap::new();
+        values.insert("graphics_api".to_string(), Some(serde_json::json!("d3d11")));
+        let page = set(&p, &which, &values).unwrap();
+        assert_eq!(api(&page), ("d3d11".into(), None, true));
     }
 
     #[test]

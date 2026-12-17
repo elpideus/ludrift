@@ -15,6 +15,7 @@ game-settings-this-game = This game
 game-settings-all-games = All games
 game-settings-preset = Preset: { $preset }
 game-settings-suggested = Suggested: { $value }. { $why }
+game-settings-from-community = From the community profile. { $why }
 game-settings-use = Use
 game-settings-reset = Reset
 game-settings-changed-tab = Changed

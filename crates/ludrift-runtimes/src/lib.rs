@@ -195,6 +195,9 @@ fn version_key(v: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Releases asked of a source: enough to go back a few months.
+const RELEASES: usize = 30;
+
 /// Where a source keeps its releases.
 #[derive(Clone, Copy, Debug)]
 pub enum Host {
@@ -212,10 +215,10 @@ impl Host {
     fn releases(&self) -> String {
         match self {
             Host::GitHub(repo) => {
-                format!("https://api.github.com/repos/{repo}/releases?per_page=10")
+                format!("https://api.github.com/repos/{repo}/releases?per_page={RELEASES}")
             }
             Host::Forgejo { site, repo } => {
-                format!("{site}/api/v1/repos/{repo}/releases?limit=10")
+                format!("{site}/api/v1/repos/{repo}/releases?limit={RELEASES}")
             }
         }
     }
@@ -472,9 +475,10 @@ fn agent(timeout: Duration) -> ureq::Agent {
 
 /// A source's recent releases (the site's answer is kept for an hour).
 pub fn available(src: &'static Source) -> Result<Vec<Release>, String> {
-    let cache = ludrift_core::dirs::cache()
-        .join("runtimes")
-        .join(format!("{}.json", src.id));
+    let dir = ludrift_core::dirs::cache().join("runtimes");
+    // named by how many releases it holds; the shorter lists kept before go
+    std::fs::remove_file(dir.join(format!("{}.json", src.id))).ok();
+    let cache = dir.join(format!("{}.{RELEASES}.json", src.id));
     let fresh = std::fs::metadata(&cache)
         .and_then(|m| m.modified())
         .ok()

@@ -437,9 +437,16 @@ development files to build) and the system's dav1d.
 
 ## Next
 
-Everything the spec lists for version 1 is in. For profiles to reach other people, one step of
-yours: add the secret `LUDRIFT_PROFILES_KEY` to `elpideus/ludrift-profiles` (the text of
-`~/.local/share/ludrift-signing/profiles.key`), then re-run its checks. Until then, the profile
-download fails quietly and nothing else changes.
+Two things SPEC.md section 21 asks of version 1 aren't in yet:
 
-Also: IsThereAnyDeal as a third price source (question 7), moving games in from your own Twintail.
+- **Packages:** AppImage, AUR, .deb and .rpm (today: `packaging/linux/ludrift.desktop` and
+  `scripts/install-desktop.sh`, run from the source folder).
+- **Sign-ins in the system keyring** (KWallet, GNOME Keyring; an encrypted file without one): today
+  they're files only the user can read.
+
+Also: deleting a stopped GOG download, IsThereAnyDeal as a third price source (question 7), moving
+games in from your own Twintail.
+
+Community profiles reach everyone (17 Dec 2026): the secret `LUDRIFT_PROFILES_KEY` is set on
+`elpideus/ludrift-profiles`, its checks signed the bundle, and Ludrift took its 12 profiles in after
+checking the signature.

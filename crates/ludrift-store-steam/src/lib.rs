@@ -775,13 +775,15 @@ impl Store for SteamStore {
             if progress.stopped() {
                 break Err(ludrift_core::STOPPED.into());
             }
-            match download_state(&steam.root(), app) {
-                Some(d) if d.done => break Ok(()),
-                Some(d) => progress.at(d.downloaded, d.to_download),
-                None if started.elapsed() > Duration::from_secs(15 * 60) => {
+            let live = private.as_ref().and_then(|p| live_progress(p, app));
+            match (download_state(&steam.root(), app), live) {
+                (Some(d), _) if d.done => break Ok(()),
+                (_, Some((done, total))) => progress.at(done, total),
+                (Some(d), None) => progress.at(d.downloaded, d.to_download),
+                (None, None) if started.elapsed() > Duration::from_secs(15 * 60) => {
                     break Err(format!("Steam didn't start installing {name}."));
                 }
-                None => {}
+                (None, None) => {}
             }
         };
         if session.is_some() {
@@ -957,12 +959,30 @@ impl SteamStore {
                 }
                 Some(d) => {
                     quiet = Instant::now();
-                    progress.at(d.downloaded, d.to_download);
+                    let (done, total) =
+                        live_progress(private, app).unwrap_or((d.downloaded, d.to_download));
+                    progress.at(done, total);
                 }
                 None => return Err("Steam lost track of the game.".into()),
             }
         }
     }
+}
+
+/// How far Steam's download of `app` is now (done, total), from Steam's downloads store: the
+/// manifest lags minutes behind while it downloads. None while Steam isn't downloading it.
+fn live_progress(private: &private_net::Private, app: u64) -> Option<(u64, u64)> {
+    live_from(&bridge(private, &["progress", &app.to_string()]).ok()?)
+}
+
+/// [`live_progress`] from the bridge's answer: Steam's percentage of the whole, in bytes to
+/// download. Never all of it: the manifest says when the game is installed.
+fn live_from(answer: &str) -> Option<(u64, u64)> {
+    let v: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let total = v["total"].as_f64().filter(|t| *t >= 1.0)? as u64;
+    let percent = v["percent"].as_f64()?.clamp(0.0, 100.0);
+    let done = (total as f64 * percent / 100.0) as u64;
+    Some((done.min(total - 1), total))
 }
 
 /// Where a game's download stands, from its manifest.
@@ -1372,6 +1392,20 @@ mod dev {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_progress_is_steams_percentage() {
+        let steam = r#"{"percent":25,"total":66541325888,"seconds":819,"paused":false}"#;
+        assert_eq!(live_from(steam), Some((16635331472, 66541325888)));
+        let all = r#"{"percent":100,"total":1000,"seconds":0,"paused":false}"#;
+        assert_eq!(
+            live_from(all),
+            Some((999, 1000)),
+            "done only when the manifest says so"
+        );
+        assert_eq!(live_from("null"), None);
+        assert_eq!(live_from(r#"{"percent":3,"total":0}"#), None);
+    }
 
     #[test]
     fn logs_tell_utc_time() {

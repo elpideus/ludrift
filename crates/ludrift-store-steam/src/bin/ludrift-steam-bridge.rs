@@ -10,6 +10,8 @@
 //!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
 //!     ludrift-steam-bridge verify <app id>                      checks its files, no dialog
 //!     ludrift-steam-bridge verify-state                         how far that is (JSON)
+//!     ludrift-steam-bridge progress <app id>                    how far its download is now
+//!                                                               (JSON, null when none)
 //!     ludrift-steam-bridge update <app id>                      fetches its update now
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers; its
@@ -52,6 +54,9 @@ fn main() {
             cdp::play(&page()?, a, Some((said, kind))).map(|_| "ok".to_string())
         }),
         ["verify", a] => app(a).and_then(|a| cdp::verify(&page()?, a).map(|_| "ok".to_string())),
+        ["progress", a] => app(a)
+            .and_then(|a| cdp::progress(&page()?, a))
+            .map(|v| v.to_string()),
         ["verify-state"] => page()
             .and_then(|p| cdp::verify_state(&p))
             .map(|v| v.to_string()),
@@ -78,7 +83,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

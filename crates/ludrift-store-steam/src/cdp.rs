@@ -704,6 +704,30 @@ window.__ludriftNotesTaken=true;
 return 'ok';
 })()"#;
 
+/// How far Steam's download of a game is now, from its downloads store (its install record is
+/// written only every few minutes while it downloads): `{"percent", "total", "seconds", "paused"}`
+/// (the whole, as Steam's own percentage; the bytes to download; Steam's estimate of the time
+/// left), or null while Steam isn't downloading it.
+pub fn progress(page: &str, app: u64) -> Result<Value, String> {
+    check_app(app)?;
+    eval(
+        page,
+        &format!(
+            r#"(()=>{{
+const o=window.downloadsStore&&window.downloadsStore.m_DownloadOverview; if(!o) return null;
+// one overview per Steam: this one is "0"
+for(const [,v] of (typeof o.entries==='function'?o.entries():Object.entries(o))){{
+  if(!v||v.update_appid!=={app}||String(v.remote_client_id)!=='0') continue;
+  const steps=v.progress||[], download=steps[2]||{{}};
+  const total=Number(download.bytes_total)||Math.max(0,...steps.map(p=>Number(p.bytes_total)||0));
+  return {{percent:Number(v.overall_percent_complete)||0,total,seconds:Number(v.overall_estimated_time_remaining_sec)||0,paused:!!v.paused}};
+}}
+return null;
+}})()"#
+        ),
+    )
+}
+
 /// A launch error Steam reported since [`play`], if any.
 pub fn launch_error(page: &str) -> Result<Option<String>, String> {
     let v = eval(page, "window.__ludriftLaunchError||''")?;

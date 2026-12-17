@@ -57,3 +57,7 @@ game-settings-saved = Saved: { $file }
 game-settings-submitted = Opened in your browser. Give each suggestion its why, then send it.
 game-settings-reports = Doesn't run right? See how other players run it
 game-settings-reports-more = Players' reports on ProtonDB: the Proton build, launch options and fixes that worked.
+game-settings-build-missing = { $build } isn't on this PC yet. Ludrift gets it before { $game } starts.
+game-settings-build-get = Get it now
+game-settings-build-getting = Getting { $build }…
+game-settings-build-ready = { $build } is ready.

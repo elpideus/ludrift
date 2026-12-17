@@ -247,6 +247,19 @@ fn with_choices(
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
+            // one the game names that isn't here (a preset's): listed too, and fetched before the
+            // game starts
+            let name = item.value.as_str().to_string();
+            let here = choices
+                .iter()
+                .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
+            if !name.is_empty() && !here {
+                item.def.choices.push(Choice {
+                    value: Value::str(&name),
+                    label: format!("{name} (not on this PC)"),
+                });
+                page.missing_build = Some(name);
+            }
         }
     }
     page

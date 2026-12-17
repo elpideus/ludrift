@@ -13,18 +13,25 @@ use support::headless::View;
 /// Draws a view with Ludrift's folders in a scratch place, so a test never reads the library, the
 /// settings or the games of whoever runs it.
 fn draw(view: View) -> Result<RgbaImage, String> {
-    static SCRATCH: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    SCRATCH.get_or_init(|| {
-        let d = tempfile::tempdir().expect("a temporary folder");
-        for what in ["CONFIG", "DATA", "CACHE", "STATE", "RUNTIME"] {
-            // SAFETY: every test draws through here, so none reads the environment before this
-            unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), d.path().join(what)) };
-        }
-        // SAFETY: as above
-        unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
-        d
-    });
+    scratch();
     support::headless::render(view)
+}
+
+/// The scratch place Ludrift's folders are in while tests draw.
+fn scratch() -> &'static std::path::Path {
+    static SCRATCH: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    SCRATCH
+        .get_or_init(|| {
+            let d = tempfile::tempdir().expect("a temporary folder");
+            for what in ["CONFIG", "DATA", "CACHE", "STATE", "RUNTIME"] {
+                // SAFETY: every test draws through here, so none reads the environment before this
+                unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), d.path().join(what)) };
+            }
+            // SAFETY: as above
+            unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
+            d
+        })
+        .path()
 }
 
 fn render(page: Page, panel: Option<Panel>) -> Option<RgbaImage> {
@@ -268,6 +275,34 @@ fn every_game_has_presets_and_a_new_one_is_named_first() {
     })
     .unwrap();
     assert_ne!(px(&named, PRESET_NAME), DARK_FLYOUT);
+}
+
+// "Get it now", on the line saying the game's Proton build isn't on this PC
+const GET_BUILD: (f32, f32) = (1247., 142.);
+
+#[test]
+fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
+    // the third pretend game (the others' panels are checked without it) names a build no PC has
+    let games = scratch().join("CONFIG/games");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(
+        games.join("warframe.toml"),
+        "[game]\nname = \"Warframe\"\nstore = \"epic\"\nstore_id = \"warframe\"\n\
+         [settings]\nruntime = \"GE-Proton0-1\"\n",
+    )
+    .unwrap();
+    let Ok(image) = draw(View {
+        pretend: true,
+        select: Some(3),
+        panel: Some(Panel::Game),
+        ..View::default()
+    }) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = image.width() / WINDOW_SIZE.0 as u32;
+    let (x, y) = GET_BUILD;
+    assert_ne!(hex(&image, x as u32 * scale, y as u32 * scale), DARK_FLYOUT);
 }
 
 #[test]

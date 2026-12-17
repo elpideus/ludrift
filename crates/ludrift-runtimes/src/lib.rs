@@ -259,6 +259,9 @@ pub struct Release {
     pub url: String,
     /// Already in Ludrift's Runtimes folder.
     pub installed: bool,
+    /// Its archive's name without the extension (GE-Proton11-18-x86_64).
+    #[serde(skip)]
+    pub archive: String,
 }
 
 fn base_name(file: &str) -> &str {
@@ -270,7 +273,11 @@ fn base_name(file: &str) -> &str {
 /// Whether a release is already in the Runtimes folder: a folder named like its tag or its
 /// archive (archives may add the CPU: GE-Proton11-18-x86_64.tar.gz unpacks to GE-Proton11-18).
 fn is_installed(ludrift: &Path, tag: &str, archive_base: &str) -> bool {
-    list_dirs(ludrift).iter().any(|d| {
+    installed_folder(ludrift, tag, archive_base).is_some()
+}
+
+fn installed_folder(ludrift: &Path, tag: &str, archive_base: &str) -> Option<PathBuf> {
+    list_dirs(ludrift).into_iter().find(|d| {
         let n = d
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -313,6 +320,7 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
                     .collect(),
                 size_bytes: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
                 url: asset.get("browser_download_url")?.as_str()?.to_string(),
+                archive: base.to_string(),
             })
         })
         .collect()
@@ -445,10 +453,16 @@ pub fn install(
             .first()
             .ok_or_else(|| format!("{} has no releases", src.name))?,
     };
-    let ludrift = runtimes_dir();
     if release.installed {
         return Err(format!("{} is already installed.", release.name));
     }
+    let _one = one_at_a_time()?;
+    install_release(cx, release, link_steam)
+}
+
+/// Downloads a release and installs it (see [`install`]).
+fn install_release(cx: &Context, release: &Release, link_steam: bool) -> Result<Installed, String> {
+    let ludrift = runtimes_dir();
     let downloads = ludrift_core::dirs::cache().join("runtimes");
     std::fs::create_dir_all(&downloads).map_err(|e| format!("{}: {e}", downloads.display()))?;
     let file_name = release.url.rsplit('/').next().unwrap_or("runtime.tar");
@@ -523,6 +537,141 @@ pub fn install(
     Ok(installed)
 }
 
+/// Installs one at a time, in this process and between Ludrift's processes (the window, a game's
+/// tracker, the terminal): a second one waits, then finds the build there.
+struct OneAtATime {
+    _here: std::sync::MutexGuard<'static, ()>,
+    _file: std::fs::File,
+}
+
+fn one_at_a_time() -> Result<OneAtATime, String> {
+    static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let here = HERE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = ludrift_core::dirs::cache().join("runtimes");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(".installing");
+    let file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(OneAtATime {
+        _here: here,
+        _file: file,
+    })
+}
+
+/// A build a game names, ready to use.
+#[derive(Debug, Serialize)]
+pub struct Ensured {
+    /// Its name, as `runtimes list` shows it.
+    pub name: String,
+    pub path: PathBuf,
+    /// It was downloaded just now.
+    pub fetched: bool,
+}
+
+/// Makes sure the build a game names is here: one Ludrift can use already (by its name or its
+/// folder's), else the release by that name from the source that has it, downloaded and installed
+/// (and linked into Ludrift's Steam). Asked twice at once, it's fetched once.
+pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("say which build".into());
+    }
+    let here = || {
+        installed(&Prefs::load().steam_home(), &runtimes_dir())
+            .into_iter()
+            .find(|r| r.name == name || r.path.file_name().is_some_and(|f| f == name))
+    };
+    let ready = |r: Runtime, fetched| Ensured {
+        name: r.name,
+        path: r.path,
+        fetched,
+    };
+    if let Some(r) = here() {
+        return Ok(ready(r, false));
+    }
+    let _one = one_at_a_time()?;
+    // another install may have brought it meanwhile
+    if let Some(r) = here() {
+        return Ok(ready(r, false));
+    }
+    let release = find_release(name)?;
+    let (path, fetched) = match installed_folder(&runtimes_dir(), &release.name, &release.archive) {
+        Some(path) => (path, false),
+        None => (install_release(cx, &release, true)?.path, true),
+    };
+    Ok(installed(&Prefs::load().steam_home(), &runtimes_dir())
+        .into_iter()
+        .find(|r| r.path == path)
+        .map_or(
+            Ensured {
+                name: release.name.clone(),
+                path: path.clone(),
+                fetched,
+            },
+            |r| ready(r, fetched),
+        ))
+}
+
+/// The release a game names, by its tag or its archive's name: among each source's recent ones,
+/// else asked for by its tag (an older one).
+fn find_release(name: &str) -> Result<Release, String> {
+    let mut unreachable = None;
+    for src in SOURCES.iter() {
+        match available(src) {
+            Ok(list) => {
+                if let Some(r) = named(list, name) {
+                    return Ok(r);
+                }
+            }
+            Err(e) => unreachable = Some(e),
+        }
+    }
+    if is_tag(name) {
+        for src in SOURCES.iter() {
+            if let Some(r) = tagged(src, name) {
+                return Ok(r);
+            }
+        }
+    }
+    let sources: Vec<&str> = SOURCES.iter().map(|s| s.name).collect();
+    Err(unreachable
+        .unwrap_or_else(|| format!("no build called “{name}” at {}", sources.join(", "))))
+}
+
+fn named(list: Vec<Release>, name: &str) -> Option<Release> {
+    list.into_iter()
+        .find(|r| r.name == name || r.archive == name)
+}
+
+/// A name that can be asked for as a release tag in GitHub's address.
+fn is_tag(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+}
+
+/// A source's release by its tag.
+fn tagged(src: &'static Source, tag: &str) -> Option<Release> {
+    let url = format!(
+        "https://api.github.com/repos/{}/releases/tags/{tag}",
+        src.repo
+    );
+    let text = agent(Duration::from_secs(20))
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .and_then(|mut r| r.body_mut().read_to_string())
+        .ok()?;
+    let one: Value = serde_json::from_str(&text).ok()?;
+    parse_releases(src, &Value::Array(vec![one]), &runtimes_dir())
+        .into_iter()
+        .next()
+}
+
 /// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
 pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
@@ -559,6 +708,13 @@ struct InstallInput {
     source: Option<String>,
     /// Also link a Proton build into Ludrift's Steam's compatibility tools (default: yes).
     link_steam: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EnsureInput {
+    /// The build's name, as a game's settings name it (GE-Proton10-25).
+    name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -820,6 +976,12 @@ impl Module for RuntimesModule {
             },
         ));
         r.action(action(
+            "runtimes.ensure",
+            "Makes sure the Proton or Wine build a game names is here: downloads and installs it when it isn't (uses the network then).",
+            Safety::Changes,
+            |cx, input: EnsureInput| ensure(cx, &input.name).map_err(failed),
+        ));
+        r.action(action(
             "runtimes.remove",
             "Removes one of Ludrift's Proton or Wine builds.",
             Safety::NeverForAi,
@@ -949,6 +1111,29 @@ mod tests {
         assert!(!(SOURCES[1].asset)(
             "proton-cachyos-10.0-20251201-slr-x86_64_v3.tar.xz"
         ));
+    }
+
+    #[test]
+    fn a_build_a_game_names_is_found_by_its_tag_or_its_archive() {
+        let json = serde_json::json!([
+            {"tag_name": "cachyos-10.0-20251201-slr", "assets": [
+                {"name": "proton-cachyos-10.0-20251201-slr-x86_64.tar.xz", "size": 5,
+                 "browser_download_url": "https://x/c.tar.xz"}]}
+        ]);
+        let d = tempfile::tempdir().unwrap();
+        let list = parse_releases(&SOURCES[1], &json, d.path());
+        let by_tag = named(list.clone(), "cachyos-10.0-20251201-slr").unwrap();
+        assert_eq!(by_tag.archive, "proton-cachyos-10.0-20251201-slr-x86_64");
+        assert!(named(list.clone(), "proton-cachyos-10.0-20251201-slr-x86_64").is_some());
+        assert!(named(list, "cachyos-10.0").is_none());
+        // only plain names go into GitHub's address
+        assert!(is_tag("GE-Proton9-20"));
+        assert!(!is_tag("../../user"));
+        assert!(!is_tag("GE-Proton9-20?x=1"));
+        assert!(!is_tag("Proton 9.0"));
+        // installed under its folder's name
+        std::fs::create_dir_all(d.path().join("proton-cachyos-10.0-20251201-slr-x86_64")).unwrap();
+        assert!(installed_folder(d.path(), &by_tag.name, &by_tag.archive).is_some());
     }
 
     #[test]

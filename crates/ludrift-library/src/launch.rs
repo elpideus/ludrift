@@ -134,7 +134,7 @@ fn command_for(
         .map_err(|e| e.to_string())?;
     // a Windows program goes through umu, with the game's Proton build (its settings' choice)
     let cmd = if crate::umu::is_windows_program(&cmd.program) {
-        let runtime = chosen_runtime(cx, copy, &name);
+        let runtime = chosen_runtime(cx, copy, &name).map(|r| fetched(cx, &name, r));
         crate::umu::wrap(cx, &name, runtime.as_deref(), cmd)?
     } else {
         cmd
@@ -157,6 +157,20 @@ pub(crate) fn chosen_runtime(cx: &Context, copy: &Copy, name: &str) -> Option<St
         .and_then(|s| s["value"].as_str())
         .filter(|v| !v.is_empty())
         .map(str::to_string)
+}
+
+/// The build a game names, fetched first when it isn't on this PC (a preset's), by the name it's
+/// listed under. Where it can't be fetched, the game starts with the default build.
+fn fetched(cx: &Context, game: &str, build: String) -> String {
+    match cx.call("runtimes.ensure", serde_json::json!({ "name": build })) {
+        Ok(v) => v["name"].as_str().map_or(build, str::to_string),
+        Err(e) => {
+            eprintln!(
+                "ludrift: {game} names {build}, which can't be fetched ({e}): the default build"
+            );
+            build
+        }
+    }
 }
 
 /// The command through ludrift-run with the game's settings file (made the first time). Without

@@ -287,7 +287,8 @@
 - **Proton and Wine** (`runtimes`): the builds Ludrift can use (its own, its Steam's, the system's
   packages); download and install GE-Proton, Proton-CachyOS, Proton-EM or Wine Staging into
   `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam), remove them; a default build for Windows
-  games.
+  games. `runtimes ensure` fetches the build a game names when it isn't here (a recent release, or
+  an older one by its tag), one install at a time between Ludrift's processes.
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
   winetricks inside Ludrift's prefixes, delete one; **back one up** and **restore** it (`prefix backup`,
   `backups`, `restore`: `Backups/Prefixes/<game>/<date>.tar.zst`, the newest five kept, what's there
@@ -397,6 +398,15 @@
   into it; None brings the game's own settings back as they were. `presets pick | save | rename |
   delete`; `ludrift-run --preset=` picks one for a launch. Ludrift's settings have no preset of
   their own, and sync no longer keeps one per computer.
+- **Community presets are one-click setups** (your answer of 17 Dec 2026: presets spare people new
+  to Linux the settings and the guides): a profile's preset may set the Proton build (`runtime`, by
+  the name Ludrift shows or its release tag), variables (`env`, the same safe names as a profile's
+  switches; no paths, nothing MangoHud would run or upload) and the game's arguments (`game_args`,
+  no `--`). Never `run_before`, Gamescope's options or the graphics card. Picking one fetches its
+  Proton build at once (shown with the other jobs); a game that names a build this PC doesn't have
+  says so in its settings ("Get it now"), lists it as "(not on this PC)", and gets it before it
+  starts (Steam games too); where it can't be fetched, the game starts with the default build. The
+  value rule also closes MangoHud's `exec` to profiles' own switches.
 - **Twintail's Update** (Settings, Stores): Ludrift asks GitHub for Twintail's newest release (at
   most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
   Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
@@ -435,7 +445,7 @@
 
 ## Checks
 
-460 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+463 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

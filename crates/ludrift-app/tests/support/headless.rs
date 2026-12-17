@@ -87,6 +87,8 @@ pub struct View {
     pub keys: &'static [&'static str],
     /// Seconds to let the network answer before the picture (0: the usual second).
     pub wait: f32,
+    /// The stores are being asked for new games (the library column's mark).
+    pub checking: bool,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -246,6 +248,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     );
                 }
                 l.selected = Some(view.select.unwrap_or(1));
+                if view.checking {
+                    l.checking = 1;
+                }
                 // its settings open (an Epic game's: its settings file is made on the first change)
                 if view.panel == Some(Panel::Game) {
                     let id = view.select.unwrap_or(1);

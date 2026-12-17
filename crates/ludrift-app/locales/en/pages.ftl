@@ -6,6 +6,8 @@ pages-library-unreadable = Library unreadable
 pages-no-games = No games
 pages-no-games-hint = Install one in Steam, or run: ludrift game add
 pages-no-matches = No matches
+pages-checking-stores = Checking stores…
+pages-checking-stores-tip = Asking every store for new games and changes.
 pages-games-count = { $count ->
         [one] One game
        *[other] { $count } games

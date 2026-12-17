@@ -50,7 +50,9 @@
   `~/.local/share/ludrift-signing/` (only you can read it).
 - **The library.** Games from Ludrift's launchers and games you add yourself. Statuses, ratings, notes,
   favourites, hidden games, collections, a random pick, play sessions Ludrift records itself. Web art
-  is fetched once into `~/.cache/ludrift/art`.
+  is fetched once into `~/.cache/ludrift/art`. It shows at once when Ludrift opens, as it was last
+  saved; the stores are asked for new games in the background meanwhile, with "Checking stores…"
+  beside the number of games (until 17 Dec 2026 the window waited for every store first).
 - **Game pages.** The store's own description as its page shows it (Steam's detailed description:
   headings, bold, links, lists, its pictures in their shape, its clips playing like the store's GIFs
   while on screen), folded after its start with **Read more**; requirements, developer, publisher,
@@ -468,7 +470,7 @@
 
 ## Checks
 
-472 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+475 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

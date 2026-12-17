@@ -38,7 +38,9 @@
   now name Epic and GOG games too, say which Proton they were tried with, give suggestions for some
   PCs only (`when = "steam_deck"`, `vram<8`: the PC's facts now include the Steam Deck and video
   memory), and offer presets, picked by hand in the game's settings (the window had no preset choice
-  before). **Share** in a game's settings copies the game's settings as a profile, saves it to a
+  before). A game Ludrift meets for the first time starts with its profile's suggestions; a setting
+  whose value is the profile's suggestion says "From the community profile." with its reason (until
+  17 Dec 2026 nothing showed it: the suggestion line only shows for another value, with Use). **Share** in a game's settings copies the game's settings as a profile, saves it to a
   file, or opens GitHub with it filled in (a new file, or an issue for a change); only settings
   profiles may suggest go in, nothing that names this PC's paths or programs. Commands: `profiles
   update | list | take | undo | draft | export | automatic`, `presets pick | save | rename | delete`; `ludrift-run
@@ -445,7 +447,7 @@
 
 ## Checks
 
-463 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+464 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

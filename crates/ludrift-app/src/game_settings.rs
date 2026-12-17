@@ -147,6 +147,9 @@ pub struct Setting {
     pub own: Option<Value>,
     pub applies: bool,
     pub suggestion: Option<Suggestion>,
+    /// The value is the one the community profile suggests: its reason.
+    #[serde(default)]
+    pub suggested_why: Option<String>,
     #[serde(default)]
     pub choices: Vec<Choice>,
     pub min: Option<f64>,
@@ -1086,6 +1089,29 @@ impl GameSettings {
                     .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),
                 )
         });
+        // the value the community profile suggests: where it comes from, and why
+        let followed = s.suggested_why.as_ref().map(|why| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::UsersRound)
+                        .size(px(12.))
+                        .text_color(theme::text_dim()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(tf(
+                            "game-settings-from-community",
+                            &[("why", why.as_str().into())],
+                        )),
+                )
+        });
         let control = self.control(s, window, cx);
         let label = Label::new(format!("gs-{}", s.key), s.label.clone())
             .help(s.help.clone())
@@ -1130,6 +1156,7 @@ impl GameSettings {
                 ),
             )
             .children(suggestion)
+            .children(followed)
             .into_any_element()
     }
 

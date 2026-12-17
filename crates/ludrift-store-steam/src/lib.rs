@@ -442,9 +442,9 @@ fn utc_text(t: std::time::SystemTime) -> String {
 
 /// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
 /// through its interface's debugging port, which exists only in Steam's private network. A game's
-/// licenses (from Steam's app cache) are put to the user in Ludrift first, and the accepted ones
-/// recorded in Steam; then Steam's installer starts the install with no window, into `folder` (one
-/// of its library folders), so it has nothing to ask.
+/// licenses (from Steam's app cache) are put to the user in Ludrift first; then Steam's installer
+/// starts the install with no window, into `folder` (one of its library folders), and records the
+/// accepted licenses once Steam is online, so it has nothing to ask.
 fn start_install(
     steam: &Instance,
     session: &hidden::Session,
@@ -477,14 +477,13 @@ fn start_install(
         }
     }
     let private = start_private(steam, session, false, stop)?;
-    for l in &licenses {
-        bridge(
-            &private,
-            &["accept-eula", &app.to_string(), &l.id, &l.version],
-        )?;
-    }
+    let accepted: Vec<(&str, &str)> = licenses
+        .iter()
+        .map(|l| (l.id.as_str(), l.version.as_str()))
+        .collect();
+    let accepted = serde_json::to_string(&accepted).map_err(|e| e.to_string())?;
     let folder = folder.display().to_string();
-    bridge(&private, &["install", &app.to_string(), &folder])?;
+    bridge(&private, &["install", &app.to_string(), &folder, &accepted])?;
     Ok(private)
 }
 
@@ -734,10 +733,11 @@ impl Store for SteamStore {
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
         let underway = download_state(&steam.root(), app).is_some();
         if steam.running() {
-            // Steam runs for a game: Ludrift can't drive its installer now, and never shows Steam
+            // Steam runs for a game or its own window: Ludrift can't drive its installer now, and
+            // never shows Steam
             if !underway {
                 return Err(format!(
-                    "A game is running: install {name} after it closes."
+                    "Ludrift's Steam is in use (a game, or its window): install {name} after it closes."
                 ));
             }
         } else {

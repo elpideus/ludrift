@@ -138,19 +138,6 @@ pub fn wait_online(page: &str, limit: Duration) -> Result<(), String> {
     }
 }
 
-/// Records that the user accepted one license (`SteamClient.Apps.MarkEulaAccepted`).
-pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), String> {
-    check_app(app)?;
-    // the id goes in as a JSON string, the version as a number: nothing else gets into the call
-    let id = serde_json::to_string(id).map_err(|e| e.to_string())?;
-    let version: i64 = version.trim().parse().unwrap_or(0);
-    eval(
-        page,
-        &format!("(async()=>{{await SteamClient.Apps.MarkEulaAccepted({app},{id},{version});return 'ok'}})()"),
-    )
-    .map(|_| ())
-}
-
 /// Installs a game the way Steam's own interface does when you press Install: through its
 /// install manager's `InstallApp`, so the interface knows the install was asked for and starts it
 /// without its dialog when there's nothing to ask (enough space, licenses accepted). `folder` is the
@@ -160,16 +147,41 @@ pub fn accept_eula(page: &str, app: u64, id: &str, version: &str) -> Result<(), 
 /// `OnShowInstallWizard`), as Decky Loader finds Steam's parts. When Steam would need to ask
 /// (where to install, a key, a password), that step is cancelled and the reason given: no dialog
 /// is left open.
-pub fn install(page: &str, app: u64, folder: &str) -> Result<(), String> {
+///
+/// `accepted`: the licenses (id, version) the user accepted in Ludrift. Once Steam is online they're
+/// recorded as Steam's own license dialog does (`LoadEula`, then `MarkEulaAccepted` with Steam's
+/// values); if Steam's installer still comes to its license step, its dialog stays hidden and the
+/// same is done there, then the install goes on (`ContinueInstall`). A license the user wasn't
+/// shown is never accepted: the install stops with its name.
+pub fn install(
+    page: &str,
+    app: u64,
+    folder: &str,
+    accepted: &[(String, String)],
+) -> Result<(), String> {
     check_app(app)?;
     wait_online(page, Duration::from_secs(90))?;
-    // as a JSON string: nothing else gets into the call
+    // as JSON: nothing else gets into the call
     let folder = serde_json::to_string(folder).map_err(|e| e.to_string())?;
+    let accepted = serde_json::to_string(accepted).map_err(|e| e.to_string())?;
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
-if(typeof mgr.BShowDiskSettingsForInstall!=='function') return 'Steam changed: no silent install';
+if(typeof mgr.BShowDiskSettingsForInstall!=='function'||typeof mgr.GetEulaWorkflow!=='function') return 'Steam changed: no silent install';
 const I=SteamClient.Installs, F=SteamClient.InstallFolder;
+// the licenses the user accepted in Ludrift, recorded with Steam's own ids and versions
+const accepted={accepted};
+const number=v=>parseInt(v,10)||0;
+const licenses=async()=>{{
+  let list; try{{ list=await SteamClient.Apps.LoadEula({app})||[]; }}catch(e){{ return 'LoadEula: '+e; }}
+  for(const e of list){{
+    if(!accepted.some(([id,v])=>id===e.id&&number(v)===number(e.version)))
+      return 'asks for a license Ludrift did not show ('+(e.name||e.id)+')';
+    await SteamClient.Apps.MarkEulaAccepted({app},e.id,e.version);
+  }}
+  return '';
+}};
+let err=await licenses(); if(err) return err;
 const library=async()=>(await F.GetInstallFolders()).find(f=>f.strFolderPath==={folder});
 let to=await library();
 if(!to) return "it doesn't have this library";
@@ -187,12 +199,19 @@ mgr.BShowDiskSettingsForInstall=function(N){{
   const fits=N.nDiskSpaceRequired<N.nDiskSpaceAvailable&&N.iUnmountedFolder===-1;
   return ours&&fits&&N.iInstallFolder===to.nFolderIndex?false:ask.call(this,N);
 }};
-const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; }};
+// at the installer's license step Steam's window has no dialog to show for this game: it stays shut
+const workflow=mgr.GetEulaWorkflow;
+mgr.GetEulaWorkflow=function(){{
+  const w=workflow.call(this);
+  const m=typeof this.GetInstallManager==='function'?this.GetInstallManager():this.m_InstallManager;
+  return m&&m.currentAppID==={app}&&m.eInstallState===8?null:w;
+}};
+const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; mgr.GetEulaWorkflow=workflow; }};
 // "0": this PC (Steam's local client id)
 const start=()=>{{ try{{ mgr.InstallApp({app},"0"); return ''; }}catch(e){{ return 'InstallApp: '+e; }} }};
-let err=start(); if(err){{ undo(); return err; }}
-let seen=false, inConfig=0, retries=0;
-const asks={{4:'a product key',6:'a password',8:'a license',11:'another disc',12:'a product key',13:'a sign-up'}};
+err=start(); if(err){{ undo(); return err; }}
+let seen=false, inConfig=0, retries=0, licensed=false;
+const asks={{4:'a product key',6:'a password',11:'another disc',12:'a product key',13:'a sign-up'}};
 // Steam's reasons (EAppError), in Ludrift's words
 const why={{5:"this account doesn't own it",6:"no connection to Steam's servers",7:'it timed out',10:"a disk couldn't be read",11:"a disk couldn't be written",12:'not enough disk space',15:"the games folder can't be used",16:'the game is running',20:'Steam is busy',21:'no download server answered'}};
 const done=r=>{{ undo(); return r; }};
@@ -208,7 +227,17 @@ for(let i=0;i<200;i++){{
   }}
   if(st===15) return done('failed: '+(s.errorDetail||why[s.eAppError]||('error '+s.eAppError)));
   if(st===16) return done('cancelled');
-  if(asks[st]){{ await I.CancelInstall(); return done('asks for '+asks[st]); }}
+  // its license step (k_EInstallMgrStateShowEULAs): once, as Steam's dialog does on Accept
+  if(st===8&&s.currentAppID==={app}){{
+    if(licensed){{ await I.CancelInstall(); return done('asks for a license again'); }}
+    licensed=true; err=await licenses();
+    if(err){{ await I.CancelInstall(); return done(err); }}
+    I.ContinueInstall();
+    // it leaves the step in a moment; still there after that, it asks again
+    for(let j=0;j<20&&(await I.GetInstallManagerInfo()).eInstallState===8;j++) await new Promise(r=>setTimeout(r,250));
+    continue;
+  }}
+  if(st===8||asks[st]){{ await I.CancelInstall(); return done('asks for '+(asks[st]||'a license')); }}
   if(st===7){{ inConfig++; if(inConfig>12){{ await I.CancelInstall();
     return done(s.nDiskSpaceRequired>=s.nDiskSpaceAvailable?'not enough space':'asks where to install'); }} }}
 }}

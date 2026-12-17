@@ -190,6 +190,9 @@ pub struct Library {
     pub games: Vec<Game>,
     /// Still loading the first time.
     pub loading: bool,
+    /// How many times the stores are being asked for their games now (`library.checking`): the
+    /// column shows it while it's above zero. The games already known stay meanwhile.
+    pub checking: usize,
     /// Why the library couldn't be read (no library module, a broken database…).
     pub error: Option<String>,
     pub selected: Option<i64>,
@@ -366,13 +369,15 @@ pub fn store_id(app_id: &str) -> Option<i64> {
 }
 
 impl Library {
-    /// Starts loading: refreshes the stores, then lists the games.
+    /// Starts loading: lists the games the library knows at once, then asks the stores in the
+    /// background.
     pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> Library {
         let view = crate::looks::Looks::load().library;
         let library = Library {
             engine,
             games: Vec::new(),
             loading: true,
+            checking: 0,
             error: None,
             selected: None,
             info: None,
@@ -424,9 +429,10 @@ impl Library {
             store_game: None,
             buying: Buying::default(),
         };
+        // listening first: the check below says when it starts
+        library.follow_changes(cx);
         library.reload(true, cx);
         library.ask_playing(cx);
-        library.follow_changes(cx);
         library
     }
 
@@ -435,10 +441,18 @@ impl Library {
     /// pass their events on, see `ludrift_ipc::forward_events`).
     fn follow_changes(&self, cx: &mut Context<Self>) {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
+        // a check of the stores started (true) or ended (false)
+        let (checks_tx, checks) = std::sync::mpsc::channel::<bool>();
         for topic in ["library.", "game.", "shortcuts."] {
             let tx = tx.clone();
-            self.engine.subscribe(topic, move |_| {
-                tx.send(()).ok();
+            let checks_tx = checks_tx.clone();
+            self.engine.subscribe(topic, move |event| {
+                if event.topic == "library.checking" {
+                    let done = event.data["done"].as_bool().unwrap_or(true);
+                    checks_tx.send(!done).ok();
+                } else {
+                    tx.send(()).ok();
+                }
             });
         }
         cx.spawn(async move |this, cx| {
@@ -449,10 +463,15 @@ impl Library {
                     .await;
                 // many events in a row make one reload
                 let news = rx.try_iter().count() > 0;
+                let checked: Vec<bool> = checks.try_iter().collect();
                 // a game's time moves on, and a session that was killed tells nothing
                 let due = looked.elapsed() > std::time::Duration::from_secs(10);
                 let Ok(()) = this.update(cx, |l, cx| {
                     l.tick_media(cx);
+                    if !checked.is_empty() {
+                        l.checking = count_checks(l.checking, &checked);
+                        cx.notify();
+                    }
                     if !news {
                         if due && l.play.anything() {
                             l.ask_playing(cx);
@@ -498,6 +517,7 @@ impl Library {
             engine,
             games: Vec::new(),
             loading: false,
+            checking: 0,
             error: None,
             selected: None,
             info: None,
@@ -630,13 +650,13 @@ impl Library {
         &self.engine
     }
 
-    /// Lists the games again; with `refresh`, reads the stores first.
+    /// Lists the games again; with `refresh`, also asks the stores in the background (the games
+    /// already known show meanwhile, and are listed again when the stores have answered).
     pub fn reload(&self, refresh: bool, cx: &mut Context<Self>) {
         if refresh {
             self.call::<Value>("library.refresh", Value::Null, cx, |this, _, cx| {
                 this.reload(false, cx)
             });
-            return;
         }
         self.call(
             "libraries.list",
@@ -1480,6 +1500,17 @@ pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
     .detach();
 }
 
+/// How many checks of the stores run after these starts (true) and ends (false). An end whose
+/// start came before the window listened counts for nothing.
+fn count_checks(running: usize, checked: &[bool]) -> usize {
+    checked.iter().fold(
+        running,
+        |n, started| {
+            if *started { n + 1 } else { n.saturating_sub(1) }
+        },
+    )
+}
+
 /// Minutes as people say them: "41 min", "12 h", "345 h".
 pub fn playtime(minutes: u64) -> String {
     match minutes {
@@ -1699,6 +1730,16 @@ mod tests {
         assert_eq!(count(686_177), "686,177");
         assert_eq!(count(12), "12");
         assert_eq!(date(1_796_938_342), "10 Dec 2026");
+    }
+
+    #[test]
+    fn checks_are_counted() {
+        // two checks overlap, then both end
+        assert_eq!(count_checks(0, &[true, true, false]), 1);
+        assert_eq!(count_checks(1, &[false]), 0);
+        // an end whose start the window never heard
+        assert_eq!(count_checks(0, &[false, true]), 1);
+        assert_eq!(count_checks(0, &[]), 0);
     }
 
     #[test]

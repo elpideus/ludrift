@@ -144,6 +144,39 @@ const MEDIA_PREV: (f32, f32) = (505., 503.);
 const VIEWER_PREV: (f32, f32) = (36., 436.);
 const RAIL_BLANK: (f32, f32) = (50., 560.);
 
+/// Where the library column's "Checking stores…" shows, beside the number of games (logical
+/// pixels: left, top, right, bottom).
+const CHECKING_MARK: (u32, u32, u32, u32) = (300, 66, 430, 82);
+
+#[test]
+fn the_library_column_shows_when_the_stores_are_checked() {
+    // no store is asked here (an empty library): only the mark differs
+    let quiet = View {
+        pretend: true,
+        empty: true,
+        ..View::default()
+    };
+    let Ok(without) = draw(quiet) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let with = draw(View {
+        checking: true,
+        ..quiet
+    })
+    .unwrap();
+    let scale = with.width() / WINDOW_SIZE.0 as u32;
+    let (left, top, right, bottom) = CHECKING_MARK;
+    let differs = (left * scale..right * scale)
+        .any(|x| (top * scale..bottom * scale).any(|y| hex(&with, x, y) != hex(&without, x, y)));
+    assert!(differs, "no mark while the stores are checked");
+    // the games stay: the covers are drawn the same
+    assert_eq!(
+        hex(&with, 290 * scale, 180 * scale),
+        hex(&without, 290 * scale, 180 * scale)
+    );
+}
+
 #[test]
 fn a_picture_opens_on_a_click_and_the_arrows_only_move() {
     // the second game: another test leaves the first one's "It didn't start" over its page

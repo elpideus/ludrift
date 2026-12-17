@@ -100,10 +100,14 @@ fn library_column(
     let count = library.visible().len();
     let total = library.games.len();
     let filtered = library.installed_only || library.favorites_only;
+    let checking = library.checking > 0;
     let body: AnyElement = if library.loading {
         message(t("pages-reading-library"), "")
     } else if let Some(error) = &library.error {
         message(t("pages-library-unreadable"), error)
+    } else if total == 0 && checking {
+        // the first start: no games until the stores answer
+        message(t("pages-checking-stores"), "")
     } else if total == 0 {
         message(t("pages-no-games"), t("pages-no-games-hint"))
     } else if count == 0 {
@@ -227,8 +231,37 @@ fn library_column(
                     )
                 }),
         )
-        .child(div().text_xs().text_color(theme::text_dim()).child(summary))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(div().flex_1().min_w_0().truncate().child(summary))
+                .when(checking && total > 0, |d| d.child(checking_mark())),
+        )
         .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+}
+
+/// The stores are being asked for new games: the games shown stay usable meanwhile.
+fn checking_mark() -> impl IntoElement {
+    div()
+        .id("checking-stores")
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            gpui_kit::component::spinner::Spinner::new()
+                .xsmall()
+                .color(theme::text_dim().into()),
+        )
+        .child(t("pages-checking-stores"))
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(t("pages-checking-stores-tip"))
+                .build(window, cx)
+        })
 }
 
 /// Filters: what the column lets through.

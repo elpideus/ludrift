@@ -52,6 +52,29 @@ fn changed(cx: &Context, game: Option<i64>) {
     ));
 }
 
+/// The stores are being asked for their games: `library.checking` when it starts (`done: false`)
+/// and when it ends (`done: true`), however it ends. A window shows it while any is running.
+struct Checking<'a, 'b>(&'a Context<'b>);
+
+impl<'a, 'b> Checking<'a, 'b> {
+    fn start(cx: &'a Context<'b>) -> Self {
+        cx.emit(Event::new(
+            "library.checking",
+            serde_json::json!({ "done": false }),
+        ));
+        Checking(cx)
+    }
+}
+
+impl Drop for Checking<'_, '_> {
+    fn drop(&mut self) {
+        self.0.emit(Event::new(
+            "library.checking",
+            serde_json::json!({ "done": true }),
+        ));
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PrefixRun {
@@ -507,6 +530,7 @@ impl Module for LibraryModule {
             "Reads every store and brings the library up to date (changes nothing in the stores).",
             Safety::Reads,
             |cx, _: NoInput| {
+                let _checking = Checking::start(cx);
                 let conn = open()?;
                 let report = queries::refresh(&conn, cx.engine().stores()).map_err(failed)?;
                 changed(cx, None);

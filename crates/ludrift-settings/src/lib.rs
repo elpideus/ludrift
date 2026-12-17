@@ -11,6 +11,7 @@ pub mod module;
 pub mod page;
 pub mod paths;
 pub mod plan;
+pub mod presets;
 pub mod profile;
 pub mod resolve;
 pub mod runner;

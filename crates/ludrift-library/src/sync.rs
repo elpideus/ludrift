@@ -742,32 +742,12 @@ fn game_file(name: &str) -> bool {
     })
 }
 
-/// `settings.toml` with this computer's own parts put in from `local` (or taken out, without one):
-/// the preset every game uses ("Battery" on a handheld isn't for the desktop) and the mouse buttons
-/// remapped. None when it doesn't read.
+/// `settings.toml` with this computer's own part put in from `local` (or taken out, without one):
+/// the mouse buttons remapped. None when it doesn't read.
 fn with_own_parts(text: &str, local: Option<&str>) -> Option<String> {
-    use toml_edit::{DocumentMut, Item};
+    use toml_edit::DocumentMut;
     let mut doc: DocumentMut = text.parse().ok()?;
     let local: Option<DocumentMut> = local.and_then(|t| t.parse().ok());
-    let preset = local
-        .as_ref()
-        .and_then(|d| d.get("app"))
-        .and_then(Item::as_table_like)
-        .and_then(|a| a.get("preset"))
-        .cloned();
-    match (doc.get_mut("app").and_then(Item::as_table_like_mut), preset) {
-        (Some(app), Some(p)) => {
-            app.insert("preset", p);
-        }
-        (Some(app), None) => {
-            app.remove("preset");
-        }
-        (None, Some(p)) => {
-            doc["app"] = toml_edit::table();
-            doc["app"]["preset"] = p;
-        }
-        (None, None) => {}
-    }
     match local.as_ref().and_then(|d| d.get("remap")).cloned() {
         Some(remap) => {
             doc["remap"] = remap;
@@ -779,7 +759,8 @@ fn with_own_parts(text: &str, local: Option<&str>) -> Option<String> {
     Some(doc.to_string())
 }
 
-/// Games' settings files and the presets: the newer copy, here or there, goes to the other side.
+/// Games' settings files (with their presets) and settings.toml: the newer copy, here or there, goes
+/// to the other side.
 /// One that doesn't read stays where it is; one replaced here is kept in `.backup` first.
 fn settings_files(here: &Path, there: &Path) -> Result<(usize, usize)> {
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
@@ -1372,16 +1353,16 @@ mod tests {
         for p in [&a, &b] {
             std::fs::create_dir_all(p.settings.join("games")).unwrap();
         }
-        // b is a handheld on its Battery preset, with its own mouse
+        // b is a handheld, with its own mouse
         std::fs::write(
             b.settings.join("settings.toml"),
-            "[app]\npreset = \"battery\"\n\n[remap]\nmouse = \"deck\"\n",
+            "[remap]\nmouse = \"deck\"\n",
         )
         .unwrap();
         wait_a_second();
         std::fs::write(
             a.settings.join("settings.toml"),
-            "[app]\npreset = \"streaming\"\n\n[defaults]\nfps = 60\n\n[remap]\nmouse = \"g502\"\n",
+            "[defaults]\nfps = 60\n\n[remap]\nmouse = \"g502\"\n",
         )
         .unwrap();
         // a's conflict copies and a file that doesn't read
@@ -1402,14 +1383,8 @@ mod tests {
         b.sync(folder.path());
         let mine = std::fs::read_to_string(b.settings.join("settings.toml")).unwrap();
         assert!(mine.contains("fps = 60"), "a's defaults came: {mine}");
-        assert!(
-            mine.contains("battery") && mine.contains("deck"),
-            "b's own parts stayed: {mine}"
-        );
-        assert!(
-            !mine.contains("streaming") && !mine.contains("g502"),
-            "{mine}"
-        );
+        assert!(mine.contains("deck"), "b's own part stayed: {mine}");
+        assert!(!mine.contains("g502"), "{mine}");
         let came: Vec<String> = std::fs::read_dir(b.settings.join("games"))
             .unwrap()
             .flatten()
@@ -1419,13 +1394,13 @@ mod tests {
         assert_eq!(came, ["nte.toml"]);
         // b's settings.toml was kept before it was replaced
         assert!(b.settings.join(".backup").is_dir());
-        // synced again, and b switching preset: nothing moves
+        // synced again, and b switching mouse: nothing moves
         let again = b.sync(folder.path());
         assert_eq!((again.settings_in, again.settings_out), (0, 0));
         wait_a_second();
         std::fs::write(
             b.settings.join("settings.toml"),
-            mine.replace("battery", "quiet"),
+            mine.replace("deck", "pad"),
         )
         .unwrap();
         let switched = b.sync(folder.path());
@@ -1433,7 +1408,7 @@ mod tests {
         a.sync(folder.path());
         let theirs = std::fs::read_to_string(a.settings.join("settings.toml")).unwrap();
         assert!(
-            theirs.contains("streaming") && !theirs.contains("quiet"),
+            theirs.contains("g502") && !theirs.contains("pad"),
             "{theirs}"
         );
     }

@@ -7,7 +7,7 @@
 //! again here exactly as a local one is.
 
 use crate::Paths;
-use crate::config::{self, AppConfig, GameConfig};
+use crate::config::{AppConfig, GameConfig};
 use crate::profile::{self, Installed, Profile, Profiles};
 use crate::schema::Schema;
 use serde::Serialize;
@@ -310,7 +310,7 @@ pub fn draft(paths: &Paths, game: &GameConfig) -> Result<Draft, String> {
     let schema = Schema::for_game(Some(&p));
     let defaults = schema.defaults();
     let mut added = 0;
-    for (key, value) in &game.values {
+    for (key, value) in game.own() {
         let Some(def) = schema.get(key) else { continue };
         if !def.suggestable || def.hidden {
             continue;
@@ -456,32 +456,6 @@ fn encode(text: &str) -> String {
 pub fn game_of(paths: &Paths, which: &crate::page::Which) -> Result<GameConfig, String> {
     crate::page::existing_game(paths, which)?
         .ok_or_else(|| "the game uses Ludrift's defaults: there's nothing to share yet".to_string())
-}
-
-/// The presets a game can pick, by id: yours, then its profile's.
-pub fn preset_known(paths: &Paths, game: &GameConfig, id: &str) -> Result<bool, String> {
-    let app = AppConfig::load(paths)?;
-    let all = Profiles::load(&profile::dirs(paths));
-    let p = crate::page::profile_for(&all, game);
-    Ok(crate::resolve::preset_values(&app, p, id).is_some())
-}
-
-/// Pins a preset on a game (None: the one for every game applies again). The game gets its
-/// settings file now if it had none.
-pub fn pin(paths: &Paths, which: &crate::page::Which, preset: Option<&str>) -> Result<(), String> {
-    let key = crate::page::key(paths, which)?;
-    let (games, _) = config::all_games(paths);
-    let mut game = games
-        .into_iter()
-        .find(|g| g.key == key)
-        .ok_or_else(|| format!("no settings file “{key}”"))?;
-    if let Some(id) = preset
-        && !preset_known(paths, &game, id)?
-    {
-        return Err(format!("“{id}” isn't a preset {} can use", game.info.name));
-    }
-    game.pin(preset);
-    game.save()
 }
 
 #[cfg(test)]
@@ -645,19 +619,24 @@ values = { render_scale = 67, frame_cap = 40 }
                 .iter()
                 .any(|p| p.id == "steam-deck" && p.profile)
         );
-        pin(&paths, &which, Some("steam-deck")).unwrap();
-        assert!(pin(&paths, &which, Some("nope")).is_err());
+        crate::presets::pick(&paths, &which, Some("steam-deck")).unwrap();
+        assert!(crate::presets::pick(&paths, &which, Some("nope")).is_err());
         let page = crate::page::view(&paths, &which).unwrap();
-        assert_eq!(page.pinned.as_deref(), Some("steam-deck"));
         assert_eq!(page.preset.as_deref(), Some("steam-deck"));
+        // picked, it's one of the game's own presets now
+        assert!(
+            page.presets
+                .iter()
+                .any(|p| p.id == "steam-deck" && !p.profile)
+        );
         let frame_cap = page
             .settings
             .iter()
             .find(|s| s.def.key == "frame_cap")
             .unwrap();
         assert!(frame_cap.value.same(&Value::Int(40)), "the preset's value");
-        pin(&paths, &which, None).unwrap();
-        assert_eq!(crate::page::view(&paths, &which).unwrap().pinned, None);
+        crate::presets::pick(&paths, &which, None).unwrap();
+        assert_eq!(crate::page::view(&paths, &which).unwrap().preset, None);
     }
 
     #[test]

@@ -49,9 +49,6 @@ pub struct SettingsPage {
     /// An update was taken lately: Undo puts the profile before it back.
     #[serde(default)]
     pub undo_update: bool,
-    /// The preset this game picked (else the one for every game, `preset`, applies).
-    #[serde(default)]
-    pub pinned: Option<String>,
     #[serde(default)]
     pub presets: Vec<PresetInfo>,
     #[serde(default)]
@@ -61,6 +58,17 @@ pub struct SettingsPage {
     pub groups: Vec<GroupInfo>,
     #[serde(default)]
     pub settings: Vec<Setting>,
+}
+
+/// What's asked under the Preset button.
+enum PresetAsk {
+    /// A name: for a new preset of the game's settings, or for this one (renamed).
+    Name {
+        input: Entity<InputState>,
+        rename: Option<String>,
+    },
+    /// Whether to delete this one.
+    Delete(String),
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -208,6 +216,8 @@ pub struct GameSettings {
     query: String,
     /// What the last Share, preset or update did.
     note: Option<SharedString>,
+    /// A preset's name, or whether to delete it, while it's asked.
+    asking: Option<PresetAsk>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -323,6 +333,7 @@ impl GameSettings {
             search: None,
             query: String::new(),
             note: None,
+            asking: None,
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -379,23 +390,119 @@ impl GameSettings {
         cx.notify();
     }
 
-    /// Picks a preset for this game (None: the one for every game applies).
-    fn pick_preset(&mut self, preset: Option<String>, cx: &mut Context<Self>) {
+    /// Runs a presets action that answers with the game's page; `done` says what it did.
+    fn preset_action(
+        &mut self,
+        action: &'static str,
+        extra: Value,
+        done: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         self.saving = true;
         self.note = None;
+        self.error = None;
         data::call(
             &self.engine,
-            "settings.preset",
-            self.input(json!({ "preset": preset })),
+            action,
+            self.input(extra),
             cx,
-            |this: &mut GameSettings, r: Result<Value, String>, cx| {
-                if let Err(e) = r {
-                    this.error = Some(e);
+            move |this: &mut GameSettings, r: Result<SettingsPage, String>, _| {
+                this.saving = false;
+                match r {
+                    Ok(page) => {
+                        this.page = Some(page);
+                        this.asking = None;
+                        this.note = done.clone();
+                    }
+                    Err(e) => this.error = Some(e),
                 }
-                this.load("settings.view", this.which.clone(), cx);
             },
         );
         cx.notify();
+    }
+
+    /// Picks the preset this game uses (None: its own settings).
+    fn pick_preset(&mut self, preset: Option<String>, cx: &mut Context<Self>) {
+        self.asking = None;
+        self.preset_action("presets.pick", json!({ "preset": preset }), None, cx);
+    }
+
+    /// Asks a preset's name under the Preset button: a new one's, or this one's (`rename`).
+    fn ask_name(&mut self, rename: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.note = None;
+        self.error = None;
+        let name = rename
+            .as_deref()
+            .map(|id| self.preset_name(id))
+            .unwrap_or_default();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t("game-settings-preset-name"))
+                .default_value(name)
+        });
+        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.name_given(cx);
+            }
+        });
+        self._subscriptions.push(sub);
+        input.update(cx, |s, cx| s.focus(window, cx));
+        self.asking = Some(PresetAsk::Name { input, rename });
+        cx.notify();
+    }
+
+    /// The name was given: a new preset of the game's settings (the game picks it), or a new name.
+    fn name_given(&mut self, cx: &mut Context<Self>) {
+        let Some(PresetAsk::Name { input, rename }) = &self.asking else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        match rename.clone() {
+            Some(id) => self.preset_action(
+                "presets.rename",
+                json!({ "preset": id, "preset_name": name }),
+                None,
+                cx,
+            ),
+            None => {
+                let done = tf(
+                    "game-settings-preset-saved",
+                    &[("preset", name.as_str().into())],
+                );
+                self.preset_action(
+                    "presets.save",
+                    json!({ "preset_name": name }),
+                    Some(done.into()),
+                    cx,
+                )
+            }
+        }
+    }
+
+    /// Deletes one of the game's presets (asked first).
+    fn delete_preset(&mut self, id: String, cx: &mut Context<Self>) {
+        let name = self.preset_name(&id);
+        let done = tf(
+            "game-settings-preset-deleted",
+            &[("preset", name.as_str().into())],
+        );
+        self.preset_action(
+            "presets.delete",
+            json!({ "preset": id }),
+            Some(done.into()),
+            cx,
+        );
+    }
+
+    /// The name of a preset the game can pick (its id if it's gone).
+    fn preset_name(&self, id: &str) -> String {
+        self.page
+            .as_ref()
+            .and_then(|p| p.presets.iter().find(|x| x.id == id))
+            .map_or_else(|| id.to_string(), |p| p.name.clone())
     }
 
     /// Takes the profile update that waits, or undoes the last one taken.
@@ -525,75 +632,95 @@ impl GameSettings {
     /// The row under the header: the preset this game uses, and Share.
     fn tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = self.page.as_ref()?;
-        let name_of = |id: &str| {
-            page.presets
-                .iter()
-                .find(|p| p.id == id)
-                .map_or_else(|| id.to_string(), |p| p.name.clone())
-        };
-        let every = page
+        let label = page.preset.as_deref().map_or_else(
+            || t("game-settings-preset-none").to_string(),
+            |p| self.preset_name(p),
+        );
+        // the preset picked, when it's one of the game's own (a profile's is copied on picking)
+        let own = page
             .preset
-            .as_deref()
-            .filter(|_| page.pinned.is_none())
-            .map(name_of);
-        let label = match (&page.pinned, &every) {
-            (Some(p), _) => name_of(p),
-            (None, Some(e)) => tf(
-                "game-settings-preset-every",
-                &[("preset", e.as_str().into())],
-            ),
-            (None, None) => t("game-settings-preset-none").into(),
-        };
+            .clone()
+            .filter(|id| page.presets.iter().any(|p| &p.id == id && !p.profile));
+        let own_name = own.as_deref().map(|id| self.preset_name(id));
         let entity = cx.entity().downgrade();
         let presets = page.presets.clone();
-        let pinned = page.pinned.clone();
-        let picker = (!presets.is_empty()).then(|| {
-            let none = match &every {
-                Some(e) => tf(
-                    "game-settings-preset-every",
-                    &[("preset", e.as_str().into())],
-                ),
-                None => t("game-settings-preset-none").into(),
-            };
-            Button::new("game-settings-preset")
-                .outline()
-                .small()
-                .label(tf(
-                    "game-settings-preset-button",
-                    &[("preset", label.into())],
-                ))
-                .dropdown_menu(move |mut menu, _, _| {
-                    let pick = |preset: Option<String>| {
-                        let entity = entity.clone();
-                        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                            entity
-                                .update(cx, |p, cx| p.pick_preset(preset.clone(), cx))
-                                .ok();
-                        }
+        let picked = page.preset.clone();
+        let picker = Button::new("game-settings-preset")
+            .outline()
+            .small()
+            .label(tf(
+                "game-settings-preset-button",
+                &[("preset", label.into())],
+            ))
+            .dropdown_menu(move |mut menu, _, _| {
+                let pick = |preset: Option<String>| {
+                    let entity = entity.clone();
+                    move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                        entity
+                            .update(cx, |p, cx| p.pick_preset(preset.clone(), cx))
+                            .ok();
+                    }
+                };
+                menu = menu.item(
+                    PopupMenuItem::new(t("game-settings-preset-none"))
+                        .checked(picked.is_none())
+                        .on_click(pick(None)),
+                );
+                for p in &presets {
+                    let label = if p.profile {
+                        tf(
+                            "game-settings-preset-profile",
+                            &[("preset", p.name.as_str().into())],
+                        )
+                    } else {
+                        p.name.clone()
                     };
                     menu = menu.item(
-                        PopupMenuItem::new(none.clone())
-                            .checked(pinned.is_none())
-                            .on_click(pick(None)),
+                        PopupMenuItem::new(label)
+                            .checked(picked.as_deref() == Some(p.id.as_str()))
+                            .on_click(pick(Some(p.id.clone()))),
                     );
-                    for p in &presets {
-                        let label = if p.profile {
-                            tf(
-                                "game-settings-preset-profile",
-                                &[("preset", p.name.as_str().into())],
-                            )
-                        } else {
-                            p.name.clone()
-                        };
-                        menu = menu.item(
-                            PopupMenuItem::new(label)
-                                .checked(pinned.as_deref() == Some(p.id.as_str()))
-                                .on_click(pick(Some(p.id.clone()))),
-                        );
-                    }
-                    menu
-                })
-        });
+                }
+                menu = menu.separator();
+                let save = entity.clone();
+                menu = menu.item(PopupMenuItem::new(t("game-settings-preset-save")).on_click(
+                    move |_, window, cx| {
+                        save.update(cx, |p, cx| p.ask_name(None, window, cx)).ok();
+                    },
+                ));
+                if let (Some(id), Some(name)) = (&own, &own_name) {
+                    let (rename, id_r) = (entity.clone(), id.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(tf(
+                            "game-settings-preset-rename",
+                            &[("preset", name.as_str().into())],
+                        ))
+                        .on_click(move |_, window, cx| {
+                            rename
+                                .update(cx, |p, cx| p.ask_name(Some(id_r.clone()), window, cx))
+                                .ok();
+                        }),
+                    );
+                    let (delete, id_d) = (entity.clone(), id.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(tf(
+                            "game-settings-preset-delete",
+                            &[("preset", name.as_str().into())],
+                        ))
+                        .on_click(move |_, _, cx| {
+                            delete
+                                .update(cx, |p, cx| {
+                                    p.asking = Some(PresetAsk::Delete(id_d.clone()));
+                                    p.note = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                    );
+                }
+                menu
+            });
+        let picker = Some(picker);
         let entity = cx.entity().downgrade();
         let share = page.key.is_some().then(|| {
             Button::new("game-settings-share")
@@ -614,9 +741,6 @@ impl GameSettings {
                     menu
                 })
         });
-        if picker.is_none() && share.is_none() {
-            return None;
-        }
         Some(
             div()
                 .flex()
@@ -862,13 +986,15 @@ impl GameSettings {
         let badge = match s.source.kind.as_str() {
             "game" => Some(t("game-settings-this-game").to_string()),
             "all_games" => Some(t("game-settings-all-games").to_string()),
-            "preset" | "game_preset" => s
-                .source
-                .preset
-                .clone()
-                .map(|p| tf("game-settings-preset", &[("preset", p.into())])),
+            "preset" => s.source.preset.as_deref().map(|p| {
+                tf(
+                    "game-settings-preset",
+                    &[("preset", self.preset_name(p).into())],
+                )
+            }),
             _ => None,
         };
+        // a value of the game's own (its preset's, while one is picked): Reset takes it away
         let own = s.own.is_some();
         let key = s.key.clone();
         let suggestion = s.suggestion.clone().map(|sg| {
@@ -1126,6 +1252,54 @@ impl Render for GameSettings {
             );
 
         let tools = self.tools(cx);
+        // a preset's name, or whether to delete it, asked under the Preset button
+        let asking = self.asking.as_ref().map(|ask| {
+            let cancel = Button::new("game-settings-preset-cancel")
+                .ghost()
+                .small()
+                .label(t("game-settings-preset-cancel"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.asking = None;
+                    cx.notify();
+                }));
+            let row = div().flex().items_center().gap_2();
+            match ask {
+                PresetAsk::Name { input, rename } => row
+                    .child(div().flex_1().child(Input::new(input).small()))
+                    .child(
+                        Button::new("game-settings-preset-name-save")
+                            .primary()
+                            .small()
+                            .label(if rename.is_some() {
+                                t("game-settings-preset-rename-button")
+                            } else {
+                                t("game-settings-preset-save-button")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.name_given(cx))),
+                    )
+                    .child(cancel),
+                PresetAsk::Delete(id) => {
+                    let id = id.clone();
+                    row.child(div().flex_1().min_w_0().text_sm().child(tf(
+                        "game-settings-preset-delete-ask",
+                        &[
+                            ("preset", self.preset_name(&id).into()),
+                            ("game", self.name.as_str().into()),
+                        ],
+                    )))
+                    .child(
+                        Button::new("game-settings-preset-delete-yes")
+                            .danger()
+                            .small()
+                            .label(t("game-settings-preset-delete-button"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_preset(id.clone(), cx)
+                            })),
+                    )
+                    .child(cancel)
+                }
+            }
+        });
         // over both columns: what Share did, a profile update, an error, the profile's notes
         let mut top: Vec<AnyElement> = Vec::new();
         if let Some(n) = &self.note {
@@ -1342,6 +1516,7 @@ impl Render for GameSettings {
             .occlude()
             .child(header)
             .children(tools)
+            .children(asking)
             .children(top)
             .child(
                 div()

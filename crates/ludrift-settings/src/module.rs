@@ -57,9 +57,13 @@ struct GameValues {
     key: String,
     name: String,
     file: PathBuf,
-    /// the values set for this game (not the defaults it inherits)
+    /// the values set for this game (not the defaults it inherits): its preset's, while one is
+    /// picked
     values: BTreeMap<String, Value>,
-    pinned_preset: Option<String>,
+    /// the preset picked
+    preset: Option<String>,
+    /// the game's presets, by id: their names
+    presets: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -117,11 +121,37 @@ struct ExportInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct PinInput {
+struct PickInput {
     #[serde(flatten)]
     which: crate::page::Which,
-    /// The preset's id (`settings view` lists the game's), or null: the one for every game applies.
+    /// The preset's id (`settings view` lists the game's), or null: the game's own settings.
     preset: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NewPresetInput {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The preset's name ("Battery", "Streaming").
+    preset_name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PresetRef {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The preset's id (`settings view` lists the game's).
+    preset: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenameInput {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The preset's id (`settings view` lists the game's).
+    preset: String,
+    /// Its new name.
+    preset_name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -275,6 +305,16 @@ fn with_cards(cx: &ludrift_core::Context, mut page: crate::page::Page) -> crate:
     page
 }
 
+/// A game's settings page after a change, as `settings view` gives it.
+fn game_page(
+    cx: &ludrift_core::Context,
+    paths: &Paths,
+    which: &crate::page::Which,
+) -> Result<crate::page::Page, ActionError> {
+    let page = crate::page::view(paths, which).map_err(ActionError::Failed)?;
+    Ok(with_choices(cx, which, page))
+}
+
 fn caller(cx: &ludrift_core::Context) -> &'static str {
     match cx.caller {
         ludrift_core::Caller::Window => "window",
@@ -351,11 +391,16 @@ impl Module for SettingsModule {
                         ))
                     })?;
                 Ok(GameValues {
+                    values: game.own().clone(),
+                    presets: game
+                        .presets
+                        .iter()
+                        .map(|p| (p.id.clone(), p.name.clone()))
+                        .collect(),
                     key: game.key,
                     name: game.info.name,
                     file: game.path,
-                    values: game.values,
-                    pinned_preset: game.pinned,
+                    preset: game.preset,
                 })
             },
         ));
@@ -447,13 +492,48 @@ impl Module for SettingsModule {
             },
         ));
         r.action(action(
-            "settings.preset",
-            "Picks a preset for one game (yours, or one its community profile offers; null: the preset for every game applies again).",
+            "presets.pick",
+            "Picks the preset a game uses: one of its own, or one its community profile offers (copied into the game's presets); null: the game's own settings.",
             Safety::Changes,
-            |_, i: PinInput| {
-                crate::community::pin(&Paths::new(), &i.which, i.preset.as_deref())
+            |cx, i: PickInput| {
+                let paths = Paths::new();
+                crate::presets::pick(&paths, &i.which, i.preset.as_deref())
                     .map_err(ActionError::Failed)?;
-                Ok(serde_json::json!({ "preset": i.preset }))
+                game_page(cx, &paths, &i.which)
+            },
+        ));
+        r.action(action(
+            "presets.save",
+            "Makes a preset of a game's settings in use (all of them: its Proton, variables and arguments too), and the game picks it. A preset belongs to that game only.",
+            Safety::Changes,
+            |cx, i: NewPresetInput| {
+                let paths = Paths::new();
+                let id = crate::presets::save_from(&paths, &i.which, &i.preset_name)
+                    .map_err(ActionError::Failed)?;
+                let page = game_page(cx, &paths, &i.which)?;
+                crate::page::log_change(&paths, caller(cx), "preset", &page.name, &[id]);
+                Ok(page)
+            },
+        ));
+        r.action(action(
+            "presets.rename",
+            "Renames one of a game's presets.",
+            Safety::Changes,
+            |cx, i: RenameInput| {
+                let paths = Paths::new();
+                crate::presets::rename(&paths, &i.which, &i.preset, &i.preset_name)
+                    .map_err(ActionError::Failed)?;
+                game_page(cx, &paths, &i.which)
+            },
+        ));
+        r.action(action(
+            "presets.delete",
+            "Deletes one of a game's presets: the game's own settings apply again if it was picked.",
+            Safety::Changes,
+            |cx, i: PresetRef| {
+                let paths = Paths::new();
+                crate::presets::delete(&paths, &i.which, &i.preset).map_err(ActionError::Failed)?;
+                game_page(cx, &paths, &i.which)
             },
         ));
         r.action(action(
@@ -545,13 +625,13 @@ impl Module for SettingsModule {
 mod tests {
     #[test]
     fn a_preset_pick_reads_with_its_game() {
-        let i: super::PinInput = serde_json::from_value(
+        let i: super::PickInput = serde_json::from_value(
             serde_json::json!({ "steam_id": 892970, "preset": "steam-deck" }),
         )
         .unwrap();
         assert_eq!(i.which.steam_id, Some(892970));
         assert_eq!(i.preset.as_deref(), Some("steam-deck"));
-        let i: super::PinInput =
+        let i: super::PickInput =
             serde_json::from_value(serde_json::json!({ "game": "valheim", "preset": null }))
                 .unwrap();
         assert_eq!(i.preset, None);

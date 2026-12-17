@@ -2,8 +2,11 @@
 //!
 //! 1. Ludrift's defaults (they change nothing about how a game starts)
 //! 2. your defaults for every game (settings.toml's [defaults])
-//! 3. the game's own values
-//! 4. the preset in use: its values (settings.toml), then this game's changes to it
+//! 3. the game's own values: those of its preset in use, else its own settings
+//!
+//! A preset belongs to one game: a whole set of its settings, in the game's file. One its
+//! community profile offers goes over the game's own settings until it's picked (then it's copied
+//! into the game's presets, see `presets::pick`).
 //!
 //! Profiles are not a layer: they only suggest. A suggestion becomes a value when you use it, or when
 //! Ludrift meets a game for the first time (see `start_values`).
@@ -22,7 +25,6 @@ pub enum Source {
     AllGames,
     Game,
     Preset(String),
-    GamePreset(String),
 }
 
 #[derive(Clone, Debug)]
@@ -54,15 +56,9 @@ impl Resolved {
     }
 }
 
-/// A preset's values: yours (settings.toml) first, else one the game's profile offers.
-pub fn preset_values<'a>(
-    app: &'a AppConfig,
-    profile: Option<&'a Profile>,
-    id: &str,
-) -> Option<&'a BTreeMap<String, Value>> {
-    app.preset(id)
-        .map(|p| &p.values)
-        .or_else(|| profile.and_then(|p| p.presets.get(id)).map(|p| &p.values))
+/// Whether a game can use a preset: one of its own, or one its profile offers.
+pub fn known(game: &GameConfig, profile: Option<&Profile>, id: &str) -> bool {
+    game.preset(id).is_some() || profile.is_some_and(|p| p.presets.contains_key(id))
 }
 
 pub fn resolve(
@@ -82,16 +78,22 @@ pub fn resolve(
     };
     put(&schema.defaults(), Source::Default);
     put(&app.defaults, Source::AllGames);
-    put(&game.values, Source::Game);
     let mut used = None;
-    if let Some(id) = preset
-        && let Some(p) = preset_values(app, profile, id)
-    {
-        put(p, Source::Preset(id.into()));
-        if let Some(own) = game.presets.get(id) {
-            put(own, Source::GamePreset(id.into()));
+    let own = preset.and_then(|id| game.preset(id));
+    let offered = preset.and_then(|id| profile.and_then(|p| p.presets.get(id)));
+    match (preset, own, offered) {
+        // the game's own preset: its settings, in place of the game's
+        (Some(id), Some(p), _) => {
+            put(&p.values, Source::Preset(id.into()));
+            used = Some(id.to_string());
         }
-        used = Some(id.to_string());
+        // one its profile offers: over the game's own settings
+        (Some(id), None, Some(p)) => {
+            put(&game.values, Source::Game);
+            put(&p.values, Source::Preset(id.into()));
+            used = Some(id.to_string());
+        }
+        _ => put(&game.values, Source::Game),
     }
     // what the game's runner can't use doesn't reach it, even from your defaults for every game
     for k in crate::runner::Runner::of(&game.info).excluded() {
@@ -115,42 +117,30 @@ pub fn resolve(
 pub enum PresetWhy {
     /// `ludrift-run --preset=…`
     Asked,
-    /// pinned on the game's page
-    Pinned,
-    /// the global quick switch ([app] preset)
-    Global,
+    /// picked in the game's settings
+    Picked,
     /// no preset applies
     None,
 }
 
-/// The preset a launch uses, always one picked by hand: the one asked for, else the game's pinned
-/// one, else the global quick switch.
+/// The preset a launch uses: the one asked for, else the one picked in the game's settings.
 pub fn pick_preset(
-    app: &AppConfig,
     game: &GameConfig,
     profile: Option<&Profile>,
     asked: Option<&str>,
 ) -> (Option<String>, PresetWhy) {
-    let known = |id: &str| preset_values(app, profile, id).is_some();
     if let Some(a) = asked {
         if a == "none" || a.is_empty() {
             return (None, PresetWhy::Asked);
         }
-        if known(a) {
+        if known(game, profile, a) {
             return (Some(a.into()), PresetWhy::Asked);
         }
     }
-    if let Some(p) = &game.pinned
-        && known(p)
-    {
-        return (Some(p.clone()), PresetWhy::Pinned);
+    match &game.preset {
+        Some(p) if known(game, profile, p) => (Some(p.clone()), PresetWhy::Picked),
+        _ => (None, PresetWhy::None),
     }
-    if let Some(p) = &app.preset
-        && app.preset(p).is_some()
-    {
-        return (Some(p.clone()), PresetWhy::Global);
-    }
-    (None, PresetWhy::None)
 }
 
 /// The values a game starts with the first time Ludrift meets it: its profile's suggestions that
@@ -212,11 +202,6 @@ mod tests {
         let mut app = AppConfig::load(&paths).unwrap();
         app.set_default("mangohud", Some(true.into()));
         app.set_default("frame_cap", Some(Value::Int(120)));
-        app.put_preset(Preset {
-            id: "work".into(),
-            name: "Work".into(),
-            values: [("frame_cap".into(), Value::Int(60))].into(),
-        });
         let mut game = GameConfig::new(
             &paths,
             "nte",
@@ -227,7 +212,12 @@ mod tests {
             },
         );
         game.set("render_scale", Some(Value::Int(75)));
-        game.set_preset("work", "render_scale", Some(Value::Int(100)));
+        game.set("env", Some(Value::str("A=1")));
+        game.put_preset(Preset {
+            id: "work".into(),
+            name: "Work".into(),
+            values: [("render_scale".into(), Value::Int(100))].into(),
+        });
         let schema = Schema::for_game(None);
 
         let base = resolve(&schema, &app, &game, None, None);
@@ -238,32 +228,22 @@ mod tests {
         assert_eq!(base.get("engine"), Value::str("unreal"));
 
         // nothing picked: no preset
-        assert_eq!(
-            pick_preset(&app, &game, None, None),
-            (None, PresetWhy::None)
-        );
-        // the global quick switch
-        app.set_global_preset(Some("work"));
-        let (p, why) = pick_preset(&app, &game, None, None);
-        assert_eq!((p.as_deref(), why), (Some("work"), PresetWhy::Global));
+        assert_eq!(pick_preset(&game, None, None), (None, PresetWhy::None));
+        game.use_preset(Some("work"));
+        let (p, why) = pick_preset(&game, None, None);
+        assert_eq!((p.as_deref(), why), (Some("work"), PresetWhy::Picked));
         let work = resolve(&schema, &app, &game, None, p.as_deref());
-        assert_eq!(work.get("frame_cap"), Value::Int(60));
+        // the preset's settings in place of the game's: its own variables don't come along
         assert_eq!(work.get("render_scale"), Value::Int(100));
+        assert_eq!(work.source["render_scale"], Source::Preset("work".into()));
+        assert_eq!(work.get("env"), Value::str(""));
+        // your defaults for every game still apply
+        assert_eq!(work.get("frame_cap"), Value::Int(120));
+        // asked for beats the pick; "none" means none; another game's preset isn't known
+        assert_eq!(pick_preset(&game, None, Some("none")).0, None);
         assert_eq!(
-            work.source["render_scale"],
-            Source::GamePreset("work".into())
-        );
-        // asked for beats everything; "none" means none
-        assert_eq!(pick_preset(&app, &game, None, Some("none")).0, None);
-        app.set_global_preset(None);
-        assert_eq!(
-            pick_preset(&app, &game, None, Some("work")).0.as_deref(),
-            Some("work")
-        );
-        game.pin(Some("work"));
-        assert_eq!(
-            pick_preset(&app, &game, None, None),
-            (Some("work".into()), PresetWhy::Pinned)
+            pick_preset(&game, None, Some("battery")),
+            (Some("work".into()), PresetWhy::Picked)
         );
     }
 

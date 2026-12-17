@@ -28,6 +28,8 @@ use std::sync::Arc;
 const WIDTH: f32 = 800.;
 /// The tabs' column.
 const SIDEBAR: f32 = 196.;
+/// The least room a setting's name gets beside its value; a value that leaves less goes under it.
+const LABEL_MIN: f32 = 240.;
 
 // What `settings view` returns: the fields the panel needs.
 
@@ -1132,28 +1134,41 @@ impl GameSettings {
             .py_2()
             .border_t_1()
             .border_color(theme::edge())
+            // a value too long to fit beside the name (a Proton build's) goes under it, at the right:
+            // the name keeps room to be read
             .child(
-                div().flex().items_center().gap_3().child(label).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .flex_none()
-                        .child(control)
-                        .when(own, |d| {
-                            d.child(
-                                Button::new(ElementId::from(SharedString::from(format!(
-                                    "reset-{}",
-                                    s.key
-                                ))))
-                                .ghost()
-                                .small()
-                                .icon(IconName::Undo2)
-                                .tooltip(t("game-settings-reset"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.reset(&key, cx))),
-                            )
-                        }),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .gap_y_2()
+                    .child(div().flex_1().min_w(px(LABEL_MIN)).flex().child(label))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .max_w_full()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .flex_none()
+                            .child(control)
+                            .when(own, |d| {
+                                d.child(
+                                    Button::new(ElementId::from(SharedString::from(format!(
+                                        "reset-{}",
+                                        s.key
+                                    ))))
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Undo2)
+                                    .tooltip(t("game-settings-reset"))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.reset(&key, cx)),
+                                    ),
+                                )
+                            }),
+                    ),
             )
             .children(suggestion)
             .children(followed)

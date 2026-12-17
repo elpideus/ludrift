@@ -75,6 +75,7 @@ fn main() {
         moving: has("moving"),
         linked: has("linked"),
         checking: has("checking"),
+        store_id: None,
         // leaked: the picture is taken once, then the program ends
         compare: std::env::var("SHOT_COMPARE")
             .ok()

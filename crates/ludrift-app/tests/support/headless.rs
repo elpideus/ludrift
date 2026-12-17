@@ -89,6 +89,9 @@ pub struct View {
     pub wait: f32,
     /// The stores are being asked for new games (the library column's mark).
     pub checking: bool,
+    /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
+    /// lower case).
+    pub store_id: Option<&'static str>,
 }
 
 /// Renders one view of the window. Err: no usable renderer here.
@@ -257,7 +260,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     let name = ["Cuphead", "Syberia", "Warframe"][(id as usize - 1).min(2)];
                     l.info = serde_json::from_value(serde_json::json!({ "id": id, "name": name,
                         "stores": ["epic"], "installed": true, "playtime_minutes": 41,
-                        "copies": [{ "store": "epic", "store_id": name.to_lowercase(),
+                        "copies": [{ "store": "epic",
+                            "store_id": view.store_id.map_or(name.to_lowercase(), String::from),
                             "installed": true, "install_dir": null, "size_bytes": null }] }))
                     .ok();
                 }

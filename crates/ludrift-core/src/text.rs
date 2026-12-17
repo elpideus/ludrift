@@ -1,25 +1,47 @@
 //! Small text helpers shared by modules.
 
-/// Turns store HTML (descriptions, requirements) into plain text: paragraphs and line breaks are
-/// kept, list items get a "• ", tags are dropped, entities are decoded, and runs of blank lines
-/// shrink to one.
+/// Elements whose inside is never text to read: code, styles, the page's head, menus to pick from.
+const UNREAD: &[&str] = &[
+    "script", "style", "head", "title", "noscript", "template", "svg", "select",
+];
+
+/// Turns store HTML (descriptions, requirements, whole pages) into plain text: paragraphs and line
+/// breaks are kept, list items get a "• ", tags and comments are dropped, scripts, styles and the
+/// page's head are left out, entities are decoded, and runs of blank lines shrink to one.
 pub fn plain_from_html(html: &str) -> String {
+    // the same byte offsets as `html`: ASCII lowercase keeps every length
+    let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(start) = rest.find('<') {
-        out.push_str(&rest[..start]);
-        let Some(end) = rest[start..].find('>') else {
-            out.push_str(&rest[start..]);
-            rest = "";
+    let mut at = 0;
+    while let Some(start) = html[at..].find('<').map(|s| at + s) {
+        out.push_str(&html[at..start]);
+        if lower[start..].starts_with("<!--") {
+            at = lower[start..]
+                .find("-->")
+                .map_or(html.len(), |e| start + e + 3);
+            continue;
+        }
+        let Some(end) = html[start..].find('>').map(|e| start + e) else {
+            at = start;
             break;
         };
-        let tag = rest[start + 1..start + end].trim().to_ascii_lowercase();
+        let tag = lower[start + 1..end].trim();
         let name: String = tag
             .trim_start_matches('/')
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric())
             .collect();
         let closing = tag.starts_with('/');
+        at = end + 1;
+        if !closing && !tag.ends_with('/') && UNREAD.contains(&name.as_str()) {
+            // to the end of its closing tag; with none, only the tag itself goes
+            if let Some(close) = tag_at(&lower, at, &format!("</{name}")) {
+                at = lower[close..]
+                    .find('>')
+                    .map_or(html.len(), |e| close + e + 1);
+            }
+            continue;
+        }
         match name.as_str() {
             "br" => out.push('\n'),
             "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" => {
@@ -28,9 +50,8 @@ pub fn plain_from_html(html: &str) -> String {
             "li" if !closing => out.push_str("\n• "),
             _ => {}
         }
-        rest = &rest[start + end + 1..];
     }
-    out.push_str(rest);
+    out.push_str(&html[at..]);
     let decoded = decode_entities(&out);
     // tidy whitespace: trim each line, at most one blank line in a row
     let mut text = String::new();
@@ -65,6 +86,69 @@ pub fn plain_from_html(html: &str) -> String {
         text.push_str(&line);
     }
     text
+}
+
+/// Where `start` (`<div`, `</div`, lowercase) next begins a tag in `lower`, from `from` on: only
+/// where the name ends there (`<div` is not `<divider`).
+fn tag_at(lower: &str, from: usize, start: &str) -> Option<usize> {
+    let mut from = from;
+    while let Some(at) = lower[from..].find(start).map(|a| from + a) {
+        let next = lower[at + start.len()..].chars().next();
+        if next.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+            return Some(at);
+        }
+        from = at + start.len();
+    }
+    None
+}
+
+/// The inside of the element whose id is `id` (its HTML, tags kept), as when a page holds its text
+/// in one place among menus and scripts. None when no element has that id.
+pub fn inner_html_by_id<'a>(html: &'a str, id: &str) -> Option<&'a str> {
+    let lower = html.to_ascii_lowercase();
+    let attr = [format!("id=\"{id}\""), format!("id='{id}'")];
+    // an `id` attribute of its own, not the end of `data-id`
+    let found = attr
+        .iter()
+        .flat_map(|a| html.match_indices(a.as_str()).map(|(i, _)| i))
+        .filter(|&i| html[..i].ends_with(|c: char| c.is_ascii_whitespace()))
+        .min()?;
+    let open = html[..found].rfind('<')?;
+    let inside = found + html[found..].find('>')? + 1;
+    let name: String = lower[open + 1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if name.is_empty() || html[open..inside].trim_end_matches('>').ends_with('/') {
+        return None;
+    }
+    // to its own closing tag: the same elements inside it open and close first
+    let (opening, closing) = (format!("<{name}"), format!("</{name}"));
+    let (mut depth, mut at) = (1, inside);
+    loop {
+        let next_open = tag_at(&lower, at, &opening);
+        let Some(close) = tag_at(&lower, at, &closing) else {
+            return Some(&html[inside..]);
+        };
+        match next_open.filter(|&o| o < close) {
+            Some(o) => {
+                let self_closing = lower[o..]
+                    .find('>')
+                    .is_some_and(|e| lower[o..o + e].ends_with('/'));
+                if !self_closing {
+                    depth += 1;
+                }
+                at = o + opening.len();
+            }
+            None => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&html[inside..close]);
+                }
+                at = close + closing.len();
+            }
+        }
+    }
 }
 
 /// HTML entities (`&amp;`, `&#8211;`, `&nbsp;`…) as the characters they stand for; unknown ones stay.
@@ -152,7 +236,7 @@ pub fn words(s: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain_from_html, words};
+    use super::{inner_html_by_id, plain_from_html, words};
 
     #[test]
     fn arguments_as_people_type_them() {
@@ -179,6 +263,33 @@ mod tests {
         );
         let html = "<ul><li><strong>OS:</strong> Windows XP<br></li><li><strong>Memory:</strong> 512 MB<br></li></ul>";
         assert_eq!(plain_from_html(html), "• OS: Windows XP\n• Memory: 512 MB");
+    }
+
+    #[test]
+    fn whole_pages_leave_out_code_styles_and_head() {
+        let html = "<!DOCTYPE html><html><head><title>Tab</title><script>var a = '<p>x</p>';</script>\
+            <STYLE>p { color: red }</STYLE></head><body><!-- a > b --><header>Top</header>\
+            <p>Text.</p><noscript>Turn on JavaScript.</noscript><select><option>English</option></select>\
+            <svg><title>icon</title><path d=\"M0\"/></svg><script src=\"x.js\"></script></body></html>";
+        assert_eq!(plain_from_html(html), "Top\n\nText.");
+        // a tag that only starts like one left out is kept
+        assert_eq!(plain_from_html("<p>A</p><scripted>B</scripted>"), "A\n\nB");
+        // with no closing tag, only the tag goes
+        assert_eq!(plain_from_html("<style>A"), "A");
+    }
+
+    #[test]
+    fn the_inside_of_one_element() {
+        let html = "<div id=\"menu\">Menu</div><div data-id=\"text\">No</div>\
+            <div class=\"x\" id=\"text\">A<div>B<br/></div><divider>C</divider><div/>D</div>E</div>";
+        assert_eq!(
+            inner_html_by_id(html, "text"),
+            Some("A<div>B<br/></div><divider>C</divider><div/>D")
+        );
+        assert_eq!(inner_html_by_id("<p id='t'>One</p>", "t"), Some("One"));
+        assert_eq!(inner_html_by_id("<p id=\"t\">Open", "t"), Some("Open"));
+        assert_eq!(inner_html_by_id(html, "none"), None);
+        assert_eq!(inner_html_by_id("<br id=\"t\"/>x", "t"), None);
     }
 
     #[test]

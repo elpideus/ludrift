@@ -280,9 +280,33 @@ fn bridge(private: &private_net::Private, args: &[&str]) -> Result<String, Strin
     }
 }
 
+/// A license's address as it is shown and fetched: https, and no doubled slashes in its path
+/// (Steam's app cache has `store.steampowered.com//eula/…`).
+fn license_url(url: &str) -> String {
+    let url = url.trim().replacen("http://", "https://", 1);
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url;
+    };
+    let (path, query) = match rest.find(['?', '#']) {
+        Some(q) => rest.split_at(q),
+        None => (rest, ""),
+    };
+    let mut path = path.to_string();
+    while path.contains("//") {
+        path = path.replace("//", "/");
+    }
+    format!("{scheme}://{path}{query}")
+}
+
+/// A license page's text, plain: on Steam's pages only the agreement, without the page's menus.
+fn license_plain(html: &str) -> String {
+    let text = ludrift_core::text::inner_html_by_id(html, "eula_content").unwrap_or(html);
+    ludrift_core::text::plain_from_html(text)
+}
+
 /// A license's text, plain, from its address (Steam's store pages).
 fn license_text(url: &str) -> String {
-    let url = url.replacen("http://", "https://", 1);
+    let url = license_url(url);
     if !url.starts_with("https://") {
         return String::new();
     }
@@ -295,7 +319,7 @@ fn license_text(url: &str) -> String {
         .get(&url)
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
-        .map(|html| ludrift_core::text::plain_from_html(&html))
+        .map(|html| license_plain(&html))
         .unwrap_or_default()
 }
 
@@ -446,7 +470,7 @@ fn start_install(
             game: name.to_string(),
             title: what.to_string(),
             text: license_text(&l.url),
-            url: l.url.replacen("http://", "https://", 1),
+            url: license_url(&l.url),
         };
         if !ask(&question) {
             return Err(format!("{name} not installed: license declined."));
@@ -1354,6 +1378,78 @@ mod tests {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1797109669);
         assert_eq!(utc_text(t), "2026-12-12 21:07:49 UTC");
         assert_eq!(utc_text(std::time::UNIX_EPOCH), "1970-01-01 00:00:00 UTC");
+    }
+
+    /// The shape of Steam's license pages (`store.steampowered.com/eula/<app>_eula_<n>`).
+    const LICENSE_PAGE: &str = r#"<!DOCTYPE html>
+<html class=" responsive" lang="en">
+<head>
+	<title>Game Terms of Service</title>
+	<script type="text/javascript">$J = jQuery.noConflict();</script>
+	<script type="text/javascript">
+	var __PrototypePreserve=[];
+	__PrototypePreserve[0] = Array.from;
+	</script>
+	<style>.block { color: red; }</style>
+</head>
+<body class="v6 eula_body">
+<div class="responsive_page_menu">Store Community Support</div>
+<div id="main">
+	<div id="eula_main" >
+		<table id="eula_language_select"><tr><td><span>Language:</span></td><td>
+			<select name="language" onchange="window.location = '?eulaLang='+this.value">
+				<option value="english" selected>English</option>
+				<option value="german">Deutsch (German)</option>
+			</select>
+		</td></tr></table>
+		<div class="block">
+			<div class="block_content block_content_inner" id="eula_content">Last Updated: September 2, 2026<br>Thank you for playing. These are our Terms (&ldquo;Terms&rdquo;).<br><br>1. <a href="https://example.com/privacy">Privacy</a> comes first.<br><div class="note">A note inside.</div>2. Play fair.</div>
+		</div>
+		<br clear="all" />
+	</div>
+</div>
+<div id="footer">Valve Corporation. All rights reserved.</div>
+<script>window.after = '<div>';</script>
+</body>
+</html>"#;
+
+    #[test]
+    fn a_license_page_shows_only_its_agreement() {
+        assert_eq!(
+            license_plain(LICENSE_PAGE),
+            "Last Updated: September 2, 2026\nThank you for playing. These are our Terms (“Terms”).\n\n1. Privacy comes first.\n\nA note inside.\n\n2. Play fair."
+        );
+    }
+
+    #[test]
+    fn a_license_page_of_another_shape_still_leaves_out_code() {
+        let page = LICENSE_PAGE.replace("id=\"eula_content\"", "");
+        let text = license_plain(&page);
+        assert!(text.starts_with("Store Community Support"), "{text}");
+        assert!(text.contains("2. Play fair."), "{text}");
+        for code in [
+            "jQuery",
+            "Prototype",
+            "color: red",
+            "Game Terms of Service",
+            "Deutsch",
+            "window.",
+        ] {
+            assert!(!text.contains(code), "{code} in {text}");
+        }
+    }
+
+    #[test]
+    fn license_addresses_are_tidy() {
+        assert_eq!(
+            license_url("http://store.steampowered.com//eula/4732690_eula_1"),
+            "https://store.steampowered.com/eula/4732690_eula_1"
+        );
+        assert_eq!(
+            license_url("https://example.com/a//b?next=https://x.org//y"),
+            "https://example.com/a/b?next=https://x.org//y"
+        );
+        assert_eq!(license_url("eula.txt"), "eula.txt");
     }
 
     #[test]

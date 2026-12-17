@@ -90,7 +90,7 @@
   to install, so for Ludrift's install that one question answers "no", as Steam does on a Deck (in
   that Steam's memory only, undone after), and the library chosen in Ludrift is made Steam's default
   one first. Licenses (from Steam's app cache) are shown in Ludrift
-  with Accept and Decline first. Uninstall: Ludrift asks, then removes the game while Steam is
+  with Accept and Decline first: the agreement's text only, without the page's menus and scripts. Uninstall: Ludrift asks, then removes the game while Steam is
   closed. Checked live with Cuphead: installed (4 GB), no Steam window or tray icon appeared.
 - **Playing Steam games with nothing of Steam on screen:** the hidden Steam starts in its private
   network (the ports a game opens are forwarded in, never the debugging port); its interface stops

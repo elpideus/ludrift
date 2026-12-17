@@ -51,6 +51,9 @@ pub struct SettingsPage {
     pub undo_update: bool,
     #[serde(default)]
     pub presets: Vec<PresetInfo>,
+    /// The Proton build the game names that isn't on this PC (fetched before it starts).
+    #[serde(default)]
+    pub missing_build: Option<String>,
     #[serde(default)]
     pub notes: Vec<String>,
     pub preset: Option<String>,
@@ -218,6 +221,8 @@ pub struct GameSettings {
     note: Option<SharedString>,
     /// A preset's name, or whether to delete it, while it's asked.
     asking: Option<PresetAsk>,
+    /// The Proton build being fetched for the game.
+    fetching: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -334,6 +339,7 @@ impl GameSettings {
             query: String::new(),
             note: None,
             asking: None,
+            fetching: None,
             _subscriptions: Vec::new(),
         };
         panel.load("settings.view", panel.which.clone(), cx);
@@ -406,13 +412,59 @@ impl GameSettings {
             action,
             self.input(extra),
             cx,
-            move |this: &mut GameSettings, r: Result<SettingsPage, String>, _| {
+            move |this: &mut GameSettings, r: Result<SettingsPage, String>, cx| {
                 this.saving = false;
                 match r {
                     Ok(page) => {
+                        // a picked preset's Proton build comes at once: one click is all it takes
+                        let fetch = page
+                            .missing_build
+                            .clone()
+                            .filter(|_| action == "presets.pick");
                         this.page = Some(page);
                         this.asking = None;
                         this.note = done.clone();
+                        if let Some(build) = fetch {
+                            this.fetch_build(build, cx);
+                        }
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// Fetches the Proton build the game names (its progress shows with the other jobs), then
+    /// shows the page again.
+    fn fetch_build(&mut self, build: String, cx: &mut Context<Self>) {
+        if self.fetching.is_some() {
+            return;
+        }
+        self.fetching = Some(build.clone());
+        self.error = None;
+        data::call(
+            &self.engine,
+            "runtimes.ensure",
+            json!({ "name": build }),
+            cx,
+            move |this: &mut GameSettings, r: Result<Value, String>, cx| {
+                this.fetching = None;
+                match r {
+                    Ok(got) => {
+                        this.note = Some(
+                            tf(
+                                "game-settings-build-ready",
+                                &[("build", build.as_str().into())],
+                            )
+                            .into(),
+                        );
+                        // asked for by its release tag, it may be listed under another name: the
+                        // game (its preset) names it so from now on
+                        match got["name"].as_str().filter(|n| *n != build) {
+                            Some(listed) => this.set("runtime", json!(listed), cx),
+                            None => this.load("settings.view", this.which.clone(), cx),
+                        }
                     }
                     Err(e) => this.error = Some(e),
                 }
@@ -1308,6 +1360,49 @@ impl Render for GameSettings {
                     .text_xs()
                     .text_color(theme::accent())
                     .child(n.clone())
+                    .into_any_element(),
+            );
+        }
+        // the Proton build the game names: on its way, or not on this PC yet
+        if let Some(build) = &self.fetching {
+            top.push(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(tf(
+                        "game-settings-build-getting",
+                        &[("build", build.as_str().into())],
+                    ))
+                    .into_any_element(),
+            );
+        } else if let Some(build) = self.page.as_ref().and_then(|p| p.missing_build.clone()) {
+            top.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(theme::text_dim())
+                            .child(tf(
+                                "game-settings-build-missing",
+                                &[
+                                    ("build", build.as_str().into()),
+                                    ("game", self.name.as_str().into()),
+                                ],
+                            )),
+                    )
+                    .child(
+                        Button::new("game-settings-build-get")
+                            .small()
+                            .label(t("game-settings-build-get"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.fetch_build(build.clone(), cx)
+                            })),
+                    )
                     .into_any_element(),
             );
         }

@@ -58,8 +58,11 @@ Ludrift uses GSet's words everywhere: code, docs and interface.
 - **Preset:** a named, complete set of **one game's** settings (its Proton build, graphics settings,
   environment variables, arguments), **picked by hand** in that game's settings ("Quality",
   "Performance"). A preset belongs to its game: there is no global preset and no preset shared between
-  games. Community profiles can offer presets for their game (for example "Steam Deck"). There is no
-  automatic choice by screen.
+  games. Community profiles offer presets for their game (for example "Steam Deck", "Runs well"), so
+  someone new to Linux gets a game running with one click instead of reading guides: a community
+  preset may set the Proton build (fetched when it's picked, or before the game starts), safe
+  variables and the game's arguments, but never a command or a path. There is no automatic choice
+  by screen.
 - **Runner:** how a game is started (Steam, umu, native, Twintail…).
 
 ## 4. Architecture

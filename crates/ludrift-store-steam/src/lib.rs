@@ -1032,7 +1032,14 @@ fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> O
         });
     // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build
     let wanted = chosen.or_else(|| ludrift_core::prefs::Prefs::load().runtime)?;
-    steam_name_for(root, &wanted)
+    steam_name_for(root, &wanted).or_else(|| {
+        // one that isn't on this PC (a preset's): fetched, and linked into Steam's tools
+        let got = cx
+            .call("runtimes.ensure", serde_json::json!({ "name": wanted }))
+            .inspect_err(|e| eprintln!("ludrift: {wanted} can't be fetched ({e}): Steam's default"))
+            .ok()?;
+        steam_name_for(root, got["name"].as_str()?)
+    })
 }
 
 /// Steam's name for a build: Steam's own tool name as it is, or a Ludrift build matched to Steam's

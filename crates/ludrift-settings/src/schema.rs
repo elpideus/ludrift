@@ -55,6 +55,9 @@ pub struct SettingDef {
     pub off: Option<String>,
     /// profiles may suggest a value for it (never for settings that run commands)
     pub suggestable: bool,
+    /// a community preset may set it though profiles don't suggest it: a game's whole setup
+    /// (its Proton build, variables, arguments), checked by `profile::preset_value`
+    pub in_presets: bool,
     /// hidden by the game's profile (shown only while you have a value of your own for it)
     pub hidden: bool,
     /// added by the game's profile
@@ -130,6 +133,7 @@ impl B {
             when: None,
             off: None,
             suggestable: true,
+            in_presets: false,
             hidden: false,
             from_profile: false,
             effect: Effect::default(),
@@ -187,6 +191,10 @@ impl B {
         self.0.suggestable = false;
         self
     }
+    fn in_presets(mut self) -> B {
+        self.0.in_presets = true;
+        self
+    }
 }
 
 /// Ludrift's own settings. Their defaults change nothing about how a game starts.
@@ -198,7 +206,8 @@ pub fn builtin() -> Vec<SettingDef> {
         B::new("runtime", "compat", "Proton / Wine", Choice, "")
             .choices(&[("", "Default")])
             .help("The build a Windows game runs with. Default: the one in Ludrift's Settings → Compatibility.")
-            .local_only(),
+            .local_only()
+            .in_presets(),
         // screen
         B::new("gamescope", "screen", "Gamescope", Toggle, false)
             .help("Runs the game in its own compositor, to render below the screen’s resolution and upscale."),
@@ -291,12 +300,17 @@ pub fn builtin() -> Vec<SettingDef> {
             .placeholder("taskset -c 0-7")
             .mono()
             .local_only(),
-        B::new("game_args", "advanced", "Game arguments", Text, "").placeholder("-skipintro").mono().local_only(),
+        B::new("game_args", "advanced", "Game arguments", Text, "")
+            .placeholder("-skipintro")
+            .mono()
+            .local_only()
+            .in_presets(),
         B::new("env", "advanced", "Environment", Text, "")
             .help("Variables for the game, as VAR=value words.")
             .placeholder("PROTON_ENABLE_NVAPI=1")
             .mono()
-            .local_only(),
+            .local_only()
+            .in_presets(),
         B::new("strip_wrappers", "advanced", "Drop the launcher’s own wrappers", Toggle, false)
             .help("Removes MangoHud and GameMode that Heroic or Lutris put in front of the game, so these settings alone decide."),
     ]

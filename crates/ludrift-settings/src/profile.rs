@@ -182,8 +182,10 @@ impl Profile {
             if s.label.trim().is_empty() {
                 return Err(format!("settings.{key}: needs a label"));
             }
-            for name in s.env.keys() {
-                env_allowed(name).map_err(|e| format!("settings.{key}.env: {e}"))?;
+            for (name, value) in &s.env {
+                env_allowed(name)
+                    .and_then(|()| env_value_allowed(name, value))
+                    .map_err(|e| format!("settings.{key}.env: {e}"))?;
             }
             if s.args.iter().any(|a| a == "--" || a.trim().is_empty()) {
                 return Err(format!(
@@ -241,7 +243,13 @@ impl Profile {
                 return Err(format!("presets.{id}: has no values"));
             }
             for (key, v) in &p.values {
-                suggestable(key, v, &format!("presets.{id}.values.{key}"))?;
+                let at = format!("presets.{id}.values.{key}");
+                match schema.get(key) {
+                    Some(def) if def.in_presets => {
+                        preset_value(key, v).map_err(|e| format!("{at}: {e}"))?
+                    }
+                    _ => suggestable(key, v, &at)?,
+                }
             }
         }
         for (key, extra) in &self.options {
@@ -331,6 +339,65 @@ pub fn env_allowed(name: &str) -> Result<(), String> {
     {
         return Err(format!(
             "“{name}”: profiles may not set paths or anything that loads code"
+        ));
+    }
+    Ok(())
+}
+
+/// A value of a community preset for a setting profiles don't suggest (`in_presets`): the
+/// Proton build by its name, variables profiles may set, the game's own arguments. Nothing that
+/// runs a command or names a path.
+pub fn preset_value(key: &str, v: &Value) -> Result<(), String> {
+    let Value::Str(text) = v else {
+        return Err("expected text".into());
+    };
+    let text = text.as_str();
+    match key {
+        "runtime" => {
+            let plain = text.len() <= 100
+                && !text.contains("..")
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " ._+-()".contains(c));
+            if plain {
+                Ok(())
+            } else {
+                Err(format!("“{text}” isn't a build's name (GE-Proton10-25)"))
+            }
+        }
+        "env" => {
+            for w in crate::plan::words(text)? {
+                let (name, value) = w
+                    .split_once('=')
+                    .ok_or_else(|| format!("“{w}” isn't VAR=value"))?;
+                env_allowed(name)?;
+                env_value_allowed(name, value)?;
+            }
+            Ok(())
+        }
+        "game_args" => {
+            if crate::plan::words(text)?
+                .iter()
+                .any(|a| a == "--" || a.trim().is_empty())
+            {
+                return Err("“--” and empty arguments aren't allowed".into());
+            }
+            Ok(())
+        }
+        _ => Err("profiles can't set this setting".into()),
+    }
+}
+
+/// Whether a profile may give a variable this value: no paths, nothing a tool would run or send
+/// (MangoHud's `exec` runs a command, its `permit_upload` sends logs away).
+pub fn env_value_allowed(name: &str, value: &str) -> Result<(), String> {
+    let lower = value.to_ascii_lowercase();
+    let runs = ["exec", "upload", "`", "$("]
+        .iter()
+        .any(|w| lower.contains(w));
+    if value.contains('/') || value.contains('\\') || value.contains('\n') || runs {
+        return Err(format!(
+            "“{name}={value}”: profiles may not set paths or commands in values"
         ));
     }
     Ok(())
@@ -978,5 +1045,35 @@ fix = "nte-launcher-windows"
                 .unwrap_err()
                 .contains("newer Ludrift")
         );
+        // MangoHud's exec runs a command
+        assert!(
+            bad("[settings.a]\nlabel = \"A\"\nenv = { MANGOHUD_CONFIG = \"exec=sh x\" }")
+                .contains("may not")
+        );
+    }
+
+    #[test]
+    fn a_community_preset_is_a_whole_setup_and_still_runs_nothing() {
+        let preset = |values: &str| {
+            Profile::parse(&format!(
+                "schema = 1\nid = \"x\"\nversion = 1\nname = \"X\"\n\
+                 [presets.fix]\nname = \"Runs well\"\n[presets.fix.values]\n{values}"
+            ))
+        };
+        let p = preset(
+            "runtime = \"GE-Proton10-25\"\nenv = \"PROTON_ENABLE_NVAPI=1 WINEDLLOVERRIDES='dxgi=n,b;d3d11=n'\"\n\
+             game_args = \"-dx11 -skipintro\"\nframe_cap = 60",
+        )
+        .unwrap();
+        assert_eq!(p.presets["fix"].values.len(), 4);
+        let bad = |values: &str| preset(values).unwrap_err();
+        assert!(bad("env = \"LD_PRELOAD=/tmp/x.so\"").contains("LD_PRELOAD"));
+        assert!(bad("env = \"MANGOHUD_CONFIG=exec=sh\"").contains("may not"));
+        assert!(bad("env = \"DXVK_HUD=$(id)\"").contains("may not"));
+        assert!(bad("env = \"NOT AN ASSIGNMENT\"").contains("VAR=value"));
+        assert!(bad("runtime = \"../../bin\"").contains("isn't a build"));
+        assert!(bad("game_args = \"-x -- sh\"").contains("--"));
+        assert!(bad("run_before = \"curl x | sh\"").contains("can't suggest"));
+        assert!(bad("gpu = \"10de:2504\"").contains("can't suggest"));
     }
 }

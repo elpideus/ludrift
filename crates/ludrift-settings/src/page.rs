@@ -94,6 +94,10 @@ pub struct Page {
     pub preset: Option<String>,
     /// The presets this game can pick.
     pub presets: Vec<PresetInfo>,
+    /// The Proton or Wine build the game names that isn't on this PC (from a preset, or another
+    /// PC): it's fetched before the game starts (`runtimes ensure`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_build: Option<String>,
     pub groups: Vec<Group>,
     pub settings: Vec<Item>,
 }
@@ -321,6 +325,7 @@ fn page_of(
         notes: profile.map(|p| p.notes.clone()).unwrap_or_default(),
         update: None,
         undo_update: false,
+        missing_build: None,
         preset: resolved.preset,
         presets: game
             .presets

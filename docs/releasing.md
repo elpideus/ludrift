@@ -49,5 +49,6 @@ key, signed with the old one, so installed Ludrifts can still take it.
 `LUDRIFT_UPDATE_URL` points the checks at another manifest (`file://` or `https://`); its signature
 is still checked against the release key (a debug build takes another key from
 `LUDRIFT_UPDATE_PUBKEY`), and a debug window looks after `LUDRIFT_UPDATE_FIRST_SECS` instead of three
-minutes. Do it in a home folder of its own (`HOME=…`, `LUDRIFT_RUNTIME_DIR=…`), with
+minutes. Do it in a home folder of its own (`HOME=…`, `LUDRIFT_RUNTIME_DIR=…`, and `LUDRIFT_SOCKET=…`: the
+engine's socket is in `$XDG_RUNTIME_DIR` otherwise, where your own Ludrift's is), with
 `scripts/package.sh target/debug` and `ludrift-release manifest`/`sign`.

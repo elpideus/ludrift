@@ -16,8 +16,7 @@ warnings as errors, and `cargo test`, the whole workspace.
 2. Commit, push, and when the checks pass, tag it: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `.github/workflows/release.yml` builds the release (`cargo build --release --workspace`), packs
    it (`scripts/package.sh`), writes `latest.json` with `ludrift-release`, signs the package and the
-   manifest, checks both signatures against the key in Ludrift's code, and publishes the GitHub
-   release with:
+   manifest when it has the key (see below), and publishes the GitHub release with:
    - `ludrift-<version>-linux-x86_64.tar.gz` and its `.sig`
    - `latest.json` and its `.sig`: what installed Ludrifts read to update
    - `SHA256SUMS`
@@ -29,9 +28,19 @@ a build without releasing.
 ## The release key
 
 Releases are signed with minisign (Ed25519). The public half is `PUBLIC_KEY` in
-`crates/ludrift-update/src/release.rs`; the secret half is the repository's Actions secret
-`LUDRIFT_RELEASE_KEY` (the text of `release.key`), and a copy is kept in
-`~/.local/share/ludrift-signing/release.key`. A new key pair:
+`crates/ludrift-update/src/release.rs`; the secret half is `~/.local/share/ludrift-signing/release.key`
+on the developer's computer.
+
+- **Signed by GitHub:** add the key as the repository's Actions secret `LUDRIFT_RELEASE_KEY`
+  (`gh secret set LUDRIFT_RELEASE_KEY --repo elpideus/ludrift < ~/.local/share/ludrift-signing/release.key`):
+  the workflow then signs every release itself.
+- **Signed here** (while there's no secret, as for 0.1.0): the workflow publishes the release
+  unsigned and says so; `scripts/sign-release.sh v0.2.0` then downloads its package and manifest,
+  checks the manifest names that package, signs both with the local key, checks them against
+  Ludrift's key and uploads the signatures. Until then installed Ludrifts say "The newest release
+  isn't signed yet." and keep their version.
+
+A new key pair:
 `ludrift-release new-key DIR`. Changing the key means a release whose Ludrift holds the new public
 key, signed with the old one, so installed Ludrifts can still take it.
 

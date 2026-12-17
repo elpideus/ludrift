@@ -197,30 +197,50 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .new_agent()
 }
 
+/// Why a small file couldn't be fetched.
+enum Fetch {
+    /// It isn't there (HTTP 404, or no such local file).
+    Missing,
+    Failed(String),
+}
+
 /// A small file: over https, or a local one (`file://`).
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+fn fetch(url: &str) -> Result<Vec<u8>, Fetch> {
     if let Some(path) = url.strip_prefix("file://") {
-        return std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+        return std::fs::read(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Fetch::Missing,
+            _ => Fetch::Failed(format!("{path}: {e}")),
+        });
     }
     if !url.starts_with("https://") {
-        return Err(format!("not an https address: {url}"));
+        return Err(Fetch::Failed(format!("not an https address: {url}")));
     }
     agent(Duration::from_secs(30))
         .get(url)
         .call()
-        .map_err(|e| format!("GitHub can't be reached ({e})"))?
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(404) => Fetch::Missing,
+            e => Fetch::Failed(format!("GitHub can't be reached ({e})")),
+        })?
         .body_mut()
         .with_config()
         .limit(SMALL)
         .read_to_vec()
-        .map_err(|e| format!("{url}: {e}"))
+        .map_err(|e| Fetch::Failed(format!("{url}: {e}")))
 }
 
 /// The newest release's manifest, signature checked.
 fn newest() -> Result<Manifest, String> {
     let url = manifest_url();
-    let data = fetch(&url)?;
-    let sig = fetch(&format!("{url}.sig"))?;
+    let data = fetch(&url).map_err(|e| match e {
+        Fetch::Missing => "There's no release to update from yet.".to_string(),
+        Fetch::Failed(e) => e,
+    })?;
+    // published, not yet signed: a moment after a release, until its key signs it
+    let sig = fetch(&format!("{url}.sig")).map_err(|e| match e {
+        Fetch::Missing => "The newest release isn't signed yet.".to_string(),
+        Fetch::Failed(e) => e,
+    })?;
     release::parse(&data, &String::from_utf8_lossy(&sig), &public_key())
 }
 

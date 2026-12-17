@@ -3,7 +3,9 @@
 # read) and their signatures. Run by hand, it only builds the package (kept as the run's artifact).
 #
 # The tag must be the workspace's version (Cargo.toml) and have a section in CHANGELOG.md.
-# Signing needs the secret LUDRIFT_RELEASE_KEY: the text of release.key (`ludrift-release new-key`).
+# With the secret LUDRIFT_RELEASE_KEY (the text of release.key) the release is signed here; without
+# it, it's published unsigned and `scripts/sign-release.sh v<version>` signs it from the computer
+# that holds the key. Installed Ludrifts take only a signed release.
 name: Release
 
 on:
@@ -17,6 +19,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  HAS_KEY: ${{ secrets.LUDRIFT_RELEASE_KEY != '' }}
 
 jobs:
   linux:
@@ -53,7 +56,7 @@ jobs:
           sha256sum "$package" > SHA256SUMS
           cat latest.json
       - name: Sign
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.HAS_KEY == 'true'
         working-directory: dist
         env:
           LUDRIFT_RELEASE_KEY: ${{ secrets.LUDRIFT_RELEASE_KEY }}
@@ -74,6 +77,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          files=(ludrift-*.tar.gz latest.json SHA256SUMS)
+          for sig in ludrift-*.tar.gz.sig latest.json.sig; do [[ -f "$sig" ]] && files+=("$sig"); done
           gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Ludrift $VERSION" --notes-file notes.md \
-            ludrift-*.tar.gz ludrift-*.tar.gz.sig latest.json latest.json.sig SHA256SUMS
+            --title "Ludrift $VERSION" --notes-file notes.md "${files[@]}"
+          if [[ ! -f latest.json.sig ]]; then
+            echo "::warning::Published unsigned: run scripts/sign-release.sh $GITHUB_REF_NAME where the release key is."
+          fi

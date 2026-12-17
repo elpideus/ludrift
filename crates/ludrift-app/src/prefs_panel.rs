@@ -44,6 +44,44 @@ struct Gaming {
     has_gamemode: bool,
 }
 
+/// How this Ludrift updates itself (`update.status`).
+#[derive(Clone, Debug, Deserialize)]
+struct UpdateStatus {
+    mode: String,
+    installed: bool,
+    why_not: Option<String>,
+    latest: Option<LatestRelease>,
+    newer: bool,
+    ready: Option<String>,
+    restart: Option<std::path::PathBuf>,
+    checked: Option<u64>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct LatestRelease {
+    version: String,
+}
+
+/// The update modes: (value, label, what it means); label and meaning are message ids.
+const UPDATE_MODES: [(&str, &str, &str); 3] = [
+    (
+        "automatic",
+        "prefs-panel-updates-automatic",
+        "prefs-panel-updates-automatic-meaning",
+    ),
+    (
+        "notify",
+        "prefs-panel-updates-notify",
+        "prefs-panel-updates-notify-meaning",
+    ),
+    (
+        "off",
+        "prefs-panel-updates-off",
+        "prefs-panel-updates-off-meaning",
+    ),
+];
+
 #[derive(Clone, Debug, Deserialize)]
 struct Access {
     access: String,
@@ -193,6 +231,9 @@ pub struct PrefsPanel {
     launcher_busy: Option<&'static str>,
     access: Option<Access>,
     version: String,
+    /// How Ludrift updates itself, and an update action running ("check" or "install").
+    update: Option<UpdateStatus>,
+    update_busy: Option<&'static str>,
     error: Option<String>,
     position: drag::Position,
     /// Settings → Compatibility: the Proton builds.
@@ -250,6 +291,8 @@ impl PrefsPanel {
             launcher_busy: None,
             access: None,
             version: String::new(),
+            update: None,
+            update_busy: None,
             error: None,
             position: drag::Position::default(),
             proton,
@@ -267,6 +310,7 @@ impl PrefsPanel {
         panel.load_places(cx);
         panel.load_menu(cx);
         panel.load_gaming(cx);
+        panel.load_update(cx);
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -471,6 +515,53 @@ impl PrefsPanel {
             },
         );
         cx.notify();
+    }
+
+    fn load_update(&self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "update.status",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<UpdateStatus, String>, _| this.update = r.ok(),
+        );
+    }
+
+    /// Looks for a newer Ludrift ("update.check"), or installs it ("update.install").
+    fn update_action(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        self.error = None;
+        self.update_busy = Some(action);
+        data::call(
+            &self.engine,
+            action,
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, r: Result<UpdateStatus, String>, cx| {
+                this.update_busy = None;
+                match r {
+                    Ok(u) => this.update = Some(u),
+                    Err(e) => {
+                        this.error = Some(e);
+                        this.load_update(cx);
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn set_update_mode(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        self.error = None;
+        data::call(
+            &self.engine,
+            "update.mode",
+            json!({ "mode": mode }),
+            cx,
+            |this: &mut PrefsPanel, r: Result<UpdateStatus, String>, _| match r {
+                Ok(u) => this.update = Some(u),
+                Err(e) => this.error = Some(e),
+            },
+        );
     }
 
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
@@ -973,6 +1064,112 @@ impl PrefsPanel {
         )
     }
 
+    /// Ludrift's own updates: where it stands, a button for what can be done (check, install,
+    /// restart into the new version), and how it updates.
+    fn updates(&self, cx: &mut Context<Self>) -> Option<Group> {
+        let u = self.update.as_ref()?;
+        let latest = u
+            .latest
+            .as_ref()
+            .map(|l| l.version.clone())
+            .unwrap_or_default();
+        let version = |id: &str, v: &str| tf(id, &[("version", v.to_string().into())]);
+        let detail = match (self.update_busy, &u.ready) {
+            (Some("install"), _) => version("prefs-panel-updates-installing", &latest),
+            (Some(_), _) => t("prefs-panel-updates-checking").to_string(),
+            (None, Some(ready)) => version("prefs-panel-updates-ready", ready),
+            (None, None) if !u.installed => u.why_not.clone().unwrap_or_default(),
+            (None, None) if u.newer => version("prefs-panel-updates-out", &latest),
+            (None, None) => match (&u.error, u.checked) {
+                (Some(e), _) => tf("prefs-panel-updates-error", &[("error", e.clone().into())]),
+                (None, Some(at)) => tf(
+                    "prefs-panel-updates-up-to-date",
+                    &[(
+                        "when",
+                        crate::notices::ago(at, crate::notices::now()).into(),
+                    )],
+                ),
+                (None, None) => t("prefs-panel-updates-not-checked").to_string(),
+            },
+        };
+        let busy = self.update_busy.is_some();
+        let button = match (&u.ready, &u.restart) {
+            (Some(_), Some(program)) => {
+                let program = program.clone();
+                Button::new("update-restart")
+                    .primary()
+                    .small()
+                    .label(t("prefs-panel-updates-restart"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        crate::app::restart(&program, false, cx);
+                    }))
+            }
+            _ if u.installed && u.newer => Button::new("update-install")
+                .primary()
+                .small()
+                .label(t("prefs-panel-updates-install"))
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.update_action("update.install", cx))),
+            _ => Button::new("update-check")
+                .ghost()
+                .small()
+                .label(t("prefs-panel-updates-check"))
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.update_action("update.check", cx))),
+        };
+        // what's new in the newest release, on GitHub
+        let notes = (u.newer || u.ready.is_some()).then(|| {
+            let page = format!(
+                "https://github.com/elpideus/ludrift/releases/tag/v{}",
+                u.ready.clone().unwrap_or(latest.clone())
+            );
+            Button::new("update-notes")
+                .ghost()
+                .small()
+                .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
+                .tooltip(t("prefs-panel-updates-notes"))
+                .on_click(move |_, _, _| crate::pages::open(&page))
+        });
+        let label = Label::new("updates-state", t("prefs-panel-updates-label")).detail(detail);
+        let mut words = vec![t("prefs-panel-updates-label")];
+        let mut rows: Vec<AnyElement> = vec![help::row(
+            label,
+            div().flex().gap_1().children(notes).child(button),
+        )];
+        for &(value, name, meaning) in &UPDATE_MODES {
+            words.push(t(name));
+            words.push(t(meaning));
+            let on = u.mode == value;
+            rows.push(
+                div()
+                    .id(ElementId::from(SharedString::from(format!(
+                        "update-{value}"
+                    ))))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_h(px(44.))
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(theme::edge())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .child(crate::panels::radio(on))
+                    .child(Label::new(format!("update-mode-{value}"), t(name)).detail(t(meaning)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_update_mode(value, cx)))
+                    .into_any_element(),
+            );
+        }
+        Some(Group::new(
+            Tab::About,
+            t("prefs-panel-updates"),
+            "prefs-find-updates",
+            &words,
+            help::rows().children(rows),
+        ))
+    }
+
     fn about(&self) -> Group {
         let prefs = ludrift_core::prefs::path().display().to_string();
         let rows = help::rows()
@@ -1038,6 +1235,7 @@ impl PrefsPanel {
         all.push(self.appearance(cx));
         all.push(self.ai(cx));
         all.push(self.about());
+        all.extend(self.updates(cx));
         all
     }
 

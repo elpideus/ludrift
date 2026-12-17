@@ -6,6 +6,13 @@
 
 ## What works today
 
+- **Releases and updates** (17 Dec 2026, version 0.1.0): GitHub checks every push (format, lints,
+  tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
+  `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
+  releases (Settings → About → Updates: automatic by default, tell me, or off), the new version
+  beside the running one, restarting into it in the tray when nothing is going on. A Ludrift built
+  from source updates with its source.
+
 - **Ludrift's own launchers, apart from yours** (your answers of 12 Dec 2026). Ludrift never reads or
   changes the Steam, Heroic or Twintail you have:
   - **Steam:** Ludrift's own in `~/Games/Ludrift/Launchers/Steam` with a private home. Install and sign

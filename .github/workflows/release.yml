@@ -1,0 +1,79 @@
+# A tag v<version> builds Ludrift for Linux, signs it and publishes the GitHub release that
+# installed Ludrifts update from: the package, latest.json (the signed manifest the update checks
+# read) and their signatures. Run by hand, it only builds the package (kept as the run's artifact).
+#
+# The tag must be the workspace's version (Cargo.toml) and have a section in CHANGELOG.md.
+# Signing needs the secret LUDRIFT_RELEASE_KEY: the text of release.key (`ludrift-release new-key`).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME isn't the workspace's version ($version)."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: System libraries
+        run: scripts/ci-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Build
+        run: cargo build --release --workspace --locked
+      - name: Package
+        run: scripts/package.sh
+      - name: Notes and manifest
+        working-directory: dist
+        run: |
+          tool=../target/release/ludrift-release
+          package="ludrift-$VERSION-linux-$(uname -m).tar.gz"
+          $tool notes "$VERSION" ../CHANGELOG.md > notes.md
+          $tool manifest "$VERSION" "$(date -u +%F)" notes.md \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" "$package" > latest.json
+          sha256sum "$package" > SHA256SUMS
+          cat latest.json
+      - name: Sign
+        if: github.ref_type == 'tag'
+        working-directory: dist
+        env:
+          LUDRIFT_RELEASE_KEY: ${{ secrets.LUDRIFT_RELEASE_KEY }}
+        run: |
+          tool=../target/release/ludrift-release
+          $tool sign ludrift-*.tar.gz latest.json
+          # signed with the key Ludrift's code checks against
+          for f in ludrift-*.tar.gz latest.json; do $tool verify "$f"; done
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ludrift-${{ env.VERSION }}-linux
+          path: dist/
+          if-no-files-found: error
+      - name: Publish
+        if: github.ref_type == 'tag'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Ludrift $VERSION" --notes-file notes.md \
+            ludrift-*.tar.gz ludrift-*.tar.gz.sig latest.json latest.json.sig SHA256SUMS

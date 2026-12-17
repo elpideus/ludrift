@@ -115,16 +115,21 @@ pub fn follow(
     child.wait()
 }
 
+/// One of Ludrift's programs beside the running one, as other programs should find it (Steam's
+/// launch options, menu entries): through `current` for an installed release, so it outlives updates.
+fn beside(name: &str) -> Option<PathBuf> {
+    crate::dirs::programs()
+        .map(|d| d.join(name))
+        .filter(|p| p.is_file())
+}
+
 /// The `ludrift` terminal program, which runs Ludrift's helpers (the play-session tracker, the
 /// Steam session): `LUDRIFT_CLI`, else next to the running program, else on the PATH.
 pub fn ludrift_cli() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUDRIFT_CLI").map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift")))
-        .filter(|p| p.is_file());
+    let beside = beside("ludrift");
     beside.or_else(|| {
         std::env::var_os("PATH").and_then(|paths| {
             std::env::split_paths(&paths)
@@ -140,10 +145,7 @@ pub fn ludrift_gui() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUDRIFT_GUI").map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift-gui")))
-        .filter(|p| p.is_file());
+    let beside = beside("ludrift-gui");
     beside.or_else(|| {
         std::env::var_os("PATH").and_then(|paths| {
             std::env::split_paths(&paths)
@@ -156,32 +158,24 @@ pub fn ludrift_gui() -> Option<PathBuf> {
 /// `ludrift-run`, which applies a game's settings to its command: next to the running program, else
 /// on the PATH.
 pub fn ludrift_run() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift-run")))
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            std::env::var_os("PATH").and_then(|paths| {
-                std::env::split_paths(&paths)
-                    .map(|d| d.join("ludrift-run"))
-                    .find(|p| p.is_file())
-            })
+    beside("ludrift-run").or_else(|| {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join("ludrift-run"))
+                .find(|p| p.is_file())
         })
+    })
 }
 
 /// Ludrift's sign-in window (`ludrift-signin`): beside this program, or on the PATH.
 pub fn ludrift_signin() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift-signin")))
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            std::env::var_os("PATH").and_then(|paths| {
-                std::env::split_paths(&paths)
-                    .map(|d| d.join("ludrift-signin"))
-                    .find(|p| p.is_file())
-            })
+    beside("ludrift-signin").or_else(|| {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join("ludrift-signin"))
+                .find(|p| p.is_file())
         })
+    })
 }
 
 /// Opens Ludrift's sign-in window on a store's login page and waits until the login reaches an

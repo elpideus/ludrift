@@ -38,6 +38,28 @@ Everything Ludrift can do works from three places:
   For Claude Code: `claude mcp add ludrift -- ludrift mcp`. For other apps, use `ludrift mcp` as the
   server's command.
 
+## Installing
+
+Download `ludrift-<version>-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/elpideus/ludrift/releases/latest), unpack it, and run its
+`install.sh`:
+
+```
+tar -xzf ludrift-*-linux-x86_64.tar.gz
+ludrift-*/install.sh            # --remove takes it out again
+```
+
+It installs for you alone, no root: the programs in `~/.local/share/ludrift/app`, the `ludrift`
+command in `~/.local/bin`, and Ludrift in your application menu. Ludrift needs the system's
+GStreamer, dav1d and WebKitGTK 4.1 libraries, which most desktops have.
+
+**Updates:** an installed Ludrift updates itself from GitHub's releases (Settings → About →
+Updates: automatic, tell me, or off). Each release is signed; one that doesn't verify is never
+installed. A new version waits beside the running one and starts the next time Ludrift does, or
+when Ludrift restarts by itself in the tray with nothing going on. To go back a version, run the
+older one's `install.sh` in `~/.local/share/ludrift/app/versions/`. From a terminal:
+`ludrift update check`, `ludrift update install`.
+
 ## Building
 
 You need Rust (edition 2024) and, for the window, the usual libraries for Wayland/X11 and Vulkan.
@@ -57,6 +79,8 @@ To put Ludrift in your application menu (icons and a desktop entry, in your own 
 cargo build --release -p ludrift-app
 scripts/install-desktop.sh            # --remove takes it out again
 ```
+
+A release is built by GitHub (`.github/workflows/release.yml`): see [docs/releasing.md](docs/releasing.md).
 
 The logo, icons, colours and voice are in [branding/kit](branding/kit) (`guidelines.html`).
 
@@ -78,6 +102,7 @@ changed or removed without touching the rest. See [docs/architecture.md](docs/ar
 | `ludrift-detect` | Hardware and system detection |
 | `ludrift-cli` | The `ludrift` terminal command |
 | `ludrift-mcp` | The MCP server for AI assistants |
+| `ludrift-update` | Ludrift's own updates: the signed releases on GitHub |
 | `ludrift-app` | The window (GPUI) |
 
 `ludrift-settings` and `ludrift-run` come from [GSet](https://github.com/elpideus/gset), with their

@@ -42,6 +42,29 @@ pub fn state() -> PathBuf {
     pick("LUDRIFT_STATE_DIR", "XDG_STATE_HOME", ".local/state")
 }
 
+/// Where Ludrift's releases are installed (`install.sh`, and its updates): `<data>/app`, with each
+/// version in `versions/<version>` and `current` naming the one that starts.
+pub fn app() -> PathBuf {
+    data().join("app")
+}
+
+/// The folder Ludrift's programs are in, as other programs should find them: for an installed
+/// release `<app>/current/bin`, which stays the same across updates (the running program's own
+/// folder is a version's, gone after a later update), else the running program's folder.
+pub fn programs() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(stable(&exe, &app()).unwrap_or_else(|| exe.parent().unwrap_or(&exe).to_path_buf()))
+}
+
+/// `<app>/current/bin` when `exe` is a program of a version installed in `app`.
+fn stable(exe: &std::path::Path, app: &std::path::Path) -> Option<PathBuf> {
+    let exe = exe.canonicalize().ok()?;
+    let versions = app.join("versions").canonicalize().ok()?;
+    let mut rest = exe.strip_prefix(&versions).ok()?.components();
+    let (_version, bin) = (rest.next()?, rest.next()?);
+    (bin.as_os_str() == "bin").then(|| app.join("current").join("bin"))
+}
+
 /// Files that last only while the session does (sockets, markers): `$XDG_RUNTIME_DIR/ludrift`, else
 /// a private folder in /tmp. `LUDRIFT_RUNTIME_DIR` moves it.
 pub fn runtime() -> PathBuf {
@@ -59,4 +82,29 @@ pub fn runtime() -> PathBuf {
                 .unwrap_or(0);
             PathBuf::from(format!("/tmp/ludrift-{uid}"))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn installed_programs_are_found_through_current() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        let bin = app.join("versions/0.1.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("ludrift"), "").unwrap();
+        std::os::unix::fs::symlink("versions/0.1.0", app.join("current")).unwrap();
+        assert_eq!(
+            super::stable(&bin.join("ludrift"), &app),
+            Some(app.join("current/bin"))
+        );
+        // started through the link: the same
+        assert_eq!(
+            super::stable(&app.join("current/bin/ludrift"), &app),
+            Some(app.join("current/bin"))
+        );
+        // built from source: its own folder
+        std::fs::write(tmp.path().join("ludrift"), "").unwrap();
+        assert_eq!(super::stable(&tmp.path().join("ludrift"), &app), None);
+    }
 }

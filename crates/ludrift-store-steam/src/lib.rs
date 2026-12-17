@@ -250,11 +250,11 @@ struct LaunchOptions {
     wrapped: bool,
 }
 
-/// `ludrift-run`: next to this program, else on the PATH.
+/// `ludrift-run`: next to this program, else on the PATH. Through `current` for an installed
+/// release: it's written in Steam's launch options, which outlive an update.
 fn ludrift_run_path() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("ludrift-run")))
+    ludrift_core::dirs::programs()
+        .map(|d| d.join("ludrift-run"))
         .filter(|p| p.is_file())
         .or_else(|| find_in_path("ludrift-run"))
 }

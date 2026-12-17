@@ -1,0 +1,21 @@
+[package]
+name = "ludrift-update"
+description = "Ludrift's own updates: the signed release on GitHub, downloaded, checked and installed beside the running one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+libc.workspace = true
+minisign-verify.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+ureq.workspace = true
+# signing releases (the `ludrift-release` tool the release workflow runs)
+minisign.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

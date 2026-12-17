@@ -1,16 +1,23 @@
-//! Steam's app cache (`appcache/appinfo.vdf`): what the Steam client knows about each app (its name
-//! and type) in Valve's binary key-value format, and the games a signed-in account owns.
+//! Steam's app cache: what the Steam client knows about each app (its name and type) in Valve's
+//! binary key-value format, and the games a signed-in account owns.
 //!
-//! The file: a header (magic, universe, and from v29 the offset of a string table), then one entry
-//! per app (id, size, a few fields, a hash), each holding a binary key-value tree:
-//! `appinfo { appid, common { name, type, … }, … }`. In v29 keys are numbers into the string table;
-//! in v28 they're written out.
+//! Up to v29, one file, `appcache/appinfo.vdf`: a header (magic, universe, and from v29 the offset
+//! of a string table), then one entry per app (id, size, a few fields, a hash), each holding a
+//! binary key-value tree: `appinfo { appid, common { name, type, … }, … }`. In v29 keys are numbers
+//! into the string table; in v28 they're written out.
+//!
+//! From v42 (Steam of November 2026), 256 files, `appcache/appinfo/appinfo_00.vdf` to `…_ff.vdf`:
+//! an app is in the one its id's hash names ([`shard_of`]), and each file has its own index and
+//! string table ([`parse_shard`]). Steam turns the one file into these and removes it.
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 const V28: u32 = 0x0756_4428;
 const V29: u32 = 0x0756_4429;
+const V42: u32 = 0x0756_442A;
+/// The files of a v42 cache.
+const SHARDS: u32 = 256;
 
 /// What appinfo says about one app.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -172,8 +179,9 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads the whole cache: app id → name and type. Apps without a name are left out.
-pub fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
+/// Reads a whole one-file cache: app id → name and type. Apps without a name are left out.
+#[cfg(test)]
+fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
     parse_some(data, |_| true)
 }
 
@@ -215,14 +223,141 @@ fn parse_some(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, A
         let body = data
             .get(start + header..start + size)
             .ok_or("appinfo.vdf: cut short")?;
-        let mut info = read_entry(body, magic == V29, &strings);
-        info.eulas.retain(|e| !e.id.is_empty());
-        if !info.name.is_empty() {
-            apps.insert(id, info);
-        }
+        keep(&mut apps, id, read_entry(body, magic == V29, &strings));
         r.at = start + size;
     }
     Ok(apps)
+}
+
+/// Adds an app that has a name, with its licenses that have an id.
+fn keep(apps: &mut BTreeMap<u32, AppInfo>, id: u32, mut info: AppInfo) {
+    info.eulas.retain(|e| !e.id.is_empty());
+    if !info.name.is_empty() {
+        apps.insert(id, info);
+    }
+}
+
+/// The file of a v42 cache that holds an app: the low byte of its id's MurmurHash3 finish.
+fn shard_of(id: u32) -> u32 {
+    let mut h = id;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    h & 0xFF
+}
+
+/// Reads one file of a v42 cache, the apps `want` picks; the others are skipped unread.
+///
+/// A header of eleven numbers (magic, universe, the file's number, how many files there are, its
+/// apps, the index's size, the strings' count and size, the data's size, two checksums), the index
+/// (per app: id, where its data starts in the data and its size, the size of a summary that
+/// follows), the keys' strings, then the data: per app a hash and its key-value tree.
+fn parse_shard(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, AppInfo>, String> {
+    const CUT: &str = "appinfo: a file is cut short";
+    let mut r = Reader { data, at: 0 };
+    let mut number = || r.u32().ok_or(CUT);
+    let magic = number()?;
+    if magic != V42 {
+        return Err(format!("appinfo: unknown format {magic:#x}"));
+    }
+    let (_universe, _file, _files) = (number()?, number()?, number()?);
+    let count = number()?;
+    let index_size = number()? as usize;
+    let string_count = number()?;
+    let string_size = number()? as usize;
+    let (_data_size, _checksums) = (number()?, (number()?, number()?));
+    let index_at = 44;
+    let strings_at = index_at + index_size;
+    let data_at = strings_at.checked_add(string_size).ok_or(CUT)?;
+    let mut s = Reader {
+        data: data.get(..data_at).ok_or(CUT)?,
+        at: strings_at,
+    };
+    let strings: Vec<&str> = (0..string_count).map_while(|_| s.cstr()).collect();
+    let mut index = Reader {
+        data: data.get(..strings_at).ok_or(CUT)?,
+        at: index_at,
+    };
+    let mut apps = BTreeMap::new();
+    for _ in 0..count {
+        let mut field = || index.u32().ok_or(CUT);
+        let (id, offset, size, summary) = (field()?, field()?, field()?, field()?);
+        index.at = index.at.checked_add(summary as usize).ok_or(CUT)?;
+        if !want(id) {
+            continue;
+        }
+        // a hash (SHA-1) of the tree, then the tree
+        let start = data_at.checked_add(offset as usize).ok_or(CUT)?;
+        let body = data
+            .get(start + 20..start.checked_add(size as usize).ok_or(CUT)?)
+            .ok_or(CUT)?;
+        keep(&mut apps, id, read_entry(body, true, &strings));
+    }
+    Ok(apps)
+}
+
+/// Where a Steam install keeps its app cache: the one file of v29 and before, or the 256 files of
+/// v42. When both are there, the newer is the one Steam uses.
+enum Cache {
+    One(PathBuf),
+    Shards(PathBuf),
+}
+
+impl Cache {
+    fn of(steam_root: &Path) -> Option<Cache> {
+        let one = steam_root.join("appcache/appinfo.vdf");
+        let dir = steam_root.join("appcache/appinfo");
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let shards = modified(&dir.join("appinfo_00.vdf")).and(modified(&dir));
+        match (modified(&one), shards) {
+            (Some(a), Some(b)) if a > b => Some(Cache::One(one)),
+            (_, Some(_)) => Some(Cache::Shards(dir)),
+            (Some(_), None) => Some(Cache::One(one)),
+            (None, None) => None,
+        }
+    }
+
+    /// The file, or the files' folder.
+    fn path(&self) -> &Path {
+        match self {
+            Cache::One(p) | Cache::Shards(p) => p,
+        }
+    }
+
+    /// The apps it knows; `only`: just these (only the files that can hold them are read).
+    fn apps(&self, only: Option<&[u32]>) -> Result<BTreeMap<u32, AppInfo>, String> {
+        let want = |id: u32| only.is_none_or(|ids| ids.contains(&id));
+        let read =
+            |file: &Path| std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()));
+        match self {
+            Cache::One(file) => parse_some(&read(file)?, want),
+            Cache::Shards(dir) => {
+                let files: BTreeSet<u32> = match only {
+                    Some(ids) => ids.iter().map(|&id| shard_of(id)).collect(),
+                    None => (0..SHARDS).collect(),
+                };
+                // a file Steam is writing just now is left out, not the whole cache
+                let (mut apps, mut problem, mut any) = (BTreeMap::new(), None, false);
+                for n in files {
+                    match read(&dir.join(format!("appinfo_{n:02x}.vdf")))
+                        .and_then(|data| parse_shard(&data, want))
+                    {
+                        Ok(some) => {
+                            apps.extend(some);
+                            any = true;
+                        }
+                        Err(e) => problem = Some(e),
+                    }
+                }
+                match problem {
+                    Some(e) if !any => Err(e),
+                    _ => Ok(apps),
+                }
+            }
+        }
+    }
 }
 
 /// The name and type in one app's key-value tree (`appinfo/common/name`, `…/type`).
@@ -369,17 +504,18 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
 /// What the app cache says about one app (only its entry is read).
 pub fn app_info(steam_root: &Path, id: u64) -> Option<AppInfo> {
     let id = u32::try_from(id).ok()?;
-    let data = std::fs::read(steam_root.join("appcache/appinfo.vdf")).ok()?;
-    parse_some(&data, |i| i == id).ok()?.remove(&id)
+    Cache::of(steam_root)?.apps(Some(&[id])).ok()?.remove(&id)
 }
 
 /// What the app cache says about some apps (only their entries are read). Apps it doesn't know are
 /// left out.
 pub fn apps_info(steam_root: &Path, ids: &[u64]) -> BTreeMap<u64, AppInfo> {
-    let Ok(data) = std::fs::read(steam_root.join("appcache/appinfo.vdf")) else {
-        return BTreeMap::new();
-    };
-    parse_some(&data, |i| ids.contains(&u64::from(i)))
+    let ids: Vec<u32> = ids
+        .iter()
+        .filter_map(|&id| u32::try_from(id).ok())
+        .collect();
+    Cache::of(steam_root)
+        .and_then(|c| c.apps(Some(&ids)).ok())
         .unwrap_or_default()
         .into_iter()
         .map(|(id, info)| (u64::from(id), info))
@@ -396,7 +532,7 @@ pub fn logo_spot(steam_root: &Path, id: u64) -> Option<LogoSpot> {
         HashMap<u32, LogoSpot>,
     );
     static KEPT: Mutex<Option<Spots>> = Mutex::new(None);
-    let file = steam_root.join("appcache/appinfo.vdf");
+    let file = Cache::of(steam_root)?.path().to_path_buf();
     let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = kept
@@ -413,11 +549,11 @@ pub fn logo_spot(steam_root: &Path, id: u64) -> Option<LogoSpot> {
     kept.as_ref()?.2.get(&u32::try_from(id).ok()?).cloned()
 }
 
-/// Reads `appcache/appinfo.vdf` of a Steam install.
+/// Reads the whole app cache of a Steam install.
 pub fn read(steam_root: &Path) -> Result<BTreeMap<u32, AppInfo>, String> {
-    let file = steam_root.join("appcache/appinfo.vdf");
-    let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    parse(&data)
+    Cache::of(steam_root)
+        .ok_or_else(|| format!("{}: no app cache", steam_root.join("appcache").display()))?
+        .apps(None)
 }
 
 /// The games the signed-in account has in its library, installed or not: the apps Steam keeps
@@ -709,6 +845,115 @@ mod tests {
         assert_eq!(app_info(d.path(), 7), None);
         let some = apps_info(d.path(), &[620, 7]);
         assert_eq!(some.keys().collect::<Vec<_>>(), [&620]);
+    }
+
+    /// One file of a v42 cache, as Steam writes it: header, index (with a summary after each
+    /// entry's four numbers), strings, then per app a hash and its tree.
+    fn shard(number: u32, apps: &[(u32, &str, &str)]) -> Vec<u8> {
+        let mut strings = Vec::new();
+        let (mut index, mut data) = (Vec::new(), Vec::new());
+        for (id, name, kind) in apps {
+            let tree = tree(&mut strings, name, kind, *id);
+            let summary = [7u8; 64];
+            for n in [
+                *id,
+                data.len() as u32,
+                (20 + tree.len()) as u32,
+                summary.len() as u32,
+            ] {
+                index.extend(n.to_le_bytes());
+            }
+            index.extend(summary);
+            data.extend([0u8; 20]);
+            data.extend(tree);
+        }
+        let table: Vec<u8> = strings
+            .iter()
+            .flat_map(|s| [s.as_bytes(), &[0]].concat())
+            .collect();
+        let mut out = Vec::new();
+        for n in [
+            V42,
+            1,
+            number,
+            SHARDS,
+            apps.len() as u32,
+            index.len() as u32,
+            strings.len() as u32,
+            table.len() as u32,
+            data.len() as u32,
+            0,
+            0,
+        ] {
+            out.extend(n.to_le_bytes());
+        }
+        [out, index, table, data].concat()
+    }
+
+    #[test]
+    fn apps_go_in_the_file_their_id_names() {
+        // Steam's own: app 292000 is in appinfo_4a.vdf
+        assert_eq!(shard_of(292000), 0x4a);
+        assert_eq!(shard_of(4732690), 0x25);
+    }
+
+    #[test]
+    fn the_split_cache_is_read() {
+        let data = shard(0x4a, &[(292000, "Game A", "Game"), (7, "Tool B", "Tool")]);
+        let apps = parse_shard(&data, |_| true).unwrap();
+        assert_eq!(apps[&292000].name, "Game A");
+        assert_eq!(apps[&7].kind, "tool");
+        let one = parse_shard(&data, |id| id == 7).unwrap();
+        assert_eq!(one.keys().collect::<Vec<_>>(), [&7]);
+        // an empty file, as Steam writes one
+        assert!(parse_shard(&shard(0xa7, &[]), |_| true).unwrap().is_empty());
+        assert!(parse_shard(&data[..data.len() - 3], |_| true).is_err());
+        assert!(parse_shard(&file(&[(620, "Portal 2", "Game")]), |_| true).is_err());
+    }
+
+    #[test]
+    fn apps_are_found_in_the_split_cache() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("appcache/appinfo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids = [620u32, 440, 292000];
+        for n in 0..SHARDS {
+            let apps: Vec<(u32, &str, &str)> = ids
+                .iter()
+                .filter(|&&id| shard_of(id) == n)
+                .map(|&id| {
+                    (
+                        id,
+                        ["Portal 2", "Team Fortress 2", "Game A"]
+                            [ids.iter().position(|&i| i == id).unwrap()],
+                        "Game",
+                    )
+                })
+                .collect();
+            std::fs::write(dir.join(format!("appinfo_{n:02x}.vdf")), shard(n, &apps)).unwrap();
+        }
+        assert_eq!(app_info(d.path(), 440).unwrap().name, "Team Fortress 2");
+        assert_eq!(app_info(d.path(), 7), None);
+        assert_eq!(apps_info(d.path(), &[620, 292000, 7]).len(), 2);
+        assert_eq!(read(d.path()).unwrap().len(), 3);
+        // a file Steam is writing just now leaves out only its own apps
+        std::fs::write(
+            dir.join(format!("appinfo_{:02x}.vdf", shard_of(620))),
+            b"*DV",
+        )
+        .unwrap();
+        assert_eq!(read(d.path()).unwrap().len(), 2);
+        // the old file, left over from before: the newer cache is Steam's
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let old = d.path().join("appcache/appinfo.vdf");
+        std::fs::write(&old, file(&[(440, "Old name", "Game")])).unwrap();
+        assert_eq!(app_info(d.path(), 440).unwrap().name, "Old name");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::open(&dir)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(app_info(d.path(), 440).unwrap().name, "Team Fortress 2");
     }
 
     #[test]

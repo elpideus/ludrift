@@ -14,8 +14,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, IntoElement,
-    ParentElement, Render, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit,
+    ParentElement, Render, SharedString, Window, div, img, prelude::*, px, rgb,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -147,6 +147,8 @@ pub struct ProtonBuilds {
     busy: Option<String>,
     /// A build games name, about to be removed.
     asking: Option<Asking>,
+    /// The pictures of where builds come from, by source id (`runtimes.logos`).
+    logos: BTreeMap<String, PathBuf>,
     /// The bytes files shared between Windows games save.
     shared: u64,
     note: Option<String>,
@@ -169,6 +171,7 @@ impl ProtonBuilds {
             used: BTreeMap::new(),
             busy: None,
             asking: None,
+            logos: BTreeMap::new(),
             shared: 0,
             note: None,
             error: None,
@@ -183,7 +186,30 @@ impl ProtonBuilds {
                 this.sources = r.unwrap_or_default();
             },
         );
+        // fetched the first time: the marks stand in meanwhile
+        data::call(
+            &s.engine,
+            "runtimes.logos",
+            Value::Null,
+            cx,
+            |this: &mut ProtonBuilds, r: Result<BTreeMap<String, PathBuf>, String>, _| {
+                this.logos = r.unwrap_or_default();
+            },
+        );
         s
+    }
+
+    /// Where builds come from, drawn: the project's own picture, else Ludrift's mark.
+    fn logo(&self, source: &str) -> AnyElement {
+        match self.logos.get(source) {
+            Some(path) => img(path.clone())
+                .flex_none()
+                .size(px(32.))
+                .rounded_md()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => mark(source),
+        }
     }
 
     /// The words the settings' search finds this by.
@@ -653,7 +679,7 @@ impl ProtonBuilds {
                         .small()
                         .text_color(theme::text_dim()),
                     )
-                    .child(mark(&src.id))
+                    .child(self.logo(&src.id))
                     .child(
                         Label::new(format!("source-{}-name", src.id), src.name.clone())
                             .detail(about(&src.id))
@@ -799,8 +825,8 @@ impl ProtonBuilds {
     }
 }
 
-/// Ludrift's mark for where builds come from: a coloured tile with a short name. Ludrift draws its
-/// own: most of these projects have no logo of their own.
+/// Ludrift's mark for where builds come from, until its picture is here (or when it can't be
+/// fetched): a coloured tile with a short name.
 fn mark(source: &str) -> AnyElement {
     let (text, color) = match source {
         "ge-proton" => ("GE", 0xc8582a),
@@ -830,11 +856,11 @@ fn mark(source: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// The mark of a build here: its source's, else one guessed from its name (a build of the
-/// system's), else Valve's, Wine's or Proton's.
-fn build_mark(b: &Build) -> AnyElement {
+/// Where a build here comes from: its source, else one guessed from its name (a build of the
+/// system's), else Valve, Wine or Proton.
+fn build_source(b: &Build) -> &str {
     if let Some(from) = &b.from {
-        return mark(from);
+        return from;
     }
     let n = b.name.to_lowercase();
     let guessed = [
@@ -861,7 +887,7 @@ fn build_mark(b: &Build) -> AnyElement {
         (_, "wine") => "wine",
         _ => "proton",
     };
-    mark(guessed.or(sarek).unwrap_or(kind))
+    guessed.or(sarek).unwrap_or(kind)
 }
 
 /// One build on a card: its mark, its label, then its control.
@@ -1004,7 +1030,7 @@ impl Render for ProtonBuilds {
                 ],
             );
             rows.push(marked_row(
-                mark(&u.source),
+                self.logo(&u.source),
                 Label::new(format!("update-{}", u.source), u.newest.name.clone()).detail(detail),
                 Button::new(ElementId::from(SharedString::from(format!(
                     "update-{}",
@@ -1070,7 +1096,7 @@ impl Render for ProtonBuilds {
                 }))
             });
             rows.push(marked_row(
-                build_mark(&b),
+                self.logo(build_source(&b)),
                 Label::new(format!("runtime-{}", b.name), b.name.clone())
                     .detail(detail.join(" · ")),
                 div().children(remove),

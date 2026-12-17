@@ -1,8 +1,10 @@
 //! Ludrift's bridge to its own Steam's interface. Ludrift runs it inside Steam's private network
 //! (`nsenter`), the only place where Steam's debugging port exists.
 //!
-//!     ludrift-steam-bridge accept-eula <app id> <id> <version>  records an accepted license
-//!     ludrift-steam-bridge install <app id> <library folder>    installs it there, no dialog
+//!     ludrift-steam-bridge install <app id> <library folder> [<licenses>]
+//!                                                               installs it there, no dialog;
+//!                                                               the licenses the user accepted,
+//!                                                               JSON: [["<id>", "<version>"], …]
 //!     ludrift-steam-bridge play <app id> [<words> <type>]       starts it, no Steam window (in one
 //!                                                               of its launch options)
 //!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
@@ -34,11 +36,14 @@ fn main() {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["accept-eula", a, id, version] => app(a)
-            .and_then(|a| cdp::accept_eula(&page()?, a, id, version).map(|_| "ok".to_string())),
         ["install", a, folder] => {
-            app(a).and_then(|a| cdp::install(&page()?, a, folder).map(|_| "ok".to_string()))
+            app(a).and_then(|a| cdp::install(&page()?, a, folder, &[]).map(|_| "ok".to_string()))
         }
+        ["install", a, folder, accepted] => app(a).and_then(|a| {
+            let accepted: Vec<(String, String)> = serde_json::from_str(accepted)
+                .map_err(|e| format!("accepted licenses: {e}"))?;
+            cdp::install(&page()?, a, folder, &accepted).map(|_| "ok".to_string())
+        }),
         ["play", a] => {
             app(a).and_then(|a| cdp::play(&page()?, a, None).map(|_| "ok".to_string()))
         }
@@ -73,7 +78,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge accept-eula <app> <id> <version> | install <app> <folder> | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | update <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

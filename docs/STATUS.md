@@ -92,7 +92,10 @@
   one first. Licenses (from Steam's app cache) are shown in Ludrift
   with Accept and Decline first: the agreement's text only, without the page's menus and scripts.
   The accepted ones are recorded once Steam is online, as Steam's own dialog does; if Steam's
-  installer still comes to its license step, its window stays shut and Ludrift answers it. Uninstall: Ludrift asks, then removes the game while Steam is
+  installer still comes to its license step, its window stays shut and Ludrift answers it.
+  Steam's interface of December 2026 is ES modules, not webpack: Ludrift finds its install manager
+  and notification store through the debugging protocol (a module's variables, via a function's
+  `[[Scopes]]`) and keeps them on the page. Uninstall: Ludrift asks, then removes the game while Steam is
   closed. Checked live with Cuphead: installed (4 GB), no Steam window or tray icon appeared.
 - **Playing Steam games with nothing of Steam on screen:** the hidden Steam starts in its private
   network (the ports a game opens are forwarded in, never the debugging port); its interface stops

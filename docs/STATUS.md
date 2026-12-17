@@ -287,9 +287,18 @@
   screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
   thumbnails are made with ffmpeg when it's installed. Recording itself comes later.
 - **Proton and Wine** (`runtimes`): the builds Ludrift can use (its own, its Steam's, the system's
-  packages); download and install GE-Proton, Proton-CachyOS, Proton-EM or Wine Staging into
-  `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam), remove them; a default build for Windows
-  games. `runtimes ensure` fetches the build a game names when it isn't here (a recent release, or
+  packages); download and install GE-Proton, UMU-Proton, DW-Proton (from dawn.wine's Forgejo, which
+  answers as GitHub does), Proton-CachyOS, Proton-EM, Proton-Sarek and its async build, Proton-RTSP
+  (VRChat's streams) or Wine Staging into `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam),
+  remove them; a default build for Windows games. Pre-releases aren't offered. Each build notes the
+  source it came from (`.ludrift-source`; older ones are told by their folder's name), so
+  `runtimes updates` lists each source's newer build and `runtimes update` brings it: the source's
+  older builds no game names (own settings or presets: `settings builds`) go with their prepared
+  prefixes, the ones games name stay, and the default build follows. Settings → Proton and Wine:
+  the default build (newest GE-Proton, or one picked), updates, the builds here with the games that
+  use them, and "Get a build" with a source picker, what its builds are for, and its four newest
+  releases. Wine builds are left out of games' Proton lists: umu and Steam start games with Proton
+  only. `runtimes ensure` fetches the build a game names when it isn't here (a recent release, or
   an older one by its tag), one install at a time between Ludrift's processes.
 - **Prefix tools:** where a game's prefix is and its size (Steam's or Ludrift's), run a program or
   winetricks inside Ludrift's prefixes, delete one; **back one up** and **restore** it (`prefix backup`,
@@ -447,7 +456,7 @@
 
 ## Checks
 
-464 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+467 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

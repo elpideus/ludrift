@@ -44,6 +44,9 @@ pub struct Runtime {
     pub version: Option<String>,
     /// Ludrift installed it, so it can remove it.
     pub removable: bool,
+    /// The source a build of Ludrift's came from (`runtimes sources`): updates come from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<&'static str>,
 }
 
 /// Ludrift's own Runtimes folder.
@@ -91,6 +94,7 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
                 .ok()
                 .and_then(|t| t.split_whitespace().nth(1).map(str::to_string));
             Some(Runtime {
+                from: removable.then(|| source_of(&path)).flatten(),
                 name,
                 kind,
                 source,
@@ -142,6 +146,7 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
             path: "/usr".into(),
             version: None,
             removable: false,
+            from: None,
         });
     }
     all
@@ -190,48 +195,169 @@ fn version_key(v: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Where builds can be downloaded from: GitHub releases.
+/// Where a source keeps its releases.
+#[derive(Clone, Copy, Debug)]
+pub enum Host {
+    /// A GitHub repository (owner/name).
+    GitHub(&'static str),
+    /// A repository on a Forgejo or Gitea site, whose API answers as GitHub's does.
+    Forgejo {
+        site: &'static str,
+        repo: &'static str,
+    },
+}
+
+impl Host {
+    /// Its recent releases, newest first.
+    fn releases(&self) -> String {
+        match self {
+            Host::GitHub(repo) => {
+                format!("https://api.github.com/repos/{repo}/releases?per_page=10")
+            }
+            Host::Forgejo { site, repo } => {
+                format!("{site}/api/v1/repos/{repo}/releases?limit=10")
+            }
+        }
+    }
+
+    /// One release, by its tag (which [`is_tag`] has checked).
+    fn tagged(&self, tag: &str) -> String {
+        match self {
+            Host::GitHub(repo) => {
+                format!("https://api.github.com/repos/{repo}/releases/tags/{tag}")
+            }
+            Host::Forgejo { site, repo } => {
+                format!("{site}/api/v1/repos/{repo}/releases/tags/{tag}")
+            }
+        }
+    }
+
+    /// Who answers, as people say it.
+    fn site(&self) -> &'static str {
+        match self {
+            Host::GitHub(_) => "GitHub",
+            Host::Forgejo { site, .. } => site.trim_start_matches("https://"),
+        }
+    }
+}
+
+/// Where builds can be downloaded from.
 pub struct Source {
     pub id: &'static str,
     pub name: &'static str,
-    repo: &'static str,
-    kind: Kind,
+    host: Host,
+    pub kind: Kind,
     /// Picks the release's archive from its file name.
     asset: fn(&str) -> bool,
+    /// A release holds several builds (Kron4ek's, Sarek's): each is named after its archive.
+    by_archive: bool,
+    /// A build's folder (for builds installed before Ludrift noted where each came from).
+    folder: fn(&str) -> bool,
 }
 
-pub const SOURCES: [Source; 4] = [
+pub const SOURCES: [Source; 9] = [
     Source {
         id: "ge-proton",
         name: "GE-Proton",
-        repo: "GloriousEggroll/proton-ge-custom",
+        host: Host::GitHub("GloriousEggroll/proton-ge-custom"),
         kind: Kind::Proton,
         // the x86-64 build (newer releases also ship one for ARM)
         asset: |n| n.ends_with(".tar.gz") && !is_arm(n),
+        by_archive: false,
+        folder: |n| n.starts_with("GE-Proton") && !n.contains("rtsp"),
+    },
+    Source {
+        id: "umu-proton",
+        name: "UMU-Proton",
+        host: Host::GitHub("Open-Wine-Components/umu-proton"),
+        kind: Kind::Proton,
+        asset: |n| n.ends_with(".tar.gz") && !is_arm(n),
+        by_archive: false,
+        folder: |n| n.starts_with("UMU-Proton"),
+    },
+    Source {
+        id: "dw-proton",
+        name: "DW-Proton",
+        host: Host::Forgejo {
+            site: "https://dawn.wine",
+            repo: "dawn-winery/dwproton",
+        },
+        kind: Kind::Proton,
+        asset: |n| n.starts_with("dwproton") && n.ends_with(".tar.xz") && !is_arm(n),
+        by_archive: false,
+        folder: |n| n.starts_with("dwproton"),
     },
     Source {
         id: "proton-cachyos",
         name: "Proton-CachyOS",
-        repo: "CachyOS/proton-cachyos",
+        host: Host::GitHub("CachyOS/proton-cachyos"),
         kind: Kind::Proton,
         // the build for every x86-64 CPU (the _v3/_v4 ones need newer CPUs)
         asset: |n| n.ends_with("-x86_64.tar.xz"),
+        by_archive: false,
+        folder: |n| n.starts_with("proton-cachyos"),
     },
     Source {
         id: "proton-em",
         name: "Proton-EM",
-        repo: "Etaash-mathamsetty/Proton",
+        host: Host::GitHub("Etaash-mathamsetty/Proton"),
         kind: Kind::Proton,
         asset: |n| n.starts_with("proton-EM") && n.ends_with(".tar.xz") && !is_arm(n),
+        by_archive: false,
+        folder: |n| n.starts_with("proton-EM"),
+    },
+    Source {
+        id: "proton-sarek",
+        name: "Proton-Sarek",
+        host: Host::GitHub("pythonlover02/Proton-Sarek"),
+        kind: Kind::Proton,
+        asset: |n| n.ends_with(".tar.gz") && !n.contains("-async"),
+        by_archive: true,
+        folder: |n| n.starts_with("Proton-Sarek") && !n.ends_with("-async"),
+    },
+    Source {
+        id: "proton-sarek-async",
+        name: "Proton-Sarek (async)",
+        host: Host::GitHub("pythonlover02/Proton-Sarek"),
+        kind: Kind::Proton,
+        asset: |n| n.ends_with("-async.tar.gz"),
+        by_archive: true,
+        folder: |n| n.starts_with("Proton-Sarek") && n.ends_with("-async"),
+    },
+    Source {
+        id: "proton-rtsp",
+        name: "Proton-RTSP",
+        host: Host::GitHub("SpookySkeletons/proton-rtsp"),
+        kind: Kind::Proton,
+        asset: |n| n.starts_with("proton-rtsp") && n.ends_with(".tar.gz"),
+        by_archive: false,
+        folder: |n| n.starts_with("proton-rtsp"),
     },
     Source {
         id: "wine-staging",
         name: "Wine Staging (Kron4ek)",
-        repo: "Kron4ek/Wine-Builds",
+        host: Host::GitHub("Kron4ek/Wine-Builds"),
         kind: Kind::Wine,
         asset: |n| n.ends_with("-staging-amd64.tar.xz"),
+        by_archive: true,
+        folder: |n| n.starts_with("wine-") && n.contains("-staging"),
     },
 ];
+
+/// The source a build of Ludrift's came from: what it noted when installing it, else told by its
+/// folder's name.
+fn source_of(path: &Path) -> Option<&'static str> {
+    let noted = std::fs::read_to_string(path.join(FROM)).ok();
+    let folder = path.file_name()?.to_string_lossy().to_string();
+    SOURCES
+        .iter()
+        .find(|s| noted.as_deref().map(str::trim) == Some(s.id))
+        .or_else(|| SOURCES.iter().find(|s| (s.folder)(&folder)))
+        .map(|s| s.id)
+}
+
+/// In a build Ludrift installed: the source it came from.
+const FROM: &str = ".ludrift-source";
 
 fn is_arm(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -282,7 +408,11 @@ fn installed_folder(ludrift: &Path, tag: &str, archive_base: &str) -> Option<Pat
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        n == tag || n == archive_base || archive_base.starts_with(&format!("{n}-"))
+        n == tag
+            || n == archive_base
+            || archive_base
+                .strip_prefix(&format!("{n}-"))
+                .is_some_and(|cpu| ["x86_64", "amd64"].contains(&cpu))
     })
 }
 
@@ -292,6 +422,12 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
         .into_iter()
         .flatten()
         .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
+        // only finished releases: the newest is what updates bring
+        .filter(|r| {
+            !r.get("prerelease")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
         .filter_map(|r| {
             let asset = r.get("assets")?.as_array()?.iter().find(|a| {
                 a.get("name")
@@ -303,7 +439,7 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
             let name = r
                 .get("tag_name")
                 .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
+                .filter(|t| !t.is_empty() && !src.by_archive)
                 .unwrap_or(base)
                 .to_string();
             Some(Release {
@@ -334,7 +470,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .new_agent()
 }
 
-/// A source's recent releases (GitHub's answer is kept for an hour).
+/// A source's recent releases (the site's answer is kept for an hour).
 pub fn available(src: &'static Source) -> Result<Vec<Release>, String> {
     let cache = ludrift_core::dirs::cache()
         .join("runtimes")
@@ -351,21 +487,18 @@ pub fn available(src: &'static Source) -> Result<Vec<Release>, String> {
     {
         Some(v) => v,
         None => {
-            let url = format!(
-                "https://api.github.com/repos/{}/releases?per_page=10",
-                src.repo
-            );
             let text = agent(Duration::from_secs(20))
-                .get(&url)
+                .get(&src.host.releases())
                 .header("Accept", "application/vnd.github+json")
                 .call()
                 .and_then(|mut r| r.body_mut().read_to_string())
-                .map_err(|e| format!("can't reach GitHub for {}: {e}", src.name))?;
+                .map_err(|e| format!("can't reach {} for {}: {e}", src.host.site(), src.name))?;
             if let Some(dir) = cache.parent() {
                 std::fs::create_dir_all(dir).ok();
             }
             std::fs::write(&cache, &text).ok();
-            serde_json::from_str(&text).map_err(|e| format!("GitHub sent bad JSON: {e}"))?
+            serde_json::from_str(&text)
+                .map_err(|e| format!("{} sent bad JSON: {e}", src.host.site()))?
         }
     };
     Ok(parse_releases(src, &json, &runtimes_dir()))
@@ -530,6 +663,8 @@ fn install_release(cx: &Context, release: &Release, link_steam: bool) -> Result<
     let result = install_archive(&archive, &ludrift, steam_tools.as_deref());
     std::fs::remove_file(&archive).ok();
     let installed = result?;
+    // where it came from: its updates come from there
+    std::fs::write(installed.path.join(FROM), release.source).ok();
     cx.emit(Event::new(
         "runtimes.changed",
         serde_json::json!({ "installed": installed.name }),
@@ -656,12 +791,8 @@ fn is_tag(name: &str) -> bool {
 
 /// A source's release by its tag.
 fn tagged(src: &'static Source, tag: &str) -> Option<Release> {
-    let url = format!(
-        "https://api.github.com/repos/{}/releases/tags/{tag}",
-        src.repo
-    );
     let text = agent(Duration::from_secs(20))
-        .get(&url)
+        .get(&src.host.tagged(tag))
         .header("Accept", "application/vnd.github+json")
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
@@ -670,6 +801,144 @@ fn tagged(src: &'static Source, tag: &str) -> Option<Release> {
     parse_releases(src, &Value::Array(vec![one]), &runtimes_dir())
         .into_iter()
         .next()
+}
+
+/// A newer build of a source this PC has builds of.
+#[derive(Debug, Serialize)]
+pub struct Update {
+    pub source: &'static str,
+    pub source_name: &'static str,
+    pub newest: Release,
+    /// The source's builds here (Ludrift's own) it comes after.
+    pub replaces: Vec<String>,
+}
+
+/// For each source Ludrift has builds of, its newest release when that isn't here. Uses the network
+/// (each site's answer is kept for an hour); a source that can't be reached is left out.
+pub fn updates(all: &[Runtime]) -> Vec<Update> {
+    updates_of(all, |src| available(src).ok())
+}
+
+fn updates_of(
+    all: &[Runtime],
+    releases: impl Fn(&'static Source) -> Option<Vec<Release>>,
+) -> Vec<Update> {
+    SOURCES
+        .iter()
+        .filter_map(|src| {
+            let here: Vec<String> = all
+                .iter()
+                .filter(|r| r.from == Some(src.id))
+                .map(|r| r.name.clone())
+                .collect();
+            if here.is_empty() {
+                return None;
+            }
+            let newest = releases(src)?.into_iter().next()?;
+            (!newest.installed).then_some(Update {
+                source: src.id,
+                source_name: src.name,
+                newest,
+                replaces: here,
+            })
+        })
+        .collect()
+}
+
+/// What updating a source did.
+#[derive(Debug, Serialize)]
+pub struct Updated {
+    /// The newest build, now here, by the name it's listed under.
+    pub name: String,
+    /// The source's older builds that went: no game named them.
+    pub removed: Vec<String>,
+    /// The ones kept, with the games that name them.
+    pub kept: Vec<Kept>,
+    /// Windows games' default build was one that went: it's the new one now.
+    pub default_moved: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Kept {
+    pub name: String,
+    pub games: Vec<String>,
+}
+
+/// Brings a source's newest build, then removes its older builds that no game names (their
+/// prepared prefixes go too). The default build follows when it was one of them. Without the
+/// settings module to say what games name, the older builds stay.
+pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
+    let newest = available(src)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("{} has no releases", src.name))?;
+    let _one = one_at_a_time()?;
+    let path = match installed_folder(&runtimes_dir(), &newest.name, &newest.archive) {
+        Some(path) => path,
+        None => install_release(cx, &newest, true)?.path,
+    };
+    let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+    let name = all
+        .iter()
+        .find(|r| r.path == path)
+        .map_or_else(|| newest.name.clone(), |r| r.name.clone());
+    let older: Vec<&Runtime> = all
+        .iter()
+        .filter(|r| r.from == Some(src.id) && r.removable && r.path != path)
+        .collect();
+    let named: Option<std::collections::BTreeMap<String, Vec<String>>> = cx
+        .call("settings.builds", Value::Null)
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok());
+    let mut prefs = Prefs::load();
+    let default_moved = prefs
+        .runtime
+        .as_ref()
+        .is_some_and(|d| older.iter().any(|r| &r.name == d));
+    if default_moved {
+        prefs.runtime = Some(name.clone());
+        prefs
+            .save()
+            .map_err(|e| format!("preferences not saved: {e}"))?;
+    }
+    let tools = ludrift_steam_root().join("compatibilitytools.d");
+    let (mut removed, mut kept) = (Vec::new(), Vec::new());
+    for r in older {
+        let folder = r
+            .path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let games = named.as_ref().map(|n| {
+            n.get(&r.name)
+                .or_else(|| n.get(&folder))
+                .cloned()
+                .unwrap_or_default()
+        });
+        match games {
+            Some(g) if g.is_empty() => {
+                remove(&runtimes_dir(), &tools, &folder)?;
+                removed.push(r.name.clone());
+            }
+            g => kept.push(Kept {
+                name: r.name.clone(),
+                games: g.unwrap_or_default(),
+            }),
+        }
+    }
+    if !removed.is_empty() {
+        base::tidy(&Prefs::load().prefixes());
+        cx.emit(Event::new(
+            "runtimes.changed",
+            serde_json::json!({ "removed": removed }),
+        ));
+    }
+    Ok(Updated {
+        name,
+        removed,
+        kept,
+        default_moved,
+    })
 }
 
 /// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
@@ -695,7 +964,7 @@ pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf,
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AvailableInput {
-    /// ge-proton (default), proton-cachyos, proton-em or wine-staging.
+    /// The source, as `runtimes sources` lists them (default: ge-proton).
     source: Option<String>,
 }
 
@@ -704,10 +973,17 @@ struct AvailableInput {
 struct InstallInput {
     /// The release to install, as `runtimes available` names it (default: the newest).
     name: Option<String>,
-    /// ge-proton (default), proton-cachyos, proton-em or wine-staging.
+    /// The source, as `runtimes sources` lists them (default: ge-proton).
     source: Option<String>,
     /// Also link a Proton build into Ludrift's Steam's compatibility tools (default: yes).
     link_steam: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UpdateInput {
+    /// The source to update (`runtimes sources`), as `runtimes updates` lists them.
+    source: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -948,7 +1224,10 @@ impl Module for RuntimesModule {
             |_, _: NoInput| {
                 Ok(SOURCES
                     .iter()
-                    .map(|s| serde_json::json!({ "id": s.id, "name": s.name, "kind": s.kind }))
+                    .map(|s| {
+                        serde_json::json!({ "id": s.id, "name": s.name, "kind": s.kind,
+                            "site": s.host.site() })
+                    })
                     .collect::<Vec<_>>())
             },
         ));
@@ -973,6 +1252,25 @@ impl Module for RuntimesModule {
                     input.link_steam.unwrap_or(true),
                 )
                 .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "runtimes.updates",
+            "Lists the newer builds of the sources Ludrift has builds of (uses the network).",
+            Safety::Reads,
+            |_, _: NoInput| {
+                Ok(updates(&installed(
+                    &Prefs::load().steam_home(),
+                    &runtimes_dir(),
+                )))
+            },
+        ));
+        r.action(action(
+            "runtimes.update",
+            "Brings a source's newest build, then removes its older builds no game names (the default build follows).",
+            Safety::Changes,
+            |cx, input: UpdateInput| {
+                update(cx, source(Some(&input.source)).map_err(failed)?).map_err(failed)
             },
         ));
         r.action(action(
@@ -1053,6 +1351,7 @@ mod tests {
             path: "/x".into(),
             version: Some(version.into()),
             removable: source == "ludrift",
+            from: None,
         };
         let all = vec![
             r("Proton - Experimental", "valve", "experimental-11.0"),
@@ -1087,7 +1386,7 @@ mod tests {
             {"tag_name": "draft", "draft": true, "assets": []}
         ]);
         let d = tempfile::tempdir().unwrap();
-        let r = parse_releases(&SOURCES[0], &json, d.path());
+        let r = parse_releases(source("ge-proton"), &json, d.path());
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].name, "GE-Proton10-25");
         assert!(!r[0].installed);
@@ -1104,13 +1403,117 @@ mod tests {
         ));
         assert_eq!(r[0].published, "2026-11-30");
         assert_eq!(r[0].size_bytes, 500);
-        assert!(!(SOURCES[0].asset)("GE-Proton11-18-aarch64.tar.gz"));
-        assert!((SOURCES[1].asset)(
+        assert!(!(source("ge-proton").asset)(
+            "GE-Proton11-18-aarch64.tar.gz"
+        ));
+        assert!((source("proton-cachyos").asset)(
             "proton-cachyos-10.0-20251201-slr-x86_64.tar.xz"
         ));
-        assert!(!(SOURCES[1].asset)(
+        assert!(!(source("proton-cachyos").asset)(
             "proton-cachyos-10.0-20251201-slr-x86_64_v3.tar.xz"
         ));
+    }
+
+    fn source(id: &str) -> &'static Source {
+        super::source(Some(id)).unwrap()
+    }
+
+    #[test]
+    fn every_source_finds_its_own_archive() {
+        let d = tempfile::tempdir().unwrap();
+        // DW-Proton's Forgejo answers as GitHub does
+        let dw = serde_json::json!([
+            {"tag_name": "dwproton-11.0-19", "published_at": "2026-12-14T09:00:00Z", "assets": [
+                {"name": "dwproton-11.0-19-x86_64.sha512sum", "size": 161, "browser_download_url": "https://dawn.wine/s"},
+                {"name": "dwproton-11.0-19-x86_64.tar.xz", "size": 353136544, "browser_download_url": "https://dawn.wine/a"},
+                {"name": "dwproton-11.0-19-x86_64.tar.xz.torrent", "size": 70651, "browser_download_url": "https://dawn.wine/t"}]},
+            {"tag_name": "dwproton-12.0-1", "prerelease": true, "assets": [
+                {"name": "dwproton-12.0-1-x86_64.tar.xz", "size": 1, "browser_download_url": "https://dawn.wine/p"}]}
+        ]);
+        let r = parse_releases(source("dw-proton"), &dw, d.path());
+        assert_eq!(r.len(), 1, "a pre-release isn't offered");
+        assert_eq!(
+            (r[0].name.as_str(), r[0].url.as_str()),
+            ("dwproton-11.0-19", "https://dawn.wine/a")
+        );
+        assert!(
+            source("dw-proton")
+                .host
+                .releases()
+                .starts_with("https://dawn.wine/api/v1/repos/")
+        );
+        // Sarek's release holds two builds, each named after its archive
+        let sarek = serde_json::json!([
+            {"tag_name": "Proton-Sarek10-29", "assets": [
+                {"name": "Proton-Sarek10-29-async.tar.gz", "size": 2, "browser_download_url": "https://x/as"},
+                {"name": "Proton-Sarek10-29.tar.gz", "size": 1, "browser_download_url": "https://x/s"}]}
+        ]);
+        let plain = parse_releases(source("proton-sarek"), &sarek, d.path());
+        let async_ = parse_releases(source("proton-sarek-async"), &sarek, d.path());
+        assert_eq!(plain[0].name, "Proton-Sarek10-29");
+        assert_eq!(async_[0].name, "Proton-Sarek10-29-async");
+        // one installed isn't the other
+        std::fs::create_dir_all(d.path().join("Proton-Sarek10-29")).unwrap();
+        assert!(parse_releases(source("proton-sarek"), &sarek, d.path())[0].installed);
+        assert!(!parse_releases(source("proton-sarek-async"), &sarek, d.path())[0].installed);
+        // UMU-Proton's newer releases name the CPU, older ones don't
+        let umu = serde_json::json!([
+            {"tag_name": "UMU-Proton-11.0-2e", "assets": [
+                {"name": "UMU-Proton-11.0-2e-aarch64.tar.gz", "size": 1, "browser_download_url": "https://x/arm"},
+                {"name": "UMU-Proton-11.0-2e-x86_64.tar.gz", "size": 1, "browser_download_url": "https://x/x86"}]},
+            {"tag_name": "UMU-Proton-10.0-4", "assets": [
+                {"name": "UMU-Proton-10.0-4.tar.gz", "size": 1, "browser_download_url": "https://x/old"}]}
+        ]);
+        let r = parse_releases(source("umu-proton"), &umu, d.path());
+        assert_eq!(
+            r.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(),
+            ["https://x/x86", "https://x/old"]
+        );
+    }
+
+    #[test]
+    fn a_build_knows_its_source_and_its_updates() {
+        let d = tempfile::tempdir().unwrap();
+        // noted when Ludrift installed it, else told by its folder
+        proton(d.path(), "GE-Proton10-25", "GE-Proton10-25");
+        proton(d.path(), "my-build", "My build");
+        std::fs::write(d.path().join("my-build").join(FROM), "umu-proton").unwrap();
+        proton(
+            d.path(),
+            "Proton-Sarek10-29-async",
+            "Proton-Sarek10-29-async",
+        );
+        assert_eq!(
+            source_of(&d.path().join("GE-Proton10-25")),
+            Some("ge-proton")
+        );
+        assert_eq!(source_of(&d.path().join("my-build")), Some("umu-proton"));
+        assert_eq!(
+            source_of(&d.path().join("Proton-Sarek10-29-async")),
+            Some("proton-sarek-async")
+        );
+        let all = scan(d.path(), "ludrift", true);
+        let release = |src: &'static Source, name: &str, installed: bool| Release {
+            source: src.id,
+            name: name.into(),
+            kind: Kind::Proton,
+            published: String::new(),
+            size_bytes: 1,
+            url: String::new(),
+            installed,
+            archive: name.into(),
+        };
+        let found = updates_of(&all, |src| match src.id {
+            "ge-proton" => Some(vec![release(src, "GE-Proton10-26", false)]),
+            "umu-proton" => Some(vec![release(src, "UMU-Proton-11.0-2e", true)]),
+            // a site that can't be reached is left out
+            _ => None,
+        });
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].newest.name.as_str(), found[0].replaces.as_slice()),
+            ("GE-Proton10-26", ["GE-Proton10-25".to_string()].as_slice())
+        );
     }
 
     #[test]
@@ -1121,7 +1524,7 @@ mod tests {
                  "browser_download_url": "https://x/c.tar.xz"}]}
         ]);
         let d = tempfile::tempdir().unwrap();
-        let list = parse_releases(&SOURCES[1], &json, d.path());
+        let list = parse_releases(source("proton-cachyos"), &json, d.path());
         let by_tag = named(list.clone(), "cachyos-10.0-20251201-slr").unwrap();
         assert_eq!(by_tag.archive, "proton-cachyos-10.0-20251201-slr-x86_64");
         assert!(named(list.clone(), "proton-cachyos-10.0-20251201-slr-x86_64").is_some());

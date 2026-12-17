@@ -62,6 +62,7 @@ pub mod pictures;
 pub mod play;
 pub mod prefs_panel;
 pub mod proton;
+pub mod proton_builds;
 pub mod remote;
 pub mod rich;
 pub mod setup;

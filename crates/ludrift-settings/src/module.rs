@@ -199,10 +199,10 @@ fn build_order(label: &str) -> (u8, i64, String) {
 }
 
 /// Fills the choices of a page that depend on the PC: its graphics cards ([`with_cards`]), and
-/// "Proton / Wine": the builds Ludrift offers, and for a Steam game also
+/// "Proton / Wine": the Proton builds Ludrift offers, and for a Steam game also
 /// Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when first used),
-/// each build once. Steam can't start a game with plain Wine: Wine builds are left out for Steam
-/// games. "Default" first.
+/// each build once. Neither Steam nor umu starts a game with plain Wine: Wine builds are left out.
+/// "Default" first.
 fn with_choices(
     cx: &ludrift_core::Context,
     which: &crate::page::Which,
@@ -213,12 +213,15 @@ fn with_choices(
     let steam = which.steam_id.is_some() || which.store.as_deref() == Some("steam");
     // (value, label)
     let mut builds: Vec<(String, String)> = Vec::new();
+    // every build here, Wine's too (one a game names isn't missing)
+    let mut here: Vec<String> = Vec::new();
     if let Ok(list) = cx.call("runtimes.list", serde_json::Value::Null) {
         for r in list.as_array().into_iter().flatten() {
             let Some(name) = r["name"].as_str() else {
                 continue;
             };
-            if steam && r["kind"] == "wine" {
+            here.push(name.to_string());
+            if r["kind"] == "wine" {
                 continue;
             }
             builds.push((name.to_string(), name.to_string()));
@@ -250,10 +253,11 @@ fn with_choices(
             // one the game names that isn't here (a preset's): listed too, and fetched before the
             // game starts
             let name = item.value.as_str().to_string();
-            let here = choices
-                .iter()
-                .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
-            if !name.is_empty() && !here {
+            let is_here = here.contains(&name)
+                || choices
+                    .iter()
+                    .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
+            if !name.is_empty() && !is_here {
                 item.def.choices.push(Choice {
                     value: Value::str(&name),
                     label: format!("{name} (not on this PC)"),
@@ -328,6 +332,26 @@ fn game_page(
     Ok(with_choices(cx, which, page))
 }
 
+/// The builds games name, each with those games (by name, once each).
+fn builds_named(games: &[config::GameConfig]) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut named: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for g in games {
+        let own = g.values.get("runtime");
+        let presets = g.presets.iter().filter_map(|p| p.values.get("runtime"));
+        for build in own.into_iter().chain(presets) {
+            let build = build.as_str();
+            if build.is_empty() {
+                continue;
+            }
+            let names = named.entry(build.to_string()).or_default();
+            if !names.contains(&g.info.name) {
+                names.push(g.info.name.clone());
+            }
+        }
+    }
+    named
+}
+
 fn caller(cx: &ludrift_core::Context) -> &'static str {
     match cx.caller {
         ludrift_core::Caller::Window => "window",
@@ -362,6 +386,16 @@ impl Module for SettingsModule {
     }
 
     fn register(&self, r: &mut Registrar) {
+        r.action(action(
+            "settings.builds",
+            "Lists the Proton and Wine builds games name (their own settings and their presets), each with those games.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let paths = Paths::new();
+                let (games, _) = config::all_games(&paths);
+                Ok(builds_named(&games))
+            },
+        ));
         r.action(action(
             "settings.games",
             "Lists the games that have settings, with how each one starts.",
@@ -636,6 +670,37 @@ impl Module for SettingsModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_builds_games_name_come_with_the_games() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = crate::paths::Paths {
+            config: d.path().join("c"),
+            data: d.path().join("d"),
+            state: d.path().join("s"),
+            home: d.path().into(),
+        };
+        let games = d.path().join("c/games");
+        std::fs::create_dir_all(&games).unwrap();
+        std::fs::write(
+            games.join("a.toml"),
+            "[game]\nname = \"A\"\n[settings]\nruntime = \"GE-Proton10-25\"\n\
+             [presets.x]\nname = \"X\"\n[presets.x.settings]\nruntime = \"dwproton-11.0-19\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            games.join("b.toml"),
+            "[game]\nname = \"B\"\n[settings]\nruntime = \"GE-Proton10-25\"\n",
+        )
+        .unwrap();
+        std::fs::write(games.join("c.toml"), "[game]\nname = \"C\"\n").unwrap();
+        let named = super::builds_named(&crate::config::all_games(&paths).0);
+        let mut ge = named["GE-Proton10-25"].clone();
+        ge.sort();
+        assert_eq!(ge, ["A", "B"]);
+        assert_eq!(named["dwproton-11.0-19"], ["A"]);
+        assert_eq!(named.len(), 2);
+    }
+
     #[test]
     fn a_preset_pick_reads_with_its_game() {
         let i: super::PickInput = serde_json::from_value(

@@ -32,34 +32,6 @@ pub const WIDTH: f32 = 820.;
 /// The tabs' column.
 const SIDEBAR: f32 = 196.;
 
-#[derive(Clone, Debug, Deserialize)]
-struct Runtime {
-    name: String,
-    kind: String,
-    source: String,
-    version: Option<String>,
-    removable: bool,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Release {
-    name: String,
-    installed: bool,
-    size_bytes: u64,
-}
-
-/// Where a build comes from, as people say it.
-fn source_name(source: &str) -> &str {
-    match source {
-        "ludrift" => "Ludrift",
-        "steam" => t("prefs-panel-source-steam"),
-        "steam-system" => t("prefs-panel-source-steam-system"),
-        "valve" => "Valve",
-        "system" => t("prefs-panel-source-system"),
-        other => other,
-    }
-}
-
 /// What Ludrift does while a game runs (`gaming.show`), and what this PC has for it.
 #[derive(Clone, Debug, Deserialize)]
 struct Gaming {
@@ -223,14 +195,8 @@ pub struct PrefsPanel {
     version: String,
     error: Option<String>,
     position: drag::Position,
-    runtimes: Vec<Runtime>,
-    /// The newest GE-Proton, to offer.
-    latest: Option<Release>,
-    /// The bytes that files shared between Windows games save.
-    shared: u64,
-    /// A build being installed (its progress is in `jobs`).
-    installing: Option<String>,
-    jobs: Entity<Jobs>,
+    /// Settings → Compatibility: the Proton builds.
+    proton: Entity<crate::proton_builds::ProtonBuilds>,
     /// The tab shown.
     pub tab: Tab,
     /// The search box (made on the first draw: an input needs the window), and what's in it.
@@ -265,6 +231,8 @@ impl PrefsPanel {
         let sync = cx.new(|cx| crate::more_settings::SyncSettings::new(engine.clone(), cx));
         let pictures = cx.new(|cx| crate::more_settings::PictureSettings::new(engine.clone(), cx));
         let profiles = cx.new(|cx| crate::more_settings::ProfileSettings::new(engine.clone(), cx));
+        let proton =
+            cx.new(|cx| crate::proton_builds::ProtonBuilds::new(engine.clone(), jobs.clone(), cx));
         let panel = PrefsPanel {
             engine,
             downloads,
@@ -281,11 +249,7 @@ impl PrefsPanel {
             version: String::new(),
             error: None,
             position: drag::Position::default(),
-            runtimes: Vec::new(),
-            latest: None,
-            shared: 0,
-            installing: None,
-            jobs,
+            proton,
             tab: Tab::Library,
             search: None,
             query: String::new(),
@@ -295,7 +259,6 @@ impl PrefsPanel {
             _subscriptions: subscriptions,
         };
         panel.load(cx);
-        panel.load_runtimes(cx);
         panel.load_launchers(cx);
         panel.load_places(cx);
         panel.load_menu(cx);
@@ -504,72 +467,6 @@ impl PrefsPanel {
             },
         );
         cx.notify();
-    }
-
-    fn load_runtimes(&self, cx: &mut Context<Self>) {
-        data::call(
-            &self.engine,
-            "runtimes.list",
-            Value::Null,
-            cx,
-            |this: &mut PrefsPanel, r: Result<Vec<Runtime>, String>, _| {
-                if let Ok(list) = r {
-                    this.runtimes = list;
-                }
-            },
-        );
-        data::call(
-            &self.engine,
-            "runtimes.available",
-            json!({ "source": "ge-proton" }),
-            cx,
-            |this: &mut PrefsPanel, r: Result<Vec<Release>, String>, _| {
-                this.latest = r.ok().and_then(|l| l.into_iter().next());
-            },
-        );
-        data::call(
-            &self.engine,
-            "prefix.shared",
-            Value::Null,
-            cx,
-            |this: &mut PrefsPanel, r: Result<Value, String>, _| {
-                this.shared = r.ok().and_then(|v| v["saved_bytes"].as_u64()).unwrap_or(0);
-            },
-        );
-    }
-
-    fn install(&mut self, name: String, cx: &mut Context<Self>) {
-        self.installing = Some(name.clone());
-        self.error = None;
-        data::call(
-            &self.engine,
-            "runtimes.install",
-            json!({ "source": "ge-proton", "name": name }),
-            cx,
-            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
-                this.installing = None;
-                if let Err(e) = r {
-                    this.error = Some(e);
-                }
-                this.load_runtimes(cx);
-            },
-        );
-        cx.notify();
-    }
-
-    fn remove(&mut self, name: String, cx: &mut Context<Self>) {
-        data::call(
-            &self.engine,
-            "runtimes.remove",
-            json!({ "name": name }),
-            cx,
-            |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
-                if let Err(e) = r {
-                    this.error = Some(e);
-                }
-                this.load_runtimes(cx);
-            },
-        );
     }
 
     fn set_access(&mut self, level: &'static str, cx: &mut Context<Self>) {
@@ -919,112 +816,16 @@ impl PrefsPanel {
         )
     }
 
-    /// Proton and Wine: the builds on this PC, the newest GE-Proton to get, the shared files.
+    /// Proton: the default build, updates, the builds here, more to get, the shared files.
     fn compatibility(&self, cx: &mut Context<Self>) -> Group {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut names: Vec<String> = Vec::new();
-        for r in &self.runtimes {
-            let name = r.name.clone();
-            names.push(r.name.clone());
-            let detail = match &r.version {
-                Some(v) if v != &r.name => format!("{} · {} · {v}", source_name(&r.source), r.kind),
-                _ => format!("{} · {}", source_name(&r.source), r.kind),
-            };
-            let remove = r.removable.then(|| {
-                Button::new(ElementId::from(SharedString::from(format!(
-                    "rm-{}",
-                    r.name
-                ))))
-                .ghost()
-                .small()
-                .icon(IconName::Delete)
-                .tooltip(t("prefs-panel-remove"))
-                .on_click(cx.listener(move |this, _, _, cx| this.remove(name.clone(), cx)))
-            });
-            rows.push(help::row(
-                Label::new(format!("runtime-{}", r.name), r.name.clone()).detail(detail),
-                div().children(remove),
-            ));
-        }
-        // the newest GE-Proton: get it, or see it downloading
-        if let Some(l) = &self.latest {
-            let job = self.jobs.read(cx).get(&l.name).cloned();
-            if self.installing.as_deref() == Some(l.name.as_str()) {
-                let fraction = job.as_ref().map_or(0.0, |j| j.fraction());
-                rows.push(help::plain(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_xs().child(tf(
-                            "prefs-panel-installing",
-                            &[
-                                ("name", l.name.as_str().into()),
-                                ("percent", (fraction * 100.0).round().into()),
-                            ],
-                        )))
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .w_full()
-                                .rounded_full()
-                                .bg(theme::control())
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(theme::accent())
-                                        .w(gpui_kit::relative(fraction)),
-                                ),
-                        ),
-                ));
-            } else if l.installed {
-                rows.push(help::note(
-                    tf(
-                        "prefs-panel-newest-installed",
-                        &[("name", l.name.as_str().into())],
-                    ),
-                    theme::text_dim(),
-                ));
-            } else {
-                let name = l.name.clone();
-                rows.push(help::plain(
-                    Button::new("get-ge-proton")
-                        .small()
-                        .icon(IconName::Plus)
-                        .label(tf(
-                            "prefs-panel-get",
-                            &[
-                                ("name", l.name.as_str().into()),
-                                ("size", data::size(l.size_bytes).into()),
-                            ],
-                        ))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.install(name.clone(), cx)),
-                        ),
-                ));
-            }
-        }
-        // worth a line from a hundred megabytes on
-        if self.shared > 100_000_000 {
-            rows.push(help::row(
-                Label::new("shared-files", t("prefs-panel-shared"))
-                    .help(t("prefs-panel-shared-what")),
-                div().text_xs().text_color(theme::text_dim()).child(tf(
-                    "prefs-panel-shared-saved",
-                    &[("size", data::size(self.shared).into())],
-                )),
-            ));
-        }
-        let mut words: Vec<&str> = names.iter().map(String::as_str).collect();
-        words.push(t("prefs-panel-shared"));
-        words.push(t("prefs-panel-shared-what"));
+        let words = self.proton.read(cx).words();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         Group::new(
             Tab::Compatibility,
             t("prefs-panel-compatibility"),
             "prefs-find-compatibility",
             &words,
-            help::rows().children(rows),
+            self.proton.clone(),
         )
     }
 

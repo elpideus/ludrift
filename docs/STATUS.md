@@ -299,7 +299,10 @@
   use them; then "Get a build": each Proton source on its own row (what its builds are for, its
   site, how many are here) that folds out to its last 30 releases, each with Get, or Here and
   Remove. A source's list is asked for when it first folds out, and kept for an hour. Each source
-  has Ludrift's own mark (a coloured tile: GE, UMU, DW…), on its row and on its builds. Removing a
+  shows its project's own picture, on its row and on its builds (`runtimes logos`: fetched from
+  its site once a month into the cache; Valve's builds show the Steam logo their Steam ships, Wine
+  builds Wine's glass; a coloured tile with a short name stands in until it's here, or offline;
+  `LUDRIFT_OFFLINE` asks no site, as the render tests do). Removing a
   build games name (own settings or presets) asks first, under the row clicked, what they get: the
   closest newer build of its source here, its newest (fetched first when it isn't here), or the
   default build (`runtimes replacements`, then `runtimes remove` with `games_to`; `settings
@@ -465,7 +468,7 @@
 
 ## Checks
 
-471 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+472 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. The window now needs GStreamer (and its

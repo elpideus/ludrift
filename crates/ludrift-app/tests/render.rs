@@ -29,6 +29,8 @@ fn scratch() -> &'static std::path::Path {
             }
             // SAFETY: as above
             unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
+            // no picture arrives while a test draws (SAFETY: as above)
+            unsafe { std::env::set_var("LUDRIFT_OFFLINE", "1") };
             d
         })
         .path()

@@ -16,6 +16,7 @@ use ludrift_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -258,7 +259,13 @@ pub struct Source {
     by_archive: bool,
     /// A build's folder (for builds installed before Ludrift noted where each came from).
     folder: fn(&str) -> bool,
+    /// Its picture: the project's own, where it keeps it (see [`logos`]).
+    logo: &'static str,
 }
+
+/// Wine's own glass, for Wine builds.
+const WINE_LOGO: &str =
+    "https://gitlab.winehq.org/uploads/-/system/group/avatar/10/oic_winlogo_8_256x256x32.png";
 
 pub const SOURCES: [Source; 9] = [
     Source {
@@ -270,6 +277,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with(".tar.gz") && !is_arm(n),
         by_archive: false,
         folder: |n| n.starts_with("GE-Proton") && !n.contains("rtsp"),
+        logo: "https://github.com/GloriousEggroll.png?size=128",
     },
     Source {
         id: "umu-proton",
@@ -279,6 +287,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with(".tar.gz") && !is_arm(n),
         by_archive: false,
         folder: |n| n.starts_with("UMU-Proton"),
+        logo: "https://github.com/Open-Wine-Components.png?size=128",
     },
     Source {
         id: "dw-proton",
@@ -291,6 +300,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.starts_with("dwproton") && n.ends_with(".tar.xz") && !is_arm(n),
         by_archive: false,
         folder: |n| n.starts_with("dwproton"),
+        logo: "https://dawn.wine/dawn-winery.png",
     },
     Source {
         id: "proton-cachyos",
@@ -301,6 +311,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with("-x86_64.tar.xz"),
         by_archive: false,
         folder: |n| n.starts_with("proton-cachyos"),
+        logo: "https://github.com/CachyOS.png?size=128",
     },
     Source {
         id: "proton-em",
@@ -310,6 +321,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.starts_with("proton-EM") && n.ends_with(".tar.xz") && !is_arm(n),
         by_archive: false,
         folder: |n| n.starts_with("proton-EM"),
+        logo: "https://github.com/Etaash-mathamsetty.png?size=128",
     },
     Source {
         id: "proton-sarek",
@@ -319,6 +331,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with(".tar.gz") && !n.contains("-async"),
         by_archive: true,
         folder: |n| n.starts_with("Proton-Sarek") && !n.ends_with("-async"),
+        logo: "https://github.com/pythonlover02.png?size=128",
     },
     Source {
         id: "proton-sarek-async",
@@ -328,6 +341,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with("-async.tar.gz"),
         by_archive: true,
         folder: |n| n.starts_with("Proton-Sarek") && n.ends_with("-async"),
+        logo: "https://github.com/pythonlover02.png?size=128",
     },
     Source {
         id: "proton-rtsp",
@@ -337,6 +351,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.starts_with("proton-rtsp") && n.ends_with(".tar.gz"),
         by_archive: false,
         folder: |n| n.starts_with("proton-rtsp"),
+        logo: "https://github.com/SpookySkeletons.png?size=128",
     },
     Source {
         id: "wine-staging",
@@ -346,6 +361,7 @@ pub const SOURCES: [Source; 9] = [
         asset: |n| n.ends_with("-staging-amd64.tar.xz"),
         by_archive: true,
         folder: |n| n.starts_with("wine-") && n.contains("-staging"),
+        logo: WINE_LOGO,
     },
 ];
 
@@ -476,17 +492,78 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .new_agent()
 }
 
+/// How long ago a file was written.
+fn age(path: &Path) -> Option<Duration> {
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    SystemTime::now().duration_since(written).ok()
+}
+
+/// The pictures of where builds come from, by source id, plus `wine` (Wine's glass) and `valve`
+/// (the Steam logo Ludrift's Steam ships): each project's own, fetched from its site, kept in the
+/// cache and fetched again after a month. One not fetched yet is left out: the window draws its own
+/// mark meanwhile. `LUDRIFT_OFFLINE` asks no site.
+pub fn logos(steam_root: &Path) -> BTreeMap<String, PathBuf> {
+    let dir = ludrift_core::dirs::cache().join("runtimes/logos");
+    std::fs::create_dir_all(&dir).ok();
+    let wanted: Vec<(&str, &str, PathBuf)> = SOURCES
+        .iter()
+        .map(|s| (s.id, s.logo))
+        .chain([("wine", WINE_LOGO)])
+        .map(|(id, url)| (id, url, dir.join(format!("{id}.img"))))
+        .collect();
+    if std::env::var_os("LUDRIFT_OFFLINE").is_none() {
+        let month = Duration::from_secs(30 * 24 * 3600);
+        std::thread::scope(|s| {
+            for (_, url, path) in &wanted {
+                if !age(path).is_some_and(|a| a < month) {
+                    s.spawn(move || fetch_logo(url, path));
+                }
+            }
+        });
+    }
+    let mut all: BTreeMap<String, PathBuf> = wanted
+        .into_iter()
+        .filter(|(_, _, path)| path.is_file())
+        .map(|(id, _, path)| (id.to_string(), path))
+        .collect();
+    let steam = steam_root.join("public/steam_tray_posix.png");
+    if steam.is_file() {
+        all.insert("valve".into(), steam);
+    }
+    all
+}
+
+/// Fetches one picture; a failed fetch keeps the one kept before, if any.
+fn fetch_logo(url: &str, path: &Path) {
+    let image = |r: &ureq::http::Response<ureq::Body>| {
+        r.headers()
+            .get("content-type")
+            .and_then(|t| t.to_str().ok())
+            .is_some_and(|t| t.starts_with("image/"))
+    };
+    let bytes = agent(Duration::from_secs(10))
+        .get(url)
+        .call()
+        .ok()
+        .filter(image)
+        .and_then(|mut r| r.body_mut().with_config().limit(2 << 20).read_to_vec().ok())
+        .filter(|b| !b.is_empty());
+    if let Some(bytes) = bytes {
+        // written whole first: a picture half written is never drawn
+        let part = path.with_extension("part");
+        if std::fs::write(&part, bytes).is_ok() {
+            std::fs::rename(&part, path).ok();
+        }
+    }
+}
+
 /// A source's recent releases (the site's answer is kept for an hour).
 pub fn available(src: &'static Source) -> Result<Vec<Release>, String> {
     let dir = ludrift_core::dirs::cache().join("runtimes");
     // named by how many releases it holds; the shorter lists kept before go
     std::fs::remove_file(dir.join(format!("{}.json", src.id))).ok();
     let cache = dir.join(format!("{}.{RELEASES}.json", src.id));
-    let fresh = std::fs::metadata(&cache)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < Duration::from_secs(3600));
+    let fresh = age(&cache).is_some_and(|age| age < Duration::from_secs(3600));
     let json: Value = match fresh
         .then(|| std::fs::read_to_string(&cache).ok())
         .flatten()
@@ -893,7 +970,7 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
         .iter()
         .filter(|r| r.from == Some(src.id) && r.removable && r.path != path)
         .collect();
-    let named: Option<std::collections::BTreeMap<String, Vec<String>>> = cx
+    let named: Option<BTreeMap<String, Vec<String>>> = cx
         .call("settings.builds", Value::Null)
         .ok()
         .and_then(|v| serde_json::from_value(v).ok());
@@ -1457,6 +1534,12 @@ impl Module for RuntimesModule {
             },
         ));
         r.action(action(
+            "runtimes.logos",
+            "The pictures of where builds come from, by source id (fetched from each project's site once a month).",
+            Safety::Reads,
+            |_, _: NoInput| Ok(logos(&ludrift_steam_root())),
+        ));
+        r.action(action(
             "runtimes.available",
             "Lists the recent builds of a source, to install (uses the network).",
             Safety::Reads,
@@ -1565,6 +1648,25 @@ mod tests {
         );
         assert_eq!(all[0].version.as_deref(), Some("GE-Proton10-25"));
         assert!(all[0].removable);
+    }
+
+    #[test]
+    fn every_source_shows_its_projects_own_picture() {
+        for src in &SOURCES {
+            let own = match &src.host {
+                // a Wine build shows Wine's glass, not its packager's picture
+                _ if src.kind == Kind::Wine => WINE_LOGO.to_string(),
+                Host::GitHub(repo) => {
+                    let owner = repo.split('/').next().unwrap();
+                    format!("https://github.com/{owner}.png?size=128")
+                }
+                Host::Forgejo { site, repo } => {
+                    format!("{site}/{}.png", repo.split('/').next().unwrap())
+                }
+            };
+            assert_eq!(src.logo, own, "{}", src.id);
+        }
+        assert!(WINE_LOGO.starts_with("https://gitlab.winehq.org/"));
     }
 
     #[test]

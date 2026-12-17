@@ -324,6 +324,38 @@ impl GameConfig {
         };
     }
 
+    /// Gives the game `to` (None: the default build) where its own settings or one of its presets
+    /// name a Proton build of `from` (one going away). Whether anything changed.
+    pub fn move_build(&mut self, from: &[String], to: Option<&str>) -> bool {
+        let named = |v: Option<&Value>| matches!(v, Some(Value::Str(b)) if from.contains(b));
+        let to = to.filter(|t| !t.is_empty()).map(Value::str);
+        let mut changed = false;
+        if named(self.values.get("runtime")) {
+            set_in(&mut self.doc, &["settings"], "runtime", to.clone());
+            match &to {
+                Some(v) => self.values.insert("runtime".into(), v.clone()),
+                None => self.values.remove("runtime"),
+            };
+            changed = true;
+        }
+        for p in &mut self.presets {
+            if named(p.values.get("runtime")) {
+                set_in(
+                    &mut self.doc,
+                    &["presets", &p.id, "settings"],
+                    "runtime",
+                    to.clone(),
+                );
+                match &to {
+                    Some(v) => p.values.insert("runtime".into(), v.clone()),
+                    None => p.values.remove("runtime"),
+                };
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Adds or replaces one of the game's presets (its name and settings).
     pub fn put_preset(&mut self, p: Preset) {
         let t = table(&mut self.doc, &["presets", &p.id]);

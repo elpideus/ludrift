@@ -133,9 +133,11 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
     ));
     for lib in ludrift_steam::libraries(&steam) {
         all.extend(
-            scan(&lib.join("steamapps/common"), "valve", false)
+            // Ludrift's Steam's own: removed through it (`steam.remove-proton`)
+            scan(&lib.join("steamapps/common"), "valve", true)
                 .into_iter()
-                .filter(|r| r.kind == Kind::Proton),
+                .filter(|r| r.kind == Kind::Proton)
+                .map(|r| Runtime { from: None, ..r }),
         );
     }
     if Path::new("/usr/bin/wine").exists() {
@@ -388,6 +390,9 @@ pub struct Release {
     pub url: String,
     /// Already in Ludrift's Runtimes folder.
     pub installed: bool,
+    /// The folder it's in there, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Its archive's name without the extension (GE-Proton11-18-x86_64).
     #[serde(skip)]
     pub archive: String,
@@ -399,12 +404,8 @@ fn base_name(file: &str) -> &str {
         .trim_end_matches(".tar.zst")
 }
 
-/// Whether a release is already in the Runtimes folder: a folder named like its tag or its
-/// archive (archives may add the CPU: GE-Proton11-18-x86_64.tar.gz unpacks to GE-Proton11-18).
-fn is_installed(ludrift: &Path, tag: &str, archive_base: &str) -> bool {
-    installed_folder(ludrift, tag, archive_base).is_some()
-}
-
+/// A release's folder in the Runtimes folder: one named like its tag or its archive (archives may
+/// add the CPU: GE-Proton11-18-x86_64.tar.gz unpacks to GE-Proton11-18).
 fn installed_folder(ludrift: &Path, tag: &str, archive_base: &str) -> Option<PathBuf> {
     list_dirs(ludrift).into_iter().find(|d| {
         let n = d
@@ -445,9 +446,11 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
                 .filter(|t| !t.is_empty() && !src.by_archive)
                 .unwrap_or(base)
                 .to_string();
+            let folder = installed_folder(ludrift, &name, base).map(|p| folder_of(&p));
             Some(Release {
                 source: src.id,
-                installed: is_installed(ludrift, &name, base),
+                installed: folder.is_some(),
+                folder,
                 name,
                 kind: src.kind,
                 published: r
@@ -945,6 +948,213 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
     })
 }
 
+/// A build's folder's name.
+fn folder_of(path: &Path) -> String {
+    path.file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// Compares names as people read the numbers in them: GE-Proton10-24 comes after GE-Proton9-27.
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(s: &str) -> Vec<Result<u64, String>> {
+        let mut out = Vec::new();
+        let mut rest = s;
+        while let Some(c) = rest.chars().next() {
+            let digit = c.is_ascii_digit();
+            let end = rest
+                .find(|x: char| x.is_ascii_digit() != digit)
+                .unwrap_or(rest.len());
+            let (run, after) = rest.split_at(end);
+            out.push(match run.parse::<u64>() {
+                Ok(n) if digit => Ok(n),
+                _ => Err(run.to_lowercase()),
+            });
+            rest = after;
+        }
+        out
+    }
+    parts(a).cmp(&parts(b))
+}
+
+/// The closest build newer than `gone` among `others`: by where they come in their source's
+/// releases (`rank`, newest first), else by the numbers in their folders' names.
+fn closest_newer<'a>(
+    gone: &Runtime,
+    others: &[&'a Runtime],
+    rank: impl Fn(&Runtime) -> Option<usize>,
+) -> Option<&'a Runtime> {
+    let newer = |a: &Runtime, b: &Runtime| match (rank(a), rank(b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => natural(&folder_of(&a.path), &folder_of(&b.path)).is_gt(),
+    };
+    others
+        .iter()
+        .copied()
+        .filter(|o| newer(o, gone))
+        .min_by(|a, b| {
+            if newer(a, b) {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Less
+            }
+        })
+}
+
+/// A build Ludrift can remove, by its listed name or its folder's.
+fn removable_build(all: &[Runtime], name: &str) -> Result<Runtime, String> {
+    all.iter()
+        .find(|r| r.removable && (r.name == name || folder_of(&r.path) == name))
+        .cloned()
+        .ok_or_else(|| format!("{name} isn't a build Ludrift can remove (only its own, and Valve's Proton in its Steam)"))
+}
+
+/// The games that name a build (their own settings or presets), by any of its names.
+fn games_naming(cx: &Context, names: &[String]) -> Vec<String> {
+    let named: std::collections::BTreeMap<String, Vec<String>> = cx
+        .call("settings.builds", Value::Null)
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let mut games: Vec<String> = Vec::new();
+    for g in names.iter().filter_map(|n| named.get(n)).flatten() {
+        if !games.contains(g) {
+            games.push(g.clone());
+        }
+    }
+    games
+}
+
+/// What could take a build's place for the games that name it, before it's removed.
+#[derive(Debug, Serialize)]
+pub struct Replacements {
+    /// The build, by the name it's listed under.
+    pub name: String,
+    pub games: Vec<String>,
+    /// The closest newer build of its source here, by its listed name.
+    pub newer: Option<String>,
+    /// Its source's newest release, when that isn't the build itself (it may not be here).
+    pub newest: Option<Release>,
+    /// It's Windows games' default build.
+    pub default: bool,
+}
+
+pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
+    let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+    let build = removable_build(&all, name)?;
+    let folder = folder_of(&build.path);
+    let names = vec![build.name.clone(), folder.clone()];
+    let src = build
+        .from
+        .and_then(|id| SOURCES.iter().find(|s| s.id == id));
+    let releases = src.and_then(|s| available(s).ok()).unwrap_or_default();
+    let dir = runtimes_dir();
+    let at: Vec<Option<PathBuf>> = releases
+        .iter()
+        .map(|r| installed_folder(&dir, &r.name, &r.archive))
+        .collect();
+    let rank = |r: &Runtime| {
+        at.iter()
+            .position(|p| p.as_deref() == Some(r.path.as_path()))
+    };
+    let others: Vec<&Runtime> = all
+        .iter()
+        .filter(|r| r.from.is_some() && r.from == build.from && r.removable && r.path != build.path)
+        .collect();
+    let newer = closest_newer(&build, &others, rank).map(|r| r.name.clone());
+    let newest = releases
+        .into_iter()
+        .zip(at)
+        .next()
+        .filter(|(_, p)| p.as_deref() != Some(build.path.as_path()))
+        .map(|(r, _)| r);
+    Ok(Replacements {
+        games: games_naming(cx, &names),
+        default: Prefs::load()
+            .runtime
+            .as_ref()
+            .is_some_and(|d| names.contains(d)),
+        name: build.name,
+        newer,
+        newest,
+    })
+}
+
+/// What removing a build did.
+#[derive(Debug, Serialize)]
+pub struct Removed {
+    pub name: String,
+    pub path: PathBuf,
+    /// The games given another build first.
+    pub moved: Vec<String>,
+    /// The build they were given, by its listed name (None: the default build).
+    pub to: Option<String>,
+}
+
+/// Removes a build: one of Ludrift's, or Valve's Proton in Ludrift's Steam (through that Steam).
+/// With `games_to`, the games that name it get another build first (a release fetched now when it
+/// isn't here; empty: the default build); without, they go on naming it. The default build follows,
+/// and the build's prepared prefixes go.
+pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<Removed, String> {
+    let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+    let build = removable_build(&all, name)?;
+    let folder = folder_of(&build.path);
+    let mut names = vec![build.name.clone()];
+    if folder != build.name {
+        names.push(folder.clone());
+    }
+    let to = match games_to.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) if names.iter().any(|n| n == t) => {
+            return Err(format!("{} can't take its own place", build.name));
+        }
+        Some(t) => Some(ensure(cx, t)?.name),
+        None => None,
+    };
+    let moved: Vec<String> = match games_to {
+        Some(_) => cx
+            .call(
+                "settings.move-build",
+                serde_json::json!({ "from": names, "to": to }),
+            )
+            .map(|v| serde_json::from_value(v).unwrap_or_default())
+            .map_err(|e| format!("the games weren't given another build: {e}"))?,
+        None => Vec::new(),
+    };
+    let mut prefs = Prefs::load();
+    if prefs.runtime.as_ref().is_some_and(|d| names.contains(d)) {
+        prefs.runtime = to.clone();
+        prefs
+            .save()
+            .map_err(|e| format!("preferences not saved: {e}"))?;
+    }
+    if build.source == "valve" {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let app = ludrift_steam::installed_apps(&ludrift_steam_root())
+            .into_iter()
+            .find(|a| real(&a.install_dir) == real(&build.path))
+            .ok_or_else(|| format!("Ludrift's Steam doesn't list {}", build.name))?;
+        cx.call(
+            "steam.remove-proton",
+            serde_json::json!({ "app_id": app.id }),
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        let tools = ludrift_steam_root().join("compatibilitytools.d");
+        remove(&runtimes_dir(), &tools, &folder)?;
+    }
+    base::tidy(&Prefs::load().prefixes());
+    cx.emit(Event::new(
+        "runtimes.changed",
+        serde_json::json!({ "removed": build.name }),
+    ));
+    Ok(Removed {
+        name: build.name,
+        path: build.path,
+        moved,
+        to,
+    })
+}
+
 /// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
 pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
@@ -1007,7 +1217,18 @@ struct DefaultInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RemoveInput {
-    /// The build's name, as `runtimes list` shows it for a Ludrift build.
+    /// The build: its folder's name, or its name as `runtimes list` shows it (Ludrift's builds, and
+    /// Valve's Proton in Ludrift's Steam).
+    name: String,
+    /// What the games that name it get instead: another build (its name, or a release of a source,
+    /// fetched first if it isn't here), or "" for the default build. Left out: they go on naming it.
+    games_to: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BuildInput {
+    /// The build: its folder's name, or its name as `runtimes list` shows it.
     name: String,
 }
 
@@ -1285,17 +1506,17 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.remove",
-            "Removes one of Ludrift's Proton or Wine builds.",
+            "Removes a Proton or Wine build (Ludrift's own, or Valve's Proton in Ludrift's Steam); the games that name it can get another one first.",
             Safety::NeverForAi,
             |cx, input: RemoveInput| {
-                let tools = ludrift_steam_root().join("compatibilitytools.d");
-                let path = remove(&runtimes_dir(), &tools, &input.name).map_err(failed)?;
-                cx.emit(Event::new(
-                    "runtimes.changed",
-                    serde_json::json!({ "removed": input.name }),
-                ));
-                Ok(serde_json::json!({ "removed": path }))
+                remove_build(cx, &input.name, input.games_to.as_deref()).map_err(failed)
             },
+        ));
+        r.action(action(
+            "runtimes.replacements",
+            "Says which games name a build, and what could take its place before it's removed: the closest newer build of its source here, and the source's newest.",
+            Safety::Reads,
+            |cx, input: BuildInput| replacements(cx, &input.name).map_err(failed),
         ));
     }
 }
@@ -1347,6 +1568,60 @@ mod tests {
     }
 
     #[test]
+    fn a_build_going_away_offers_the_closest_newer_one() {
+        use std::cmp::Ordering::*;
+        assert_eq!(natural("GE-Proton10-24", "GE-Proton9-27"), Greater);
+        assert_eq!(natural("dwproton-11.0-19", "dwproton-10.0-15"), Greater);
+        assert_eq!(natural("UMU-Proton-9.0-3", "UMU-Proton-11.0-2e"), Less);
+        assert_eq!(natural("Proton-Sarek10-29", "Proton-Sarek10-29"), Equal);
+        let b = |folder: &str, source: &'static str| Runtime {
+            name: folder.into(),
+            kind: Kind::Proton,
+            source,
+            path: Path::new("/r").join(folder),
+            version: None,
+            removable: true,
+            from: Some("ge-proton"),
+        };
+        let gone = b("GE-Proton10-24", "ludrift");
+        let (old, near, far) = (
+            b("GE-Proton9-27", "ludrift"),
+            b("GE-Proton10-30", "ludrift"),
+            b("GE-Proton11-19", "ludrift"),
+        );
+        let others = [&far, &old, &near];
+        // by the numbers in their names
+        let found = closest_newer(&gone, &others, |_| None).unwrap();
+        assert_eq!(found.name, "GE-Proton10-30");
+        // by where they come in the releases (newest first), when both are there
+        let order = ["GE-Proton11-19", "GE-Proton10-30", "GE-Proton10-24"];
+        let rank = |r: &Runtime| order.iter().position(|n| *n == r.name);
+        assert_eq!(
+            closest_newer(&gone, &others, rank).unwrap().name,
+            "GE-Proton10-30"
+        );
+        // the newest has none newer
+        assert!(closest_newer(&far, &[&old, &near, &gone], rank).is_none());
+
+        // Ludrift's own and Valve's in its Steam can go; the system's can't
+        let all = vec![
+            gone.clone(),
+            Runtime {
+                from: None,
+                ..b("Proton - Experimental", "valve")
+            },
+            Runtime {
+                removable: false,
+                from: None,
+                ..b("proton-cachyos-slr", "steam-system")
+            },
+        ];
+        assert!(removable_build(&all, "GE-Proton10-24").is_ok());
+        assert!(removable_build(&all, "Proton - Experimental").is_ok());
+        assert!(removable_build(&all, "proton-cachyos-slr").is_err());
+    }
+
+    #[test]
     fn the_default_is_the_newest_ge_proton() {
         let r = |name: &str, source: &'static str, version: &str| Runtime {
             name: name.into(),
@@ -1395,16 +1670,8 @@ mod tests {
         assert_eq!(r[0].name, "GE-Proton10-25");
         assert!(!r[0].installed);
         std::fs::create_dir_all(d.path().join("GE-Proton10-25")).unwrap();
-        assert!(is_installed(
-            d.path(),
-            "GE-Proton10-25",
-            "GE-Proton10-25-x86_64"
-        ));
-        assert!(!is_installed(
-            d.path(),
-            "GE-Proton10-2",
-            "GE-Proton10-2-x86_64"
-        ));
+        assert!(installed_folder(d.path(), "GE-Proton10-25", "GE-Proton10-25-x86_64").is_some());
+        assert!(installed_folder(d.path(), "GE-Proton10-2", "GE-Proton10-2-x86_64").is_none());
         assert_eq!(r[0].published, "2026-11-30");
         assert_eq!(r[0].size_bytes, 500);
         assert!(!(source("ge-proton").asset)(
@@ -1505,6 +1772,7 @@ mod tests {
             size_bytes: 1,
             url: String::new(),
             installed,
+            folder: None,
             archive: name.into(),
         };
         let found = updates_of(&all, |src| match src.id {

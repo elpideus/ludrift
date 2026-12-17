@@ -13,7 +13,23 @@ proton-builds-used-by = { $count ->
     [one] Used by { $games }
    *[other] Used by { $count } games: { $games }
 }
-proton-builds-remove-used = Remove. { $games } go back to the default build.
+proton-builds-remove-ask = { $count ->
+    [one] { $games } uses { $name }. Remove it, and give it:
+   *[other] { $games } use { $name }. Remove it, and give them:
+}
+proton-builds-give-newest = { $name } (newest)
+proton-builds-give-newest-get = { $name } (newest, { $size } to get)
+proton-builds-give-default = The default build
+proton-builds-cancel = Cancel
+proton-builds-removed-one = Removed { $name }.
+proton-builds-moved = { $count ->
+    [one] { $games } now uses { $to }.
+   *[other] { $games } now use { $to }.
+}
+proton-builds-moved-default = { $count ->
+    [one] { $games } now uses the default build.
+   *[other] { $games } now use the default build.
+}
 proton-builds-get-title = Get a build
 proton-builds-from = From { $site }
 proton-builds-get = Get

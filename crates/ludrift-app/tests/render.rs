@@ -354,6 +354,74 @@ fn a_source_folds_out_to_its_releases() {
     assert_ne!(under(true).unwrap(), DARK_FLYOUT);
 }
 
+// searching settings for a build leaves the Compatibility card: the default, an update, then the
+// builds here, Ludrift's first; its Remove, and the next row's title under it
+const FIRST_BUILD_REMOVE: (f32, f32) = (1249., 282.);
+const UNDER_FIRST_BUILD: ((f32, f32), (f32, f32)) = ((700., 300.), (1000., 340.));
+
+#[test]
+fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
+    let root = scratch();
+    let runtimes = root.join("Games/Runtimes");
+    for build in ["GE-Proton9-1", "GE-Proton9-2"] {
+        std::fs::create_dir_all(runtimes.join(build)).unwrap();
+        std::fs::write(runtimes.join(build).join("proton"), "#!/bin/sh\n").unwrap();
+    }
+    // the source's releases, kept as if fetched a moment ago: nothing asks the network
+    let cache = root.join("CACHE/runtimes");
+    std::fs::create_dir_all(&cache).unwrap();
+    let release = |n: u32| {
+        serde_json::json!({
+            "tag_name": format!("GE-Proton9-{n}"),
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [{
+                "name": format!("GE-Proton9-{n}.tar.gz"),
+                "size": 500_000_000u64,
+                "browser_download_url": "https://example.invalid/ge-proton.tar.gz",
+            }],
+        })
+    };
+    std::fs::write(
+        cache.join("ge-proton.30.json"),
+        serde_json::json!([release(3), release(2), release(1)]).to_string(),
+    )
+    .unwrap();
+    let games = root.join("CONFIG/games");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(
+        games.join("proton-test.toml"),
+        "[game]\nname = \"Testgame\"\n[settings]\nruntime = \"GE-Proton9-1\"\n",
+    )
+    .unwrap();
+    let under = |remove: bool| {
+        let image = draw(View {
+            empty: true,
+            panel: Some(Panel::Settings),
+            drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
+            keys: &["p", "r", "o", "t", "o", "n", "9"],
+            then_click: remove.then_some(FIRST_BUILD_REMOVE),
+            ..View::default()
+        })
+        .ok()?;
+        let scale = image.width() / WINDOW_SIZE.0 as u32;
+        let ((x0, y0), (x1, y1)) = UNDER_FIRST_BUILD;
+        let mut sum = 0u64;
+        for y in (y0 as u32 * scale)..(y1 as u32 * scale) {
+            for x in (x0 as u32 * scale)..(x1 as u32 * scale) {
+                sum = sum.wrapping_mul(31).wrapping_add(hex(&image, x, y) as u64);
+            }
+        }
+        Some(sum)
+    };
+    let Some(before) = under(false) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the question takes the next row's place, and nothing is removed before it's answered
+    assert_ne!(under(true).unwrap(), before);
+    assert!(runtimes.join("GE-Proton9-1").join("proton").is_file());
+}
+
 #[test]
 fn the_palette_opens() {
     if let Err(e) = draw(View {

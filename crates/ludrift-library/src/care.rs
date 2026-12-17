@@ -313,8 +313,12 @@ pub fn work(
     }
     // stopped, and the user wants nothing kept: deleted while the game is still held
     let discarded = (hold.discarding() && result.is_err()).then(|| s.discard(&copy.store_id));
-    // finished either way, and the library knows: it leaves Downloads
-    at(1, 1);
+    // finished either way, and the library knows: it leaves Downloads, "Done" only when it worked
+    cx.emit(Event::new(
+        "downloads.progress",
+        serde_json::json!({ "name": name, "what": work, "done": 1, "total": 1,
+            "ok": result.is_ok() }),
+    ));
     if result.is_ok() && work == Work::Install {
         launch::prepare_later(game, &copy);
     }

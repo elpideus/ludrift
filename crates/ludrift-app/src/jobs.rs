@@ -36,6 +36,9 @@ pub struct Job {
     pub why: String,
     /// The same, as the engine names it (see [`wait_words`]).
     pub wait: serde_json::Value,
+    /// It ended without doing it (failed or stopped: the engine's `"ok": false`). It leaves the
+    /// running jobs without a "Done" line; a notification tells what happened.
+    pub failed: bool,
 }
 
 impl Job {
@@ -120,12 +123,12 @@ impl Jobs {
     }
 
     fn update(&mut self, job: Job) {
-        let finished = job.total > 0 && job.done >= job.total;
+        let finished = job.failed || (job.total > 0 && job.done >= job.total);
         let was_running = self.running.iter().any(|j| j.name == job.name);
         self.running.retain(|j| j.name != job.name);
         if !finished {
             self.running.push(job);
-        } else if was_running {
+        } else if was_running && !job.failed {
             self.finished.retain(|n| n != &job.name);
             self.finished.insert(0, job.name);
             self.finished.truncate(10);
@@ -151,6 +154,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
                 total: field("total"),
                 why: d["why"].as_str().unwrap_or_default().to_string(),
                 wait: d["wait"].clone(),
+                failed: d["ok"] == serde_json::Value::Bool(false),
             })
             .ok();
         }
@@ -197,6 +201,7 @@ mod tests {
             total: 100,
             why: String::new(),
             wait: serde_json::Value::Null,
+            failed: false,
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.update(Job {
@@ -206,8 +211,27 @@ mod tests {
             total: 100,
             why: String::new(),
             wait: serde_json::Value::Null,
+            failed: false,
         });
         assert!(j.running.is_empty());
         assert_eq!(j.finished, ["GE-Proton10-26"]);
+    }
+
+    #[test]
+    fn a_failed_job_leaves_without_done() {
+        let job = |done, failed| Job {
+            name: "Arknights: Endfield".into(),
+            what: "install".into(),
+            done,
+            total: 1,
+            why: String::new(),
+            wait: serde_json::Value::Null,
+            failed,
+        };
+        let mut j = Jobs::default();
+        j.update(job(0, false));
+        j.update(job(1, true));
+        assert!(j.running.is_empty());
+        assert!(j.finished.is_empty());
     }
 }

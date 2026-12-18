@@ -22,23 +22,24 @@ warnings as errors, and `cargo test`, the whole workspace.
    - `SHA256SUMS`
 
 The tag must be `v` and the workspace's version, or the workflow stops. Run by hand (Actions →
-Release → Run workflow), it only builds the package and keeps it as the run's artifact: a way to try
-a build without releasing.
+Release → Run workflow, or `gh workflow run release.yml`), it builds and signs the package and keeps
+it as the run's artifact without publishing: a way to try a build, and the key, without releasing.
 
 ## The release key
 
 Releases are signed with minisign (Ed25519). The public half is `PUBLIC_KEY` in
-`crates/ludrift-update/src/release.rs`; the secret half is `~/.local/share/ludrift-signing/release.key`
-on the developer's computer.
+`crates/ludrift-update/src/release.rs`; the secret half is the repository's Actions secret
+`LUDRIFT_RELEASE_KEY` (added 18 Dec 2026), and the original is
+`~/.local/share/ludrift-signing/release.key` on the developer's computer.
 
-- **Signed by GitHub:** add the key as the repository's Actions secret `LUDRIFT_RELEASE_KEY`
-  (`gh secret set LUDRIFT_RELEASE_KEY --repo elpideus/ludrift < ~/.local/share/ludrift-signing/release.key`):
-  the workflow then signs every release itself.
-- **Signed here** (while there's no secret, as for 0.1.0): the workflow publishes the release
-  unsigned and says so; `scripts/sign-release.sh v0.2.0` then downloads its package and manifest,
-  checks the manifest names that package, signs both with the local key, checks them against
-  Ludrift's key and uploads the signatures. Until then installed Ludrifts say "The newest release
-  isn't signed yet." and keep their version.
+- **Signed by GitHub** (from 0.1.1 on): the workflow signs every release itself and checks the
+  signatures against Ludrift's key before publishing; a secret that doesn't match stops it.
+- **Signed here** (0.1.0 was, before the secret existed; and whenever the secret is gone): the
+  workflow publishes the release unsigned and says so; `scripts/sign-release.sh v0.2.0` then
+  downloads its package and manifest, checks the manifest names that package, signs both with the
+  local key, checks them against Ludrift's key and uploads the signatures. Until then installed
+  Ludrifts say "The newest release isn't signed yet." and keep their version.
+- Setting the secret again: `gh secret set LUDRIFT_RELEASE_KEY --repo elpideus/ludrift < ~/.local/share/ludrift-signing/release.key`.
 
 A new key pair:
 `ludrift-release new-key DIR`. Changing the key means a release whose Ludrift holds the new public

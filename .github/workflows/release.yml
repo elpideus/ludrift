@@ -1,6 +1,7 @@
 # A tag v<version> builds Ludrift for Linux, signs it and publishes the GitHub release that
 # installed Ludrifts update from: the package, latest.json (the signed manifest the update checks
-# read) and their signatures. Run by hand, it only builds the package (kept as the run's artifact).
+# read) and their signatures. Run by hand, it builds and signs the package (kept as the run's
+# artifact) without publishing: a check of the build and of the key.
 #
 # The tag must be the workspace's version (Cargo.toml) and have a section in CHANGELOG.md.
 # With the secret LUDRIFT_RELEASE_KEY (the text of release.key) the release is signed here; without
@@ -56,7 +57,7 @@ jobs:
           sha256sum "$package" > SHA256SUMS
           cat latest.json
       - name: Sign
-        if: github.ref_type == 'tag' && env.HAS_KEY == 'true'
+        if: env.HAS_KEY == 'true'
         working-directory: dist
         env:
           LUDRIFT_RELEASE_KEY: ${{ secrets.LUDRIFT_RELEASE_KEY }}

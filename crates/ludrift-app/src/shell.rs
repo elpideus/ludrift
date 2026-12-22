@@ -667,6 +667,19 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// Which game one without a store's page is, for its information.
+    pub fn game_info(
+        &mut self,
+        game: i64,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.library.clone();
+        let dialog = cx.new(|cx| crate::game_info::Which::new(library, game, name, window, cx));
+        self.show_dialog(dialog, cx);
+    }
+
     /// What players report on ProtonDB about a game (`#12`, `steam:46500`).
     pub fn proton_reports(&mut self, game: String, name: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();

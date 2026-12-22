@@ -90,6 +90,14 @@ pub struct GameInfo {
     /// It's one of your own.
     #[serde(default)]
     pub own: Option<Own>,
+    /// What it was said to be, to look its information up by (`game.known-as`).
+    #[serde(default)]
+    pub known_as: Option<String>,
+}
+
+/// Whether a game's information is looked up by its name: none of its stores has a page of it.
+pub fn looked_up(stores: &[String]) -> bool {
+    !stores.is_empty() && stores.iter().all(|s| s == "custom" || s == "twintail")
 }
 
 /// What starts one of your own games, and what it came in.
@@ -909,6 +917,32 @@ impl Library {
                 this.ask_leftover(id, cx);
             },
         );
+    }
+
+    /// Asks everything a game's page shows again: it was said to be another game.
+    pub fn load_page_again(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.details.remove(&id);
+        self.reviews.remove(&id);
+        self.has_reviews.remove(&id);
+        self.review_error.remove(&id);
+        self.news.remove(&id);
+        self.news_filter.remove(&id);
+        self.verdicts.remove(&id);
+        self.prices.remove(&id);
+        self.buying.players.remove(&id);
+        self.buying.videos.remove(&id);
+        self.buying.critics.remove(&id);
+        self.buying.dlc.remove(&id);
+        self.about_open.remove(&id);
+        if self.selected == Some(id) {
+            self.screenshot = 0;
+            self.lightbox = None;
+            self.reading = None;
+            self.media_playing = false;
+            self.select(id, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// What a game's page shows, asked once: reviews, news, the verdict, prices, the store's

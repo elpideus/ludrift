@@ -21,7 +21,7 @@ mod players;
 mod stream;
 mod videos;
 
-use ludrift_core::{ActionError, Context, Module, ModuleInfo, Registrar, Safety, action};
+use ludrift_core::{ActionError, Context, Module, ModuleInfo, Registrar, Safety, Subject, action};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -193,19 +193,17 @@ struct Game {
     steam_id: Option<String>,
 }
 
-/// A library game (`#12`, its name), a game in a store (`steam:46500`), or any game's name.
+/// A library game (`#12`, its name; one that was looked up by the name it was found by), a game in a store (`steam:46500`), or any game's name.
 fn game(cx: &Context, reference: &str) -> Result<Game, ActionError> {
     match cx.call("game.copies", json!({ "game": reference })) {
-        Ok(info) => Ok(Game {
-            name: info["name"].as_str().unwrap_or(reference).to_string(),
-            steam_id: info["copies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|c| c[0] == "steam")
-                .and_then(|c| c[1].as_str())
-                .map(str::to_string),
-        }),
+        Ok(info) => {
+            let info: Subject = serde_json::from_value(info)
+                .map_err(|e| ActionError::failed(format!("game.copies: {e}")))?;
+            Ok(Game {
+                name: info.title().to_string(),
+                steam_id: info.steam_id().map(str::to_string),
+            })
+        }
         Err(e) => {
             let r = reference.trim();
             // a library number or a store's id that isn't found stays an error; anything else is

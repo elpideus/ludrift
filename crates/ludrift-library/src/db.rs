@@ -120,6 +120,9 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE custom ADD COLUMN installer TEXT;
     ALTER TABLE custom ADD COLUMN folder TEXT;
     ",
+    // 8: which game it is, for the information about one no store has a page of: a name or a link to
+    // look it up by; empty: it isn't looked up; NULL: by its own name
+    "ALTER TABLE games ADD COLUMN known_as TEXT;",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

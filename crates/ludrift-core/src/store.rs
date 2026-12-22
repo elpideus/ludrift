@@ -4,6 +4,7 @@
 //! library module then reads every registered store through this trait, without knowing any of
 //! them: adding or removing a store never touches the library.
 
+use crate::known::SitePage;
 use crate::rich::Block;
 use crate::runner::LaunchCommand;
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,10 @@ pub struct GameDetails {
     /// The store sells a Linux version.
     #[serde(default)]
     pub native_linux: bool,
+    /// The sites this comes from, for a game no store of the user's has a page of; the description's
+    /// first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<SitePage>,
 }
 
 /// Where a game's logo sits on its wide art: the art leaves room for it there.
@@ -342,6 +347,11 @@ pub trait Store: Send + Sync {
     /// More about one game, for its page. `Ok(None)` when the store has nothing more.
     fn details(&self, _id: &str) -> Result<Option<GameDetails>, String> {
         Ok(None)
+    }
+    /// The store has pages about its games ([`Store::details`]). One that has none, as a launcher of
+    /// other companies' games: Ludrift looks its games up elsewhere, by their names.
+    fn has_pages(&self) -> bool {
+        true
     }
     /// The command that starts one of its games, before the game's settings are applied.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String>;

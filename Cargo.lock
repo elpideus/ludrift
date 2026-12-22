@@ -5447,6 +5447,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-lookup"
+version = "0.2.1"
+dependencies = [
+ "ludrift-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "ludrift-mcp"
 version = "0.2.1"
 dependencies = [
@@ -5483,6 +5495,7 @@ dependencies = [
  "ludrift-detect",
  "ludrift-downloads",
  "ludrift-library",
+ "ludrift-lookup",
  "ludrift-migrate",
  "ludrift-prices",
  "ludrift-runtimes",

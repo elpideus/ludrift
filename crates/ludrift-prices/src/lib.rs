@@ -17,7 +17,9 @@ mod cheapshark;
 mod history;
 mod sellers;
 
-use ludrift_core::{ActionError, Context, Module, ModuleInfo, Prices, Registrar, Safety, action};
+use ludrift_core::{
+    ActionError, Context, Module, ModuleInfo, Prices, Registrar, Safety, Subject, action,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -168,18 +170,13 @@ struct CompareInput {
 /// A library game or a store's id (steam:46500): its name and Steam app id; anything else is taken
 /// as a name.
 fn title_and_steam_id(cx: &Context, game: &str) -> (String, Option<String>) {
-    match cx.call("game.copies", serde_json::json!({ "game": game })) {
-        Ok(info) => (
-            info["name"].as_str().unwrap_or(game).to_string(),
-            info["copies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|c| c[0] == "steam")
-                .and_then(|c| c[1].as_str())
-                .map(str::to_string),
-        ),
-        Err(_) => (game.to_string(), None),
+    let found = cx
+        .call("game.copies", serde_json::json!({ "game": game }))
+        .ok()
+        .and_then(|v| serde_json::from_value::<Subject>(v).ok());
+    match found {
+        Some(s) => (s.title().to_string(), s.steam_id().map(str::to_string)),
+        None => (game.to_string(), None),
     }
 }
 

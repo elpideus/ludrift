@@ -43,6 +43,7 @@ pub mod data;
 pub mod downloads;
 pub mod drag;
 pub mod game_cards;
+pub mod game_info;
 pub mod game_settings;
 pub mod goto;
 pub mod help;

@@ -424,6 +424,8 @@ Built on GSet's profiles, moved over from gset-profiles.
 - **Sources:** official store art by default. SteamGridDB with the user's own API key, optionally as the
   main source with the stores as fallback. **Source per image type.** **v1**
 - **IGDB:** users can add their own keys (optional). Store data works without them.
+- **Games no store has a page for** (added by hand, Twintail's): looked up by name on Steam, then the App
+  Store with PCGamingWiki, then Wikipedia. No keys. The user can correct the name or turn it off per game.
 - **Lock images picked by hand** so bulk updates never replace them. **v1**
 - **Update all media:** a background task with a short notice. Progress, pause/cancel, resume after
   restart, slows down for rate limits, fetches only missing images by default.

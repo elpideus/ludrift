@@ -617,30 +617,20 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyEle
     }
     rows.retain(|(_, v)| !v.is_empty());
     let id = &item.app_id;
-    let mut links: Vec<(&'static str, &'static str, String)> = vec![
-        (
-            "Steam",
-            "Steam",
-            format!("https://store.steampowered.com/app/{id}/"),
-        ),
+    let mut links: Vec<(gpui_kit::SharedString, gpui_kit::SharedString, String)> = [
+        ("Steam", "https://store.steampowered.com/app/"),
         (
             "PCGamingWiki",
-            "PCGamingWiki",
-            format!("https://www.pcgamingwiki.com/api/appid.php?appid={id}"),
+            "https://www.pcgamingwiki.com/api/appid.php?appid=",
         ),
-        (
-            "ProtonDB",
-            "ProtonDB",
-            format!("https://www.protondb.com/app/{id}"),
-        ),
-        (
-            "SteamCharts",
-            "SteamCharts",
-            format!("https://steamcharts.com/app/{id}"),
-        ),
-    ];
+        ("ProtonDB", "https://www.protondb.com/app/"),
+        ("SteamCharts", "https://steamcharts.com/app/"),
+    ]
+    .into_iter()
+    .map(|(site, page)| (site.into(), site.into(), format!("{page}{id}")))
+    .collect();
     if let Some(site) = d.and_then(|d| d.website.clone()) {
-        links.push(("Website", t("pages-website"), site));
+        links.push(("Website".into(), t("pages-website").into(), site));
     }
     pages::card(t("pages-info"))
         .children(rows.into_iter().map(|(label, value)| {

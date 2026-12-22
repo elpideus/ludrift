@@ -16,7 +16,9 @@ pub mod gpus;
 pub mod needs;
 pub mod protondb;
 
-use ludrift_core::{ActionError, GameDetails, Module, ModuleInfo, Registrar, Safety, action};
+use ludrift_core::{
+    ActionError, Context, GameDetails, Module, ModuleInfo, Registrar, Safety, Subject, action,
+};
 use needs::Needs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -536,15 +538,10 @@ fn cache_dir() -> PathBuf {
     ludrift_core::dirs::cache().join("verdict")
 }
 
-/// The Steam app id in `game.copies`'s answer.
-fn steam_id(copies: &Value) -> Option<String> {
-    copies["copies"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|c| c[0] == "steam")
-        .and_then(|c| c[1].as_str())
-        .map(str::to_string)
+/// The game a reference names: one in the library, or one in the Store (`steam:46500`).
+fn subject(cx: &Context, game: &str) -> Result<Subject, ActionError> {
+    serde_json::from_value(cx.call("game.copies", json!({ "game": game }))?)
+        .map_err(|e| ActionError::failed(format!("game.copies: {e}")))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -580,10 +577,8 @@ impl Module for VerdictModule {
             "Says whether a game will run on this PC (Runs great here, Should run, Might struggle, Won't work) and why (may use the network).",
             Safety::Reads,
             |cx, i: VerdictInput| {
-                // a library game, or one in the Store (steam:46500)
-                let info = cx.call("game.copies", json!({ "game": i.game }))?;
-                let name = info["name"].as_str().unwrap_or(&i.game).to_string();
-                let steam_id = steam_id(&info);
+                let info = subject(cx, &i.game)?;
+                let steam_id = info.steam_id();
                 let details: GameDetails = cx
                     .call("game.details", json!({ "game": i.game }))
                     .ok()
@@ -591,8 +586,8 @@ impl Module for VerdictModule {
                     .unwrap_or_default();
                 let cache = cache_dir();
                 let anticheat = cached_json(AWACY, &cache.join("anticheat.json"))
-                    .and_then(|list| anticheat_in(&list, steam_id.as_deref(), &name));
-                let deck = steam_id.as_deref().and_then(|id| {
+                    .and_then(|list| anticheat_in(&list, steam_id, info.title()));
+                let deck = steam_id.and_then(|id| {
                     cached_json(
                         &format!("https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport?nAppID={id}"),
                         &cache.join(format!("deck-{id}.json")),
@@ -619,12 +614,11 @@ impl Module for VerdictModule {
             "Shows what Linux players report on ProtonDB for a Steam game: how it ran, what they changed, newest first, 40 to a page (may use the network).",
             Safety::Reads,
             |cx, i: ReportsInput| {
-                // a library game, or one in the Store (steam:46500)
-                let info = cx.call("game.copies", json!({ "game": i.game }))?;
-                let name = info["name"].as_str().unwrap_or(&i.game);
-                let Some(id) = steam_id(&info) else {
+                let info = subject(cx, &i.game)?;
+                let Some(id) = info.steam_id() else {
                     return Err(ActionError::failed(format!(
-                        "{name} has no Steam copy. ProtonDB lists Steam games only."
+                        "{} isn't on Steam. ProtonDB lists Steam games only.",
+                        info.name
                     )));
                 };
                 let app: u64 = id.parse().map_err(|_| {

@@ -1438,6 +1438,7 @@ fn more_menu(
     });
     let id = game.id;
     let installed = game.installed;
+    let looked_up = data::looked_up(&game.stores);
     // Ludrift looks after the files of these stores' games
     let files = info.is_some_and(|i| {
         i.copies
@@ -1526,6 +1527,19 @@ fn more_menu(
                         .on_click(move |_, _, cx| {
                             shell
                                 .update(cx, |s, cx| s.pictures(id, name.clone(), cx))
+                                .ok();
+                        }),
+                );
+            }
+            // its stores have no page of it: which game it is can be said
+            if looked_up {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-game-info"))
+                        .icon(Icon::new(Lucide::Info))
+                        .on_click(move |_, window, cx| {
+                            shell
+                                .update(cx, |s, cx| s.game_info(id, name.clone(), window, cx))
                                 .ok();
                         }),
                 );
@@ -3163,6 +3177,13 @@ pub(crate) fn about(
         Some(None) => return None,
         Some(Some(d)) => d,
     };
+    // looked up: whose words these are
+    let from = d.pages.first().map(|p| {
+        div()
+            .text_xs()
+            .text_color(theme::text_dim())
+            .child(tf("pages-about-from", &[("site", p.name.as_str().into())]))
+    });
     if !d.about.is_empty() {
         let open = library
             .upgrade()
@@ -3192,7 +3213,8 @@ pub(crate) fn about(
             card(t("pages-about"))
                 .gap_3()
                 .children(blocks)
-                .children(more),
+                .children(more)
+                .children(from),
         );
     }
     let text = d.description.clone()?;
@@ -3207,7 +3229,12 @@ pub(crate) fn about(
                 .child(p.to_string())
         })
         .collect();
-    Some(card(t("pages-about")).gap_2().children(paragraphs))
+    Some(
+        card(t("pages-about"))
+            .gap_2()
+            .children(paragraphs)
+            .children(from),
+    )
 }
 
 /// A text's clip, playing (when videos can play here).
@@ -3385,28 +3412,34 @@ fn links_row(
         .map(|c| c.store_id.clone())
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
     // (its key, for the element id; its words; its address)
-    let mut links: Vec<(&'static str, &'static str, String)> = Vec::new();
+    let mut links: Vec<(SharedString, SharedString, String)> = Vec::new();
+    // where it was looked up, when its stores have no page of it
+    let pages = store.map(|d| d.pages.as_slice()).unwrap_or_default();
     match &steam {
         Some(id) => {
             links.push((
-                "Steam",
-                "Steam",
+                "Steam".into(),
+                "Steam".into(),
                 format!("https://store.steampowered.com/app/{id}/"),
             ));
             links.push((
-                "PCGamingWiki",
-                "PCGamingWiki",
+                "PCGamingWiki".into(),
+                "PCGamingWiki".into(),
                 format!("https://www.pcgamingwiki.com/api/appid.php?appid={id}"),
             ));
             links.push((
-                "ProtonDB",
-                "ProtonDB",
+                "ProtonDB".into(),
+                "ProtonDB".into(),
                 format!("https://www.protondb.com/app/{id}"),
             ));
         }
+        None if !pages.is_empty() => links.extend(pages.iter().map(|p| {
+            let name = SharedString::from(p.name.clone());
+            (name.clone(), name, p.url.clone())
+        })),
         None if game.stores.iter().any(|s| s != "custom") => links.push((
-            "PCGamingWiki",
-            "PCGamingWiki",
+            "PCGamingWiki".into(),
+            "PCGamingWiki".into(),
             format!(
                 "https://www.pcgamingwiki.com/w/index.php?search={}",
                 query(&game.name)
@@ -3415,14 +3448,14 @@ fn links_row(
         None => {}
     }
     if let Some(site) = store.and_then(|d| d.website.clone()) {
-        links.push(("Website", t("pages-website"), site));
+        links.push(("Website".into(), t("pages-website").into(), site));
     }
     links_line(links, cx)
 }
 
 /// Links to a game elsewhere as a row of chips, each with its site's icon: (key, words, address).
 pub(crate) fn links_line(
-    links: Vec<(&'static str, &'static str, String)>,
+    links: Vec<(SharedString, SharedString, String)>,
     cx: &mut App,
 ) -> Option<gpui_kit::Div> {
     if links.is_empty() {

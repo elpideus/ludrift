@@ -157,6 +157,10 @@ pub struct GameInfo {
     /// How it starts and what it came in, for one of your own games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<Own>,
+    /// What you said it is, to look its information up by when no store has a page of it: a name, or
+    /// a link to its page on Steam or the App Store. Empty: it isn't looked up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_as: Option<String>,
 }
 
 /// One of your own games (store `custom`), as Ludrift keeps it.

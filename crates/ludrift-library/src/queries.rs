@@ -496,10 +496,34 @@ pub fn info(conn: &Connection, id: i64) -> Result<GameInfo> {
         sessions: l.sessions.0,
         tracked_minutes: l.sessions.1,
         own: own(conn, id)?,
+        known_as: known_as(conn, id)?,
     })
 }
 
+/// What you said a game is, to look it up by: a name, or a link to its page. Empty: it isn't looked
+/// up. `None`: by its own name.
+fn known_as(conn: &Connection, id: i64) -> Result<Option<String>> {
+    conn.query_row("SELECT known_as FROM games WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })
+    .map_err(sql)
+}
+
 // ------------------------------------------------------------------------------------------ changes
+
+/// Says what a game is, to look it up by (see [`GameInfo::known_as`]).
+pub fn set_known_as(conn: &Connection, id: i64, name: Option<&str>) -> Result<()> {
+    match conn
+        .execute(
+            "UPDATE games SET known_as = ?1 WHERE id = ?2",
+            params![name, id],
+        )
+        .map_err(sql)?
+    {
+        0 => Err(format!("no game #{id}")),
+        _ => Ok(()),
+    }
+}
 
 /// Sets one of a game's own fields.
 pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {

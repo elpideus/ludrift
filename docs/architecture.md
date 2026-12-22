@@ -122,6 +122,12 @@ it with `r.store(…)` in its `register()`. The library module reads every regis
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.
 
+A store with no pages of its own says so with `has_pages()` (Twintail's). For its games and the user's
+own, `game.details` asks `lookup.find` (`ludrift-lookup`) by name. What it was found to be goes with the
+game: `game.copies` answers `ludrift_core::Subject`, whose `title()` and `steam_id()` are what prices,
+scores and the verdict look for. The user's correction is `games.known_as` (none: its own name; empty:
+not looked up).
+
 A store can also give `ways()` to start a game (and `launch_way()`), and `setup()`: what has to run once
 in a Windows game's prefix before it starts there, told apart by `setup_key()` (the game's build). The
 library keeps the user's own ways (`ludrift-library/src/ways.rs`) and makes a prefix ready
@@ -198,7 +204,8 @@ only where they're shown.
 | `ludrift-core` | (only serde, schemars, toml, libc) | Modules, actions, events, AI rules, stores (`Store`, `StoreGame`, `GameDetails`, `Dlc`), `LaunchCommand`, `dirs`, `prefs`, `files` (free space, moving folders, copies that share blocks, locks), `text`, `rich` (store pages and news as blocks: headings, styled words, pictures, videos), `buying` (players, videos, scores and price history for deciding on a purchase) |
 | `ludrift-modules` | core + every module | The one list of modules; `engine()` builds the engine |
 | `ludrift-installers` | – | What a file a game comes in is (programs, Inno Setup, NSIS, Windows Installer), the command that installs it without its window, and the programs it left. Reads files only; `ludrift-library/src/own.rs` runs them |
-| `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions; the `game.*` actions that ask a game's stores (`game.details`, `game.reviews`, `game.news`, `game.dlc`) |
+| `ludrift-library` | core | The library (SQLite): games from every registered store, your data about them, collections, play sessions; the `game.*` actions that ask a game's stores (`game.details`, `game.reviews`, `game.news`, `game.dlc`), and `game.known-as` |
+| `ludrift-lookup` | core | What's known about a game no store of the user's has a page for: `lookup.find` by its whole name, from Steam (through `storefront.search`), else the App Store with PCGamingWiki, and Wikipedia. No keys; answers kept in the cache |
 | `ludrift-store-steam` | core, steam | Ludrift's own Steam (`instance.rs`: private home, install, sign-in, play; `libraries.rs`: its libraries, moving games) as a `Store`; store details, ratings, ProtonDB; Steam's shop window for the Store page (`storefront.rs`); a game's DLC (`dlc.rs`: the store's list and prices, owned from its Steam's package cache, installed from the game's manifest) |
 | `ludrift-store-epic` | core, runtimes | Epic Games through Ludrift's own legendary and sign-in; a game's DLC from the account's list as the library last read it (no prices) |
 | `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`); a game's DLC from GOG's public product and price APIs, owned from the account's list (`dlc.rs`) |

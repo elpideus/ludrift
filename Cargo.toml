@@ -42,6 +42,7 @@ ludrift-downloads = { path = "crates/ludrift-downloads" }
 ludrift-shortcuts = { path = "crates/ludrift-shortcuts" }
 ludrift-verdict = { path = "crates/ludrift-verdict" }
 ludrift-buying = { path = "crates/ludrift-buying" }
+ludrift-lookup = { path = "crates/ludrift-lookup" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-update = { path = "crates/ludrift-update" }
 ludrift-detect = { path = "crates/ludrift-detect" }

@@ -261,6 +261,17 @@
     by itself, stopped halfway, damaged, and through its own window with Continue; MSI packages by
     themselves, with one program and with two; a Linux script; played, stopped, uninstalled, installed
     again. NSIS only by its files, never run; dropping a file and the file picker not tried by hand.
+- **Info for games no store has a page for** (`lookup find`, `game known-as`): your own games and
+  Twintail's get their description, pictures, facts, requirements and links by name. Steam when it has
+  the game; else the App Store and PCGamingWiki together, with Wikipedia's description when the App
+  Store has none. No keys. Only the whole name counts, so a game it isn't sure of stays empty; an App
+  Store page counts only when PCGamingWiki names the same maker or 500 people rated it (copycats).
+  About says where the text is from. ⋯ → Game info… looks it up by another name or a Steam or App
+  Store link, or not at all. "Will it run here?", scores, videos and prices use what was found.
+  Answers are kept a week, "nothing found" a day.
+  - Checked with real lookups in a throwaway library, off-screen: Silver Palace (added as
+    "SilverPalace"), Genshin Impact, League of Legends, Minecraft, osu!; Hollow Knight and Arknights:
+    Endfield through Steam; a made-up name finds nothing. Not yet seen in the installed Ludrift.
 - **Several ways to start a game** (`ways`): an arrow beside Play when a game has more than one, and ⋯ →
   Ways to start…, which picks the one Play takes and adds your own: another program (a mod's starter, a
   tool), other arguments, or both, in the same prefix and with the game's settings.

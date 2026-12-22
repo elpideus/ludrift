@@ -280,6 +280,10 @@ impl Store for TwintailStore {
         games(&database())
     }
 
+    fn has_pages(&self) -> bool {
+        false
+    }
+
     /// The game started directly when nothing is lost, else through Twintail
     /// (`twintaillauncher --install=<id>`).
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {

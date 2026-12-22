@@ -100,6 +100,7 @@ pages-review-less = Show less
 pages-no-reviews-match = No reviews match.
 pages-more-reviews = More reviews
 pages-about = About
+pages-about-from = Source: { $site }
 pages-loading-description = Loading description…
 pages-requirements = Requirements
 pages-minimum = Minimum
@@ -144,8 +145,8 @@ pages-anticheat-works = works on Linux
 pages-anticheat-blocks = blocks Linux
 pages-anticheat-unsettled = not settled on Linux
 pages-anticheat-tip = { $names }: { $how }.
-pages-no-anticheat = No anti-cheat
-pages-no-anticheat-tip = No anti-cheat known (AreWeAntiCheatYet).
+pages-no-anticheat = No anti-cheat known
+pages-no-anticheat-tip = AreWeAntiCheatYet lists none for it.
 pages-deck-tip = Steam Deck: { $rating }.
 pages-hardware-estimate = Hardware compared by estimate.
 
@@ -159,6 +160,7 @@ pages-official-stores = Official stores, from { $source }
 pages-lowest-ever = Lowest ever: { $price }
 pages-prefix-backups = Windows folder backups…
 pages-change-pictures = Change pictures…
+pages-game-info = Game info…
 pages-deck = Deck: { $rating }
 pages-close = Close
 

@@ -22,6 +22,7 @@ pub mod dirs;
 pub mod engine;
 pub mod event;
 pub mod files;
+pub mod known;
 pub mod module;
 pub mod playing;
 pub mod prefs;
@@ -38,6 +39,7 @@ pub use buying::{
 };
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
+pub use known::{Known, SitePage, Subject};
 pub use module::{Module, ModuleInfo, Registrar};
 pub use protondb::{ProtonFault, ProtonNote, ProtonReport, ProtonReports, ProtonSummary};
 pub use rich::{Block, Span};

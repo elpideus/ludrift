@@ -1,0 +1,16 @@
+[package]
+name = "ludrift-lookup"
+description = "What's known about a game no store of the user's has a page of, found by its name: Steam, the App Store, PCGamingWiki, Wikipedia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ludrift-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -28,7 +28,8 @@ pub mod umu;
 pub mod ways;
 
 use ludrift_core::{
-    ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
+    ActionError, Context, Event, GameDetails, Known, Module, ModuleInfo, NoInput, Registrar,
+    Safety, SitePage, Subject, action,
 };
 use model::{Filter, Status};
 use queries::Field;
@@ -275,6 +276,16 @@ struct LaunchInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct KnownAsInput {
+    /// The game: `#12`, its name, or words matching only its name.
+    game: String,
+    /// Its name elsewhere ("Silver Palace"), or a link to its page on Steam or the App Store. Empty:
+    /// it isn't looked up. Left out: by its own name again.
+    name: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct NewsInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -486,19 +497,6 @@ fn with_game<T>(
     f(&conn, id).map_err(failed)
 }
 
-/// A game a store action reads about: one in the library (its copies), or one it doesn't have, named
-/// by a store's id (`steam:46500`, a game in the Store).
-#[derive(Clone, Debug, serde::Serialize)]
-struct Subject {
-    /// Its library id, when it's in the library.
-    id: Option<i64>,
-    name: String,
-    /// The store you picked for it, when you did.
-    preferred_store: Option<String>,
-    /// Its copies: (store, the store's id).
-    copies: Vec<(String, String)>,
-}
-
 /// The account's DLC first, then what it may not have; each store's order kept.
 fn owned_first(mut list: Vec<ludrift_core::Dlc>) -> Vec<ludrift_core::Dlc> {
     list.sort_by_key(|d| d.owned != Some(true));
@@ -508,16 +506,25 @@ fn owned_first(mut list: Vec<ludrift_core::Dlc>) -> Vec<ludrift_core::Dlc> {
 /// The game a reference names: in the library, else a store's id for a game outside it.
 fn subject(cx: &Context, reference: &str) -> Result<Subject, ActionError> {
     match with_game(reference, queries::info) {
-        Ok(info) => Ok(Subject {
-            id: Some(info.summary.id),
-            name: info.summary.name.clone(),
-            preferred_store: info.preferred_store.clone(),
-            copies: info
-                .copies
-                .iter()
-                .map(|c| (c.store.clone(), c.store_id.clone()))
-                .collect(),
-        }),
+        Ok(info) => {
+            // a site that doesn't answer: the game goes by its own name
+            let known = look_up(cx, &info).ok().flatten();
+            Ok(Subject {
+                id: Some(info.summary.id),
+                name: info.summary.name,
+                preferred_store: info.preferred_store,
+                copies: info
+                    .copies
+                    .into_iter()
+                    .map(|c| (c.store, c.store_id))
+                    .collect(),
+                known_as: known
+                    .as_ref()
+                    .map(|k| k.title.clone())
+                    .filter(|t| !t.is_empty()),
+                on_steam: known.and_then(|k| k.on_steam),
+            })
+        }
         Err(e) => {
             let Some((store, id)) = reference.trim().split_once(':') else {
                 return Err(e);
@@ -534,13 +541,84 @@ fn subject(cx: &Context, reference: &str) -> Result<Subject, ActionError> {
                 .and_then(|d| d.title)
                 .unwrap_or_else(|| reference.to_string());
             Ok(Subject {
-                id: None,
                 name,
-                preferred_store: None,
                 copies: vec![(store.to_string(), id)],
+                ..Default::default()
             })
         }
     }
+}
+
+/// Whether a store has pages about its games. `custom`, your own games', isn't a store.
+fn has_pages(cx: &Context, store: &str) -> bool {
+    cx.engine().store(store).is_some_and(|s| s.has_pages())
+}
+
+/// What's known about a game none of whose stores has a page of it (your own, Twintail's), by its
+/// name or what you said it is. `None`: a store has its page, or nothing was found.
+fn look_up(cx: &Context, info: &model::GameInfo) -> Result<Option<Known>, ActionError> {
+    let by = info.known_as.as_deref().unwrap_or(&info.summary.name);
+    if by.is_empty()
+        || info.copies.iter().any(|c| has_pages(cx, &c.store))
+        || cx.engine().action("lookup.find").is_none()
+    {
+        return Ok(None);
+    }
+    find_known(cx, by)
+}
+
+/// Asks what's known about the game with this name (or this page).
+fn find_known(cx: &Context, by: &str) -> Result<Option<Known>, ActionError> {
+    let found = cx.call("lookup.find", serde_json::json!({ "name": by }))?;
+    let mut known: Option<Known> =
+        serde_json::from_value(found).map_err(|e| failed(format!("lookup.find: {e}")))?;
+    // a link to a Steam page has no name in it
+    if let Some(k) = known.as_mut().filter(|k| k.title.is_empty())
+        && let Some(id) = &k.on_steam
+        && let Some(steam) = cx.engine().store("steam")
+    {
+        k.title = steam
+            .details(id)
+            .map_err(failed)?
+            .and_then(|d| d.title)
+            .ok_or_else(|| failed(format!("Steam has no page of app {id}.")))?;
+    }
+    Ok(known)
+}
+
+/// The details of a game that was looked up: Steam's page of it, else what the other sites tell.
+fn details_of(cx: &Context, known: Known) -> Result<Option<GameDetails>, ActionError> {
+    let Some(id) = known.on_steam else {
+        return Ok(Some(known.details));
+    };
+    let Some(steam) = cx.engine().store("steam") else {
+        return Ok(None);
+    };
+    let page = |name: &str, url: String| SitePage {
+        name: name.into(),
+        url,
+    };
+    Ok(steam.details(&id).map_err(failed)?.map(|d| GameDetails {
+        pages: vec![
+            page("Steam", format!("https://store.steampowered.com/app/{id}/")),
+            page(
+                "PCGamingWiki",
+                format!("https://www.pcgamingwiki.com/api/appid.php?appid={id}"),
+            ),
+            page("ProtonDB", format!("https://www.protondb.com/app/{id}")),
+        ],
+        ..d
+    }))
+}
+
+/// Where players' reviews and news of a game are: its copies, and the Steam game it was found to be.
+fn told_by(info: &Subject, store: Option<&str>) -> Vec<(String, String)> {
+    info.copies
+        .iter()
+        .cloned()
+        .chain(info.on_steam.clone().map(|id| ("steam".to_string(), id)))
+        .filter(|(c, _)| store.is_none_or(|s| s == c))
+        .collect()
 }
 
 fn set_field(
@@ -816,16 +894,57 @@ impl Module for LibraryModule {
                         .preferred_store
                         .as_deref()
                         .and_then(|p| info.copies.iter().find(|(c, _)| c == p))
+                        .filter(|(c, _)| has_pages(cx, c))
                         .or_else(|| info.copies.iter().find(|(c, _)| c == "steam"))
-                        .or_else(|| info.copies.iter().find(|(c, _)| c != "custom")),
+                        .or_else(|| info.copies.iter().find(|(c, _)| has_pages(cx, c))),
                 };
-                let Some((store, store_id)) = copy else {
-                    return Ok(None);
-                };
-                match cx.engine().store(store) {
-                    Some(s) => s.details(store_id).map_err(failed),
+                match copy.and_then(|(s, id)| Some((cx.engine().store(s)?, id))) {
+                    Some((store, id)) => store.details(id).map_err(failed),
+                    // none of its stores has a page of it
+                    None if g.store.is_none() => {
+                        let info = with_game(&g.game, queries::info)?;
+                        match look_up(cx, &info)? {
+                            Some(known) => details_of(cx, known),
+                            None => Ok(None),
+                        }
+                    }
                     None => Ok(None),
                 }
+            },
+        ));
+        r.action(action(
+            "game.known-as",
+            "Says which game one of your own is, for its page's information: a name to look it up by, or a link to its page on Steam or the App Store. An empty name: it isn't looked up. None: by its own name again. Shows what was found (may use the network).",
+            Safety::Changes,
+            |cx, i: KnownAsInput| {
+                let info = with_game(&i.game, queries::info)?;
+                let name = i.name.as_deref().map(str::trim);
+                if let Some(store) = info.copies.iter().find(|c| has_pages(cx, &c.store)) {
+                    return Err(failed(format!(
+                        "{}'s information is from its store: {}.",
+                        info.summary.name, store.store
+                    )));
+                }
+                let found = match name.unwrap_or(&info.summary.name) {
+                    "" => None,
+                    by => find_known(cx, by)?,
+                };
+                // what you name must be there; its own name may be no one's
+                if let (Some(by), None) = (name.filter(|n| !n.is_empty()), &found) {
+                    return Err(failed(format!("Nothing found for \u{201c}{by}\u{201d}.")));
+                }
+                let id = info.summary.id;
+                queries::set_known_as(&open()?, id, name).map_err(failed)?;
+                changed(cx, Some(id));
+                let pages = match found.clone() {
+                    Some(known) => details_of(cx, known)?.map(|d| d.pages).unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                Ok(serde_json::json!({
+                    "known_as": name,
+                    "found": found.map(|k| k.title),
+                    "pages": pages,
+                }))
             },
         ));
         r.action(action(
@@ -844,13 +963,9 @@ impl Module for LibraryModule {
                 };
                 // the first store copy that has reviews
                 let mut last_error = None;
-                for (store, store_id) in info
-                    .copies
-                    .iter()
-                    .filter(|(c, _)| g.store.as_deref().is_none_or(|s| s == c))
-                {
-                    if let Some(store) = cx.engine().store(store) {
-                        match store.reviews(store_id, &query) {
+                for (store, store_id) in told_by(&info, g.store.as_deref()) {
+                    if let Some(store) = cx.engine().store(&store) {
+                        match store.reviews(&store_id, &query) {
                             Ok(page) if !page.reviews.is_empty() => return Ok(page),
                             Ok(_) => {}
                             Err(e) => last_error = Some(e),
@@ -870,13 +985,9 @@ impl Module for LibraryModule {
             |cx, g: NewsInput| {
                 let info = subject(cx, &g.game)?;
                 let mut last_error = None;
-                for (store, store_id) in info
-                    .copies
-                    .iter()
-                    .filter(|(c, _)| g.store.as_deref().is_none_or(|s| s == c))
-                {
-                    if let Some(store) = cx.engine().store(store) {
-                        match store.news(store_id) {
+                for (store, store_id) in told_by(&info, g.store.as_deref()) {
+                    if let Some(store) = cx.engine().store(&store) {
+                        match store.news(&store_id) {
                             Ok(mut list) if !list.is_empty() => {
                                 if !g.body {
                                     list.iter_mut().for_each(|n| n.body.clear());

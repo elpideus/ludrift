@@ -12,7 +12,7 @@
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //! SHOT_THEN_SCROLL=x,y,pixels scrolls again after the click and the keys.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
-//! SHOT_DIALOG=pictures|backups opens that dialog of the selected game; add-game[:/a/file] the one
+//! SHOT_DIALOG=pictures|backups|info opens that dialog of the selected game; add-game[:/a/file] the one
 //! that adds a game.
 //! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.

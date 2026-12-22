@@ -311,6 +311,10 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
   command line. **v1**
 - **Logs and "Copy debug report"**, with a suggested fix when a launch fails. **v1**
 - **Custom games:** your own executables and scripts for games no store knows. **v1**
+- **Custom games from a Windows installer:** the file is chosen or dropped on the window, and Ludrift
+  makes the game's prefix, installs it and finds the program that starts it. Installers that can be run
+  without their window (Inno Setup, NSIS, Windows Installer) are: their language, parts and license are
+  asked in Ludrift. The others open their own window, and "Continue" goes on from there. **v1**
 - **later:** scanning folders for games, save backups through Ludusavi, pausing a running game, Sunshine.
 - **no:** adding games to Steam.
 

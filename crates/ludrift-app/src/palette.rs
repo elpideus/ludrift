@@ -13,6 +13,8 @@ pub enum Cmd {
     Refresh,
     Play(i64),
     GameSettings,
+    /// Add your own game.
+    AddGame,
     Settings,
     InstalledOnly,
     FavoritesOnly,
@@ -65,6 +67,9 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
             IconName::Settings2,
         ));
     }
+    let mut add = entry(Cmd::AddGame, t("palette-add-game"), IconName::Plus);
+    add.keywords = keywords(t("palette-add-game-keywords"));
+    commands.push(add);
     let mut refresh = entry(Cmd::Refresh, t("palette-refresh"), IconName::RefreshCw);
     refresh.keywords = keywords(t("palette-refresh-keywords"));
     commands.push(refresh);

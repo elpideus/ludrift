@@ -6,6 +6,7 @@
 //! ludrift-gui --play steam:268910             starts the game, no window (its menu entry)
 //! ludrift-gui ludrift://game/steam:268910     its page
 //! ludrift-gui ludrift://play/steam:268910     its page, asking to start it
+//! ludrift-gui Setup.exe                       the dialog that adds it ("Open with" in a file manager)
 //! ```
 //!
 //! A link can come from any web page, so it only ever opens something: starting a game takes a click
@@ -13,6 +14,7 @@
 
 use crate::i18n::tf;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// What to open.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,8 @@ pub struct Open {
     pub ask: bool,
     /// It came from a link: say so when there's no such game.
     pub link: bool,
+    /// Offer to add this program or installer.
+    pub add: Option<PathBuf>,
     /// The desktop's activation token, which brings the window forward.
     pub token: Option<String>,
 }
@@ -55,10 +59,15 @@ impl Open {
                     return Err(tf("open-play-needs-game", &[("game", game.into())]));
                 }
                 open.play = Some(game);
+            } else if a == "--after" {
+                // the program it waits for
+                args.next();
             } else if let Some((game, ask)) = link(&a) {
                 open.game = Some(game);
                 open.ask = ask;
                 open.link = true;
+            } else if let Some(file) = file(&a) {
+                open.add = Some(file);
             }
         }
         Ok(open)
@@ -80,6 +89,17 @@ pub fn link(s: &str) -> Option<(String, bool)> {
         _ => return None,
     };
     is_reference(&game).then_some((game, ask))
+}
+
+/// A file on this PC, by its path or as `file:///…` (what a file manager may give).
+fn file(s: &str) -> Option<PathBuf> {
+    let path = match s.strip_prefix("file://") {
+        Some(rest) => decode(rest)?,
+        None if s.starts_with('-') || s.contains("://") => return None,
+        None => s.to_string(),
+    };
+    let path = std::path::absolute(Path::new(&path)).ok()?;
+    path.is_file().then_some(path)
 }
 
 /// `%3A` as `:`; `None` when it isn't plain text.
@@ -117,6 +137,23 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Open, String> {
         Open::from_args(list.iter().map(|s| s.to_string()), None)
+    }
+
+    #[test]
+    fn a_file_is_offered_to_be_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("My Setup.exe");
+        std::fs::write(&file, "MZ").unwrap();
+        let path = file.display().to_string();
+        assert_eq!(args(&[&path]).unwrap().add.as_ref(), Some(&file));
+        let address = format!("file://{}", path.replace(' ', "%20"));
+        assert_eq!(args(&[&address]).unwrap().add, Some(file));
+        // what isn't there, a folder and an option aren't
+        let folder = dir.path().display().to_string();
+        for other in ["/nowhere/Setup.exe", &folder, "--tray"] {
+            assert_eq!(args(&[other]).unwrap(), Open::default(), "{other}");
+        }
+        assert_eq!(args(&["--after", &path]).unwrap(), Open::default());
     }
 
     #[test]

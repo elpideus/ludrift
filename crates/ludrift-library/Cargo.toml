@@ -9,6 +9,8 @@ license.workspace = true
 ludrift-core.workspace = true
 # games' settings files, synced (their backups, and settings.toml's own parts per computer)
 ludrift-settings.workspace = true
+# own games' installers: what they are, and what they put there
+ludrift-installers.workspace = true
 toml_edit.workspace = true
 libc.workspace = true
 rusqlite.workspace = true

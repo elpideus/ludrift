@@ -4,7 +4,13 @@
 pages-reading-library = Reading library…
 pages-library-unreadable = Library unreadable
 pages-no-games = No games
-pages-no-games-hint = Install one in Steam, or run: ludrift game add
+pages-no-games-hint = Sign in to a store in Settings, or add your own.
+pages-add-game = Add a game
+pages-choose-program = Choose its program
+pages-continue = Continue
+pages-continue-hint = Its installer is open. Press Continue when you're done with it.
+pages-program = Program…
+pages-remove = Remove from library…
 pages-no-matches = No matches
 pages-checking-stores = Checking stores…
 pages-checking-stores-tip = Asking every store for new games and changes.

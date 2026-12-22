@@ -97,7 +97,11 @@ fn told_by_ludrift(line: &str) -> Option<String> {
 /// The processes of a play session: every one that carries its id ([`ludrift_core::playing::ENV`]),
 /// even those that left its process tree (Wine's server does).
 fn processes(session: u32) -> Vec<i32> {
-    let wanted = format!("{}={session}", ludrift_core::playing::ENV);
+    marked(&format!("{}={session}", ludrift_core::playing::ENV))
+}
+
+/// The processes with a variable (`NAME=value`) in their environment.
+pub(crate) fn marked(wanted: &str) -> Vec<i32> {
     let own = std::process::id() as i32;
     let Ok(all) = std::fs::read_dir("/proc") else {
         return Vec::new();
@@ -134,10 +138,14 @@ pub fn game_process(session: u32, steam: Option<&str>) -> Option<i32> {
 
 /// Asks a session's game to close, or with `force` ends it. Gives how many processes there were.
 pub fn end_processes(session: u32, force: bool) -> usize {
+    end(&processes(session), force)
+}
+
+/// Asks processes to close, or with `force` ends them. Gives how many there were.
+pub(crate) fn end(pids: &[i32], force: bool) -> usize {
     let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
-    let pids = processes(session);
-    for pid in &pids {
-        // SAFETY: kill only sends a signal; the pids are this session's own processes
+    for pid in pids {
+        // SAFETY: kill only sends a signal; the pids are ones Ludrift's own mark was on
         unsafe { libc::kill(*pid, signal) };
     }
     pids.len()

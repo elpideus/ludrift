@@ -161,7 +161,7 @@ pub(crate) fn chosen_runtime(cx: &Context, copy: &Copy, name: &str) -> Option<St
 
 /// The build a game names, fetched first when it isn't on this PC (a preset's), by the name it's
 /// listed under. Where it can't be fetched, the game starts with the default build.
-fn fetched(cx: &Context, game: &str, build: String) -> String {
+pub(crate) fn fetched(cx: &Context, game: &str, build: String) -> String {
     match cx.call("runtimes.ensure", serde_json::json!({ "name": build })) {
         Ok(v) => v["name"].as_str().map_or(build, str::to_string),
         Err(e) => {

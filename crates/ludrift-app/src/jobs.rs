@@ -12,7 +12,8 @@ use std::time::Duration;
 /// "Checking files"…
 pub fn label(doing: &str) -> &'static str {
     match doing {
-        "install" => t("jobs-installing"),
+        "install" | "setup" => t("jobs-installing"),
+        "installer" => t("jobs-installer-open"),
         "update" => t("jobs-updating"),
         "repair" => t("jobs-checking"),
         "move" => t("jobs-moving"),
@@ -67,6 +68,9 @@ impl Job {
     pub fn doing(&self) -> &'static str {
         match self.what.as_str() {
             "install" => "install",
+            // one of your own games, by its installer: itself, or with its own window
+            "setup" => "setup",
+            "installer" => "installer",
             "update" => "update",
             "repair" => "repair",
             "move" => "move",
@@ -85,7 +89,7 @@ impl Job {
     pub fn can_stop(&self) -> bool {
         matches!(
             self.what.as_str(),
-            "install" | "update" | "repair" | "move" | "wait" | "paused"
+            "install" | "setup" | "installer" | "update" | "repair" | "move" | "wait" | "paused"
         )
     }
 
@@ -93,6 +97,7 @@ impl Job {
     pub fn stop_hint(doing: &str) -> &'static str {
         match doing {
             "move" => t("jobs-stop-move"),
+            "setup" | "installer" => t("jobs-stop-setup"),
             "wait" => t("jobs-stop-wait"),
             // an install asks; one that waits may be one
             "install" | "paused" => t("jobs-stop-ask"),

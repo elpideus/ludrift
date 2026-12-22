@@ -15,6 +15,9 @@ Everything Ludrift can do works from three places:
 - **The window** (`ludrift-gui`). Ctrl+K searches commands and games. While it's open, the
   terminal and AI assistants act on the same live library, and AI changes wait for your approval
   there.
+- **Your own games:** the + above the library, or a program or Windows installer dropped on the window
+  (`ludrift installer run ~/Downloads/Setup.exe` in a terminal). Ludrift makes the game's prefix,
+  installs it and finds what starts it.
 - **The terminal**, locally or over SSH: every feature is a command.
   ```
   ludrift actions              every command there is
@@ -94,6 +97,7 @@ changed or removed without touching the rest. See [docs/architecture.md](docs/ar
 |---|---|
 | `ludrift-core` | The engine: modules, actions, events, the AI rules, the Store trait |
 | `ludrift-modules` | The one list of modules built in |
+| `ludrift-installers` | What a file a game comes in is: a program, or an installer and what it lets one choose |
 | `ludrift-library` | Every store's games in one list: statuses, ratings, notes, collections, playtime |
 | `ludrift-store-steam` | Steam as a store: installed games, playtime, artwork, store details, launching |
 | `ludrift-steam` | Reads Steam's files (shared by the Steam store and the settings engine) |

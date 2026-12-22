@@ -87,6 +87,30 @@ pub struct GameInfo {
     pub copies: Vec<Copy>,
     #[serde(default)]
     pub collections: Vec<String>,
+    /// It's one of your own.
+    #[serde(default)]
+    pub own: Option<Own>,
+}
+
+/// What starts one of your own games, and what it came in.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Own {
+    pub program: Option<std::path::PathBuf>,
+    pub installer: Option<std::path::PathBuf>,
+    /// The folder its installer filled: Uninstall deletes it.
+    pub folder: Option<std::path::PathBuf>,
+}
+
+impl GameInfo {
+    /// One of your own games that can't start: no program was chosen, or it's gone, and there's no
+    /// installer to bring it back.
+    pub fn needs_program(&self) -> bool {
+        self.own.as_ref().is_some_and(|o| {
+            let here = self.game.installed;
+            (here && o.program.is_none()) || (!here && o.installer.is_none())
+        }) && self.copies.iter().all(|c| c.store == "custom")
+    }
 }
 
 /// How the library column sorts games.
@@ -217,6 +241,8 @@ pub struct Library {
     pub confirm_uninstall: Option<i64>,
     /// A link asks to start this game: waiting for "Play?" to be answered.
     pub confirm_start: Option<i64>,
+    /// "Remove this game?" is asked for one of your own.
+    pub confirm_remove: Option<i64>,
     /// The games in the desktop's application menu; none when this Ludrift can't put any there.
     pub menu: Option<Menu>,
     /// Ludrift's libraries: the main folder and those on other drives.
@@ -397,6 +423,7 @@ impl Library {
             places: Vec::new(),
             choice: None,
             confirm_start: None,
+            confirm_remove: None,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -538,6 +565,7 @@ impl Library {
             places: Vec::new(),
             choice: None,
             confirm_start: None,
+            confirm_remove: None,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -1074,6 +1102,11 @@ impl Library {
         if self.play.has_session(id) {
             return self.stop(id, cx);
         }
+        // your own game's installer leaves nothing to go on from
+        let own = |g: &Game| g.id == id && g.stores == ["custom"];
+        if self.games.iter().any(own) {
+            return self.stop_work(id, false, cx);
+        }
         #[derive(Deserialize)]
         struct Doing {
             work: Option<String>,
@@ -1105,6 +1138,35 @@ impl Library {
                 if let Err(e) = result {
                     this.notice = Some(e);
                 }
+            },
+        );
+    }
+
+    /// Tells that the user is done with the own window of a game's installer.
+    pub fn installer_done(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "installer.done",
+            game,
+            cx,
+            |this, result: Result<Value, String>, _| {
+                if let Err(e) = result {
+                    this.notice = Some(e);
+                }
+            },
+        );
+    }
+
+    /// Takes one of your own games out of the library.
+    pub fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.remove",
+            game,
+            cx,
+            |this, result: Result<Value, String>, cx| match result {
+                Ok(_) => this.reload(false, cx),
+                Err(e) => this.notice = Some(e),
             },
         );
     }

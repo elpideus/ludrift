@@ -245,6 +245,22 @@
   - Checked live with Cuphead in an invisible session: its entry valid and launched as the desktop
     does, running 8 s later; launched again while it ran, told so; links opened its page and started
     nothing.
+- **Your own games** (the + above the library, "Add a game" in Ctrl+K, a file dropped on the window, or
+  `ludrift-gui Setup.exe`, as a file manager's "Open with" does; `installer look`, `installer run`,
+  `game add`): `ludrift-installers` reads what the file is. A program goes in as it is. An installer
+  runs in the game's new prefix: Inno Setup, NSIS and Windows Installer packages by themselves
+  (language, parts, license and library asked in Ludrift, "Use its own installer" for its window),
+  others with their own window and a Continue button (in the dialog, in Downloads, on the game's page).
+  The game goes to `PC_Games/Custom/<Game>`, or stays in its prefix when its installer has its own
+  mind. What starts it is found from the shortcuts it made, its name and its files; with several,
+  Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its
+  folder goes, and its prefix when it was made for it. Uninstall deletes the folder the installer
+  filled; the prefix, with its saves, stays, and Install brings the game back from the same file. A new
+  Windows folder keeps a game that lives in the old one.
+  - Checked live in scratch folders, in the real window on an invisible screen: an Inno Setup installer
+    by itself, stopped halfway, damaged, and through its own window with Continue; MSI packages by
+    themselves, with one program and with two; a Linux script; played, stopped, uninstalled, installed
+    again. NSIS only by its files, never run; dropping a file and the file picker not tried by hand.
 - **Several ways to start a game** (`ways`): an arrow beside Play when a game has more than one, and ⋯ →
   Ways to start…, which picks the one Play takes and adds your own: another program (a mod's starter, a
   tool), other arguments, or both, in the same prefix and with the game's settings.
@@ -483,10 +499,12 @@
 
 ## Checks
 
-476 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+530 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
-private KWin and runs commands against its socket. The window now needs GStreamer (and its
+private KWin and runs commands against its socket. With the graphics card busy, the tests also
+pass in software: `VK_DRIVER_FILES` set to Chromium's `vk_swiftshader_icd.json`, and
+`GST_PLUGIN_FEATURE_RANK` turning off the card's video decoders. The window now needs GStreamer (and its
 development files to build) and the system's dav1d.
 
 ## Waiting on your answers (docs/QUESTIONS.md)

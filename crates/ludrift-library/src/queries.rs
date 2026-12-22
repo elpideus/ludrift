@@ -7,7 +7,7 @@ use ludrift_core::{Art, Store, StoreGame};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -31,6 +31,7 @@ pub struct StoreReport {
 /// Reads every store and brings the library up to date. A game a store no longer lists stays in the
 /// library (with your status, notes and playtime), marked not installed.
 pub fn refresh(conn: &Connection, stores: &[Arc<dyn Store>]) -> Result<Vec<StoreReport>> {
+    look_at_custom(conn).map_err(sql)?;
     let mut reports = Vec::new();
     for store in stores {
         let id = store.id();
@@ -494,6 +495,7 @@ pub fn info(conn: &Connection, id: i64) -> Result<GameInfo> {
         collections,
         sessions: l.sessions.0,
         tracked_minutes: l.sessions.1,
+        own: own(conn, id)?,
     })
 }
 
@@ -573,34 +575,221 @@ pub fn add_custom(
     if name.is_empty() || program.trim().is_empty() {
         return Err("a game needs a name and a program".into());
     }
+    let game = new_custom(conn, name)?;
+    let own = own(conn, game)?.ok_or("it wasn't added")?;
+    set_program(
+        conn,
+        &own.store_id,
+        Path::new(program),
+        args,
+        working_dir.map(Path::new),
+    )?;
+    let folder = folder_of(Path::new(program));
+    set_place(conn, &own.store_id, folder.as_deref(), None)?;
+    Ok(game)
+}
+
+/// A game of your own without a program yet. Returns its id.
+pub fn new_custom(conn: &Connection, name: &str) -> Result<i64> {
     let tx = conn.unchecked_transaction().map_err(sql)?;
+    // from the time, so a removed game's id is never another's: settings are kept by it
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
     let next: i64 = tx
         .query_row(
-            "SELECT COALESCE(MAX(CAST(SUBSTR(store_id, 8) AS INTEGER)), 0) + 1 FROM custom",
-            [],
+            "SELECT MAX(?1, COALESCE(MAX(CAST(SUBSTR(store_id, 8) AS INTEGER)), 0) + 1) FROM custom",
+            [now],
             |r| r.get(0),
         )
         .map_err(sql)?;
     let store_id = format!("custom-{next}");
     let game = db::game_for_entry(&tx, "custom", &store_id, name).map_err(sql)?;
-    let installed = std::path::Path::new(program).exists() || !program.contains('/');
+    let has: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM entries WHERE game = ?1 AND store = 'custom')",
+            [game],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
+    if has {
+        return Err(format!(
+            "You already added a game called {name}. Give this one another name."
+        ));
+    }
     tx.execute(
-        "INSERT INTO entries (game, store, store_id, name, installed) VALUES (?1, 'custom', ?2, ?3, ?4)",
-        params![game, store_id, name, installed],
+        "INSERT INTO entries (game, store, store_id, name, installed) VALUES (?1, 'custom', ?2, ?3, 0)",
+        params![game, store_id, name],
     )
     .map_err(sql)?;
     tx.execute(
-        "INSERT INTO custom (store_id, program, args, working_dir) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            store_id,
-            program,
-            serde_json::to_string(args).unwrap_or_default(),
-            working_dir
-        ],
+        "INSERT INTO custom (store_id, program) VALUES (?1, '')",
+        [&store_id],
     )
     .map_err(sql)?;
     tx.commit().map_err(sql)?;
     Ok(game)
+}
+
+/// The folder of a game that is only a program: the one it's in, unless that holds more than the
+/// game (the home, Downloads, the system's programs).
+fn folder_of(program: &Path) -> Option<PathBuf> {
+    let dir = program.parent().filter(|d| d.is_absolute())?;
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let shared = [
+        "Desktop",
+        "Downloads",
+        "Documents",
+        "Applications",
+        "bin",
+        ".local/bin",
+    ];
+    let system = ["/usr", "/bin", "/sbin", "/tmp"];
+    (!home.starts_with(dir)
+        && !shared.iter().any(|s| home.join(s) == dir)
+        && !system.iter().any(|s| dir.starts_with(s))
+        && dir.components().count() > 2)
+        .then(|| dir.to_path_buf())
+}
+
+/// Sets what starts one of your own games.
+pub fn set_program(
+    conn: &Connection,
+    store_id: &str,
+    program: &Path,
+    args: &[String],
+    working_dir: Option<&Path>,
+) -> Result<()> {
+    let changed = conn
+        .execute(
+            "UPDATE custom SET program = ?2, args = ?3, working_dir = ?4 WHERE store_id = ?1",
+            params![
+                store_id,
+                program.display().to_string(),
+                serde_json::to_string(args).unwrap_or_default(),
+                working_dir.map(|d| d.display().to_string()),
+            ],
+        )
+        .map_err(sql)?;
+    if changed == 0 {
+        return Err(format!("no custom game “{store_id}”"));
+    }
+    conn.execute(
+        "UPDATE entries SET installed = ?2 WHERE store = 'custom' AND store_id = ?1",
+        params![store_id, is_there(program)],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+
+/// Whether a game's program is there; a command on the PATH is taken to be.
+fn is_there(program: &Path) -> bool {
+    program.exists() || program.components().count() == 1
+}
+
+/// Sets where one of your own games is on disk, and its size.
+pub fn set_place(
+    conn: &Connection,
+    store_id: &str,
+    folder: Option<&Path>,
+    size: Option<u64>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE entries SET install_dir = ?2, size_bytes = ?3 WHERE store = 'custom' AND store_id = ?1",
+        params![
+            store_id,
+            folder.map(|f| f.display().to_string()),
+            size.map(|s| s as i64)
+        ],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// Keeps which installer one of your own games came in (JSON, [`crate::own::Installer`]).
+pub fn set_installer(conn: &Connection, store_id: &str, installer: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE custom SET installer = ?2 WHERE store_id = ?1",
+        [store_id, installer],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// The installer one of your own games came in, as it was kept.
+pub fn installer(conn: &Connection, store_id: &str) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT installer FROM custom WHERE store_id = ?1",
+        [store_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(sql)
+}
+
+/// An installer filled this folder (none: it's gone, and the game isn't installed any more).
+pub fn set_folder(conn: &Connection, store_id: &str, folder: Option<&Path>) -> Result<()> {
+    conn.execute(
+        "UPDATE custom SET folder = ?2 WHERE store_id = ?1",
+        params![store_id, folder.map(|f| f.display().to_string())],
+    )
+    .map_err(sql)?;
+    if folder.is_none() {
+        conn.execute(
+            "UPDATE entries SET installed = 0, install_dir = NULL, size_bytes = NULL
+             WHERE store = 'custom' AND store_id = ?1",
+            [store_id],
+        )
+        .map_err(sql)?;
+    }
+    Ok(())
+}
+
+/// What Ludrift keeps about one of your own games; `None` for a store's.
+pub fn own(conn: &Connection, game: i64) -> Result<Option<Own>> {
+    conn.query_row(
+        "SELECT c.store_id, c.program, c.args, c.working_dir, c.installer, c.folder
+         FROM custom c JOIN entries e ON e.store = 'custom' AND e.store_id = c.store_id
+         WHERE e.game = ?1",
+        [game],
+        |r| {
+            let path = |i: usize| -> rusqlite::Result<Option<PathBuf>> {
+                Ok(r.get::<_, Option<String>>(i)?
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from))
+            };
+            Ok(Own {
+                store_id: r.get(0)?,
+                program: path(1)?,
+                args: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
+                working_dir: path(3)?,
+                installer: r
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| v["file"].as_str().map(PathBuf::from)),
+                folder: path(5)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql)
+}
+
+/// Looks again whether your own games' programs are there (a folder deleted, a drive unplugged).
+fn look_at_custom(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT store_id, program FROM custom WHERE program != ''")?;
+    let all: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, program) in all {
+        conn.execute(
+            "UPDATE entries SET installed = ?2
+             WHERE store = 'custom' AND store_id = ?1 AND installed != ?2",
+            params![id, is_there(Path::new(&program))],
+        )?;
+    }
+    Ok(())
 }
 
 /// How one of your own games starts.
@@ -614,11 +803,20 @@ pub fn custom_command(conn: &Connection, store_id: &str) -> Result<ludrift_core:
         .optional()
         .map_err(sql)?
         .ok_or_else(|| format!("no custom game “{store_id}”"))?;
+    if program.is_empty() {
+        return Err(
+            "Ludrift doesn't know which program starts it. Choose it in its ⋯ menu.".into(),
+        );
+    }
+    let program = PathBuf::from(program);
     Ok(ludrift_core::LaunchCommand {
-        program: PathBuf::from(program),
         args: serde_json::from_str(&args).unwrap_or_default(),
         env: BTreeMap::new(),
-        working_dir: dir.map(PathBuf::from),
+        // most games look for their files where they are started
+        working_dir: dir
+            .map(PathBuf::from)
+            .or_else(|| Some(program.parent()?.to_path_buf()).filter(|d| d.is_absolute())),
+        program,
         is_game_process: true,
         wrapper: Vec::new(),
     })
@@ -997,7 +1195,8 @@ mod tests {
     fn custom_games_and_sessions() {
         let (_d, conn) = library();
         let id = add_custom(&conn, "My Game", "/bin/true", &["--fast".into()], None).unwrap();
-        let cmd = custom_command(&conn, "custom-1").unwrap();
+        let store_id = |id| own(&conn, id).unwrap().unwrap().store_id;
+        let cmd = custom_command(&conn, &store_id(id)).unwrap();
         assert_eq!(cmd.args, ["--fast"]);
         assert!(cmd.is_game_process);
         let s = start_session(&conn, id, "custom").unwrap();
@@ -1012,15 +1211,19 @@ mod tests {
             (i.sessions, i.tracked_minutes, i.summary.playtime_minutes),
             (1, 10, 10)
         );
-        assert_ne!(
-            add_custom(&conn, "Other", "/bin/false", &[], None).unwrap(),
-            id
-        );
+        let other = add_custom(&conn, "Other", "/bin/false", &[], None).unwrap();
+        assert_ne!(other, id);
         assert_eq!(
-            custom_command(&conn, "custom-2").unwrap().program,
+            custom_command(&conn, &store_id(other)).unwrap().program,
             PathBuf::from("/bin/false")
         );
         remove_custom(&conn, id).unwrap();
         assert!(info(&conn, id).is_err());
+        // a removed game's id isn't the next one's: its settings aren't either
+        let removed = store_id(other);
+        remove_custom(&conn, other).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let next = add_custom(&conn, "Next", "/bin/true", &[], None).unwrap();
+        assert_ne!(store_id(next), removed);
     }
 }

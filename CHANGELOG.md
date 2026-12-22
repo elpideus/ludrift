@@ -2,6 +2,11 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Games installed from their own installer keep the right size**: Ludrift measures them again each
+  time you stop playing, as many update themselves.
+
 ## 0.2.3 - 2026-12-22
 
 - **Games you add yourself show their official trailers** in Media, first, and play them there. From

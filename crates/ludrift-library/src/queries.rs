@@ -730,6 +730,18 @@ pub fn set_place(
     .map_err(sql)
 }
 
+/// Sets the size of one of your own games, measured in `folder`. Gives whether it changed: not when
+/// the game isn't in that folder any more.
+pub fn set_size(conn: &Connection, store_id: &str, folder: &Path, size: u64) -> Result<bool> {
+    conn.execute(
+        "UPDATE entries SET size_bytes = ?3
+         WHERE store = 'custom' AND store_id = ?1 AND install_dir = ?2 AND size_bytes IS NOT ?3",
+        params![store_id, folder.display().to_string(), size as i64],
+    )
+    .map(|changed| changed > 0)
+    .map_err(sql)
+}
+
 /// Keeps which installer one of your own games came in (JSON, [`crate::own::Installer`]).
 pub fn set_installer(conn: &Connection, store_id: &str, installer: &str) -> Result<()> {
     conn.execute(
@@ -1241,6 +1253,13 @@ mod tests {
             custom_command(&conn, &store_id(other)).unwrap().program,
             PathBuf::from("/bin/false")
         );
+        // measured where it is, not where it was
+        let (here, there) = (Path::new("/g/Here"), Path::new("/g/There"));
+        set_place(&conn, &store_id(id), Some(here), Some(5)).unwrap();
+        assert!(!set_size(&conn, &store_id(id), here, 5).unwrap());
+        assert!(set_size(&conn, &store_id(id), here, 6).unwrap());
+        assert!(!set_size(&conn, &store_id(id), there, 7).unwrap());
+        assert_eq!(info(&conn, id).unwrap().copies[0].size_bytes, Some(6));
         remove_custom(&conn, id).unwrap();
         assert!(info(&conn, id).is_err());
         // a removed game's id isn't the next one's: its settings aren't either

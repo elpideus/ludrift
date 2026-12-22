@@ -591,6 +591,22 @@ pub fn uninstall(cx: &Context, game: i64, name: &str, copy: &Copy) -> Result<(),
     Ok(())
 }
 
+/// Measures one of your own games again, once it was played: many update themselves. Only one in a
+/// folder its installer filled: beside a program added as it is, there may be more than the game.
+/// Gives whether its size changed.
+pub fn measure_again(game: i64) -> Result<bool, String> {
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let Some(own) = queries::own(&conn, game)? else {
+        return Ok(false);
+    };
+    let Some(folder) = own.folder else {
+        return Ok(false);
+    };
+    let size = prefix::dir_size(&folder);
+    // nothing: its drive isn't there now
+    Ok(size > 0 && queries::set_size(&conn, &own.store_id, &folder, size)?)
+}
+
 /// Only a game's own folder: right in a library's `PC_Games/Custom`, or inside its prefix's drive.
 fn may_delete(folder: &Path, prefix: &Path, libraries: &[PathBuf]) -> bool {
     let plain = folder

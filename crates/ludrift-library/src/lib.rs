@@ -1302,9 +1302,17 @@ impl Module for LibraryModule {
             |cx, g: PlayInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
                 let played =
-                    launch::track(cx, id, g.store.as_deref(), g.way.as_deref()).map_err(failed)?;
-                changed(cx, Some(id));
-                Ok(played)
+                    launch::track(cx, id, g.store.as_deref(), g.way.as_deref()).map_err(failed);
+                if played.is_ok() {
+                    changed(cx, Some(id));
+                }
+                // after the playtime shows: a big game takes a moment to measure
+                match own::measure_again(id) {
+                    Ok(true) => changed(cx, Some(id)),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("ludrift: #{id}'s size: {e}"),
+                }
+                played
             },
         ));
         r.action(action(

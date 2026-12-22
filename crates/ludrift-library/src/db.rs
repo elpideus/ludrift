@@ -11,7 +11,7 @@
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
 /// The newest schema. Add a step to [`MIGRATIONS`] to change it.
@@ -114,6 +114,12 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE remote_sessions ADD COLUMN local INTEGER;
     ",
+    // 7: own games from an installer: which one with what was chosen (JSON), and the folder it
+    // filled, which goes when the game is uninstalled
+    "
+    ALTER TABLE custom ADD COLUMN installer TEXT;
+    ALTER TABLE custom ADD COLUMN folder TEXT;
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.
@@ -128,14 +134,23 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     // WAL: the window, the terminal and play-session trackers use the library at the same time
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    for (i, step) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+    // a change waits for its turn from its start: one that reads first and then writes would fail at
+    // once when another program wrote in between
+    conn.set_transaction_behavior(TransactionBehavior::Immediate);
+    let version =
+        |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+    let known = version(&conn)?;
+    for (i, step) in MIGRATIONS.iter().enumerate().skip(known.max(0) as usize) {
         let tx = conn.unchecked_transaction()?;
+        // another program did it while this one waited
+        if version(&tx)? > i as i64 {
+            continue;
+        }
         tx.execute_batch(step)?;
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
@@ -208,6 +223,32 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn many_at_once_wait_for_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("lib.db");
+        // each opens it (the first makes it), then adds games: a read, then a write
+        let all: Vec<_> = (0..4)
+            .map(|n| {
+                let p = p.clone();
+                std::thread::spawn(move || {
+                    let conn = open(&p).unwrap();
+                    for i in 0..15 {
+                        crate::queries::new_custom(&conn, &format!("Game {n} {i}")).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in all {
+            t.join().unwrap();
+        }
+        let n: i64 = open(&p)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM custom", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 60);
     }
 
     #[test]

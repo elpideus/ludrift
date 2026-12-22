@@ -54,10 +54,24 @@ fn walk(dir: &Path, deep: usize, each: &mut dyn FnMut(&Path)) {
         };
         if kind.is_file() {
             each(&p);
-        } else if kind.is_dir() && deep > 0 && !p.ends_with("drive_c/windows") {
+        } else if kind.is_dir() && deep > 0 && !is_windows_own(&p) {
             walk(&p, deep - 1, each);
         }
     }
+}
+
+/// A folder of a prefix that comes with Windows.
+fn is_windows_own(dir: &Path) -> bool {
+    const FOLDERS: [&str; 4] = [
+        "Internet Explorer",
+        "Windows Media Player",
+        "Windows NT",
+        "Common Files",
+    ];
+    let within = |parent: &str| dir.parent().is_some_and(|p| p.ends_with(parent));
+    dir.ends_with("drive_c/windows")
+        || (FOLDERS.iter().any(|f| dir.ends_with(f))
+            && (within("drive_c/Program Files") || within("drive_c/Program Files (x86)")))
 }
 
 /// Programs that come with games and aren't them: uninstallers, runtimes' setups, crash reporters.
@@ -283,6 +297,8 @@ mod tests {
         let (prefix, folder) = (d.path().join("pfx"), d.path().join("Custom/Doom"));
         put(prefix.join("drive_c/Program Files/IE/iexplore.exe"), b"MZ");
         put(prefix.join("drive_c/windows/notepad.exe"), b"MZ");
+        let player = "drive_c/Program Files (x86)/Windows Media Player/wmplayer.exe";
+        put(prefix.join(player), b"MZ");
         let before = files(&prefix);
         assert_eq!(before.len(), 1);
         let game = put(folder.join("bin/launcher.exe"), b"MZ");

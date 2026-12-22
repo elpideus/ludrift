@@ -136,7 +136,7 @@ pub fn ready(
     };
     let made = match env.get("PROTONPATH") {
         Some(proton) if !prefix.exists() => new_prefix(cx, name, &prefix, proton),
-        Some(proton) if unprepared() => remake(cx, name, &prefix, proton).map(|_| ()),
+        Some(proton) if unprepared() => remake(cx, copy, name, &prefix, proton).map(|_| ()),
         _ => Ok(()),
     };
     if !prefix.exists() {
@@ -202,7 +202,13 @@ fn missing_in(mark: &str) -> usize {
 
 /// Makes a prefix made without (all of) the prepared one again from it, when that has more now,
 /// keeping what's the user's and the game's. Whether it was. Nothing changes when it can't be.
-fn remake(cx: &Context, name: &str, prefix: &Path, proton: &str) -> Result<bool, String> {
+fn remake(
+    cx: &Context,
+    copy: &Copy,
+    name: &str,
+    prefix: &Path,
+    proton: &str,
+) -> Result<bool, String> {
     let ours = missing_in(&std::fs::read_to_string(prefix.join(UNPREPARED)).unwrap_or_default());
     let base = cx
         .call("prefix.prepare", serde_json::json!({ "proton": proton }))
@@ -213,7 +219,7 @@ fn remake(cx: &Context, name: &str, prefix: &Path, proton: &str) -> Result<bool,
     let fresh = crate::prefix::beside(prefix, "remade");
     let _ = std::fs::remove_dir_all(&fresh);
     new_prefix(cx, name, &fresh, proton)?;
-    let brought = crate::prefix::bring_back(prefix, &fresh);
+    let brought = crate::prefix::bring_back(prefix, &fresh, copy.store == "custom");
     if brought.is_err() && prefix.join("drive_c/users").exists() {
         // nothing came over: as it was
         let _ = std::fs::remove_dir_all(&fresh);

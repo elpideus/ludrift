@@ -71,10 +71,10 @@ pub fn busy(game: i64, name: &str) -> Result<(), String> {
 }
 
 /// Holds a game for one piece of work.
-struct Hold(i64);
+pub(crate) struct Hold(i64);
 
 impl Hold {
-    fn on(game: i64, name: &str, work: Work) -> Result<Hold, String> {
+    pub(crate) fn on(game: i64, name: &str, work: Work) -> Result<Hold, String> {
         if playing::sessions().iter().any(|s| s.game == Some(game)) {
             return Err(format!("{name} is running: close it first."));
         }
@@ -86,7 +86,7 @@ impl Hold {
         Ok(Hold(game))
     }
 
-    fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         busy_games()
             .get(&self.0)
             .is_some_and(|(_, stop)| *stop != Stop::No)
@@ -256,6 +256,19 @@ pub fn work(
 ) -> Result<Done, String> {
     let (name, copy) = pick(game, store, work)?;
     let library = folders::choose(to)?;
+    if copy.store == "custom" {
+        match work {
+            Work::Uninstall => crate::own::uninstall(cx, game, &name, &copy)?,
+            _ => {
+                crate::own::again(cx, game, &name, &copy, &library)?;
+            }
+        }
+        return Ok(Done {
+            game: name,
+            store: copy.store,
+            done: work,
+        });
+    }
     if work == Work::Move
         && copy
             .install_dir
@@ -416,7 +429,19 @@ fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), St
     let info = queries::info(&conn, game)?;
     let name = info.summary.name.clone();
     let wanted = store.or(info.preferred_store.as_deref());
-    let fits = |c: &&Copy| c.installed != (work == Work::Install) && c.store != "custom";
+    // of your own games, those an installer of theirs put here
+    let own = |c: &Copy| {
+        info.own.as_ref().is_some_and(|o| {
+            o.store_id == c.store_id
+                && match work {
+                    Work::Install => o.installer.is_some(),
+                    Work::Uninstall => o.folder.is_some(),
+                    _ => false,
+                }
+        })
+    };
+    let fits =
+        |c: &&Copy| c.installed != (work == Work::Install) && (c.store != "custom" || own(c));
     let copy = info
         .copies
         .iter()
@@ -426,6 +451,9 @@ fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), St
         .cloned();
     match copy {
         Some(c) => Ok((name, c)),
+        None if work != Work::Install && info.own.is_some() && info.summary.installed => Err(
+            format!("Ludrift didn't install {name}: only what starts it is known."),
+        ),
         None if work != Work::Install => Err(format!("{name} isn't installed.")),
         None if info.copies.iter().any(|c| c.installed) => {
             Err(format!("{name} is already installed."))
@@ -435,13 +463,16 @@ fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), St
 }
 
 /// How it ended, as a notification.
-fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), String>) {
+pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &Result<(), String>) {
     let (title, body) = match (result, work) {
         (Err(why), Work::Install) => (format!("{name} isn't installed"), why.clone()),
         (Err(why), Work::Update) => (format!("{name} isn't updated"), why.clone()),
         (Err(why), Work::Repair) => (format!("{name} isn't repaired"), why.clone()),
         (Err(why), Work::Move) => (format!("{name} isn't moved"), why.clone()),
         (Ok(()), Work::Move) => (name.to_string(), "Moved.".into()),
+        (Ok(()), Work::Install) if copy.store == "custom" => {
+            (name.to_string(), "Installed.".into())
+        }
         (Ok(()), Work::Install) => (name.to_string(), "Download complete.".into()),
         (Ok(()), Work::Update) => (name.to_string(), "Updated.".into()),
         (Ok(()), Work::Repair) => (

@@ -5434,6 +5434,7 @@ dependencies = [
  "image",
  "libc",
  "ludrift-core",
+ "ludrift-installers",
  "ludrift-settings",
  "rusqlite",
  "schemars",

@@ -80,8 +80,10 @@ pub fn version_info(b: &[u8]) -> VersionInfo {
         let value = (at + 6 + name.len()).next_multiple_of(4) - 6;
         let raw = block.get(value..(value + words * 2).min(block.len()))?;
         let units: Vec<u16> = raw
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .take_while(|u| *u != 0)
             .collect();
         let text = String::from_utf16_lossy(&units).trim().to_string();

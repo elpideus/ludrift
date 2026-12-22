@@ -252,10 +252,10 @@ fn words(text: &str) -> impl Iterator<Item = String> {
         if !c.is_alphabetic() || (small && c.is_uppercase()) {
             all.push(String::new());
         }
-        if c.is_alphabetic() {
-            if let Some(w) = all.last_mut() {
-                w.extend(c.to_lowercase());
-            }
+        if c.is_alphabetic()
+            && let Some(w) = all.last_mut()
+        {
+            w.extend(c.to_lowercase());
         }
         small = c.is_lowercase();
     }

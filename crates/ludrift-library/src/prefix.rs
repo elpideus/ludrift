@@ -397,7 +397,8 @@ pub fn reset(cx: &Context, info: &GameInfo) -> Result<Backup, String> {
         std::fs::rename(&old, &p.path).map_err(|e| told(&p.path, e))?;
         return Err(format!("{}'s prefix wasn't made new: {e}", p.game));
     }
-    bring_back(&old, &p.path).map_err(|e| {
+    let own = info.own.is_some();
+    bring_back(&old, &p.path, own).map_err(|e| {
         format!(
             "{}'s prefix was made new, but what was in it didn't all come back: {e}. It's in {}.",
             p.game,
@@ -425,8 +426,10 @@ const SYSTEM_KEYS: [&str; 5] = ["Wine", "Microsoft", "Classes", "Policies", "Val
 
 /// Moves what's the user's and the games' from an old prefix into a new one: the users' folders
 /// whole (saves, settings), what the new one hasn't in `ProgramData`, and the registry keys games
-/// keep in HKEY_CURRENT_USER (Unity's saves, for one).
-pub(crate) fn bring_back(old: &Path, new: &Path) -> Result<(), String> {
+/// keep in HKEY_CURRENT_USER (Unity's saves, for one). For a game its own installer put there
+/// (`installed`), also what that installer did: its folders on the drive, and its keys in
+/// HKEY_LOCAL_MACHINE.
+pub(crate) fn bring_back(old: &Path, new: &Path, installed: bool) -> Result<(), String> {
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let users = Path::new("drive_c/users");
     let (from, to) = (old.join(users), new.join(users));
@@ -436,9 +439,33 @@ pub(crate) fn bring_back(old: &Path, new: &Path) -> Result<(), String> {
     }
     let data = Path::new("drive_c/ProgramData");
     add_missing(&old.join(data), &new.join(data))?;
-    let (from, to) = (old.join("user.reg"), new.join("user.reg"));
-    if let (Ok(was), Ok(is)) = (std::fs::read(&from), std::fs::read(&to)) {
-        std::fs::write(&to, with_game_keys(&is, &was)).map_err(|e| told(&to, e))?;
+    let keys = |file: &str| {
+        let (from, to) = (old.join(file), new.join(file));
+        if let (Ok(was), Ok(is)) = (std::fs::read(&from), std::fs::read(&to)) {
+            std::fs::write(&to, with_game_keys(&is, &was)).map_err(|e| told(&to, e))?;
+        }
+        Ok::<_, String>(())
+    };
+    keys("user.reg")?;
+    if installed {
+        keys("system.reg")?;
+        let drive = Path::new("drive_c");
+        for e in std::fs::read_dir(old.join(drive))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = e.file_name();
+            if name.eq_ignore_ascii_case("windows") {
+                continue;
+            }
+            let (a, b) = (e.path(), new.join(drive).join(&name));
+            if b.symlink_metadata().is_err() {
+                std::fs::rename(&a, &b).map_err(|e| told(&b, e))?;
+            } else {
+                add_missing(&a, &b)?;
+            }
+        }
     }
     Ok(())
 }
@@ -488,7 +515,11 @@ fn games_key(key: &[u8]) -> bool {
     let Some(rest) = text.strip_prefix("software\\\\") else {
         return false;
     };
-    let first = rest.split("\\\\").next().unwrap_or_default();
+    // the keys of 32-bit programs are in a branch of their own
+    let first = rest
+        .split("\\\\")
+        .find(|k| *k != "wow6432node")
+        .unwrap_or_default();
     !first.is_empty() && !SYSTEM_KEYS.iter().any(|k| k.to_lowercase() == first)
 }
 
@@ -622,7 +653,7 @@ mod tests {
         );
         let fresh = [&header[..], b"\n[Software\\\\Wine] 1\n\n"].concat();
         put(&new.join("user.reg"), &fresh);
-        bring_back(&old, &new).unwrap();
+        bring_back(&old, &new, false).unwrap();
         let read = |p: &str| std::fs::read(new.join(p)).ok();
         assert_eq!(
             read("drive_c/users/steamuser/AppData/Roaming/Game/save").as_deref(),
@@ -651,6 +682,37 @@ mod tests {
             !String::from_utf8_lossy(&reg).contains("d3d9"),
             "Wine's own keys stay new"
         );
+    }
+
+    #[test]
+    fn a_game_its_installer_put_in_the_prefix_comes_along() {
+        let d = tempfile::tempdir().unwrap();
+        let (old, new) = (d.path().join("old"), d.path().join("new"));
+        let put = |p: PathBuf, text: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        for (prefix, text) in [(&old, b"old"), (&new, b"new")] {
+            put(prefix.join("drive_c/windows/system32/a.dll"), text);
+            put(prefix.join("drive_c/Program Files/IE/ie.exe"), text);
+        }
+        put(old.join("drive_c/Program Files/Doom/doom.exe"), b"game");
+        put(old.join("drive_c/GOG Games/Quake/quake.exe"), b"game");
+        std::os::unix::fs::symlink("/g/Doom", old.join("drive_c/GOG Games/Doom")).unwrap();
+        let head = b"WINE REGISTRY Version 2\n\n";
+        let ids = b"[Software\\\\Wow6432Node\\\\id\\\\Doom] 1\n\"path\"=\"C:\"\n\n";
+        let windows = b"[Software\\\\Wow6432Node\\\\Microsoft\\\\Broken] 1\n\n";
+        put(old.join("system.reg"), &[&head[..], windows, ids].concat());
+        put(new.join("system.reg"), head);
+        bring_back(&old, &new, true).unwrap();
+        let read = |p: &str| std::fs::read(new.join("drive_c").join(p)).ok();
+        assert_eq!(read("Program Files/Doom/doom.exe").unwrap(), b"game");
+        assert_eq!(read("GOG Games/Quake/quake.exe").unwrap(), b"game");
+        assert!(new.join("drive_c/GOG Games/Doom").is_symlink());
+        assert_eq!(read("Program Files/IE/ie.exe").unwrap(), b"new");
+        assert_eq!(read("windows/system32/a.dll").unwrap(), b"new");
+        let reg = std::fs::read(new.join("system.reg")).unwrap();
+        assert_eq!(reg, [&head[..], ids].concat());
     }
 
     #[test]

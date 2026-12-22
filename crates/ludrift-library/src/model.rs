@@ -154,6 +154,24 @@ pub struct GameInfo {
     pub sessions: u64,
     /// Minutes of those sessions.
     pub tracked_minutes: u64,
+    /// How it starts and what it came in, for one of your own games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Own>,
+}
+
+/// One of your own games (store `custom`), as Ludrift keeps it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Own {
+    /// Its id in the store `custom`.
+    pub store_id: String,
+    /// What starts it; none: it isn't chosen yet.
+    pub program: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub working_dir: Option<PathBuf>,
+    /// The installer Ludrift ran for it.
+    pub installer: Option<PathBuf>,
+    /// The folder that installer filled: uninstalling deletes it.
+    pub folder: Option<PathBuf>,
 }
 
 /// A collection.

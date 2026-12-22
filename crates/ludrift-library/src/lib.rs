@@ -18,6 +18,7 @@ pub mod gaming;
 pub mod griddb;
 pub mod launch;
 pub mod model;
+pub mod own;
 pub mod prefix;
 pub mod queries;
 pub mod report;
@@ -407,6 +408,44 @@ struct AddInput {
     args: Vec<String>,
     /// The folder it starts in.
     working_dir: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FileInput {
+    /// The file: a program or an installer (a full path).
+    file: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct InstallerInput {
+    /// The installer (a full path): an .exe or an .msi.
+    file: String,
+    /// The game's name (default: the installer's own).
+    name: Option<String>,
+    /// Its language: one of the ids `installer look` gives.
+    language: Option<String>,
+    /// The parts that are on, by the ids `installer look` gives (default: as the installer has them).
+    parts: Option<Vec<String>>,
+    /// Use the installer's own window, even where it can install by itself.
+    #[serde(default)]
+    own_window: bool,
+    /// The library it goes to, by its folder (`libraries list`; default: the one offered first).
+    to: Option<String>,
+    /// The Proton build it's installed and played with (`runtimes list`; default: Ludrift's).
+    runtime: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProgramInput {
+    /// The game, one of your own: `#12`, its name, or words matching only its name.
+    game: String,
+    /// The program that starts it from now on (a full path; `game programs` lists likely ones).
+    program: String,
+    /// Its arguments (default: those of its shortcut).
+    args: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1229,6 +1268,7 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, i: AddInput| {
                 let conn = open()?;
+                own::allow_to_run(std::path::Path::new(&i.program)).map_err(failed)?;
                 let id = queries::add_custom(
                     &conn,
                     &i.name,
@@ -1242,11 +1282,72 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "installer.look",
+            "Tells what a file is: a program to add with game.add, or an installer for installer.run (its game's name, size, languages, parts and license).",
+            Safety::Reads,
+            |_, i: FileInput| ludrift_installers::look(std::path::Path::new(&i.file)).map_err(failed),
+        ));
+        r.action(action(
+            "installer.run",
+            "Adds a game by its Windows installer: makes its prefix, installs it (by itself where it can, else with the installer's own window) and finds the program that starts it. It takes as long as the installer.",
+            Safety::Changes,
+            |cx, i: InstallerInput| {
+                let ask = own::Ask {
+                    installer: own::Installer {
+                        file: i.file.into(),
+                        choices: ludrift_installers::Choices {
+                            language: i.language,
+                            parts: i.parts,
+                        },
+                        own_window: i.own_window,
+                    },
+                    name: i.name,
+                    to: i.to,
+                    runtime: i.runtime,
+                };
+                own::install(cx, ask).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "installer.done",
+            "Goes on with a game's install once its installer's own window has done its work: what's still open of it is closed.",
+            Safety::Changes,
+            |_, g: GameRef| {
+                let (id, name) = with_game(&g.game, |conn, id| {
+                    Ok((id, queries::info(conn, id)?.summary.name))
+                })?;
+                own::done(id, &name).map_err(failed)?;
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "game.programs",
+            "Lists the programs that may start one of your own games, the likeliest first.",
+            Safety::Reads,
+            |_, g: GameRef| with_game(&g.game, own::programs_of),
+        ));
+        r.action(action(
+            "game.program",
+            "Sets the program that starts one of your own games.",
+            Safety::Changes,
+            |cx, i: ProgramInput| {
+                let id = with_game(&i.game, |conn, id| {
+                    own::set_program(conn, id, std::path::Path::new(&i.program), i.args)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(with_game(&format!("#{id}"), queries::info)?.own)
+            },
+        ));
+        r.action(action(
             "game.remove",
             "Removes one of your own games from the library (the program itself stays).",
             Safety::Changes,
             |cx, g: GameRef| {
-                with_game(&g.game, queries::remove_custom)?;
+                with_game(&g.game, |conn, id| {
+                    care::busy(id, &queries::info(conn, id)?.summary.name)?;
+                    queries::remove_custom(conn, id)
+                })?;
                 changed(cx, None);
                 Ok(true)
             },

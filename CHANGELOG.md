@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.4 - 2026-12-23
 
 - **Games installed from their own installer keep the right size**: Ludrift measures them again each
   time you stop playing, as many update themselves.

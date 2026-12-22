@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.0 - 2026-12-22
 
 - **Add your own games** with the + above the library, or by dropping a file on the window: a program,
   or a Windows installer. Ludrift makes the game's prefix, installs it and finds what starts it. Most

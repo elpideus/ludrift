@@ -554,8 +554,8 @@ fn has_pages(cx: &Context, store: &str) -> bool {
     cx.engine().store(store).is_some_and(|s| s.has_pages())
 }
 
-/// What's known about a game none of whose stores has a page of it (your own, Twintail's), by its
-/// name or what you said it is. `None`: a store has its page, or nothing was found.
+/// What's known about a game none of whose stores has a page of it (your own, Twintail's, Epic's), by
+/// its name or what you said it is. `None`: a store has its page, or nothing was found.
 fn look_up(cx: &Context, info: &model::GameInfo) -> Result<Option<Known>, ActionError> {
     let by = info.known_as.as_deref().unwrap_or(&info.summary.name);
     if by.is_empty()
@@ -609,6 +609,37 @@ fn details_of(cx: &Context, known: Known) -> Result<Option<GameDetails>, ActionE
         ],
         ..d
     }))
+}
+
+/// The details of a game none of whose stores has a page of it: looked up, with what its stores do
+/// tell where nothing was found.
+fn details_elsewhere(
+    cx: &Context,
+    info: &model::GameInfo,
+) -> Result<Option<GameDetails>, ActionError> {
+    let found = look_up(cx, info).and_then(|known| match known {
+        Some(known) => details_of(cx, known),
+        None => Ok(None),
+    });
+    let told = info
+        .copies
+        .iter()
+        .find_map(|c| cx.engine().store(&c.store)?.details(&c.store_id).ok()?);
+    match (found, told) {
+        (Ok(Some(mut d)), Some(told)) => {
+            if d.description.is_none() && d.about.is_empty() {
+                d.description = told.description;
+                d.about = told.about;
+            }
+            if d.developers.is_empty() {
+                d.developers = told.developers;
+            }
+            Ok(Some(d))
+        }
+        // nothing found, or no site answers
+        (Ok(None) | Err(_), Some(told)) => Ok(Some(told)),
+        (found, None) => found,
+    }
 }
 
 /// Where players' reviews and news of a game are: its copies, and the Steam game it was found to be.
@@ -902,11 +933,7 @@ impl Module for LibraryModule {
                     Some((store, id)) => store.details(id).map_err(failed),
                     // none of its stores has a page of it
                     None if g.store.is_none() => {
-                        let info = with_game(&g.game, queries::info)?;
-                        match look_up(cx, &info)? {
-                            Some(known) => details_of(cx, known),
-                            None => Ok(None),
-                        }
+                        details_elsewhere(cx, &with_game(&g.game, queries::info)?)
                     }
                     None => Ok(None),
                 }
@@ -914,7 +941,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.known-as",
-            "Says which game one of your own is, for its page's information: a name to look it up by, or a link to its page on Steam or the App Store. An empty name: it isn't looked up. None: by its own name again. Shows what was found (may use the network).",
+            "Says which game one without a store's page is (your own, Twintail's, Epic's), for its page's information: a name to look it up by, or a link to its page on Steam or the App Store. An empty name: it isn't looked up. None: by its own name again. Shows what was found (may use the network).",
             Safety::Changes,
             |cx, i: KnownAsInput| {
                 let info = with_game(&i.game, queries::info)?;

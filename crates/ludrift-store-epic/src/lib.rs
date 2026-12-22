@@ -372,18 +372,23 @@ pub fn details_from(owned: &Value, id: &str) -> Option<GameDetails> {
         .iter()
         .find(|g| g["app_name"].as_str() == Some(id))?;
     let meta = &g["metadata"];
+    let title = g["app_title"].as_str().or_else(|| meta["title"].as_str());
+    // most have only the title again there
+    let told = meta["description"].as_str().filter(|d| {
+        let letters = |s: &str| -> String {
+            let plain = ludrift_core::text::plain_from_html(s);
+            let kept = plain.chars().filter(|c| c.is_alphanumeric());
+            kept.flat_map(char::to_lowercase).collect()
+        };
+        letters(d) != letters(title.unwrap_or_default())
+    });
     Some(GameDetails {
-        title: g["app_title"]
-            .as_str()
-            .or_else(|| meta["title"].as_str())
-            .map(str::to_string),
+        title: title.map(str::to_string),
         kind: Some("game".into()),
-        description: meta["description"]
-            .as_str()
+        description: told
             .map(ludrift_core::text::plain_from_html)
             .filter(|d| !d.is_empty()),
-        about: meta["description"]
-            .as_str()
+        about: told
             .map(ludrift_core::rich::blocks_from_html)
             .unwrap_or_default(),
         developers: meta["developer"]
@@ -538,6 +543,11 @@ impl Store for EpicStore {
         }
         std::fs::write(&file, owned.to_string()).ok();
         Ok(games_from(&owned, &installed))
+    }
+
+    /// Its list has a line about some games, and only the title of most.
+    fn has_pages(&self) -> bool {
+        false
     }
 
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
@@ -766,6 +776,12 @@ mod tests {
         assert_eq!(d.description.as_deref(), Some("Cars."));
         assert_eq!(ludrift_core::rich::plain_text(&d.about), "Cars.");
         assert_eq!(d.developers, ["Psyonix"]);
+        // the title again tells nothing
+        let owned = json!([{"app_name": "Sugar", "app_title": "Rocket League®", "metadata": {
+            "description": "Rocket League", "developer": "Psyonix LLC"}}]);
+        let d = details_from(&owned, "Sugar").unwrap();
+        assert_eq!((d.description, d.about.len()), (None, 0));
+        assert_eq!(d.developers, ["Psyonix LLC"]);
     }
 
     #[test]

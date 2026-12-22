@@ -1,14 +1,15 @@
-//! A game no store has a page of (your own, Twintail's): looked up by its name, or by what you say it
+//! A game no store has a page of (your own, Twintail's, Epic's): looked up by its name, or by what you say it
 //! is (`game.known-as`). One test: the folders are the process's.
 
 use ludrift_core::{
-    Caller, Engine, GameDetails, Known, LaunchCommand, Module, ModuleInfo, News, Registrar, Safety,
-    SitePage, Store, StoreGame, action,
+    ActionError, Caller, Engine, GameDetails, Known, LaunchCommand, Module, ModuleInfo, News,
+    Registrar, Safety, SitePage, Store, StoreGame, action,
 };
 use ludrift_library::LibraryModule;
 use serde_json::{Value, json};
 
-/// Steam with one game, and a launcher that has no pages of its games.
+/// Steam with one game, a launcher that has no pages of its games, and Epic, which has a line about
+/// each.
 struct Pretend(&'static str);
 
 impl Store for Pretend {
@@ -19,18 +20,36 @@ impl Store for Pretend {
         self.0
     }
     fn games(&self) -> Result<Vec<StoreGame>, String> {
-        let name = if self.0 == "steam" { "Owned" } else { "Gacha" };
-        Ok(vec![StoreGame {
-            id: "1".into(),
-            name: name.into(),
-            ..Default::default()
-        }])
+        let names: &[&str] = match self.0 {
+            "steam" => &["Owned"],
+            "epic" => &["Sold", "Bare", "Exclusive", "Offline"],
+            _ => &["Gacha"],
+        };
+        Ok(names
+            .iter()
+            .zip(1..)
+            .map(|(name, id)| StoreGame {
+                id: id.to_string(),
+                name: name.to_string(),
+                ..Default::default()
+            })
+            .collect())
     }
     fn has_pages(&self) -> bool {
         self.0 == "steam"
     }
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
-        assert_eq!(self.0, "steam", "it has no pages");
+        if self.0 == "epic" {
+            return Ok(Some(GameDetails {
+                title: Some("Epic's".into()),
+                description: Some("Epic's line.".into()),
+                developers: vec!["Epic's maker".into()],
+                ..Default::default()
+            }));
+        }
+        if self.0 != "steam" {
+            return Ok(None);
+        }
         Ok(Some(GameDetails {
             title: Some(format!("Steam's {id}")),
             ..Default::default()
@@ -68,6 +87,7 @@ impl Module for PretendModule {
     fn register(&self, r: &mut Registrar) {
         r.store(Pretend("steam"));
         r.store(Pretend("twintail"));
+        r.store(Pretend("epic"));
         r.action(action(
             "lookup.find",
             "Finds a pretend game.",
@@ -88,6 +108,13 @@ impl Module for PretendModule {
                 Ok(match i.name.as_str() {
                     "SilverPalace" => Some(site("Silver Palace")),
                     "Gacha" => Some(site("Gacha!")),
+                    // a site that knows who made it, and no more
+                    "Bare" => {
+                        let mut known = site("Bare");
+                        known.details.developers = vec!["The site's maker".into()];
+                        Some(known)
+                    }
+                    "Offline" => return Err(ActionError::Failed("no site answers".into())),
                     "Sold" => Some(Known {
                         title: "Sold".into(),
                         on_steam: Some("7".into()),
@@ -156,6 +183,17 @@ fn a_game_without_a_stores_page_is_looked_up() {
     assert_eq!(ask("game.copies", "My Script").get("known_as"), None);
     assert_eq!(ask("game.details", "Owned")["title"], "Steam's 1");
     assert_eq!(ask("game.news", "SilverPalace"), json!([]));
+
+    // Epic's: Steam's page; what the sites tell, with Epic's line where they have none; only that line
+    assert_eq!(ask("game.details", "Sold")["title"], "Steam's 7");
+    assert_eq!(ask("game.news", "Sold")[0]["title"], "News of 7");
+    let bare = ask("game.details", "Bare");
+    assert_eq!(bare["description"], "Epic's line.");
+    assert_eq!(bare["developers"], json!(["The site's maker"]));
+    assert_eq!(bare["pages"][0]["name"], "Site");
+    for name in ["Exclusive", "Offline"] {
+        assert_eq!(ask("game.details", name)["description"], "Epic's line.");
+    }
 
     // said to be a game Steam sells: Steam's page and news, but no copy of it
     let said = say(Some(" Sold ")).unwrap();

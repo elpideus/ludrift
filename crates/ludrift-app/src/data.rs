@@ -97,9 +97,11 @@ pub struct GameInfo {
     pub known_as: Option<String>,
 }
 
-/// Whether a game's information is looked up by its name: none of its stores has a page of it.
+/// Whether a game's information is looked up by its name: none of its stores has a page of it
+/// (`Store::has_pages`).
 pub fn looked_up(stores: &[String]) -> bool {
-    !stores.is_empty() && stores.iter().all(|s| s == "custom" || s == "twintail")
+    let without = ["custom", "twintail", "epic"];
+    !stores.is_empty() && stores.iter().all(|s| without.contains(&s.as_str()))
 }
 
 /// What starts one of your own games, and what it came in.

@@ -5,6 +5,7 @@
 //! Moved here from GSet's engine (`ludrift-settings`) so the settings engine and the Steam store
 //! module share one reader. Only the standard library is used.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 mod appinfo;
@@ -258,12 +259,20 @@ pub struct Features {
     pub anticheat: Option<String>,
 }
 
-/// Scans a game's folder (five levels deep, at most 50,000 entries) for upscalers and anti-cheat.
+/// How deep a scan looks: Unreal's plugins keep their libraries eight folders down
+/// (`Engine/Plugins/<vendor>/DLSS/Binaries/ThirdParty/Win64`), and a launcher adds two above that.
+const SCAN_DEPTH: u32 = 10;
+
+/// Folders of assets, which hold no libraries and can hold thousands of files.
+const SCAN_SKIPS: [&str; 4] = ["paks", "movies", "localization", "streamingassets"];
+
+/// Scans a game's folder (ten levels deep, at most 50,000 entries) for upscalers and anti-cheat.
+/// The folders nearest the top are read first, so a huge game spends the limit where these sit.
 pub fn scan(root: &Path) -> Features {
     let mut f = Features::default();
     let mut seen = 0usize;
-    let mut stack = vec![(root.to_path_buf(), 5u32)];
-    while let Some((dir, depth)) = stack.pop() {
+    let mut queue = VecDeque::from([(root.to_path_buf(), SCAN_DEPTH)]);
+    while let Some((dir, depth)) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -285,9 +294,16 @@ pub fn scan(root: &Path) -> Features {
                 n if n.starts_with("amd_fidelityfx") || n.starts_with("ffx_fsr") => f.fsr = true,
                 _ => {}
             }
-            if depth > 1 && e.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push((e.path(), depth - 1));
+            if depth > 1
+                && !SCAN_SKIPS.contains(&name.as_str())
+                && e.file_type().is_ok_and(|t| t.is_dir())
+            {
+                queue.push_back((e.path(), depth - 1));
             }
+        }
+        // nothing left to learn
+        if f.dlss && f.fsr && f.xess && f.anticheat.is_some() {
+            break;
         }
     }
     f
@@ -330,6 +346,21 @@ mod tests {
         assert!(f.dlss && f.fsr && !f.xess);
         assert_eq!(f.anticheat.as_deref(), Some("eac"));
         assert_eq!(scan(&d.path().join("none")), Features::default());
+    }
+
+    #[test]
+    fn scans_an_unreal_plugin_under_a_launcher() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = "Game/Engine/Plugins/Vendor/DLSS/Binaries/ThirdParty/Win64";
+        let bin = d.path().join(bin);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("nvngx_dlss.dll"), "").unwrap();
+        // assets aren't looked through
+        let paks = d.path().join("Game/Content/Paks");
+        std::fs::create_dir_all(&paks).unwrap();
+        std::fs::write(paks.join("libxess.dll"), "").unwrap();
+        let f = scan(d.path());
+        assert!(f.dlss && !f.xess);
     }
 
     #[test]

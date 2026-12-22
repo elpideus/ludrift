@@ -62,6 +62,12 @@ fn hex(image: &RgbaImage, x: u32, y: u32) -> u32 {
     (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
 }
 
+/// The library column's width in the window as Ludrift first opens.
+fn library_width() -> f32 {
+    let page = WINDOW_SIZE.0 - theme::RAIL_WIDTH - 16.;
+    ludrift_app::layout::list_width(theme::LIBRARY_SHARE, page)
+}
+
 #[test]
 fn library_page_uses_the_theme() {
     let Some(image) = render(Page::Library, None) else {
@@ -119,9 +125,8 @@ fn a_panel_moves_by_its_header() {
 
 #[test]
 fn the_library_column_resizes_by_its_edge() {
-    // the column starts 340 wide after the rail (84) and the paddings (16); its edge strip follows
-    let left = theme::RAIL_WIDTH + 16.;
-    let edge = left + theme::LIBRARY_WIDTH + 4.;
+    // the column starts after the rail (84) and the paddings (16); its edge strip follows
+    let edge = theme::RAIL_WIDTH + 16. + library_width() + 4.;
     let Ok(image) = draw(View {
         empty: true,
         drag: Some(((edge, 400.), (edge + 180., 400.))),
@@ -139,8 +144,8 @@ fn the_library_column_resizes_by_its_edge() {
 
 /// The pretend game's shown picture and its ‹, in the page as Ludrift first opens (logical
 /// pixels); the picture viewer's ‹; a blank of the rail, darker while the viewer is open.
-const MEDIA_MAIN: (f32, f32) = (726., 503.);
-const MEDIA_PREV: (f32, f32) = (505., 503.);
+const MEDIA_MAIN: (f32, f32) = (714., 510.);
+const MEDIA_PREV: (f32, f32) = (482., 510.);
 const VIEWER_PREV: (f32, f32) = (36., 436.);
 const RAIL_BLANK: (f32, f32) = (50., 560.);
 
@@ -215,7 +220,7 @@ fn a_picture_opens_on_a_click_and_the_arrows_only_move() {
     .unwrap();
     assert_eq!(px(&page, RAIL_BLANK), DARK_ISLAND);
     // the last picture is shown: its thumbnail has the frame, the first's doesn't
-    let (first, last) = ((482., 685.), (722., 685.));
+    let (first, last) = ((459., 697.), (699., 697.));
     assert_eq!(px(&page, first), px(&page, (first.0 + 50., first.1)));
     assert_ne!(px(&page, last), px(&page, (last.0 + 50., last.1)));
 }
@@ -340,9 +345,9 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
     assert_ne!(hex(&image, x as u32 * scale, y as u32 * scale), DARK_FLYOUT);
 }
 
-/// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room (logical
-/// pixels: left, top, right, bottom).
-const RUNTIME_NAME_END: (u32, u32, u32, u32) = (806, 190, 838, 206);
+/// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room, under the
+/// line saying the build isn't on this PC (logical pixels: left, top, right, bottom).
+const RUNTIME_NAME_END: (u32, u32, u32, u32) = (806, 226, 838, 242);
 
 #[test]
 fn a_long_proton_name_leaves_its_setting_readable() {
@@ -709,7 +714,7 @@ fn the_window_answers_the_keyboard() {
     let games = (
         theme::RAIL_WIDTH + 16.,
         0.,
-        theme::RAIL_WIDTH + 16. + theme::LIBRARY_WIDTH,
+        theme::RAIL_WIDTH + 16. + library_width(),
         500.,
     );
     let panel = (

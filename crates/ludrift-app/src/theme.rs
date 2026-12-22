@@ -349,10 +349,11 @@ pub fn apply(cx: &mut gpui_kit::App) {
 
 /// The rail's width.
 pub const RAIL_WIDTH: f32 = 84.;
-/// The library column's starting width, and how narrow and wide it can be dragged.
-pub const LIBRARY_WIDTH: f32 = 340.;
+/// The library column's share of the page (the window less the rail), until the user drags its edge:
+/// five covers to a row in a big window, fewer in a smaller one.
+pub const LIBRARY_SHARE: f32 = 0.26;
+/// The narrowest it can be, in logical pixels.
 pub const LIBRARY_MIN: f32 = 240.;
-pub const LIBRARY_MAX: f32 = 720.;
 /// A floating panel's width.
 pub const PANEL_WIDTH: f32 = 420.;
 /// Covers and lines closer together, smaller (the Compact density).
@@ -367,13 +368,10 @@ pub fn is_dense() -> bool {
     DENSE.load(Ordering::Relaxed)
 }
 
-/// A cover in the library column (2:3, Steam's capsule shape).
-pub fn cover_w() -> f32 {
+/// About how wide a cover in the library column is: a row's covers grow or shrink a little from it,
+/// to fill the row ([`cover_width`]).
+fn cover_w() -> f32 {
     if is_dense() { 72. } else { 92. }
-}
-
-pub fn cover_h() -> f32 {
-    cover_w() * 1.5
 }
 
 /// The space between covers.
@@ -381,7 +379,14 @@ pub fn cover_gap() -> f32 {
     if is_dense() { 8. } else { 12. }
 }
 
-/// How many covers fit in a row of this width (at least one).
+/// How many covers a row of this width holds (at least one).
 pub fn covers_per_row(width: f32) -> usize {
-    (((width + cover_gap()) / (cover_w() + cover_gap())).floor() as usize).max(1)
+    (((width + cover_gap()) / (cover_w() + cover_gap())).round() as usize).max(1)
+}
+
+/// How wide each of a row's `count` covers is, so they fill its `width`. Their height is half as
+/// much again (2:3, Steam's capsule shape).
+pub fn cover_width(width: f32, count: usize) -> f32 {
+    let gaps = cover_gap() * count.saturating_sub(1) as f32;
+    ((width - gaps) / count.max(1) as f32).floor().max(1.)
 }

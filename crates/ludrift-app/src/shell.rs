@@ -186,6 +186,8 @@ pub struct Shell {
     pub(crate) rows_shape: std::cell::Cell<u64>,
     /// How many covers a row holds, as last drawn.
     pub(crate) per_row: std::cell::Cell<usize>,
+    /// How wide each of those covers is.
+    pub(crate) cover_width: std::cell::Cell<f32>,
     /// Long jobs and their progress.
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
@@ -355,6 +357,7 @@ impl Shell {
             details_scroll: gpui_kit::ScrollHandle::new(),
             store_scroll: gpui_kit::ScrollHandle::new(),
             per_row: std::cell::Cell::new(1),
+            cover_width: std::cell::Cell::new(1.),
             jobs,
             links,
             dialog: None,

@@ -38,6 +38,8 @@ pub struct LibraryView {
     pub layout: crate::data::Layout,
     /// Names under the covers.
     pub names: bool,
+    /// The column's share of the page's width (the window less the rail), dragged by its edge.
+    pub share: f64,
 }
 
 impl Default for LibraryView {
@@ -47,7 +49,23 @@ impl Default for LibraryView {
             sort: crate::data::Sort::Name,
             layout: crate::data::Layout::Covers,
             names: true,
+            share: LibraryView::rounded(crate::theme::LIBRARY_SHARE),
         }
+    }
+}
+
+impl LibraryView {
+    /// The column's share, when the file's makes sense (it's editable by hand).
+    pub fn share(&self) -> f32 {
+        match self.share {
+            s if (0.05..=0.95).contains(&s) => s as f32,
+            _ => crate::theme::LIBRARY_SHARE,
+        }
+    }
+
+    /// A share as the file keeps it: a few digits are enough.
+    pub fn rounded(share: f32) -> f64 {
+        (f64::from(share) * 10_000.).round() / 10_000.
     }
 }
 
@@ -168,6 +186,16 @@ mod tests {
         let back: Looks = toml::from_str(&text).unwrap();
         assert_eq!(back.library, LibraryView::default());
         assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
+        // the column's share, as dragged; one edited to nonsense is the usual one
+        assert!(text.contains("share = 0.26\n"), "{text}");
+        assert_eq!(LibraryView::rounded(0.333_333_34), 0.3333);
+        let share = |t: &str| toml::from_str::<Looks>(t).unwrap().library.share();
+        assert_eq!(share("[library]\nshare = 0.4"), 0.4);
+        assert_eq!(share("[library]\nshare = 7.0"), crate::theme::LIBRARY_SHARE);
+        assert_eq!(
+            share("[library]\nnames = false"),
+            crate::theme::LIBRARY_SHARE
+        );
         assert_eq!(
             toml::from_str::<Looks>("motion = \"full\"\nother = 1")
                 .unwrap()

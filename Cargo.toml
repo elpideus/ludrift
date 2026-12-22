@@ -12,6 +12,7 @@ default-members = [
     "crates/ludrift-library",
     "crates/ludrift-run",
     "crates/ludrift-detect",
+    "crates/ludrift-installers",
     "crates/ludrift-modules",
     "crates/ludrift-mcp",
     "crates/ludrift-ipc",
@@ -44,6 +45,7 @@ ludrift-buying = { path = "crates/ludrift-buying" }
 ludrift-library = { path = "crates/ludrift-library" }
 ludrift-update = { path = "crates/ludrift-update" }
 ludrift-detect = { path = "crates/ludrift-detect" }
+ludrift-installers = { path = "crates/ludrift-installers" }
 # default-features off: each program chooses its modules (see its "all-modules" feature)
 ludrift-modules = { path = "crates/ludrift-modules", default-features = false }
 ludrift-mcp = { path = "crates/ludrift-mcp" }

@@ -26,21 +26,22 @@ use std::path::PathBuf;
 /// (the layout of the drawing in SPEC.md section 7).
 pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let viewport = f32::from(window.viewport_size().width);
+    let shared = viewport - theme::RAIL_WIDTH - 16.;
     let (layout, folded, width) = {
         let l = shell.library.read(cx);
-        let page = viewport - theme::RAIL_WIDTH - 16.;
         (
             l.layout,
             l.folded,
-            crate::layout::list_width(l.column_width, page),
+            crate::layout::list_width(l.column_share, shared),
         )
     };
     let grid = layout == Layout::Grid;
-    // the room the covers have: the whole page in Grid, else the column (both less their padding)
+    // the room the covers have: the whole page in Grid, else the column (both less their padding,
+    // and the ring around the games)
     let room = if grid {
-        viewport - theme::RAIL_WIDTH - 24. - 24.
+        viewport - theme::RAIL_WIDTH - 24. - 24. - 4.
     } else {
-        width - 24.
+        width - 24. - 4.
     };
     let page = div()
         .flex_1()
@@ -49,37 +50,27 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         .flex()
         // the column's edge follows the pointer while it's dragged
         .on_drag_move::<drag::ResizeColumn>(cx.listener(
-            |this, ev: &gpui_kit::DragMoveEvent<drag::ResizeColumn>, _, cx| {
+            move |this, ev: &gpui_kit::DragMoveEvent<drag::ResizeColumn>, _, cx| {
                 let left = theme::RAIL_WIDTH + 16.;
-                let w = (f32::from(ev.event.position.x) - left)
-                    .clamp(theme::LIBRARY_MIN, theme::LIBRARY_MAX);
-                this.library.update(cx, |l, cx| {
-                    l.column_width = w;
-                    cx.notify();
-                });
+                let share =
+                    crate::layout::list_share(f32::from(ev.event.position.x) - left, shared);
+                this.library
+                    .update(cx, |l, cx| l.set_column_share(share, cx));
             },
         ));
-    shell.per_row.set(theme::covers_per_row(room));
+    let per_row = theme::covers_per_row(room);
+    shell.per_row.set(per_row);
+    shell.cover_width.set(theme::cover_width(room, per_row));
     // the games show that the keyboard is on them
     let keyed = shell.games_focus.is_focused(window) && window.last_input_was_keyboard();
     if grid {
-        return page.child(library_column(
-            shell,
-            None,
-            (theme::covers_per_row(room), keyed),
-            cx,
-        ));
+        return page.child(library_column(shell, None, (per_row, keyed), cx));
     }
     let page = if folded {
         page
     } else {
-        page.child(library_column(
-            shell,
-            Some(width),
-            (theme::covers_per_row(room), keyed),
-            cx,
-        ))
-        .child(drag::column_handle("library-edge", cx))
+        page.child(library_column(shell, Some(width), (per_row, keyed), cx))
+            .child(drag::column_handle("library-edge", cx))
     };
     // the game page's width
     let area = viewport - theme::RAIL_WIDTH - if folded { 0. } else { width + 8. } - 16.;
@@ -124,6 +115,8 @@ fn library_column(
             let mut h = std::collections::hash_map::DefaultHasher::new();
             library.layout.hash(&mut h);
             theme::is_dense().hash(&mut h);
+            // whole pixels (`cover_width`)
+            (shell.cover_width.get() as u32).hash(&mut h);
             for r in &rows {
                 match r {
                     data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
@@ -418,7 +411,7 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
                 .iter()
                 .map(|g| {
                     let on = selected == Some(g.id);
-                    cover(g, on, names || on, cx)
+                    cover(g, this.cover_width.get(), on, names || on, cx)
                 })
                 .collect();
             div()
@@ -576,6 +569,7 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
 
 fn cover(
     game: &Game,
+    width: f32,
     selected: bool,
     show_name: bool,
     cx: &mut Context<Shell>,
@@ -597,15 +591,16 @@ fn cover(
     div()
         .id(ElementId::from(("cover", id as u64)))
         .group(group.clone())
-        .w(px(theme::cover_w()))
+        .w(px(width))
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1()
         .cursor_pointer()
         .child(
             div()
-                .w(px(theme::cover_w()))
-                .h(px(theme::cover_h()))
+                .w(px(width))
+                .h(px(width * 1.5))
                 .rounded_lg()
                 .overflow_hidden()
                 .border_2()

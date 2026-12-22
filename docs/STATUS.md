@@ -347,7 +347,8 @@
   per-game presets picked by hand (see "Presets" below); **smart filtering** (settings the game
   or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change
   log of who changed what (window, terminal, AI).
-- **The window** (`ludrift-gui`): covers, list or full-page grid; a resizable, foldable library column;
+- **The window** (`ludrift-gui`): covers, list or full-page grid; a foldable library column that takes a
+  share of the window (26 %; dragged by its edge and remembered), its covers filling each row;
   search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
   with Libraries, While a game runs, Downloads, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
   Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the

@@ -87,11 +87,18 @@ pub fn hero_height(width: f32) -> f32 {
 /// The least a game's page keeps beside the library's list of games.
 const GAME_LEAST: f32 = 420.;
 
-/// How wide the library's list of games is when it and a game's page share `page`: as chosen
-/// (`chosen`, by dragging its edge), but narrower on a small window, so the game's page keeps
-/// 420 (never under the list's narrowest).
-pub fn list_width(chosen: f32, page: f32) -> f32 {
-    chosen.min((page - 8. - GAME_LEAST).max(crate::theme::LIBRARY_MIN))
+/// How wide the library's list of games is when it and a game's page share `page`: its `share` of
+/// it (chosen by dragging its edge), so both grow and shrink with the window. The game's page keeps
+/// 420, and the list its narrowest.
+pub fn list_width(share: f32, page: f32) -> f32 {
+    let least = crate::theme::LIBRARY_MIN;
+    (share * page).clamp(least, (page - 8. - GAME_LEAST).max(least))
+}
+
+/// The share of `page` a list dragged to `width` has: what [`list_width`] gives back at this size.
+pub fn list_share(width: f32, page: f32) -> f32 {
+    let page = page.max(1.);
+    list_width(width / page, page) / page
 }
 
 /// Where a card goes when there are two columns of cards.
@@ -186,14 +193,34 @@ mod tests {
     }
 
     #[test]
-    fn the_list_leaves_the_game_room_on_a_narrow_window() {
-        // as chosen where there's room
-        assert_eq!(list_width(340., 1800.), 340.);
-        assert_eq!(list_width(520., 1220.), 520.);
-        // 800 wide, less the rail: the list gives way, not below its narrowest
-        assert_eq!(list_width(340., 700.), 272.);
-        assert_eq!(list_width(340., 400.), crate::theme::LIBRARY_MIN);
-        // narrower by choice stays so
-        assert_eq!(list_width(250., 700.), 250.);
+    fn the_list_keeps_its_share_of_the_window() {
+        use crate::theme::{LIBRARY_MIN, LIBRARY_SHARE, covers_per_row};
+        // five covers to a row in a big window, three in the one Ludrift opens with
+        let covers = |page: f32| covers_per_row(list_width(LIBRARY_SHARE, page) - 28.);
+        assert_eq!(covers(2105.), 5);
+        assert_eq!(covers(crate::WINDOW_SIZE.0 - 100.), 3);
+        assert_eq!(covers(3340.), 8);
+        // dragged at one size, it has the same share at another
+        let share = list_share(600., 1200.);
+        assert_eq!(list_width(share, 1200.), 600.);
+        assert_eq!(list_width(share, 2400.), 1200.);
+        // a narrow window: the game's page keeps its room, the list its narrowest
+        assert_eq!(list_width(0.5, 700.), 272.);
+        assert_eq!(list_width(LIBRARY_SHARE, 700.), LIBRARY_MIN);
+        assert_eq!(list_width(0.5, 400.), LIBRARY_MIN);
+        // dragged past what fits: the most that does
+        assert_eq!(list_width(list_share(5000., 1220.), 1220.), 792.);
+    }
+
+    #[test]
+    fn a_rows_covers_fill_it() {
+        use crate::theme::{cover_gap, cover_width, covers_per_row};
+        for room in [212., 289., 400., 519., 840., 2100.] {
+            let n = covers_per_row(room);
+            let w = cover_width(room, n);
+            let used = w * n as f32 + cover_gap() * (n - 1) as f32;
+            assert!(used <= room && room - used < n as f32, "{room}: {n} of {w}");
+            assert!((75. ..125.).contains(&w), "{room}: {n} of {w}");
+        }
     }
 }

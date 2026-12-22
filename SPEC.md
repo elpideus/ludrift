@@ -191,7 +191,9 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 
 ### Library column
 - Search bar, a **Filters** button, and a **View** button (Grid/List/Details, sorting, density).
-- **Resizable** by dragging its border. Covers per row follow the width. A button folds it away. **v1**
+- **A share of the window** (26 %), so a big window shows more covers per row and a small one fewer; the
+  game's page keeps the rest. **Resizable** by dragging its border: Ludrift remembers the share. Covers
+  grow or shrink a little to fill the row. A button folds it away. **v1**
 - **Game names under covers are always visible by default.** A toggle switches to "names only on hover,
   on the selected game, and when a game has no art".
 - **Views:** Details (default: covers left, details right), List (text rows left, details right), Grid

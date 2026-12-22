@@ -275,8 +275,10 @@ pub struct Library {
     /// Names under the covers (on by default; off: only on hover and on the selected game).
     pub show_names: bool,
     pub layout: Layout,
-    /// The library column's width, in logical pixels (dragged by its edge).
-    pub column_width: f32,
+    /// The library column's share of the page's width (dragged by its edge).
+    pub column_share: f32,
+    /// Saves that share, a moment after the edge last moved.
+    saving_share: Option<gpui_kit::Task<()>>,
     /// The library column is folded away.
     pub folded: bool,
     /// Web pictures being fetched (or that failed: not asked again this session).
@@ -421,7 +423,8 @@ impl Library {
             favorites_only: false,
             show_names: view.names,
             layout: view.layout,
-            column_width: crate::theme::LIBRARY_WIDTH,
+            column_share: view.share(),
+            saving_share: None,
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
@@ -561,7 +564,8 @@ impl Library {
             favorites_only: false,
             show_names: view.names,
             layout: view.layout,
-            column_width: crate::theme::LIBRARY_WIDTH,
+            column_share: view.share(),
+            saving_share: None,
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
@@ -763,10 +767,26 @@ impl Library {
             sort: self.sort,
             layout: self.layout,
             names: self.show_names,
+            share: crate::looks::LibraryView::rounded(self.column_share),
         };
         if let Err(e) = looks.save() {
             log::warn!("the library's view wasn't saved: {e}");
         }
+    }
+
+    /// The column's edge was dragged: its new share, saved once the edge rests.
+    pub fn set_column_share(&mut self, share: f32, cx: &mut Context<Self>) {
+        if share == self.column_share {
+            return;
+        }
+        self.column_share = share;
+        self.saving_share = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            this.update(cx, |l, _| l.save_view()).ok();
+        }));
+        cx.notify();
     }
 
     pub fn game(&self, id: i64) -> Option<&Game> {

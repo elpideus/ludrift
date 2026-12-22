@@ -664,6 +664,33 @@ fn ways_to_start_show() {
 }
 
 #[test]
+fn adding_a_game_shows_what_a_file_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("Cave Story.sh");
+    std::fs::write(&script, "#!/bin/sh\n").unwrap();
+    let file: &'static str = Box::leak(format!("add-game:{}", script.display()).into_boxed_str());
+    let view = |dialog| View {
+        empty: true,
+        pretend: true,
+        dialog,
+        ..View::default()
+    };
+    let (Ok(none), Ok(ask), Ok(program)) = (
+        draw(view(None)),
+        draw(view(Some("add-game"))),
+        draw(view(Some(file))),
+    ) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the dialog darkens the window around it
+    assert_eq!(hex(&none, 4, 4), DARK_GROUND);
+    assert_ne!(hex(&ask, 4, 4), DARK_GROUND);
+    // a dropped file is looked at: the dialog asks for its name
+    assert_ne!(ask.as_raw(), program.as_raw());
+}
+
+#[test]
 fn the_window_answers_the_keyboard() {
     let pretend = |focus_games, select, keys, panel| View {
         empty: true,

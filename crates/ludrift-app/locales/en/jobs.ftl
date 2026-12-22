@@ -1,5 +1,6 @@
 # Work on a game's files, and downloads: what their buttons and lines say.
 jobs-installing = Installing
+jobs-installer-open = Installer open
 jobs-updating = Updating
 jobs-checking = Checking files
 jobs-moving = Moving
@@ -11,6 +12,7 @@ jobs-downloading = Downloading
 jobs-paused = Paused { $percent }%
 jobs-stop = Stop (what was downloaded stays)
 jobs-stop-ask = Stop (asks whether what was downloaded stays)
+jobs-stop-setup = Stop (what it installed is deleted)
 jobs-stop-move = Stop (it stays where it was)
 jobs-stop-wait = Don't wait
 jobs-pictures = Fetching pictures

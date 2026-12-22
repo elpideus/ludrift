@@ -17,6 +17,7 @@
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
 //! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
+//! - [`add_game`]: adding your own game, from its program or its installer.
 //! - [`ways`]: the ways a game can be started.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
@@ -31,6 +32,7 @@
 //! renders any page to a PNG, and the tests in `tests/` render the window and check its pixels.
 
 pub mod activation;
+pub mod add_game;
 pub mod app;
 pub mod approvals;
 pub mod asks;

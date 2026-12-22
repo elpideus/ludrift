@@ -546,7 +546,7 @@ pub fn show_window(at: Open, cx: &mut App) {
     if let Some((window, shell)) = open {
         let _ = window.update(cx, |_, window, cx| {
             crate::activation::bring_forward(window, token.as_deref());
-            shell.update(cx, |s, cx| s.open_at(at, cx))
+            shell.update(cx, |s, cx| s.open_at(at, window, cx))
         });
         return;
     }
@@ -569,8 +569,8 @@ pub fn show_window(at: Open, cx: &mut App) {
         cx,
         move |window, cx| {
             let shell = cx.new(|cx| Shell::new(library, window, cx));
-            if at.game.is_some() {
-                shell.update(cx, |s, cx| s.open_at(at, cx));
+            if at.game.is_some() || at.add.is_some() {
+                shell.update(cx, |s, cx| s.open_at(at, window, cx));
             }
             shell
         },

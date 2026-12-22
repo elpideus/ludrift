@@ -9,8 +9,16 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{AnyElement, App, ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
 
-/// Stops the work on a game, by its name.
-pub type StopJob = std::rc::Rc<dyn Fn(&str, &mut App)>;
+/// What a button beside a game's work does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Stop,
+    /// Its installer's own window is done with: the install goes on.
+    Continue,
+}
+
+/// Does one of them to the work on a game, by its name.
+pub type OnJob = std::rc::Rc<dyn Fn(&str, Press, &mut App)>;
 
 pub fn title(panel: Panel) -> &'static str {
     match panel {
@@ -23,11 +31,11 @@ pub fn title(panel: Panel) -> &'static str {
 }
 
 /// What a panel holds; `alone`: there's nothing under it.
-fn body(panel: Panel, jobs: &Jobs, alone: bool, stop: StopJob) -> Option<AnyElement> {
+fn body(panel: Panel, jobs: &Jobs, alone: bool, press: OnJob) -> Option<AnyElement> {
     let nothing = jobs.running.is_empty() && jobs.finished.is_empty();
     Some(match panel {
         Panel::Downloads if nothing && !alone => return None,
-        Panel::Downloads => downloads(jobs, stop),
+        Panel::Downloads => downloads(jobs, press),
         Panel::Stats => note(t("panels-stats-soon")),
         Panel::Settings | Panel::Game | Panel::Notifications => note(""),
     })
@@ -96,7 +104,7 @@ pub fn radio(on: bool) -> gpui_kit::Div {
 }
 
 /// What's downloading (games, Proton builds), each with its progress, then what finished.
-fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
+fn downloads(jobs: &Jobs, press: OnJob) -> AnyElement {
     if jobs.running.is_empty() && jobs.finished.is_empty() {
         return note(t("panels-nothing-downloading"));
     }
@@ -118,15 +126,26 @@ fn downloads(jobs: &Jobs, stop: StopJob) -> AnyElement {
                     } else {
                         format!("{} {pct}%", crate::jobs::label(j.doing()))
                     }))
+                    .when(j.doing() == "installer", |d| {
+                        let (press, name) = (press.clone(), j.name.clone());
+                        d.child(
+                            Button::new(gpui_kit::SharedString::from(format!("continue-{name}")))
+                                .outline()
+                                .xsmall()
+                                .label(t("panels-continue"))
+                                .tooltip(t("panels-continue-hint"))
+                                .on_click(move |_, _, cx| press(&name, Press::Continue, cx)),
+                        )
+                    })
                     .when(j.can_stop(), |d| {
-                        let (stop, name) = (stop.clone(), j.name.clone());
+                        let (press, name) = (press.clone(), j.name.clone());
                         d.child(
                             Button::new(gpui_kit::SharedString::from(format!("stop-{name}")))
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
                                 .tooltip(crate::jobs::Job::stop_hint(j.doing()))
-                                .on_click(move |_, _, cx| stop(&name, cx)),
+                                .on_click(move |_, _, cx| press(&name, Press::Stop, cx)),
                         )
                     }),
             )
@@ -242,7 +261,7 @@ pub fn floating(
     jobs: &Jobs,
     button: Option<Button>,
     more: Vec<AnyElement>,
-    stop: StopJob,
+    press: OnJob,
     popped: bool,
     pop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -262,6 +281,6 @@ pub fn floating(
                 .children(button)
                 .children(header_buttons(popped, pop, on_close)),
         )
-        .children(body(panel, jobs, more.is_empty(), stop))
+        .children(body(panel, jobs, more.is_empty(), press))
         .children(more)
 }

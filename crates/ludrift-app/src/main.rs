@@ -5,6 +5,7 @@
 //!     ludrift-gui --background    no window: for a game's notifications (a play session starts it)
 //!     ludrift-gui --play GAME     starts a game, with no window (its entry in the application menu)
 //!     ludrift-gui LINK            a ludrift:// link: a game's page (see the `open` module)
+//!     ludrift-gui FILE            offers to add a program or an installer as a game
 //!     ludrift-gui --tray          no window, staying in the tray (a restart into a new version)
 //!     ludrift-gui --after PID     waits for PID to end first (the version it replaces)
 

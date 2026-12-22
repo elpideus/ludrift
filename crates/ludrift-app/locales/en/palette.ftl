@@ -3,6 +3,8 @@
 palette-play = Play { $game }
 palette-play-keywords = launch start
 palette-game-settings = { $game } settings
+palette-add-game = Add a game
+palette-add-game-keywords = install installer program custom setup exe msi
 palette-refresh = Refresh library
 palette-refresh-keywords = reload scan
 palette-installed-only = Installed only

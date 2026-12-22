@@ -100,7 +100,20 @@ fn library_column(
         // the first start: no games until the stores answer
         message(t("pages-checking-stores"), "")
     } else if total == 0 {
-        message(t("pages-no-games"), t("pages-no-games-hint"))
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(message(t("pages-no-games"), t("pages-no-games-hint")).into_any_element())
+            .child(
+                Button::new("add-first-game")
+                    .primary()
+                    .label(t("pages-add-game"))
+                    .on_click(cx.listener(|this, _, window, cx| this.add_game(None, window, cx))),
+            )
+            .into_any_element()
     } else if count == 0 {
         message(t("pages-no-matches"), "")
     } else {
@@ -209,6 +222,15 @@ fn library_column(
                 )
                 .child(filters_menu(shell.library.downgrade(), filtered))
                 .child(view_menu(shell.library.downgrade()))
+                .child(
+                    Button::new("add-game")
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .tooltip(t("pages-add-game"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.add_game(None, window, cx)),
+                        ),
+                )
                 .when(!grid, |d| {
                     d.child(
                         Button::new("fold")
@@ -662,7 +684,8 @@ fn cover_placeholder(name: &str) -> AnyElement {
         .text_xs()
         .text_center()
         .text_color(theme::text_dim())
-        .child(name.to_string())
+        // its own width, so a long name wraps
+        .child(div().w_full().child(name.to_string()))
         .into_any_element()
 }
 
@@ -1081,6 +1104,10 @@ fn play_bar(
         }
     });
     let installed = game.installed;
+    let own = info.and_then(|i| i.own.clone());
+    // one of your own that nothing starts: its program is asked for
+    let no_program = info.is_some_and(data::GameInfo::needs_program);
+    let name = game.name.clone();
     let favorite = game.favorite;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1124,6 +1151,7 @@ fn play_bar(
                 })
                 .large()
                 .map(|b| match state {
+                    State::Idle if no_program => b.label(t("pages-choose-program")),
                     State::Idle if installed => b.icon(IconName::Play).label(t("pages-play")),
                     State::Idle => b
                         .icon(Icon::new(Lucide::Download))
@@ -1131,6 +1159,9 @@ fn play_bar(
                     State::Running(_) => {
                         b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop"))
                     }
+                    State::Working("installer", _) => b
+                        .label(t("pages-continue"))
+                        .tooltip(t("pages-continue-hint")),
                     State::Working(what, Some(f)) => b
                         .label(format!(
                             "{} {}%",
@@ -1147,8 +1178,13 @@ fn play_bar(
                 })
                 .on_click(cx.listener({
                     let state = state.clone();
-                    move |this, _, _, cx| {
+                    move |this, _, window, cx| {
+                        if state == State::Idle && no_program {
+                            let now = own.as_ref().and_then(|o| o.program.clone());
+                            return this.program_of((id, name.clone()), now, window, cx);
+                        }
                         this.library.update(cx, |l, cx| match state {
+                            State::Working("installer", _) => l.installer_done(id, cx),
                             State::Idle if installed => l.launch(id, cx),
                             State::Idle => l.install(id, cx),
                             State::Running(_) => {
@@ -1409,6 +1445,13 @@ fn more_menu(
             .any(|c| c.installed && matches!(c.store.as_str(), "steam" | "epic" | "gog"))
     });
     let folder = info.and_then(|i| i.copies.iter().find_map(|c| c.install_dir.clone()));
+    let own = info.and_then(|i| i.own.clone());
+    // Ludrift only deletes what it put there
+    let can_uninstall = installed
+        && match &own {
+            Some(o) => files || o.folder.is_some(),
+            None => true,
+        };
     let steam = info.and_then(|i| {
         i.copies
             .iter()
@@ -1436,6 +1479,19 @@ fn more_menu(
                             let (name, folder) = (name.clone(), folder.clone());
                             shell
                                 .update(cx, |s, cx| s.ways(id, name, folder, window, cx))
+                                .ok();
+                        }),
+                );
+            }
+            if let Some(own) = own.clone().filter(|_| installed) {
+                let (shell, name) = (shell.clone(), name.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(t("pages-program"))
+                        .icon(Icon::new(Lucide::AppWindow))
+                        .on_click(move |_, window, cx| {
+                            let (game, now) = ((id, name.clone()), own.program.clone());
+                            shell
+                                .update(cx, |s, cx| s.program_of(game, now, window, cx))
                                 .ok();
                         }),
                 );
@@ -1545,7 +1601,23 @@ fn more_menu(
                         }),
                 );
             }
-            if installed {
+            // one Ludrift installed is uninstalled first: its files would be left with no one's name
+            if own.as_ref().is_some_and(|o| o.folder.is_none()) {
+                let library = library.clone();
+                menu = menu.item(PopupMenuItem::separator()).item(
+                    PopupMenuItem::new(t("pages-remove"))
+                        .icon(Icon::new(Lucide::CircleMinus))
+                        .on_click(move |_, _, cx| {
+                            library
+                                .update(cx, |l, cx| {
+                                    l.confirm_remove = Some(id);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                );
+            }
+            if can_uninstall {
                 let library = library.clone();
                 menu = menu.item(PopupMenuItem::separator()).item(
                     PopupMenuItem::new(t("pages-uninstall"))

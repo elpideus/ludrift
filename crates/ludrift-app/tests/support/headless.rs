@@ -81,7 +81,8 @@ pub struct View {
     /// A panel in a window of its own ("settings", "downloads" or "alerts"): the picture is of
     /// that window.
     pub popped: Option<&'static str>,
-    /// A dialog of the selected pretend game: "pictures" or "backups".
+    /// A dialog of the selected pretend game: "pictures" or "backups"; or the one that adds a game:
+    /// "add-game", with a file "add-game:/path/Setup.exe".
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -395,9 +396,13 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         cx.run_until_parked();
     }
     if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
-        cx.update_window(window.into(), |_, _, cx| {
+        cx.update_window(window.into(), |_, w, cx| {
             shell.update(cx, |s, cx| match d {
                 "pictures" => s.pictures(1, "Cuphead".into(), cx),
+                "add-game" => s.add_game(None, w, cx),
+                d if d.starts_with("add-game:") => {
+                    s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx)
+                }
                 _ => s.backups(1, "Cuphead".into(), cx),
             })
         })

@@ -408,6 +408,8 @@ struct AddInput {
     args: Vec<String>,
     /// The folder it starts in.
     working_dir: Option<String>,
+    /// The Proton build a Windows program runs with (`runtimes list`; default: Ludrift's).
+    runtime: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1277,8 +1279,13 @@ impl Module for LibraryModule {
                     i.working_dir.as_deref(),
                 )
                 .map_err(failed)?;
+                let summary = queries::info(&conn, id).map_err(failed)?.summary;
+                if let Some(build) = &i.runtime {
+                    let copy = own::own_copy(&conn, id).map_err(failed)?;
+                    own::pick_runtime(cx, &copy, &summary.name, build).map_err(failed)?;
+                }
                 changed(cx, Some(id));
-                Ok(queries::info(&conn, id).map_err(failed)?.summary)
+                Ok(summary)
             },
         ));
         r.action(action(

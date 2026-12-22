@@ -2,6 +2,14 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Add your own games** with the + above the library, or by dropping a file on the window: a program,
+  or a Windows installer. Ludrift makes the game's prefix, installs it and finds what starts it. Most
+  installers run without their window, their choices asked in Ludrift; the others open their own.
+- **The library column keeps its share of the window**: a bigger window shows more covers per row.
+  Dragged to another width, it stays that way.
+
 ## 0.1.0 - 2026-12-17
 
 The first release.

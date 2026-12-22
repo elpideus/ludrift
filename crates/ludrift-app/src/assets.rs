@@ -79,6 +79,7 @@ gpui_kit::assets::icon_assets!(
         ChartLine,
         ChartArea,
         UsersRound,
+        PackagePlus,
     ]
 );
 

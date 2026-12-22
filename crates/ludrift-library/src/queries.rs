@@ -592,10 +592,14 @@ pub fn add_custom(
 /// A game of your own without a program yet. Returns its id.
 pub fn new_custom(conn: &Connection, name: &str) -> Result<i64> {
     let tx = conn.unchecked_transaction().map_err(sql)?;
+    // from the time, so a removed game's id is never another's: settings are kept by it
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
     let next: i64 = tx
         .query_row(
-            "SELECT COALESCE(MAX(CAST(SUBSTR(store_id, 8) AS INTEGER)), 0) + 1 FROM custom",
-            [],
+            "SELECT MAX(?1, COALESCE(MAX(CAST(SUBSTR(store_id, 8) AS INTEGER)), 0) + 1) FROM custom",
+            [now],
             |r| r.get(0),
         )
         .map_err(sql)?;
@@ -1191,7 +1195,8 @@ mod tests {
     fn custom_games_and_sessions() {
         let (_d, conn) = library();
         let id = add_custom(&conn, "My Game", "/bin/true", &["--fast".into()], None).unwrap();
-        let cmd = custom_command(&conn, "custom-1").unwrap();
+        let store_id = |id| own(&conn, id).unwrap().unwrap().store_id;
+        let cmd = custom_command(&conn, &store_id(id)).unwrap();
         assert_eq!(cmd.args, ["--fast"]);
         assert!(cmd.is_game_process);
         let s = start_session(&conn, id, "custom").unwrap();
@@ -1206,15 +1211,19 @@ mod tests {
             (i.sessions, i.tracked_minutes, i.summary.playtime_minutes),
             (1, 10, 10)
         );
-        assert_ne!(
-            add_custom(&conn, "Other", "/bin/false", &[], None).unwrap(),
-            id
-        );
+        let other = add_custom(&conn, "Other", "/bin/false", &[], None).unwrap();
+        assert_ne!(other, id);
         assert_eq!(
-            custom_command(&conn, "custom-2").unwrap().program,
+            custom_command(&conn, &store_id(other)).unwrap().program,
             PathBuf::from("/bin/false")
         );
         remove_custom(&conn, id).unwrap();
         assert!(info(&conn, id).is_err());
+        // a removed game's id isn't the next one's: its settings aren't either
+        let removed = store_id(other);
+        remove_custom(&conn, other).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let next = add_custom(&conn, "Next", "/bin/true", &[], None).unwrap();
+        assert_ne!(store_id(next), removed);
     }
 }

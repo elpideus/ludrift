@@ -491,8 +491,11 @@ impl Shell {
     /// What opens the window from outside: a click on one of Ludrift's notifications (its toast, or
     /// its line in the panel), a link. The game's page, when it's about one in the library; a link
     /// to play it asks first. The program brings the window forward (`app::show_window`).
-    pub fn open_at(&mut self, at: crate::open::Open, cx: &mut Context<Self>) {
+    pub fn open_at(&mut self, at: crate::open::Open, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("opened at {at:?}");
+        if at.add.is_some() {
+            return self.add_game(at.add, window, cx);
+        }
         let Some(game) = at.game else {
             return;
         };
@@ -602,6 +605,47 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// The dialog that adds your own game; `file`: the one dropped on the window.
+    pub fn add_game(
+        &mut self,
+        file: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = self.library.read(cx).engine().clone();
+        let jobs = self.jobs.clone();
+        let dialog = cx.new(|cx| crate::add_game::AddGame::new(engine, jobs, file, window, cx));
+        self.show_add_game(dialog, cx);
+    }
+
+    /// Which program starts one of your own games.
+    pub fn program_of(
+        &mut self,
+        game: (i64, String),
+        now: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = self.library.read(cx).engine().clone();
+        let jobs = self.jobs.clone();
+        let dialog =
+            cx.new(|cx| crate::add_game::AddGame::program_of(engine, jobs, game, now, window, cx));
+        self.show_add_game(dialog, cx);
+    }
+
+    /// Shows it; the game it adds is the one shown after.
+    fn show_add_game(&mut self, dialog: Entity<crate::add_game::AddGame>, cx: &mut Context<Self>) {
+        cx.subscribe(&dialog, |this, _, added: &crate::add_game::Added, cx| {
+            this.page = Page::Library;
+            this.library.update(cx, |l, cx| {
+                l.select(added.0, cx);
+                l.reload(false, cx);
+            });
+        })
+        .detach();
+        self.show_dialog(dialog, cx);
+    }
+
     /// The ways a game can be started.
     pub fn ways(
         &mut self,
@@ -705,6 +749,7 @@ impl Shell {
                 self.panel = Some(Panel::Game);
                 self.game_settings = None;
             }
+            Cmd::AddGame => self.add_game(None, window, cx),
             Cmd::Settings => {
                 self.panel = Some(Panel::Settings);
                 self.prefs = None;
@@ -823,6 +868,7 @@ impl Shell {
             Discard,
             CancelInstall,
             Start,
+            Remove,
         }
         let library = self.library.read(cx);
         let (id, ask) = [
@@ -831,6 +877,7 @@ impl Shell {
             (library.confirm_discard, Ask::Discard),
             (library.confirm_cancel, Ask::CancelInstall),
             (library.confirm_start, Ask::Start),
+            (library.confirm_remove, Ask::Remove),
         ]
         .into_iter()
         .find_map(|(id, ask)| id.map(|id| (id, ask)))?;
@@ -878,6 +925,11 @@ impl Shell {
                 t("shell-start-text").to_string(),
                 t("shell-play"),
             ),
+            Ask::Remove => (
+                tf("shell-remove-title", &[("game", name.into())]),
+                t("shell-remove-text").to_string(),
+                t("shell-remove"),
+            ),
         };
         // the answers: no, the middle one (an install's "keep"), yes
         #[derive(Clone, Copy, PartialEq)]
@@ -897,6 +949,7 @@ impl Shell {
                     l.confirm_discard = None;
                     l.confirm_cancel = None;
                     l.confirm_start = None;
+                    l.confirm_remove = None;
                     match ask {
                         _ if answer == Answer::No => {}
                         Ask::Stop => l.stop(id, cx),
@@ -904,6 +957,7 @@ impl Shell {
                         Ask::Discard => l.discard(id, cx),
                         Ask::CancelInstall => l.stop_work(id, answer == Answer::Yes, cx),
                         Ask::Start => l.launch(id, cx),
+                        Ask::Remove => l.remove(id, cx),
                     }
                     cx.notify();
                 });
@@ -1348,6 +1402,7 @@ impl Shell {
                 || l.confirm_discard.is_some()
                 || l.confirm_cancel.is_some()
                 || l.confirm_start.is_some()
+                || l.confirm_remove.is_some()
                 || l.choice.is_some()
         };
         if self.library.read(cx).reading.is_some() {
@@ -1371,6 +1426,7 @@ impl Shell {
                 l.confirm_discard = None;
                 l.confirm_cancel = None;
                 l.confirm_start = None;
+                l.confirm_remove = None;
                 l.choice = None;
                 cx.notify();
             });
@@ -1559,11 +1615,13 @@ impl Shell {
                 },
                 {
                     let library = self.library.clone();
-                    std::rc::Rc::new(move |name: &str, cx: &mut gpui_kit::App| {
+                    std::rc::Rc::new(move |name: &str, press, cx: &mut gpui_kit::App| {
                         library.update(cx, |l, cx| {
-                            if let Some(id) = l.games.iter().find(|g| g.name == name).map(|g| g.id)
-                            {
-                                l.cancel(id, cx);
+                            let game = l.games.iter().find(|g| g.name == name).map(|g| g.id);
+                            match (game, press) {
+                                (Some(id), panels::Press::Stop) => l.cancel(id, cx),
+                                (Some(id), panels::Press::Continue) => l.installer_done(id, cx),
+                                (None, _) => {}
                             }
                         })
                     })
@@ -1918,6 +1976,14 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &keys::ShowDownloads, _, cx| {
                 this.show(RailItem::Downloads, cx)
             }))
+            // a program or an installer dropped on the window is a game to add
+            .on_drop(
+                cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
+                    if let Some(file) = dropped.paths().first() {
+                        this.add_game(Some(file.clone()), window, cx);
+                    }
+                }),
+            )
             .size_full()
             .relative()
             .flex()

@@ -170,17 +170,33 @@ fn alike(stem: &str, game: &str) -> i64 {
 /// The programs an installer put there for a game, the likeliest first. Shortcuts it made count
 /// most, then what's named like the game, near the top of its folder, and big.
 pub fn find(game: &str, places: &Places) -> Vec<Program> {
+    // what a shortcut names through a link in the prefix is in the game's folder all the same
+    let real = std::fs::canonicalize(places.folder).ok();
+    let at = |windows: &str| {
+        let path = links::unix_path(places.prefix, windows)?;
+        let inside = std::fs::canonicalize(&path)
+            .ok()
+            .zip(real.as_ref())
+            .and_then(|(p, real)| Some(places.folder.join(p.strip_prefix(real).ok()?)));
+        // joining nothing leaves a slash at the end
+        Some(inside.map_or(path, |p| p.components().collect()))
+    };
     let mut all: Vec<Program> = gog(places.folder);
     let known = |all: &[Program], p: &Path| all.iter().any(|x| x.path == *p);
     let after = files(places.prefix);
     let new = || after.difference(places.before);
-    for link in new().filter(|p| ends_with(p, "lnk")) {
+    for link in after.iter().filter(|p| ends_with(p, "lnk")) {
         let Some(l) = std::fs::read(link).ok().and_then(|b| links::read(&b)) else {
             continue;
         };
-        let Some(path) = links::unix_path(places.prefix, &l.target) else {
+        let Some(path) = at(&l.target) else {
             continue;
         };
+        // one that was there before counts when it leads to this game: installing again over a kept
+        // prefix writes it anew
+        if places.before.contains(link) && !path.starts_with(places.folder) {
+            continue;
+        }
         let name = stem(link);
         let is_program = ends_with(&path, "exe") || ends_with(&path, "bat");
         if !is_program
@@ -195,7 +211,7 @@ pub fn find(game: &str, places: &Places) -> Vec<Program> {
         let named = alike(&name, game).max(alike(&stem(&path), game));
         all.push(Program {
             args: links::arguments(&l.args),
-            working_dir: links::unix_path(places.prefix, &l.working_dir).filter(|d| d.is_dir()),
+            working_dir: at(&l.working_dir).filter(|d| d.is_dir()),
             score: 100 + named,
             path,
             name,
@@ -330,6 +346,26 @@ mod tests {
         assert_eq!(found[0].args, ["-fast"]);
         assert_eq!(found[0].working_dir.as_deref(), Some(folder.as_path()));
         assert_eq!(found[1].path, other);
+        // by way of a link in the prefix: the same programs, once each
+        std::fs::create_dir_all(prefix.join("drive_c/Games")).unwrap();
+        std::os::unix::fs::symlink(&folder, prefix.join("drive_c/Games/Doom")).unwrap();
+        put(
+            prefix.join(start).join("Play Doom.lnk"),
+            &links::tests::shortcut(r"C:\Games\Doom\bin\launcher.exe", r"C:\Games\Doom", "-fast"),
+        );
+        let places = Places {
+            folder: &folder,
+            prefix: &prefix,
+            before: &before,
+        };
+        assert_eq!(find("Doom", &places), found);
+        // installed again in the same prefix: its shortcut was there before
+        let before = files(&prefix);
+        let again = Places {
+            before: &before,
+            ..places
+        };
+        assert_eq!(find("Doom", &again), found);
     }
 
     #[test]

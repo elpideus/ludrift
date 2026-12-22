@@ -80,7 +80,7 @@ pub fn done(game: i64, name: &str) -> Result<(), String> {
 
 /// Adds a game by its installer. It takes as long as the installer; its progress shows in Downloads.
 pub fn install(cx: &Context, ask: Ask) -> Result<Installed, String> {
-    let look = installers::look(&ask.installer.file)?;
+    let look = look(&ask.installer)?;
     if !look.kind.installs() {
         return Err(format!(
             "{} is the program itself, not an installer: add it as it is.",
@@ -101,17 +101,22 @@ pub fn install(cx: &Context, ask: Ask) -> Result<Installed, String> {
     };
     let copy = own_copy(&conn, game).map_err(forget)?;
     if let Some(build) = &ask.runtime {
-        cx.call(
-            "settings.set",
-            serde_json::json!({ "store": copy.store, "store_id": copy.store_id, "name": name,
-                "values": { "runtime": build } }),
-        )
-        .map_err(|e| forget(e.to_string()))?;
+        pick_runtime(cx, &copy, &name, build).map_err(forget)?;
     }
     let kept = serde_json::to_string(&ask.installer).unwrap_or_default();
     queries::set_installer(&conn, &copy.store_id, &kept).map_err(forget)?;
     changed(cx, Some(game));
     work(cx, game, &name, &copy, &look, &ask.installer, &library).map_err(forget)
+}
+
+/// What the installer is. One that looks like any other program is an installer when its window is
+/// asked for: the user knows.
+fn look(installer: &Installer) -> Result<Look, String> {
+    let mut look = installers::look(&installer.file)?;
+    if look.kind == installers::Kind::Windows && installer.own_window {
+        look.kind = installers::Kind::Installer;
+    }
+    Ok(look)
 }
 
 /// Installs one of your own games again, from the installer it came in, as it was chosen then.
@@ -132,11 +137,27 @@ pub fn again(
             installer.file.display()
         ));
     }
-    let look = installers::look(&installer.file)?;
+    let look = look(&installer)?;
     work(cx, game, name, copy, &look, &installer, library)
 }
 
-fn own_copy(conn: &rusqlite::Connection, game: i64) -> Result<Copy, String> {
+/// Sets the Proton build one of your own games runs with.
+pub(crate) fn pick_runtime(
+    cx: &Context,
+    copy: &Copy,
+    name: &str,
+    build: &str,
+) -> Result<(), String> {
+    cx.call(
+        "settings.set",
+        serde_json::json!({ "store": copy.store, "store_id": copy.store_id, "name": name,
+            "values": { "runtime": build } }),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn own_copy(conn: &rusqlite::Connection, game: i64) -> Result<Copy, String> {
     queries::info(conn, game)?
         .copies
         .into_iter()
@@ -227,9 +248,15 @@ fn attempt(
     let folder = new_folder(&custom, name, game)?;
     let unfinished = unfinished(&folder);
     let _ = std::fs::write(&unfinished, game.to_string());
+    // a prefix that's there already has saves: only one made for this install goes with it
+    let prefix = umu::prefix_dir(name);
+    let new_prefix = prefix.symlink_metadata().is_err();
     let ran = in_prefix(cx, game, name, copy, look, installer, &folder, hold, &show);
     if ran.is_err() {
         let _ = std::fs::remove_dir_all(&folder);
+        if new_prefix {
+            let _ = std::fs::remove_dir_all(&prefix);
+        }
     }
     let _ = std::fs::remove_file(&unfinished);
     let (prefix, programs) = ran?;
@@ -344,7 +371,9 @@ fn in_prefix(
     }
     let umu = umu::umu(cx, env.get("PROTONPATH").map(String::as_str))?;
     let by_itself = look.by_itself && !installer.own_window;
-    let spaces = look.kind == installers::Kind::Nsis && folder.display().to_string().contains(' ');
+    // NSIS takes no quotes around it, and Windows Installer loses them on the way through Proton
+    let spaces = matches!(look.kind, installers::Kind::Nsis | installers::Kind::Msi)
+        && folder.display().to_string().contains(' ');
     let to = match spaces {
         true => without_spaces(&prefix, folder)?,
         false => installers::windows_path(folder),
@@ -369,7 +398,7 @@ fn in_prefix(
     let _ = log_file.parent().map(std::fs::create_dir_all);
     let mut log = std::fs::File::create(&log_file).ok();
 
-    if !by_itself {
+    if !by_itself && !spaces {
         // its window would ask whether to install into a folder that's already there
         let _ = std::fs::remove_dir(folder);
     }
@@ -387,7 +416,8 @@ fn in_prefix(
                 // it's never all there before the installer says so
                 t => prefix::dir_size(folder).min(t / 100 * 99),
             };
-            show("install", done, total);
+            // "installer": its own window is open, and the user goes through it
+            show(if by_itself { "setup" } else { "installer" }, done, total);
             measured.set(Some(Instant::now()));
         }
     };
@@ -408,6 +438,10 @@ fn in_prefix(
     while !by_itself && !over() && runs::marked(&mark).into_iter().any(is_a_program) {
         measure();
         std::thread::sleep(Duration::from_millis(500));
+    }
+    if !stopped() {
+        // its window is done with: what's left is Ludrift's
+        show("setup", 0, 0);
     }
     close(&mark);
     if stopped() {

@@ -1,5 +1,5 @@
 //! Which game one without a store's page is (`game.known-as`): Ludrift looks up the information of your
-//! own games and Twintail's by their names. This dialog says what was found, and takes another name,
+//! own games, Twintail's and Epic's by their names. This dialog says what was found, and takes another name,
 //! or a link to the game's page, when that's the wrong game or none.
 
 use crate::data::{self, Library};
@@ -78,7 +78,8 @@ impl Which {
             return t("game-info-off").into();
         }
         match self.library.read(cx).details.get(&self.game) {
-            Some(Some(d)) if !self.busy => {
+            // without a page, it's only what its store says
+            Some(Some(d)) if !self.busy && !d.pages.is_empty() => {
                 let sites: Vec<&str> = d.pages.iter().map(|p| p.name.as_str()).collect();
                 tf(
                     "game-info-found",
@@ -89,7 +90,7 @@ impl Which {
                 )
                 .to_string()
             }
-            Some(None) if !self.busy => t("game-info-none").into(),
+            Some(_) if !self.busy => t("game-info-none").into(),
             _ => t("game-info-looking").into(),
         }
     }

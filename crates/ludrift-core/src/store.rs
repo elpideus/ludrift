@@ -351,8 +351,9 @@ pub trait Store: Send + Sync {
     fn details(&self, _id: &str) -> Result<Option<GameDetails>, String> {
         Ok(None)
     }
-    /// The store has pages about its games ([`Store::details`]). One that has none, as a launcher of
-    /// other companies' games: Ludrift looks its games up elsewhere, by their names.
+    /// The store has pages about its games ([`Store::details`]). One that has none (a launcher of
+    /// other companies' games) or tells little more than their names (Epic): Ludrift looks its games
+    /// up elsewhere, by their names, and what the store tells fills in what isn't found.
     fn has_pages(&self) -> bool {
         true
     }

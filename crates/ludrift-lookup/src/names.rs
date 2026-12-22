@@ -16,9 +16,13 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// What to search for: the name in words as people write it, then as it is. Installers and folders
-/// write names in one word, and a search for "SilverPalace" finds nothing.
+/// write names in one word, and a search for "SilverPalace" finds nothing; nor does one for
+/// "Rocket League®", so the signs stores put after names go.
 pub fn searches(name: &str) -> Vec<String> {
-    let as_is = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = name
+        .replace(['™', '®', '©', '℠'], " ")
+        .replace(['’', '‘'], "'");
+    let as_is = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = vec![in_words(&as_is)];
     if !out.contains(&as_is) {
         out.push(as_is);
@@ -79,6 +83,11 @@ mod tests {
         assert_eq!(searches("NBA2K"), ["NBA2K"]);
         assert_eq!(searches("  The  LongDark "), ["The LongDark"]);
         assert_eq!(searches("osu!"), ["osu!"]);
+        assert_eq!(searches("Rocket League®"), ["Rocket League"]);
+        assert_eq!(
+            searches("Tom Clancy’s Rainbow Six® Siege"),
+            ["Tom Clancy's Rainbow Six Siege"]
+        );
         assert!(searches(" ").is_empty());
     }
 }

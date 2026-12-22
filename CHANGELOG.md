@@ -2,6 +2,13 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Epic games get their info**: description, pictures, trailers, requirements, reviews and news, found
+  by name on Steam, else on the App Store, PCGamingWiki and Wikipedia. Epic itself tells Ludrift little
+  more than the title. ⋯ → Game info… sets another name or a link, or turns it off.
+- **Games Steam no longer sells are found too**, such as Rocket League.
+
 ## 0.2.4 - 2026-12-23
 
 - **Games installed from their own installer keep the right size**: Ludrift measures them again each

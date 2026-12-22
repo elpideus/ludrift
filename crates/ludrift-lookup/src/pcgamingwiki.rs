@@ -9,8 +9,16 @@ use serde_json::Value;
 pub const NAME: &str = "PCGamingWiki";
 const API: &str = "https://www.pcgamingwiki.com/w/api.php";
 
+/// A game's page.
+#[derive(Debug, PartialEq)]
+pub struct Page {
+    pub details: GameDetails,
+    /// Its Steam app id, also of a game Steam doesn't sell any more: its search leaves those out.
+    pub steam_id: Option<String>,
+}
+
 /// The page of the game with exactly this name; `search` is how it's searched for.
-pub fn find(name: &str, search: &str, get: &Get) -> Result<Option<GameDetails>, String> {
+pub fn find(name: &str, search: &str, get: &Get) -> Result<Option<Page>, String> {
     let found = json(get(&format!(
         "{API}?action=opensearch&search={}&limit=10&format=json",
         encode(search)
@@ -30,7 +38,7 @@ pub fn find(name: &str, search: &str, get: &Get) -> Result<Option<GameDetails>, 
     ))?)?;
     Ok(page["parse"]["wikitext"]["*"]
         .as_str()
-        .and_then(|text| details(title, text)))
+        .and_then(|text| page_of(title, text)))
 }
 
 fn json(answer: Option<String>) -> Result<Value, String> {
@@ -42,7 +50,7 @@ fn json(answer: Option<String>) -> Result<Value, String> {
 }
 
 /// What a page tells. `None`: it isn't a game's.
-fn details(title: &str, text: &str) -> Option<GameDetails> {
+fn page_of(title: &str, text: &str) -> Option<Page> {
     let text = without_notes(text);
     let game = templates(&text, "Infobox game").into_iter().next()?;
     let rows = |row: &str| templates(&text, &format!("Infobox game/row/{row}"));
@@ -68,7 +76,7 @@ fn details(title: &str, text: &str) -> Option<GameDetails> {
         .iter()
         .find(|r| r.field("OSfamily").as_deref() == Some("Windows"))
         .or(needs.first());
-    Some(GameDetails {
+    let details = GameDetails {
         title: Some(title.to_string()),
         kind: Some("game".into()),
         developers: names("developer"),
@@ -90,6 +98,12 @@ fn details(title: &str, text: &str) -> Option<GameDetails> {
             ),
         }],
         ..Default::default()
+    };
+    Some(Page {
+        details,
+        steam_id: game
+            .field("steam appid")
+            .filter(|id| id.chars().all(|c| c.is_ascii_digit())),
     })
 }
 
@@ -295,6 +309,7 @@ pub(crate) const SAMPLE: &str = "{{state|postdev}}
 {{Infobox game/row/date|Windows| December 14, 2026<ref name=\"v\"/>}}
 |taxonomy     =
 {{Infobox game/row/taxonomy/genres            | Action, RPG | ref= }}
+|steam appid  = 
 |official site= https://quest.example.com/home?a=1
 |igdb         = <!-- Only needs to be set if there is no IGDB reception row -->
 }}
@@ -348,9 +363,11 @@ mod tests {
     #[test]
     fn a_games_page_reads() {
         let get = |url: &str| Ok(sample_answer(url));
-        let d = find("ExampleQuest", "Example Quest", &get)
+        let page = find("ExampleQuest", "Example Quest", &get)
             .unwrap()
             .unwrap();
+        assert_eq!(page.steam_id, None);
+        let d = page.details;
         assert_eq!(d.title.as_deref(), Some("Example Quest"));
         assert_eq!(d.developers, ["Example Studio"]);
         // the one for the whole world
@@ -380,12 +397,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_tells_its_steam_app() {
+        let id = |field: &str| {
+            page_of("X", &format!("{{{{Infobox game|steam appid = {field}}}}}"))
+                .unwrap()
+                .steam_id
+        };
+        assert_eq!(id("252950").as_deref(), Some("252950"));
+        assert_eq!(id("<!-- none -->"), None);
+        assert_eq!(id("../1"), None);
+    }
+
+    #[test]
     fn another_game_or_another_page_is_none() {
         let get = |url: &str| Ok(sample_answer(url));
         assert_eq!(find("Example", "Example", &get).unwrap(), None);
-        assert_eq!(details("Glossary", "Words about {{p|game}}"), None);
+        assert_eq!(page_of("Glossary", "Words about {{p|game}}"), None);
         // a template without its end
-        assert_eq!(details("X", "{{Infobox game|cover = {{a}}"), None);
+        assert_eq!(page_of("X", "{{Infobox game|cover = {{a}}"), None);
         assert!(find("X", "X", &|_| Ok(Some("<html>".into()))).is_err());
     }
 }

@@ -122,8 +122,8 @@ it with `r.store(…)` in its `register()`. The library module reads every regis
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.
 
-A store with no pages of its own says so with `has_pages()` (Twintail's). For its games and the user's
-own, `game.details` asks `lookup.find` (`ludrift-lookup`) by name. What it was found to be goes with the
+A store with no pages of its own, or only a line about its games, says so with `has_pages()`
+(Twintail's, Epic's; what it does tell fills in what isn't found). For its games and the user's own, `game.details` asks `lookup.find` (`ludrift-lookup`) by name. What it was found to be goes with the
 game: `game.copies` answers `ludrift_core::Subject`, whose `title()` and `steam_id()` are what prices,
 scores and the verdict look for. Their trailers are `game.trailers` (`ludrift-buying/src/trailers.rs`:
 which of YouTube's are official), asked by the page after the details; a `Trailer` on YouTube has

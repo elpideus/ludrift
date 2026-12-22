@@ -1,8 +1,9 @@
 //! What's known about a game that no store of the user's has a page of: one they added themselves, one
-//! of Twintail's. It's found by its name, and only by its whole name: a page about another game is
-//! worse than none.
+//! of Twintail's, one of Epic's (which tells little more than its name). It's found by its name, and
+//! only by its whole name: a page about another game is worse than none.
 //!
-//! - **Steam** first (`storefront.search`): when it has the game, its page tells everything.
+//! - **Steam** first (`storefront.search`): when it has the game, its page tells everything. Games it
+//!   doesn't sell any more keep their page, but its search leaves them out: PCGamingWiki knows it.
 //! - Else the **App Store** (description, pictures, genres, players' rating) and **PCGamingWiki**
 //!   (developer, publisher, release date on PC, requirements, site) together, and **Wikipedia** for
 //!   the description when the App Store doesn't have the game.
@@ -36,8 +37,13 @@ const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// Fetches an address: `Ok(None)` when it doesn't exist (404), `Err` when the site doesn't answer.
 type Get<'a> = dyn Fn(&str) -> Result<Option<String>, String> + 'a;
-/// Searches Steam: (app id, name).
-type Steam<'a> = dyn Fn(&str) -> Result<Vec<(String, String)>, String> + 'a;
+/// Steam, as far as it's asked here.
+trait Steam {
+    /// The games a search finds: (app id, name).
+    fn search(&self, term: &str) -> Result<Vec<(String, String)>, String>;
+    /// Whether it has a page of this app.
+    fn has_page(&self, id: &str) -> Result<bool, String>;
+}
 
 type Answer = Result<Option<Known>, String>;
 
@@ -148,7 +154,7 @@ type Session = HashMap<PathBuf, Arc<Mutex<Option<(Instant, Answer)>>>>;
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 /// The game with this name (or this page), from the session, the cache or the sites.
-fn find(ask: &Ask, dir: &Path, steam: &Steam, get: &Get) -> Answer {
+fn find(ask: &Ask, dir: &Path, steam: &dyn Steam, get: &Get) -> Answer {
     let file = dir.join(ask.file());
     let slot = SESSION
         .lock()
@@ -186,8 +192,11 @@ fn find(ask: &Ask, dir: &Path, steam: &Steam, get: &Get) -> Answer {
 }
 
 /// Asks the sites. Also tells whether every one it needed answered.
-fn look(ask: &Ask, steam: &Steam, get: &Get) -> (Answer, bool) {
+fn look(ask: &Ask, steam: &dyn Steam, get: &Get) -> (Answer, bool) {
     let mut errors: Vec<String> = Vec::new();
+    let on_wiki = |name: &str, errors: &mut Vec<String>| {
+        first(name, errors, |search| pcgamingwiki::find(name, search, get))
+    };
     let known = match ask {
         Ask::Steam(id) => {
             return (
@@ -202,7 +211,8 @@ fn look(ask: &Ask, steam: &Steam, get: &Get) -> (Answer, bool) {
         Ask::AppStore(id) => match appstore::by_id(id, get) {
             Ok(Some(d)) => {
                 let title = d.title.clone().unwrap_or_default();
-                together(&title, Some(d), true, get, &mut errors)
+                let wiki = on_wiki(&title, &mut errors).map(|p| p.details);
+                together(&title, Some(d), true, wiki, get, &mut errors)
             }
             Ok(None) => None,
             Err(e) => {
@@ -212,9 +222,27 @@ fn look(ask: &Ask, steam: &Steam, get: &Get) -> (Answer, bool) {
         },
         Ask::Name(name) => {
             let on_steam = first(name, &mut errors, |search| {
-                Ok(steam(search)?
+                Ok(steam
+                    .search(search)?
                     .into_iter()
                     .find(|(_, n)| names::same(n, name)))
+            });
+            let wiki = match on_steam {
+                Some(_) => None,
+                None => on_wiki(name, &mut errors),
+            };
+            // one its search doesn't show
+            let on_steam = on_steam.or_else(|| {
+                let page = wiki.as_ref()?;
+                let id = page.steam_id.clone()?;
+                match steam.has_page(&id) {
+                    Ok(true) => Some((id, page.details.title.clone()?)),
+                    Ok(false) => None,
+                    Err(e) => {
+                        errors.push(e);
+                        None
+                    }
+                }
             });
             match on_steam {
                 Some((id, title)) => Some(Known {
@@ -226,7 +254,7 @@ fn look(ask: &Ask, steam: &Steam, get: &Get) -> (Answer, bool) {
                     let d = first(name, &mut errors, |search| {
                         appstore::find(name, search, get)
                     });
-                    together(name, d, false, get, &mut errors)
+                    together(name, d, false, wiki.map(|p| p.details), get, &mut errors)
                 }
             }
         }
@@ -266,10 +294,10 @@ fn together(
     name: &str,
     app: Option<GameDetails>,
     sure: bool,
+    wiki: Option<GameDetails>,
     get: &Get,
     errors: &mut Vec<String>,
 ) -> Option<Known> {
-    let wiki = first(name, errors, |search| pcgamingwiki::find(name, search, get));
     let app = app.filter(|d| sure || is_the_game(d, wiki.as_ref()));
     let described = app.as_ref().is_some_and(|d| d.description.is_some());
     let article = match described {
@@ -346,25 +374,38 @@ fn cache_dir() -> PathBuf {
     ludrift_core::dirs::cache().join("lookup")
 }
 
-/// Steam's search, when this Ludrift has it.
-fn search_steam(cx: &Context, term: &str) -> Result<Vec<(String, String)>, String> {
-    if cx.engine().action("storefront.search").is_none() {
-        return Ok(Vec::new());
+/// This Ludrift's Steam, when it has it.
+struct OnSteam<'a, 'b>(&'a Context<'b>);
+
+impl Steam for OnSteam<'_, '_> {
+    fn search(&self, term: &str) -> Result<Vec<(String, String)>, String> {
+        if self.0.engine().action("storefront.search").is_none() {
+            return Ok(Vec::new());
+        }
+        let found = self
+            .0
+            .call("storefront.search", json!({ "term": term }))
+            .map_err(|e| e.to_string())?;
+        Ok(found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| {
+                Some((
+                    i["app_id"].as_str()?.to_string(),
+                    i["name"].as_str()?.to_string(),
+                ))
+            })
+            .collect())
     }
-    let found = cx
-        .call("storefront.search", json!({ "term": term }))
-        .map_err(|e| e.to_string())?;
-    Ok(found
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|i| {
-            Some((
-                i["app_id"].as_str()?.to_string(),
-                i["name"].as_str()?.to_string(),
-            ))
-        })
-        .collect())
+
+    /// The store keeps the page: whoever shows it next has it at once.
+    fn has_page(&self, id: &str) -> Result<bool, String> {
+        match self.0.engine().store("steam") {
+            Some(steam) => Ok(steam.details(id)?.is_some()),
+            None => Ok(false),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -392,7 +433,7 @@ impl Module for LookupModule {
             Safety::Reads,
             |cx, i: FindInput| {
                 let ask = Ask::read(&i.name).map_err(ActionError::BadInput)?;
-                find(&ask, &cache_dir(), &|term| search_steam(cx, term), &fetch)
+                find(&ask, &cache_dir(), &OnSteam(cx), &fetch)
                     .map_err(ActionError::Failed)
             },
         ));
@@ -403,6 +444,16 @@ impl Module for LookupModule {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// A Steam whose search a function answers. It has the page of app 7 only.
+    impl<F: Fn(&str) -> Result<Vec<(String, String)>, String>> Steam for F {
+        fn search(&self, term: &str) -> Result<Vec<(String, String)>, String> {
+            self(term)
+        }
+        fn has_page(&self, id: &str) -> Result<bool, String> {
+            Ok(id == "7")
+        }
+    }
 
     fn no_steam(_: &str) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
@@ -471,6 +522,30 @@ mod tests {
             .unwrap();
         assert_eq!(known.on_steam.as_deref(), Some("2"));
         assert_eq!(known.title, "Example Quest™");
+    }
+
+    #[test]
+    fn a_game_steam_only_keeps_the_page_of_is_found_there() {
+        let wiki = |id: &'static str| {
+            move |url: &str| {
+                assert!(!url.contains("wikipedia"), "{url}");
+                Ok(sites(url)?
+                    .map(|a| a.replace("|steam appid  = ", &format!("|steam appid  = {id}"))))
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let known = find(&name("Example Quest®"), dir.path(), &no_steam, &wiki("7"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(known.on_steam.as_deref(), Some("7"));
+        assert_eq!(known.title, "Example Quest");
+        // a page that's gone: what the other sites tell
+        let dir = tempfile::tempdir().unwrap();
+        let known = find(&name("Example Quest®"), dir.path(), &no_steam, &wiki("8"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(known.on_steam, None);
+        assert!(known.details.description.is_some());
     }
 
     #[test]

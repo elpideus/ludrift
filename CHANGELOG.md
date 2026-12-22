@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.3 - 2026-12-22
 
 - **Games you add yourself show their official trailers** in Media, first, and play them there. From
   YouTube: the game's or its makers' own channel. Twintail's games too.

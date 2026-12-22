@@ -5306,7 +5306,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ashpd",
  "env_logger",
@@ -5334,7 +5334,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-buying"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5348,7 +5348,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5360,7 +5360,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-clips"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "schemars",
@@ -5371,7 +5371,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "schemars",
@@ -5384,7 +5384,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-detect"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "serde",
@@ -5392,7 +5392,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-downloads"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5406,7 +5406,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-installers"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "inno",
  "memmap2",
@@ -5419,7 +5419,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-ipc"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "serde",
@@ -5429,7 +5429,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-library"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "image",
  "libc",
@@ -5448,7 +5448,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-lookup"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "schemars",
@@ -5460,7 +5460,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-mcp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "ludrift-ipc",
@@ -5472,7 +5472,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-migrate"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "ludrift-library",
@@ -5487,7 +5487,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-modules"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-buying",
  "ludrift-clips",
@@ -5511,7 +5511,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-prices"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "schemars",
@@ -5523,7 +5523,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-run"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5536,7 +5536,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-runtimes"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5551,7 +5551,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-settings"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5571,7 +5571,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-shortcuts"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "image",
  "ludrift-core",
@@ -5584,7 +5584,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-signin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "tao",
@@ -5593,14 +5593,14 @@ dependencies = [
 
 [[package]]
 name = "ludrift-steam"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "ludrift-store-epic"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "ludrift-runtimes",
@@ -5612,7 +5612,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-store-gog"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "ludrift-runtimes",
@@ -5625,7 +5625,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-store-steam"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5641,7 +5641,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-store-twintail"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ludrift-core",
  "ludrift-runtimes",
@@ -5653,7 +5653,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-update"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5669,7 +5669,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-verdict"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "ludrift-core",
@@ -5682,7 +5682,7 @@ dependencies = [
 
 [[package]]
 name = "ludrift-video"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gstreamer",
  "gstreamer-app",

@@ -2,15 +2,12 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.2 - 2026-12-22
 
 - **Games you add yourself get their info**: description, pictures, requirements and links, found by
   name on Steam, the App Store, PCGamingWiki and Wikipedia. Twintail's games too. ⋯ → Game info… sets
   another name or a link, or turns it off.
 - **"No anti-cheat known"** replaces "No anti-cheat": it only means AreWeAntiCheatYet lists none.
-
-## 0.2.1 - 2026-12-22
-
 - **DLSS and XeSS are found in more games**: Unreal games that keep them deep in their plugins, and
   games installed inside a launcher's folder, no longer show those settings as unavailable.
 

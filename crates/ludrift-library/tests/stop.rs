@@ -114,7 +114,8 @@ fn install_and_stop(engine: &std::sync::Arc<Engine>, discard: bool) {
 #[test]
 fn a_stopped_install_keeps_or_deletes_what_it_downloaded() {
     let d = tempfile::tempdir().unwrap();
-    for what in ["CONFIG", "DATA", "CACHE", "STATE"] {
+    // (RUNTIME too: installs wait while a game runs, and one may be running on this PC)
+    for what in ["CONFIG", "DATA", "CACHE", "STATE", "RUNTIME"] {
         unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), d.path().join(what)) };
     }
     let library = d.path().join("Games");

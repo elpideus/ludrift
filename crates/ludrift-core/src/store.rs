@@ -277,7 +277,7 @@ pub struct Offer {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Trailer {
     pub name: String,
-    /// An HLS (or DASH) stream URL.
+    /// An HLS (or DASH) stream URL. Empty for one on YouTube.
     pub stream: String,
     pub thumbnail: Option<String>,
     /// The whole trailer as one file, when the store gives one (Steam's answers no longer do).
@@ -290,6 +290,9 @@ pub struct Trailer {
     pub preview_mp4: Option<String>,
     #[serde(default)]
     pub preview_webm: Option<String>,
+    /// Its page on YouTube, when that's where it is: `videos.stream` says what to play for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub youtube: Option<String>,
 }
 
 /// One way a store starts an installed game: the game itself, its editor, another graphics mode.

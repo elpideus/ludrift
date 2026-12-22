@@ -51,7 +51,9 @@ impl Shell {
     /// Shows a video over the window and asks what to play for it.
     pub(crate) fn watch(&mut self, video: Video, cx: &mut Context<Self>) {
         // one thing with sound at a time: a trailer in the media stops
-        self.trailer = None;
+        if self.trailer.take().is_some() {
+            self.library.update(cx, |l, _| l.media_playing = false);
+        }
         self.watching = Some(Watching {
             video,
             state: State::Asking,

@@ -272,6 +272,15 @@
   - Checked with real lookups in a throwaway library, off-screen: Silver Palace (added as
     "SilverPalace"), Genshin Impact, League of Legends, Minecraft, osu!; Hollow Knight and Arknights:
     Endfield through Steam; a made-up name finds nothing. Not yet seen in the installed Ludrift.
+- **Their official trailers** (`game trailers`) lead the media, up to 4, and play in place like a
+  store's. They come from YouTube: from the game's or its makers' verified channel and the consoles'
+  own, else a small game's unverified channel, else the press's copy of an "official trailer". Ones
+  about the whole game come before a character's or an update's; sequels, films, regional channels and
+  fans' are left out. A game found on Steam has Steam's. They join the page a moment after it opens;
+  the picture you're looking at stays.
+  - Checked with real searches (Silver Palace, Genshin Impact, League of Legends, Minecraft, Punishing:
+    Gray Raven, Valorant, Roblox…; a made-up name finds none) and off-screen: Silver Palace's page, a
+    trailer playing in it, and YouTube out of reach. Not yet seen in the installed Ludrift.
 - **Several ways to start a game** (`ways`): an arrow beside Play when a game has more than one, and ⋯ →
   Ways to start…, which picks the one Play takes and adds your own: another program (a mod's starter, a
   tool), other arguments, or both, in the same prefix and with the game's settings.

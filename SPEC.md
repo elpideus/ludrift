@@ -426,6 +426,7 @@ Built on GSet's profiles, moved over from gset-profiles.
 - **IGDB:** users can add their own keys (optional). Store data works without them.
 - **Games no store has a page for** (added by hand, Twintail's): looked up by name on Steam, then the App
   Store with PCGamingWiki, then Wikipedia. No keys. The user can correct the name or turn it off per game.
+  Their official trailers come from YouTube.
 - **Lock images picked by hand** so bulk updates never replace them. **v1**
 - **Update all media:** a background task with a short notice. Progress, pause/cancel, resume after
   restart, slows down for rate limits, fetches only missing images by default.

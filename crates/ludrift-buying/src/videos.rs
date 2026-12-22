@@ -78,16 +78,13 @@ pub(crate) fn videos_with(
     get: &Get<'_>,
 ) -> Result<Vec<Video>, String> {
     let name = without_edition(name);
-    let words = plain(&name);
-    if words.is_empty() {
+    if plain(&name).is_empty() {
         return Err("No game name given.".to_string());
     }
     let mut found = Vec::new();
     let mut errors = Vec::new();
-    for (kind, search) in KINDS {
-        let file = cache_dir.join(format!("videos-{}-{kind}.json", words.replace(' ', "-")));
-        let query = format!("{} {search}", words);
-        match kept(&file, DAY, || search_page(&query, get)) {
+    for (kind, what) in KINDS {
+        match search(&name, what, cache_dir, get) {
             Ok(list) => found.push((kind, list)),
             Err(e) => errors.push(e),
         }
@@ -97,6 +94,18 @@ pub(crate) fn videos_with(
         return Err(errors.join(" "));
     }
     Ok(pick(&name, &found))
+}
+
+/// The real videos a search for a game and `what` ("trailer") finds, kept for a day.
+pub(crate) fn search(
+    name: &str,
+    what: &str,
+    cache_dir: &Path,
+    get: &Get<'_>,
+) -> Result<Vec<Video>, String> {
+    let query = format!("{} {what}", plain(name));
+    let file = cache_dir.join(format!("videos-{}.json", query.replace(' ', "-")));
+    kept(&file, DAY, || search_page(&query, get))
 }
 
 /// The real videos a search finds, in YouTube's order (their kind not yet known).

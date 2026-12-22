@@ -2,6 +2,7 @@
 //!
 //! - `game.players`: how many play it now and over its life (Steam, SteamCharts).
 //! - `game.videos`: "before you buy" videos, trailers, gameplay and reviews (YouTube's search page).
+//! - `game.trailers`: its official ones: its store's, else its makers' on YouTube.
 //! - `videos.stream`: what Ludrift's own player plays for one of them (yt-dlp, Ludrift's own copy).
 //! - `game.critics`: Steam's players' score, all time and recent, and Metacritic's critics' and
 //!   users' scores.
@@ -19,9 +20,12 @@
 mod critics;
 mod players;
 mod stream;
+mod trailers;
 mod videos;
 
-use ludrift_core::{ActionError, Context, Module, ModuleInfo, Registrar, Safety, Subject, action};
+use ludrift_core::{
+    ActionError, Context, GameDetails, Module, ModuleInfo, Registrar, Safety, Subject, action,
+};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,6 +36,7 @@ use std::time::{Duration, SystemTime};
 pub use critics::critics;
 pub use players::players;
 pub use stream::stream;
+pub use trailers::trailers;
 pub use videos::videos;
 
 /// Sent with every request: names the program, nothing about the user.
@@ -297,6 +302,25 @@ impl Module for BuyingModule {
             |cx, i: GameInput| {
                 let g = game(cx, &i.game)?;
                 videos(&g.name, &cache_dir()).map_err(ActionError::failed)
+            },
+        ));
+        r.action(action(
+            "game.trailers",
+            "Lists a game's official trailers: its store page's, else the ones its makers have on YouTube, up to 4 (uses the network).",
+            Safety::Reads,
+            |cx, i: GameInput| {
+                let g = game(cx, &i.game)?;
+                // a game that isn't in the library has no details: its name alone then
+                let details: GameDetails = cx
+                    .call("game.details", json!({ "game": i.game }))
+                    .ok()
+                    .and_then(|d| serde_json::from_value(d).ok())
+                    .unwrap_or_default();
+                if !details.trailers.is_empty() {
+                    return Ok(details.trailers);
+                }
+                let makers = [details.developers, details.publishers].concat();
+                trailers(&g.name, &makers, &cache_dir()).map_err(ActionError::failed)
             },
         ));
         r.action(action(

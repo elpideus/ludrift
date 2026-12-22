@@ -6,7 +6,9 @@
 
 use crate::i18n::{t, tf};
 use gpui_kit::Context;
-use ludrift_core::{Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery};
+use ludrift_core::{
+    Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery, Trailer,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -997,8 +999,9 @@ impl Library {
                 "game.details",
                 game.clone(),
                 cx,
-                move |this, result: Result<Option<GameDetails>, String>, _| {
+                move |this, result: Result<Option<GameDetails>, String>, cx| {
                     this.details.insert(id, result.ok().flatten());
+                    this.want_trailers(id, cx);
                 },
             );
         }
@@ -1026,6 +1029,51 @@ impl Library {
             self.call("game.dlc", game, cx, move |this, r, _| {
                 this.buying.dlc.insert(id, Some(r));
             });
+        }
+    }
+
+    /// The official trailers of a game that no store of yours has a page of (its details name the
+    /// sites they're from), when those have none: they join its media once they're found.
+    fn want_trailers(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(Some(d)) = self.details.get(&id) else {
+            return;
+        };
+        if d.pages.is_empty() || !d.trailers.is_empty() {
+            return;
+        }
+        let of = d.title.clone();
+        self.call(
+            "game.trailers",
+            serde_json::json!({ "game": reference(id) }),
+            cx,
+            move |this, result: Result<Vec<Trailer>, String>, _| {
+                // it may have been looked up as another game meanwhile
+                if let Some(Some(d)) = this.details.get(&id)
+                    && d.title == of
+                {
+                    this.add_trailers(id, result.unwrap_or_default());
+                }
+            },
+        );
+    }
+
+    /// Puts trailers before a game's pictures. The picture someone is looking at stays.
+    pub fn add_trailers(&mut self, id: i64, trailers: Vec<Trailer>) {
+        let Some(Some(d)) = self.details.get_mut(&id) else {
+            return;
+        };
+        let n = trailers.len();
+        if n == 0 || !d.trailers.is_empty() {
+            return;
+        }
+        let pictures = !d.screenshots.is_empty();
+        d.trailers = trailers;
+        if self.current() == Some(id) && pictures {
+            let looking = self.media_hover || self.lightbox.is_some();
+            self.screenshot = shown_after(self.screenshot, n, looking);
+            if let Some(l) = &mut self.lightbox {
+                *l = self.screenshot;
+            }
         }
     }
 
@@ -1828,9 +1876,22 @@ pub fn date(secs: i64) -> String {
     )
 }
 
+/// Which media item shows once `new` trailers came before the pictures: the same picture as before,
+/// or the first trailer when the page had only just opened and nobody was `looking` at it.
+fn shown_after(shown: usize, new: usize, looking: bool) -> usize {
+    if shown > 0 || looking { shown + new } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trailers_dont_take_a_picture_away() {
+        assert_eq!(shown_after(0, 4, false), 0);
+        assert_eq!(shown_after(0, 4, true), 4);
+        assert_eq!(shown_after(2, 4, false), 6);
+    }
 
     #[test]
     fn readable_numbers() {

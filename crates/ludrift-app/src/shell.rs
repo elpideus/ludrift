@@ -13,7 +13,7 @@ use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{keys, pages, panels, theme};
+use crate::{keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -222,9 +222,14 @@ pub struct Shell {
 pub(crate) struct Trailer {
     pub game: i64,
     pub item: usize,
-    pub view: Entity<VideoView>,
+    pub state: watch::State,
     pub ratio: Option<f32>,
-    _events: Subscription,
+    /// Its picture, while it loads.
+    still: Option<String>,
+    /// Its page, for one on YouTube.
+    pub youtube: Option<String>,
+    /// Asked again for fresh addresses already.
+    retried: bool,
 }
 
 impl Shell {
@@ -1476,11 +1481,79 @@ impl Shell {
             .and_then(|d| d.trailers.get(trailer))
             .cloned();
         let Some(t) = found else { return };
+        if let Some(page) = &t.youtube
+            && !crate::video::supported()
+        {
+            pages::open(page);
+            return;
+        }
+        let still = t.thumbnail.filter(|p| !p.starts_with("http"));
+        let state = match t.youtube {
+            Some(_) => watch::State::Asking,
+            None => self.trailer_player(t.stream, still.clone(), cx),
+        };
+        self.trailer = Some(Trailer {
+            game,
+            item,
+            state,
+            ratio: None,
+            still,
+            youtube: t.youtube,
+            retried: false,
+        });
+        self.ask_trailer(false, cx);
+        cx.notify();
+    }
+
+    /// Asks what to play for the trailer, when it's on YouTube (`fresh`: not from the cache). The
+    /// media waits meanwhile.
+    fn ask_trailer(&mut self, fresh: bool, cx: &mut Context<Self>) {
+        let Some(page) = self.trailer.as_ref().and_then(|t| t.youtube.clone()) else {
+            return;
+        };
+        self.library.update(cx, |l, _| l.media_playing = true);
+        let engine = self.library.read(cx).engine().clone();
+        let input = serde_json::json!({ "url": page, "fresh": fresh });
+        crate::data::call(
+            &engine,
+            "videos.stream",
+            input,
+            cx,
+            move |this: &mut Shell, result: Result<ludrift_core::VideoStream, String>, cx| {
+                // another item, game or page meanwhile
+                let asked = this.trailer.as_ref().filter(|t| {
+                    t.youtube.as_ref() == Some(&page) && matches!(t.state, watch::State::Asking)
+                });
+                let Some(still) = asked.map(|t| t.still.clone()) else {
+                    return;
+                };
+                let state = match result {
+                    Ok(stream) => this.trailer_player(stream.url, still, cx),
+                    Err(why) => {
+                        this.library.update(cx, |l, _| l.media_playing = false);
+                        watch::State::Failed(why)
+                    }
+                };
+                if let Some(t) = &mut this.trailer {
+                    t.state = state;
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// A trailer's player, playing.
+    fn trailer_player(
+        &mut self,
+        stream: String,
+        still: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> watch::State {
         let mut setup = VideoSetup::trailer();
-        if let Some(still) = t.thumbnail.filter(|p| !p.starts_with("http")) {
+        if let Some(still) = still {
             setup = setup.with_poster(still);
         }
-        let view = cx.new(|cx| VideoView::new(t.stream, setup, cx));
+        let view = cx.new(|cx| VideoView::new(stream, setup, cx));
         view.update(cx, |v, cx| v.play(cx));
         let events = cx.subscribe(&view, |this, _, e: &VideoEvent, cx| match e {
             VideoEvent::Playing(on) => {
@@ -1500,18 +1573,27 @@ impl Shell {
                 }
                 cx.notify();
             }
-            VideoEvent::Failed(_) => {
+            VideoEvent::Failed(why) => {
                 this.library.update(cx, |l, _| l.media_playing = false);
+                // (the view itself says why a store's can't play)
+                let Some(t) = this.trailer.as_mut().filter(|t| t.youtube.is_some()) else {
+                    return;
+                };
+                if t.retried {
+                    t.state = watch::State::Failed(why.clone());
+                } else {
+                    // YouTube's addresses ran out or follow another connection: fresh ones
+                    t.retried = true;
+                    t.state = watch::State::Asking;
+                    this.ask_trailer(true, cx);
+                }
+                cx.notify();
             }
         });
-        self.trailer = Some(Trailer {
-            game,
-            item,
+        watch::State::Playing {
             view,
-            ratio: None,
             _events: events,
-        });
-        cx.notify();
+        }
     }
 
     /// A trailer stops when its item isn't shown any more (another item, game or page); the

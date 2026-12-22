@@ -568,6 +568,7 @@ pub fn parse(entry: &Value) -> Option<GameDetails> {
                             webm: file("webm"),
                             preview_mp4: preview("mp4"),
                             preview_webm: preview("webm"),
+                            youtube: None,
                         })
                     })
                     .collect()

@@ -7,6 +7,7 @@ use crate::i18n::{t, tf};
 use crate::play::State;
 use crate::shell::Shell;
 use crate::theme;
+use crate::watch;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -1682,6 +1683,14 @@ impl MediaItem {
             MediaItem::Picture(p) => Some(p),
         }
     }
+
+    /// Which of the game's trailers it is.
+    pub fn trailer(&self) -> Option<usize> {
+        match self {
+            MediaItem::Video { index, .. } => Some(*index),
+            MediaItem::Picture(_) => None,
+        }
+    }
 }
 
 /// A game's media, as the store's page has them: trailers first, then screenshots.
@@ -1741,6 +1750,37 @@ fn play_mark(size: f32) -> impl IntoElement {
                         .text_color(gpui_kit::rgb(0xffffff)),
                 ),
         )
+}
+
+/// What a trailer waits for, or why it can't play, over its picture; with its page to open.
+fn over_picture(text: impl Into<SharedString>, page: Option<String>) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_6()
+        .bg(Rgba {
+            a: 0.7,
+            ..gpui_kit::rgb(0x000000)
+        })
+        .text_sm()
+        .text_center()
+        .text_color(gpui_kit::rgb(0xffffff))
+        .child(text.into())
+        .children(page.map(|page| {
+            Button::new("media-youtube")
+                .small()
+                .icon(Icon::new(Lucide::ExternalLink))
+                .label(t("watch-on-youtube"))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    open(&page);
+                })
+        }))
 }
 
 /// How the media lays out in `room` (the card's inner width) with `count` items: the shown one
@@ -1899,8 +1939,25 @@ pub(crate) fn media(
             hover.update(cx, |l, _| l.media_hover = on).ok();
         })
         .map(|d| match (item, playing) {
-            // the trailer, playing in place: its own clicks and controls
-            (_, Some(t)) => d.child(t.view.clone()),
+            (_, Some(playing)) => match &playing.state {
+                // the trailer, playing in place: its own clicks and controls
+                watch::State::Playing { view, .. } => d.child(view.clone()),
+                // YouTube's: what to play for it is asked first
+                watch::State::Asking => d
+                    .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                    .child(over_picture(t("watch-asking"), None)),
+                // (a click tries again)
+                watch::State::Failed(why) => d
+                    .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                    .child(over_picture(why.clone(), playing.youtube.clone()))
+                    .when_some(item.trailer(), |d, index| {
+                        d.on_click(move |_, _, cx| {
+                            shell
+                                .update(cx, |s, cx| s.play_trailer(game, shown, index, cx))
+                                .ok();
+                        })
+                    }),
+            },
             // a trailer's picture: a click plays it here
             (MediaItem::Video { index, .. }, None) => {
                 let index = *index;
@@ -2030,10 +2087,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         .unwrap_or_default();
     let item = items.get(shown)?.clone();
     let count = items.len();
-    let trailer = match &item {
-        MediaItem::Video { index, .. } => Some(*index),
-        MediaItem::Picture(_) => None,
-    };
+    let trailer = item.trailer();
     let name = library.current_name().unwrap_or_default();
     let step = |forward: bool| {
         move |this: &mut Shell,

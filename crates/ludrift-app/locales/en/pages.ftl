@@ -153,7 +153,6 @@ pages-hardware-estimate = Hardware compared by estimate.
 ## Prices
 pages-prices = Prices
 pages-no-offers = No offers found.
-pages-all-sellers = All { $count } sellers on AllKeyShop
 pages-prices-from = Prices from AllKeyShop
 pages-official-stores = Official stores, from { $source }
 pages-lowest-ever = Lowest ever: { $price }

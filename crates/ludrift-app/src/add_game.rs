@@ -601,19 +601,17 @@ impl AddGame {
                         let words = build
                             .clone()
                             .unwrap_or_else(|| t("add-game-proton-default").into());
-                        menu = menu.item(
-                            controls::menu_choice(words, build == picked).on_click(
-                                move |_, _, cx| {
-                                    let build = build.clone();
-                                    entity
-                                        .update(cx, |this, cx| {
-                                            this.runtime = build;
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                },
-                            ),
-                        );
+                        menu = menu.item(controls::menu_choice(words, build == picked).on_click(
+                            move |_, _, cx| {
+                                let build = build.clone();
+                                entity
+                                    .update(cx, |this, cx| {
+                                        this.runtime = build;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            },
+                        ));
                     }
                     menu
                 })
@@ -972,7 +970,9 @@ impl AddGame {
         let row = div().flex().items_center().gap_2();
         let gap = || div().flex_1();
         match &self.step {
-            Step::Choose | Step::Reading { .. } => row.child(gap()).child(close(t("add-game-cancel"))),
+            Step::Choose | Step::Reading { .. } => {
+                row.child(gap()).child(close(t("add-game-cancel")))
+            }
             Step::Program(look) | Step::Installer(look) => {
                 let installs = matches!(self.step, Step::Installer(_));
                 // Ludrift only guesses about the installers it doesn't know
@@ -1130,13 +1130,7 @@ fn reading_shape(programs: bool) -> AnyElement {
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(18.))
-                .child(text(260.)),
-        )
+        .child(div().flex().items_center().h(px(18.)).child(text(260.)))
         .child(
             div()
                 .flex()

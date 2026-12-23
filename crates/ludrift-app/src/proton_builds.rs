@@ -697,10 +697,9 @@ impl ProtonBuilds {
             let found = match self.releases.get(&src.id) {
                 None | Some(Listed::Looking) => None,
                 Some(Listed::Failed(e)) => Some(vec![inner_note(e.clone(), theme::danger())]),
-                Some(Listed::Got(list)) if list.is_empty() => Some(vec![inner_note(
-                    t("proton-builds-none"),
-                    theme::text_dim(),
-                )]),
+                Some(Listed::Got(list)) if list.is_empty() => {
+                    Some(vec![inner_note(t("proton-builds-none"), theme::text_dim())])
+                }
                 Some(Listed::Got(list)) => {
                     let mut found = Vec::new();
                     for (n, r) in list.iter().enumerate() {

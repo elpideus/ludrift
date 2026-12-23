@@ -1249,18 +1249,13 @@ impl PrefsPanel {
                     .into_any_element(),
             );
         }
-        Some(group(Some(
-            help::rows().children(rows).into_any_element(),
-        )))
+        Some(group(Some(help::rows().children(rows).into_any_element())))
     }
 
     fn about(&self) -> Group {
         let prefs = ludrift_core::prefs::path().display().to_string();
         let name = |id: &'static str, label: &'static str| {
-            div()
-                .flex()
-                .child(Label::new(id, label))
-                .into_any_element()
+            div().flex().child(Label::new(id, label)).into_any_element()
         };
         let under = |id: &'static str, text: String| {
             controls::line(id, text)

@@ -599,53 +599,54 @@ impl Render for ProfileSettings {
             None => t("more-settings-profiles-never").into(),
         };
         let repository = l.repository.clone();
-        let rows = list.child(setting(
-            t("more-settings-profiles"),
-            state,
-            "",
-            controls::button("profiles-update")
-                .ghost()
-                .small()
-                .label(t("more-settings-profiles-update"))
-                .loading(self.busy)
-                .off(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
-        ))
-        .child(setting(
-            t("more-settings-profiles-auto"),
-            "",
-            t("more-settings-profiles-auto-what"),
-            controls::switch("profiles-auto")
-                .checked(l.automatic)
-                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
-        ))
-        .when(!l.waiting.is_empty() && !l.automatic, |d| {
-            let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
-            d.child(crate::help::note(
-                tf(
-                    "more-settings-profiles-waiting",
-                    &[("names", names.join(", ").into())],
-                ),
-                theme::accent(),
+        let rows = list
+            .child(setting(
+                t("more-settings-profiles"),
+                state,
+                "",
+                controls::button("profiles-update")
+                    .ghost()
+                    .small()
+                    .label(t("more-settings-profiles-update"))
+                    .loading(self.busy)
+                    .off(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
             ))
-        })
-        .child(setting(
-            t("more-settings-profiles-share"),
-            "",
-            t("more-settings-profiles-share-how"),
-            controls::button("profiles-repository")
-                .ghost()
-                .small()
-                .label(t("more-settings-profiles-open"))
-                .on_click(move |_, _, _| crate::pages::open(&repository)),
-        ))
-        .children(
-            self.note
-                .clone()
-                .map(|n| crate::help::note(n, theme::text_dim())),
-        )
-        .children(error_note(self.error.as_ref()))
-        .into_any_element();
+            .child(setting(
+                t("more-settings-profiles-auto"),
+                "",
+                t("more-settings-profiles-auto-what"),
+                controls::switch("profiles-auto")
+                    .checked(l.automatic)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
+            ))
+            .when(!l.waiting.is_empty() && !l.automatic, |d| {
+                let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
+                d.child(crate::help::note(
+                    tf(
+                        "more-settings-profiles-waiting",
+                        &[("names", names.join(", ").into())],
+                    ),
+                    theme::accent(),
+                ))
+            })
+            .child(setting(
+                t("more-settings-profiles-share"),
+                "",
+                t("more-settings-profiles-share-how"),
+                controls::button("profiles-repository")
+                    .ghost()
+                    .small()
+                    .label(t("more-settings-profiles-open"))
+                    .on_click(move |_, _, _| crate::pages::open(&repository)),
+            ))
+            .children(
+                self.note
+                    .clone()
+                    .map(|n| crate::help::note(n, theme::text_dim())),
+            )
+            .children(error_note(self.error.as_ref()))
+            .into_any_element();
         fade::swap("profile-rows", Some(rows), profiles_shape).into_any_element()
     }
 }

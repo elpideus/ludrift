@@ -20,12 +20,11 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba,
-    SharedString, WeakEntity, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
     relative,
 };
 use ludrift_core::GameDetails;
 use ludrift_core::playing::Look;
-use std::path::PathBuf;
 
 /// The Library page: the library column on the left, the selected game's details on the right
 /// (the layout of the drawing in SPEC.md section 7).
@@ -144,7 +143,7 @@ fn library_column(
     let total = library.games.len();
     let filtered = library.installed_only || library.favorites_only;
     let checking = library.checking > 0;
-    let body: AnyElement = if library.loading {
+    let body: AnyElement = if awaited(library) {
         div()
             .flex_1()
             .min_h_0()
@@ -155,9 +154,6 @@ fn library_column(
             .into_any_element()
     } else if let Some(error) = &library.error {
         message(t("pages-library-unreadable"), error)
-    } else if total == 0 && checking {
-        // the first start: no games until the stores answer
-        message(t("pages-checking-stores"), "")
     } else if total == 0 {
         div()
             .flex_1()
@@ -312,10 +308,16 @@ fn library_column(
                 .gap_2()
                 .text_xs()
                 .text_color(theme::text_dim())
-                .child(div().flex_1().min_w_0().truncate().child(summary))
-                .when(checking && total > 0, |d| d.child(checking_mark())),
+                .child(controls::line("summary", summary).flex_1())
+                .when(checking, |d| d.child(checking_mark())),
         )
         .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+}
+
+/// No games to show yet, but some may come: the library is being read, or it is the first start and
+/// the stores haven't answered.
+fn awaited(l: &Library) -> bool {
+    l.loading || (l.error.is_none() && l.games.is_empty() && l.checking > 0)
 }
 
 /// The stores are being asked for new games: the games shown stay usable meanwhile.
@@ -433,17 +435,15 @@ fn toggle(
     change: impl Fn(&mut Library) + 'static,
 ) -> PopupMenuItem {
     let library = library.clone();
-    PopupMenuItem::new(label)
-        .checked(checked)
-        .on_click(move |_, _, cx| {
-            library
-                .update(cx, |l, cx| {
-                    change(l);
-                    l.save_view();
-                    cx.notify();
-                })
-                .ok();
-        })
+    controls::menu_choice(label, checked).on_click(move |_, _, cx| {
+        library
+            .update(cx, |l, cx| {
+                change(l);
+                l.save_view();
+                cx.notify();
+            })
+            .ok();
+    })
 }
 
 /// The column's lines: group headings, rows of covers, or one line per game. Only the lines on
@@ -537,14 +537,16 @@ fn heading(
         )
         .child(
             div()
+                .min_w_0()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_dim())
                 .group_hover("heading", |s| s.text_color(theme::text()))
-                .child(label),
+                .child(controls::line("label", label)),
         )
         .child(
             div()
+                .flex_none()
                 .px_1p5()
                 .rounded_full()
                 .bg(theme::control())
@@ -607,22 +609,18 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
                 .flex()
                 .flex_col()
                 .child(
-                    div()
+                    controls::line("name", game.name.clone())
                         .text_sm()
-                        .truncate()
                         .text_color(if game.installed {
                             theme::text()
                         } else {
                             theme::text_dim()
-                        })
-                        .child(game.name.clone()),
+                        }),
                 )
                 .child(
-                    div()
+                    controls::line("playtime", data::playtime(game.playtime_minutes))
                         .text_xs()
-                        .text_color(theme::text_dim())
-                        .truncate()
-                        .child(data::playtime(game.playtime_minutes)),
+                        .text_color(theme::text_dim()),
                 ),
         )
         .when(game.favorite, |d| {
@@ -779,7 +777,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         .bg(theme::island());
     let library = shell.library.read(cx);
     let Some(game) = library.selected_game().cloned() else {
-        return area.child(if library.loading {
+        return area.child(if awaited(library) {
             shapes::page(wide)
         } else {
             message(t("pages-no-game-selected"), "")
@@ -2056,7 +2054,6 @@ pub(crate) fn media(
         .rounded_lg()
         .overflow_hidden()
         .bg(gpui_kit::rgb(0x000000))
-        .cursor_pointer()
         .on_hover(move |on: &bool, _, cx| {
             let on = *on;
             hover.update(cx, |l, _| l.media_hover = on).ok();
@@ -2074,7 +2071,7 @@ pub(crate) fn media(
                     .children(still(item))
                     .child(over_picture(why.clone(), playing.youtube.clone()))
                     .when_some(item.trailer(), |d, index| {
-                        d.on_click(move |_, _, cx| {
+                        d.cursor_pointer().on_click(move |_, _, cx| {
                             shell
                                 .update(cx, |s, cx| s.play_trailer(game, shown, index, cx))
                                 .ok();
@@ -2086,6 +2083,7 @@ pub(crate) fn media(
                 let index = *index;
                 d.children(still(item))
                     .child(play_mark(64.))
+                    .cursor_pointer()
                     .on_click(move |_, _, cx| {
                         shell
                             .update(cx, |s, cx| s.play_trailer(game, shown, index, cx))
@@ -2093,13 +2091,17 @@ pub(crate) fn media(
                     })
             }
             // a picture: a click shows it over the window
-            (MediaItem::Picture(_), None) => d.children(still(item)).on_click(move |_, _, cx| {
-                open.update(cx, |l, cx| {
-                    l.lightbox = Some(shown);
-                    cx.notify();
-                })
-                .ok();
-            }),
+            (MediaItem::Picture(_), None) => {
+                d.children(still(item))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        open.update(cx, |l, cx| {
+                            l.lightbox = Some(shown);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+            }
         })
         .when(count > 1, |d| {
             d.child(arrow("media-prev", IconName::ChevronLeft, true, prev))
@@ -2259,6 +2261,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             })
             .text_color(gpui_kit::rgb(0xffffff))
             .occlude()
+            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
             .child(
                 div()
@@ -2268,13 +2271,13 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .px_4()
                     .py_3()
                     .child(
-                        div()
+                        controls::line("name", name)
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_xs()
                             .text_color(gpui_kit::rgb(0xb0b0b0))
                             .child(format!("{} / {count}", shown + 1)),
@@ -2319,6 +2322,10 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .min_w_0()
                             // a click on the picture keeps it open; on a trailer's, plays it
                             // in the page
+                            .map(|d| match trailer {
+                                Some(_) => d.cursor_pointer(),
+                                None => d.cursor_default(),
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(index) = trailer {
@@ -2635,7 +2642,7 @@ fn news_tile(index: usize, n: &ludrift_core::News, library: WeakEntity<Library>)
                         .text_xs()
                         .text_color(theme::text_dim())
                         .child(who)
-                        .children(date.map(|d| div().child(format!("· {d}")))),
+                        .children(date.map(|d| div().flex_none().child(format!("· {d}")))),
                 )
                 .child(
                     div()
@@ -2692,7 +2699,7 @@ fn news_who(n: &ludrift_core::News) -> gpui_kit::Div {
             .child(Icon::new(Lucide::BadgeCheck).size(px(12.)))
             .child(t("pages-news-from-steam"))
     } else {
-        d.child(div().truncate().child(n.source.clone()))
+        d.child(controls::line("source", n.source.clone()))
     }
 }
 
@@ -2748,6 +2755,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                 ..gpui_kit::rgb(0x000000)
             })
             .occlude()
+            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
             .child(
                 div()
@@ -2763,6 +2771,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                     .border_color(theme::edge())
                     .shadow_lg()
                     // a click inside keeps it open
+                    .cursor_default()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
@@ -2776,7 +2785,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                             .text_xs()
                             .text_color(theme::text_dim())
                             .child(news_who(&n))
-                            .children(date.map(|d| div().child(format!("· {d}"))))
+                            .children(date.map(|d| div().flex_none().child(format!("· {d}"))))
                             .child(div().flex_1())
                             .child(
                                 controls::button("news-reader-site")
@@ -2924,8 +2933,8 @@ pub(crate) struct ReviewsShown {
     pub query: ludrift_core::ReviewQuery,
     /// Some were found once (so the filters stay when none match).
     pub has_reviews: bool,
-    /// Another page can be asked for.
-    pub more: bool,
+    /// Where the next page starts, when there is one to ask for.
+    pub more: Option<String>,
     pub error: Option<String>,
     /// They're being asked for.
     pub coming: bool,
@@ -2967,7 +2976,7 @@ impl ReviewsShown {
             reviews: l.reviews.get(&game).cloned().unwrap_or_default(),
             query: l.review_query.clone(),
             has_reviews: l.has_reviews.contains(&game),
-            more: l.review_cursor.contains_key(&game),
+            more: l.review_cursor.get(&game).cloned(),
             error: l.review_error.get(&game).cloned(),
             coming: l.coming.contains(&(game, data::Part::Reviews)),
             scores,
@@ -3158,14 +3167,7 @@ pub(crate) fn reviews_card(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .children((0..3).map(|_| {
-                    div()
-                        .p_3()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(theme::edge())
-                        .child(fade::lines(&[0.25, 1., 0.95, 0.7]))
-                }))
+                .children((0..3).map(|_| review_shape()))
                 .into_any_element()
         },
     );
@@ -3182,22 +3184,79 @@ pub(crate) fn reviews_card(
             .child(filters)
             .child(list)
             .children(empty)
-            .when(r.more, |d| {
+            .children(r.more.map(|cursor| MoreReviews {
+                game,
+                cursor,
+                two,
+                library: library.clone(),
+            })),
+    )
+}
+
+/// The shape of one review on its way.
+fn review_shape() -> gpui_kit::Div {
+    div()
+        .p_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme::edge())
+        .child(fade::lines(&[0.25, 1., 0.95, 0.7]))
+}
+
+/// "More reviews", and where the page it asked for will be until that page comes.
+#[derive(IntoElement)]
+struct MoreReviews {
+    game: i64,
+    /// Where the next page starts.
+    cursor: String,
+    /// Two columns of reviews.
+    two: bool,
+    library: WeakEntity<Library>,
+}
+
+impl RenderOnce for MoreReviews {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let MoreReviews {
+            game,
+            cursor,
+            two,
+            library,
+        } = self;
+        // the cursor last asked for: still the next one while that page is on its way (a new page
+        // brings a new cursor, or none)
+        let asked = window.use_keyed_state(("rv-asked", game as u64), cx, |_, _| None::<String>);
+        let coming = asked.read(cx).as_ref() == Some(&cursor);
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .when(coming, |d| {
                 d.child(
-                    div().flex().justify_center().child(
-                        controls::button(("rv-more", game as usize))
-                            .small()
-                            .icon(IconName::ChevronDown)
-                            .label(t("pages-more-reviews"))
-                            .on_click(move |_, _, cx| {
-                                library
-                                    .update(cx, |l, cx| l.load_reviews(game, true, cx))
-                                    .ok();
-                            }),
+                    div().flex().when(!two, |d| d.flex_col()).gap_3().children(
+                        (0..2).map(|_| review_shape().when(two, |d| d.flex_1().min_w_0())),
                     ),
                 )
-            }),
-    )
+            })
+            .child(
+                div().flex().justify_center().child(
+                    controls::button(("rv-more", game as usize))
+                        .small()
+                        .icon(IconName::ChevronDown)
+                        .label(t("pages-more-reviews"))
+                        .loading(coming)
+                        .when(coming, |b| b.cursor_default())
+                        .on_click(move |_, _, cx| {
+                            asked.update(cx, |asked, cx| {
+                                *asked = Some(cursor.clone());
+                                cx.notify();
+                            });
+                            library
+                                .update(cx, |l, cx| l.load_reviews(game, true, cx))
+                                .ok();
+                        }),
+                ),
+            )
+    }
 }
 
 /// How much of a long review shows before "Read more".
@@ -3539,6 +3598,7 @@ fn info_card(
                     div().flex_1().min_w_0().child(
                         Select::new(&shell.status)
                             .small()
+                            .cursor_pointer()
                             .placeholder(t("pages-not-played")),
                     ),
                 ),
@@ -3697,19 +3757,26 @@ pub(crate) fn links_line(
                             .hover(|s| s.bg(theme::hover()).border_color(theme::accent()))
                             .on_click(move |_, _, _| open(&url))
                             .child(match icon {
-                                Some(p) => img(PathBuf::from(p))
+                                Some(p) => fade::picture("favicon", Some(p))
+                                    .plain()
+                                    .fit(ObjectFit::Contain)
                                     .size(px(14.))
                                     .rounded_sm()
+                                    .or(globe())
                                     .into_any_element(),
-                                None => Icon::new(IconName::Globe)
-                                    .size(px(14.))
-                                    .text_color(theme::text_dim())
-                                    .into_any_element(),
+                                None => globe().into_any_element(),
                             })
                             .child(label)
                     })),
             ),
     )
+}
+
+/// A site without an icon of its own.
+fn globe() -> Icon {
+    Icon::new(IconName::Globe)
+        .size(px(14.))
+        .text_color(theme::text_dim())
 }
 
 /// Percent-encoding for a query value.
@@ -3861,13 +3928,9 @@ pub(crate) fn verdict_card(
                         .items_center()
                         .gap_1()
                         .text_xs()
-                        .child(div().flex_none().child(have))
+                        .child(controls::line("have", have).flex_none().max_w_full())
                         .children(target.map(|t| {
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(theme::text_dim())
-                                .child(format!("/ {t}"))
+                            controls::line("target", format!("/ {t}")).text_color(theme::text_dim())
                         }))
                         // held against the minimum: the recommended level is out of reach
                         .when(minimum, |d| {

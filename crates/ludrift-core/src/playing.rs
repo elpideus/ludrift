@@ -26,6 +26,21 @@ pub enum Phase {
     Ending,
 }
 
+/// What a running game's window does. A game can go on behind a window nobody sees: one that hung
+/// while it closed looks closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// It's on screen, or nothing is known of it (Wayland windows, Gamescope).
+    #[default]
+    Fine,
+    Minimised,
+    /// It doesn't answer, for a while now.
+    Stuck,
+    /// It's gone, and the game still runs.
+    Gone,
+}
+
 /// One play session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
@@ -43,6 +58,9 @@ pub struct Session {
     /// When its phase began (Unix seconds).
     #[serde(default)]
     pub since: u64,
+    /// What the game's window does, while it runs.
+    #[serde(default)]
+    pub look: Look,
 }
 
 impl Session {
@@ -65,6 +83,7 @@ impl Drop for Playing {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(mark(&self.dir, self.session.pid));
         let _ = std::fs::remove_file(stop_file(&self.dir, self.session.pid));
+        self.looks(Look::Fine);
     }
 }
 
@@ -78,6 +97,15 @@ impl Playing {
     pub fn phase(&mut self, phase: Phase) {
         self.session = self.session.now(phase);
         write(&self.dir, &self.session);
+    }
+
+    /// The game's window does this now. Kept beside the mark: whoever plays the game writes that one.
+    pub fn looks(&self, look: Look) {
+        let file = look_file(&self.dir, self.session.pid);
+        let _ = match look {
+            Look::Fine => std::fs::remove_file(file),
+            _ => std::fs::write(file, serde_json::to_vec(&look).unwrap_or_default()),
+        };
     }
 
     /// The phase it's at now, as whoever plays the game for it told ([`tell`]).
@@ -104,6 +132,10 @@ fn mark(dir: &Path, pid: u32) -> PathBuf {
 
 fn stop_file(dir: &Path, pid: u32) -> PathBuf {
     dir.join(format!("{pid}.stop"))
+}
+
+fn look_file(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{pid}.look"))
 }
 
 fn now_secs() -> u64 {
@@ -147,8 +179,10 @@ fn start_in(dir: PathBuf, game: Option<i64>, name: &str, store: &str) -> Playing
         store: store.into(),
         phase: Phase::Starting,
         since: now_secs(),
+        look: Look::Fine,
     };
     let _ = std::fs::remove_file(stop_file(&dir, session.pid));
+    let _ = std::fs::remove_file(look_file(&dir, session.pid));
     write(&dir, &session);
     Playing { dir, session }
 }
@@ -179,13 +213,19 @@ fn sessions_in(dir: &Path) -> Vec<Session> {
                 return None;
             }
             let pid = pid?;
-            // "123.stop" and "123.new" belong to 123's mark
+            // "123.stop", "123.look" and "123.new" belong to 123's mark
             if name != pid.to_string() {
                 return None;
             }
             let read = std::fs::read(e.path()).ok()?;
             let mut s: Session = serde_json::from_slice(&read).unwrap_or_default();
             s.pid = pid;
+            // only what the file beside it says: the mark can be written from an older session
+            s.look = std::fs::read(look_file(dir, pid))
+                .ok()
+                .filter(|_| s.phase == Phase::Running)
+                .and_then(|t| serde_json::from_slice(&t).ok())
+                .unwrap_or_default();
             Some(s)
         })
         .collect();
@@ -265,6 +305,24 @@ mod tests {
         assert!(playing.stop_asked());
         // the request isn't taken for a session
         assert_eq!(sessions_in(d.path()).len(), 1);
+    }
+
+    #[test]
+    fn what_the_window_does_is_told_while_it_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let mut playing = start_in(d.path().into(), Some(1), "A", "steam");
+        playing.phase(Phase::Running);
+        assert_eq!(sessions_in(d.path())[0].look, Look::Fine);
+        playing.looks(Look::Minimised);
+        // someone else writing the mark leaves it
+        let session = sessions_in(d.path()).remove(0);
+        write(d.path(), &session.now(Phase::Running));
+        let all = sessions_in(d.path());
+        assert_eq!((all.len(), all[0].look), (1, Look::Minimised));
+        write(d.path(), &session.now(Phase::Ending));
+        assert_eq!(sessions_in(d.path())[0].look, Look::Fine);
+        drop(playing);
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
     }
 
     #[test]

@@ -20,6 +20,9 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Steam's own window no longer keeps games from starting.** Closed, that Steam stayed in the background, and
   Play said it was busy. Ludrift closes it now, unless a game runs in it or it's downloading one: then it
   says which.
+- **A game that looks closed but still runs is told.** Some hang while they close: the window goes, the game
+  stays, and Ludrift only said "Running". Its page now says when a running game is minimised, isn't
+  responding or has no window, and a notice comes when it hangs unseen. Stop ends it.
 - **Deleting what a stopped Steam install downloaded deletes all of it.** Steam's record of it stayed, and the
   next install of that game failed at the end.
 - **Install takes a game from its store** when you also added it with your own installer.

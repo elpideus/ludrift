@@ -151,18 +151,24 @@ pub fn game_process(session: u32, steam: Option<&str>) -> Option<i32> {
     let app = steam.map(|id| format!("SteamAppId={id}"));
     processes(session)
         .into_iter()
-        .filter(|pid| {
-            app.as_ref().is_none_or(|app| {
-                std::fs::read(format!("/proc/{pid}/environ"))
-                    .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == app.as_bytes()))
-            })
-        })
-        .max_by_key(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/statm"))
-                .ok()
-                .and_then(|s| s.split(' ').nth(1)?.parse::<u64>().ok())
-                .unwrap_or(0)
-        })
+        .filter(|pid| app.as_ref().is_none_or(|app| carries(*pid, app)))
+        .max_by_key(|pid| resident(*pid))
+}
+
+/// How much memory a process of a session's game has, in pages; `None` when it isn't one. `steam` is
+/// as in [`game_process`].
+pub(crate) fn size_in_game(pid: i32, session: u32, steam: Option<&str>) -> Option<u64> {
+    let ours = carries(pid, &format!("{}={session}", ludrift_core::playing::ENV))
+        && steam.is_none_or(|id| carries(pid, &format!("SteamAppId={id}")));
+    ours.then(|| resident(pid))
+}
+
+/// The memory a process has, in pages.
+fn resident(pid: i32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/statm"))
+        .ok()
+        .and_then(|s| s.split(' ').nth(1)?.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Asks a session's game to close, or with `force` ends it. Gives how many processes there were.

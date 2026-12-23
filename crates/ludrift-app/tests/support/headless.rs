@@ -53,6 +53,8 @@ pub struct View {
     pub installers: Option<(&'static str, &'static str)>,
     /// The selected game's last start failed.
     pub failed: bool,
+    /// The selected game runs, and its window does this.
+    pub running: Option<ludrift_core::playing::Look>,
     /// The first few installed games have an update.
     pub updates: bool,
     /// "Which library?" is asked for a game to install (or with `moving`, to move).
@@ -520,6 +522,20 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 l.confirm_start = Some(l.selected.unwrap_or(0));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if let Some(look) = view.running {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.play.told(vec![ludrift_core::playing::Session {
+                    game: l.selected,
+                    phase: ludrift_core::playing::Phase::Running,
+                    look,
+                    ..Default::default()
+                }]);
                 cx.notify();
             })
         });

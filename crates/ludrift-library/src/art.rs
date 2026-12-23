@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The biggest picture Ludrift fetches.
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// The most memory an animated picture may take: the window keeps all its frames ready to draw.
+const MAX_FRAMES_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn cache_dir() -> PathBuf {
     ludrift_core::dirs::cache().join("art")
@@ -23,7 +25,7 @@ pub fn file_for(dir: &Path, url: &str) -> PathBuf {
     let ext = path
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| ["jpg", "jpeg", "png", "webp", "gif"].contains(&e.as_str()))
+        .filter(|e| ["jpg", "jpeg", "png", "webp", "gif", "webm"].contains(&e.as_str()))
         .unwrap_or_else(|| "img".into());
     dir.join(format!("{h:016x}.{ext}"))
 }
@@ -56,7 +58,7 @@ pub fn fetch(url: &str) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .new_agent();
     let mut resp = agent
@@ -66,9 +68,15 @@ pub fn fetch(url: &str) -> Result<PathBuf, String> {
     let mut bytes = Vec::new();
     resp.body_mut()
         .as_reader()
-        .take(MAX_BYTES)
+        .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("can't fetch {url}: {e}"))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!(
+            "{url} is larger than {} MB, the most Ludrift fetches for a picture.",
+            MAX_BYTES >> 20
+        ));
+    }
     if bytes.is_empty() {
         return Err(format!("{url}: empty"));
     }
@@ -76,6 +84,47 @@ pub fn fetch(url: &str) -> Result<PathBuf, String> {
     std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(file)
+}
+
+/// The frames of an animated WebP and the size of each; `None`: it isn't one.
+fn frames(bytes: &[u8]) -> Option<(u64, u64, u64)> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let number = |b: &[u8]| b.iter().rev().fold(0u64, |n, b| n << 8 | u64::from(*b));
+    let (mut at, mut size, mut count) = (12, None, 0);
+    while let Some(head) = bytes.get(at..at + 8) {
+        match &head[..4] {
+            // the canvas: its sides less one, three bytes each, after four of flags
+            b"VP8X" => {
+                let sides = bytes.get(at + 12..at + 18)?;
+                size = Some((number(&sides[..3]) + 1, number(&sides[3..]) + 1));
+            }
+            b"ANMF" => count += 1,
+            _ => {}
+        }
+        let long = number(&head[4..]) as usize;
+        at += 8 + long + long % 2;
+    }
+    let (width, height) = size?;
+    (count > 0).then_some((width, height, count))
+}
+
+/// Refuses an animated picture that would take too much memory to draw.
+pub fn check_weight(file: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let Some((width, height, count)) = frames(&bytes) else {
+        return Ok(());
+    };
+    let weight = width * height * 4 * count;
+    if weight <= MAX_FRAMES_BYTES {
+        return Ok(());
+    }
+    Err(format!(
+        "Too heavy to show: {count} frames of {width}×{height} take {} MB of memory. The most is {} MB.",
+        weight >> 20,
+        MAX_FRAMES_BYTES >> 20
+    ))
 }
 
 #[cfg(test)]
@@ -96,5 +145,31 @@ mod tests {
             "img"
         );
         assert!(fetch("http://example.com/x.jpg").is_err(), "only https");
+    }
+    /// An animated WebP's outline: its canvas, and frames with nothing in them.
+    fn webp(width: u32, height: u32, frames: usize) -> Vec<u8> {
+        let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0".to_vec();
+        for side in [width - 1, height - 1] {
+            b.extend(&side.to_le_bytes()[..3]);
+        }
+        for _ in 0..frames {
+            // an odd length: padded to an even one
+            b.extend(b"ANMF\x03\0\0\0abc\0");
+        }
+        b
+    }
+
+    #[test]
+    fn a_picture_with_too_many_frames_is_refused() {
+        assert_eq!(frames(&webp(600, 900, 66)), Some((600, 900, 66)));
+        assert_eq!(frames(&webp(600, 900, 0)), None, "a still one");
+        assert_eq!(frames(b"\x89PNG\r\n\x1a\n"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.webp");
+        std::fs::write(&file, webp(600, 900, 66)).unwrap();
+        assert!(check_weight(&file).is_ok());
+        std::fs::write(&file, webp(3840, 1240, 60)).unwrap();
+        let why = check_weight(&file).unwrap_err();
+        assert!(why.contains("60 frames of 3840×1240 take 1089 MB"), "{why}");
     }
 }

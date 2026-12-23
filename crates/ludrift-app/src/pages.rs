@@ -2286,7 +2286,8 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .child(
                         controls::button("lightbox-close")
                             .ghost()
-                            .icon(Icon::new(Lucide::X))
+                            // (white in the light theme too: it's over black)
+                            .icon(Icon::new(Lucide::X).text_color(gpui_kit::rgb(0xffffff)))
                             .tooltip(t("pages-close"))
                             .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
                     ),
@@ -2308,7 +2309,10 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                                     controls::button("lightbox-prev")
                                         .ghost()
                                         .large()
-                                        .icon(IconName::ChevronLeft)
+                                        .icon(
+                                            Icon::new(IconName::ChevronLeft)
+                                                .text_color(gpui_kit::rgb(0xffffff)),
+                                        )
                                         .on_click(cx.listener(step(false))),
                                 )
                             }),
@@ -2352,7 +2356,10 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                                     controls::button("lightbox-next")
                                         .ghost()
                                         .large()
-                                        .icon(IconName::ChevronRight)
+                                        .icon(
+                                            Icon::new(IconName::ChevronRight)
+                                                .text_color(gpui_kit::rgb(0xffffff)),
+                                        )
                                         .on_click(cx.listener(step(true))),
                                 )
                             }),

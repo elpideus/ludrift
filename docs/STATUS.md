@@ -518,7 +518,10 @@
   icon picked by hand (a SteamGridDB picture or a file) stays, whatever the stores or an update bring.
   With your own SteamGridDB key (`art key`, kept readable only by you), the kinds you say come from it
   first, the stores' after it (`art sources`); `art update` fetches them for every game (progress in
-  Downloads), gently. Its answers are kept a day. Not tried against SteamGridDB itself: it needs a key.
+  Downloads), gently. Its answers are kept a day.
+  The pictures to choose from can be narrowed (style, size, still or animated, language, and the adult,
+  joke and flashing ones left out until asked for), sorted, paged as you scroll and seen larger. Its
+  answers were read for real; the language filter, the newest first and later pages only with kept ones.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.

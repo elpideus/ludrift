@@ -144,6 +144,8 @@ impl Trace {
     pub const SECONDS: usize = 90;
     /// The speed is an average over this long: stores tell how far they are in jumps.
     const OVER: Duration = Duration::from_secs(5);
+    /// Some tell it every second or two: until then, it went on as before.
+    const BETWEEN: Duration = Duration::from_secs(2);
 
     /// It got this far.
     pub fn at(&mut self, now: Instant, done: u64) {
@@ -173,7 +175,8 @@ impl Trace {
         if quiet >= Self::OVER {
             return 0.;
         }
-        let over = now.duration_since(*start).max(Duration::from_millis(900));
+        let until = if quiet < Self::BETWEEN { *last } else { now };
+        let over = until.duration_since(*start).max(Duration::from_millis(900));
         (to - from) as f32 / over.as_secs_f32()
     }
 
@@ -377,6 +380,22 @@ mod tests {
         t.at(at(18.), 5 * MB);
         t.tick(at(18.));
         assert!((4. ..6.).contains(&(t.speed().unwrap() / MB as f32)));
+    }
+
+    #[test]
+    fn a_steady_download_has_a_steady_speed() {
+        let start = Instant::now();
+        let mut t = Trace::default();
+        // 25 MB a second, looked at five times a second, told every 1.2 s
+        for i in 0..300u64 {
+            let now = start + Duration::from_millis(i * 200);
+            let told = i / 6 * 1200;
+            t.at(now, 30_000_000_000 + told * 25_000);
+            t.tick(now);
+        }
+        let after: Vec<f32> = t.rates.iter().skip(3).copied().collect();
+        assert!(after.len() > 50);
+        assert!(after.iter().all(|r| (24e6..26e6).contains(r)), "{after:?}");
     }
 
     #[test]

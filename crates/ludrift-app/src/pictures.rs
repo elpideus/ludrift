@@ -1130,7 +1130,9 @@ impl Pictures {
         let more = matches!(&list.found, Some(Ok(f)) if f.more) && !list.every_language;
         // most games have more than one: it's there from the start, so it pushes nothing aside later
         let first = list.found.is_none();
-        if picked.is_none() && list.languages.len() < 2 && !more && !first {
+        // nor does it go away under its own menu, once that finds there's one only
+        let open = self.menu == Some(Menu::Language);
+        if picked.is_none() && list.languages.len() < 2 && !more && !first && !open {
             return None;
         }
         let label = picked.map_or(t("picture-filters-language").into(), language_name);

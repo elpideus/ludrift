@@ -969,8 +969,11 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
     // the larger one covers the window; Esc closes it first, and then the dialog
     assert_ne!(hex(large, 1320, 400), hex(back, 1320, 400));
     assert_ne!(hex(large, 1320, 1000), hex(next, 1320, 1000));
+    // (the dialog alone: another test may leave a note on the page behind it)
+    let dialog =
+        |image| image::imageops::crop_imm::<RgbaImage>(image, 560, 150, 1520, 1380).to_image();
     assert!(
-        back == list,
+        dialog(back) == dialog(list),
         "the list isn't as it was before the larger one"
     );
     assert_ne!(hex(back, 4, 4), DARK_GROUND);

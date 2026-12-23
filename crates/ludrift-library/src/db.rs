@@ -186,6 +186,17 @@ pub fn match_key(name: &str) -> String {
         .collect()
 }
 
+/// The game with this name, however it's written ("Portal® 2", "PORTAL 2").
+pub fn game_called(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
+    let key = match_key(name);
+    let mut stmt = conn.prepare("SELECT id, name FROM games")?;
+    Ok(stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(Result::ok)
+        .find(|(_, n)| !key.is_empty() && match_key(n) == key)
+        .map(|(id, _)| id))
+}
+
 /// The game a store copy belongs to, creating the game when it's new. A new copy joins an existing
 /// game with the same name (owned on two stores = one game).
 pub fn game_for_entry(
@@ -204,14 +215,7 @@ pub fn game_for_entry(
     {
         return Ok(id);
     }
-    let key = match_key(name);
-    let mut stmt = conn.prepare("SELECT id, name FROM games")?;
-    let existing = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-        .filter_map(Result::ok)
-        .find(|(_, n)| !key.is_empty() && match_key(n) == key)
-        .map(|(id, _)| id);
-    if let Some(id) = existing {
+    if let Some(id) = game_called(conn, name)? {
         return Ok(id);
     }
     conn.execute(

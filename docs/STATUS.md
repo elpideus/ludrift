@@ -271,6 +271,12 @@
   runs in the game's new prefix: Inno Setup, NSIS and Windows Installer packages by themselves
   (language, parts, license and library asked in Ludrift, "Use its own installer" for its window),
   others with their own window and a Continue button (in the dialog, in Downloads, on the game's page).
+  A repack (an Inno Setup installer whose script unpacks archives beside it, told by ISDone and unarc
+  among its files) always has its window, with the folder, language and parts given to it: run without
+  it, Battlefield 1's stopped with error 253 and only its tools unpacked. An install is whole when what
+  the installer's shortcuts start is there; a repack closed early is checked against its own list of
+  files. Adding an uninstalled game again brings the same one back. (No repack was run to the end here:
+  only read.)
   The game goes to `PC_Games/Custom/<Game>`, or stays in its prefix when its installer has its own
   mind. What starts it is found from the shortcuts it made, its name and its files; with several,
   Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its

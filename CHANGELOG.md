@@ -2,6 +2,15 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Repacks install with their own window**, with the folder, language and parts picked in Ludrift. Their
+  script needs that window: without it they stopped early.
+- **A game counts as installed only when it's there.** An installer that stops early is told, with its
+  error, and what it left is deleted.
+- **What starts a game is what its installer says**, never the tools that come with it.
+- **A game you uninstalled can be added again** under its name. It keeps its playtime and settings.
+
 ## 0.3.1 - 2026-12-23
 
 - **Uninstall and Remove can delete a game's Windows folder too**, with the saves in it: a checkbox, off,

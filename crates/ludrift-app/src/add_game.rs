@@ -40,6 +40,8 @@ pub struct Look {
     /// `linux`, `windows`, or an installer: `inno`, `nsis`, `msi`, `installer` (of another make).
     pub kind: String,
     pub by_itself: bool,
+    /// Its own script unpacks the game: its window opens, with what's chosen here.
+    pub repack: bool,
     pub name: String,
     pub publisher: Option<String>,
     pub version: Option<String>,
@@ -407,7 +409,7 @@ impl AddGame {
         let own_window = self.own_window || !look.by_itself;
         let mut input = json!({ "file": look.file, "name": name, "own_window": own_window,
             "to": self.to, "runtime": self.runtime });
-        if !own_window {
+        if !own_window || look.repack {
             input["language"] = json!(self.language);
             input["parts"] = json!((!look.parts.is_empty()).then_some(&self.on));
         }
@@ -751,14 +753,14 @@ impl AddGame {
     }
 
     fn installer(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let own_window = self.own_window || !look.by_itself;
+        let asked = look.repack || look.by_itself && !self.own_window;
         let mut body = vec![dim(about(look)), self.name_line()];
         body.extend(self.place_line(cx));
-        if !own_window {
+        if asked {
             body.extend(self.language_line(look, cx));
         }
         body.extend(self.proton_line(cx));
-        if !own_window {
+        if asked {
             body.extend(self.parts(look, cx));
         }
         if look.by_itself {
@@ -785,7 +787,10 @@ impl AddGame {
                     .into_any_element(),
             );
         } else {
-            body.push(dim(t("add-game-its-window")));
+            body.push(dim(t(match look.repack {
+                true => "add-game-repack",
+                false => "add-game-its-window",
+            })));
         }
         body
     }

@@ -25,6 +25,39 @@ pub struct Places<'a> {
     pub prefix: &'a Path,
     /// What was in the prefix before ([`files`]).
     pub before: &'a BTreeSet<PathBuf>,
+    /// What the installer says starts the game ([`crate::Look::starts`]).
+    pub starts: &'a [String],
+}
+
+/// Whether a program is one an installer's shortcuts start, wherever it went.
+pub fn is_one_of(program: &Path, starts: &[String]) -> bool {
+    let path = program.to_string_lossy().to_lowercase();
+    starts.iter().any(|s| {
+        let end = s.to_lowercase().replace('\\', "/");
+        path.strip_suffix(&end).is_some_and(|p| p.ends_with('/'))
+    })
+}
+
+/// A folder of what games bring along: runtimes' setups, tools that check the files.
+pub(crate) fn is_for_extras(folder: &str) -> bool {
+    [
+        "_redist",
+        "redist",
+        "_commonredist",
+        "commonredist",
+        "redistributables",
+        "__installer",
+    ]
+    .iter()
+    .any(|f| folder.eq_ignore_ascii_case(f))
+}
+
+/// Whether a program, by its path from the game's folder, only comes with the game.
+pub(crate) fn is_extra(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split(['\\', '/']).collect();
+    let name = parts.pop().unwrap_or_default();
+    parts.into_iter().any(is_for_extras)
+        || is_helper(name.rsplit_once('.').map_or(name, |(stem, _)| stem))
 }
 
 /// The programs and shortcuts in a prefix, outside Windows's own folder: taken before an installer
@@ -112,6 +145,7 @@ fn is_helper(stem: &str) -> bool {
         "python",
         "ffmpeg",
         "ffprobe",
+        "quicksfv",
     ];
     let holds = [
         "uninstall",
@@ -181,6 +215,14 @@ pub fn find(game: &str, places: &Places) -> Vec<Program> {
         // joining nothing leaves a slash at the end
         Some(inside.map_or(path, |p| p.components().collect()))
     };
+    let extra = |p: &Path| {
+        let inside = p.strip_prefix(places.folder).unwrap_or(p);
+        is_extra(&match inside == p {
+            // elsewhere only its name tells
+            true => stem(p),
+            false => inside.to_string_lossy().into_owned(),
+        })
+    };
     let mut all: Vec<Program> = gog(places.folder);
     let known = |all: &[Program], p: &Path| all.iter().any(|x| x.path == *p);
     let after = files(places.prefix);
@@ -202,7 +244,7 @@ pub fn find(game: &str, places: &Places) -> Vec<Program> {
         if !is_program
             || !path.is_file()
             || path.starts_with(places.prefix.join("drive_c/windows"))
-            || is_helper(&stem(&path))
+            || extra(&path)
             || is_helper(&name)
             || known(&all, &path)
         {
@@ -225,7 +267,7 @@ pub fn find(game: &str, places: &Places) -> Vec<Program> {
     });
     for p in programs {
         let name = stem(&p);
-        if is_helper(&name) || known(&all, &p) {
+        if extra(&p) || known(&all, &p) {
             continue;
         }
         let above = p
@@ -245,6 +287,11 @@ pub fn find(game: &str, places: &Places) -> Vec<Program> {
             args: Vec::new(),
             working_dir: None,
         });
+    }
+    // what the installer's own shortcuts start comes before what's guessed, but not before what a
+    // store's file says
+    for p in all.iter_mut().filter(|p| is_one_of(&p.path, places.starts)) {
+        p.score += 60;
     }
     all.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
     all
@@ -338,6 +385,7 @@ mod tests {
                 folder: &folder,
                 prefix: &prefix,
                 before: &before,
+                starts: &[],
             },
         );
         let names: Vec<_> = found.iter().map(|p| p.name.as_str()).collect();
@@ -357,6 +405,7 @@ mod tests {
             folder: &folder,
             prefix: &prefix,
             before: &before,
+            starts: &[],
         };
         assert_eq!(find("Doom", &places), found);
         // installed again in the same prefix: its shortcut was there before
@@ -383,6 +432,7 @@ mod tests {
                     folder: &folder,
                     prefix: &prefix,
                     before: &BTreeSet::new(),
+                    starts: &[],
                 },
             );
             found
@@ -422,6 +472,34 @@ mod tests {
     }
 
     #[test]
+    fn the_installer_says_what_starts_the_game() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("Battlefield_1");
+        let starts = ["BF1.exe".to_string()];
+        let first = || {
+            let places = Places {
+                folder: &folder,
+                prefix: &d.path().join("pfx"),
+                before: &BTreeSet::new(),
+                starts: &starts,
+            };
+            let found = find("Battlefield 1", &places).into_iter();
+            found.map(|p| p.name).collect::<Vec<_>>()
+        };
+        // what an install that was cut short leaves is nothing to start
+        put(folder.join("_Redist/QuickSFV.EXE"), b"MZ");
+        put(folder.join("_Redist/dxwebsetup.exe"), b"MZ");
+        put(folder.join("_Redist/other.exe"), b"MZ");
+        assert!(first().is_empty());
+        put(folder.join("Battlefield.exe"), b"MZ");
+        put(folder.join("bf1.exe"), b"MZ");
+        assert_eq!(first(), ["bf1", "Battlefield"]);
+        assert!(is_one_of(&folder.join("bf1.exe"), &starts));
+        assert!(!is_one_of(&folder.join("xbf1.exe"), &starts));
+        assert!(!is_one_of(&folder.join("bf1.exe"), &[]));
+    }
+
+    #[test]
     fn gogs_games_say_what_starts_them() {
         let d = tempfile::tempdir().unwrap();
         let folder = d.path().join("Game");
@@ -440,6 +518,7 @@ mod tests {
                 folder: &folder,
                 prefix: &d.path().join("pfx"),
                 before: &BTreeSet::new(),
+                starts: &["Settings.exe".into()],
             },
         );
         assert_eq!(found[0].path, folder.join("DOSBOX/dosbox.exe"));

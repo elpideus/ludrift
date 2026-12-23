@@ -4,7 +4,8 @@
 //! stays where it was put, in the prefix.
 //!
 //! The game is in the library from the start, so its progress, Stop and the settings it runs with are
-//! as any other's. When its first install fails, it leaves again, with what was written.
+//! as any other's. When its first install fails, it leaves again, with what was written. One that was
+//! uninstalled and is added again is the same game, with its playtime and settings.
 
 use crate::care::{self, Hold, Work};
 use crate::model::Copy;
@@ -93,18 +94,37 @@ pub fn install(cx: &Context, ask: Ask) -> Result<Installed, String> {
     }
     let library = folders::choose(ask.to.as_deref())?;
     let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
-    let game = queries::new_custom(&conn, &name)?;
+    let known = queries::uninstalled_custom(&conn, &name)?;
+    if let Some(game) = known {
+        care::busy(game, &name)?;
+    }
+    let game = known.map_or_else(|| queries::new_custom(&conn, &name), Ok)?;
+    // the installer it came in before
+    let before = match known {
+        Some(game) => {
+            let copy = own_copy(&conn, game)?;
+            queries::installer(&conn, &copy.store_id)?.map(|i| (copy.store_id, i))
+        }
+        None => None,
+    };
     let forget = |why: String| {
-        let _ = queries::remove_custom(&conn, game);
+        match (known, &before) {
+            (None, _) => drop(queries::remove_custom(&conn, game)),
+            (_, Some((id, i))) => drop(queries::set_installer(&conn, id, Some(i))),
+            _ => {}
+        }
         changed(cx, None);
         why
     };
     let copy = own_copy(&conn, game).map_err(forget)?;
-    if let Some(build) = &ask.runtime {
-        pick_runtime(cx, &copy, &name, build).map_err(forget)?;
+    match &ask.runtime {
+        Some(build) => pick_runtime(cx, &copy, &name, Some(build)).map_err(forget)?,
+        // the one it had before was picked for the install that's gone
+        None if known.is_some() => drop(pick_runtime(cx, &copy, &name, None)),
+        None => {}
     }
     let kept = serde_json::to_string(&ask.installer).unwrap_or_default();
-    queries::set_installer(&conn, &copy.store_id, &kept).map_err(forget)?;
+    queries::set_installer(&conn, &copy.store_id, Some(&kept)).map_err(forget)?;
     changed(cx, Some(game));
     work(cx, game, &name, &copy, &look, &ask.installer, &library).map_err(forget)
 }
@@ -141,12 +161,12 @@ pub fn again(
     work(cx, game, name, copy, &look, &installer, library)
 }
 
-/// Sets the Proton build one of your own games runs with.
+/// Sets the Proton build one of your own games runs with; none: Ludrift's default.
 pub(crate) fn pick_runtime(
     cx: &Context,
     copy: &Copy,
     name: &str,
-    build: &str,
+    build: Option<&str>,
 ) -> Result<(), String> {
     cx.call(
         "settings.set",
@@ -439,6 +459,8 @@ fn in_prefix(
         measure();
         std::thread::sleep(Duration::from_millis(500));
     }
+    // the user went on before it ended by itself
+    let cut = over();
     if !stopped() {
         // its window is done with: what's left is Ludrift's
         show("setup", 0, 0);
@@ -456,6 +478,7 @@ fn in_prefix(
             folder,
             prefix: &prefix,
             before: &before,
+            starts: &look.starts,
         },
     );
     let filled = std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some());
@@ -467,8 +490,51 @@ fn in_prefix(
             None => "Its installer installed nothing by itself. Try its own window.".into(),
         }),
         (true, false) => Err("Nothing was installed.".into()),
-        _ => Ok((prefix, found)),
+        _ => match unfinished_game(look, &found, folder, by_itself, cut, status.code()) {
+            Some(why) => Err(why),
+            None => Ok((prefix, found)),
+        },
     }
+}
+
+/// Why what an installer left is only part of the game, when it is: it says itself what starts the
+/// game, and a repack lists its files. `cut`: it was closed before it ended.
+fn unfinished_game(
+    look: &Look,
+    found: &[Program],
+    folder: &Path,
+    by_itself: bool,
+    cut: bool,
+    code: Option<i32>,
+) -> Option<String> {
+    let error = code.filter(|c| *c != 0 && !cut);
+    let ended = match error {
+        Some(c) => format!("Its installer stopped with error {c}"),
+        None => "Its installer ended".to_string(),
+    };
+    let then = match (by_itself, look.repack) {
+        (true, _) => " Try its own window.",
+        (_, true) => " If its window offers to use less memory, turn that on.",
+        _ => "",
+    };
+    let starts = &look.starts;
+    if !starts.is_empty() && !found.iter().any(|p| programs::is_one_of(&p.path, starts)) {
+        return Some(format!(
+            "{ended} before the game was there: {} is missing.{then}",
+            starts[0].replace('\\', "/")
+        ));
+    }
+    // Inno Setup ends with 0 when all went well. A window's error may come from closing it.
+    if by_itself && look.kind == installers::Kind::Inno && error.is_some() {
+        return Some(format!("{ended} before it was done.{then}"));
+    }
+    if look.repack && (cut || code != Some(0)) {
+        let (gone, all) = installers::repack::missing(folder).filter(|(gone, _)| *gone > 0)?;
+        return Some(format!(
+            "{ended} before it was done: {gone} of the game's {all} files are missing.{then}"
+        ));
+    }
+    None
 }
 
 /// An installer's own window, from when it opens until the install goes on.
@@ -645,12 +711,18 @@ pub fn programs_of(conn: &rusqlite::Connection, game: i64) -> Result<Vec<Program
                 .find_map(|c| (c.store == "custom").then(|| c.install_dir.clone())?)
         })
         .unwrap_or_default();
+    let starts = own
+        .installer
+        .and_then(|i| installers::look(&i).ok())
+        .map(|l| l.starts)
+        .unwrap_or_default();
     Ok(programs::find(
         &info.summary.name,
         &Places {
             folder: &folder,
             prefix: &umu::prefix_dir(&info.summary.name),
             before: &BTreeSet::new(),
+            starts: &starts,
         },
     ))
 }
@@ -786,6 +858,60 @@ mod tests {
         assert!(save.exists());
         assert_eq!(new(7), "Cave_Story");
         assert!(!save.exists());
+    }
+
+    #[test]
+    fn part_of_a_game_isnt_installed() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("Battlefield_1");
+        std::fs::create_dir_all(folder.join("_Redist")).unwrap();
+        let file = d.path().join("setup.exe");
+        std::fs::write(&file, b"MZ").unwrap();
+        let mut look = installers::look(&file).unwrap();
+        look.kind = installers::Kind::Inno;
+        look.starts = vec!["bf1.exe".into()];
+        let why = |look: &Look, by_itself, cut, code| {
+            let places = Places {
+                folder: &folder,
+                prefix: d.path(),
+                before: &BTreeSet::new(),
+                starts: &look.starts,
+            };
+            let found = programs::find("Battlefield 1", &places);
+            unfinished_game(look, &found, &folder, by_itself, cut, Some(code))
+        };
+        // only the tools that come with it were unpacked
+        std::fs::write(folder.join("_Redist/QuickSFV.EXE"), b"MZ").unwrap();
+        assert_eq!(
+            why(&look, true, false, 253).unwrap(),
+            "Its installer stopped with error 253 before the game was there: bf1.exe is missing. \
+             Try its own window."
+        );
+        assert!(why(&look, false, false, 0).is_some());
+        std::fs::write(folder.join("bf1.exe"), b"MZ").unwrap();
+        assert_eq!(why(&look, true, false, 0), None);
+        assert!(why(&look, true, false, 253).is_some());
+        // an error that comes from closing the window
+        assert_eq!(why(&look, false, false, 253), None);
+        // a repack lists its files; it tells itself when it's done
+        look.repack = true;
+        assert_eq!(why(&look, false, true, 0), None);
+        let sum = "411caa8ac82f3255382c06fb5d9cf32e";
+        let list = format!("{sum} *..\\bf1.exe\r\n{sum} *..\\data.cas\r\n");
+        std::fs::write(folder.join("_Redist/game.md5"), list).unwrap();
+        assert_eq!(why(&look, false, false, 0), None);
+        assert_eq!(
+            why(&look, false, true, 0).unwrap(),
+            "Its installer ended before it was done: 1 of the game's 2 files are missing. If its \
+             window offers to use less memory, turn that on."
+        );
+        assert!(why(&look, false, false, 253).is_some());
+        std::fs::write(folder.join("data.cas"), b"x").unwrap();
+        assert_eq!(why(&look, false, false, 253), None);
+        // an installer that doesn't say what it starts is taken at its word
+        look.repack = false;
+        look.starts.clear();
+        assert_eq!(why(&look, false, false, 0), None);
     }
 
     #[test]

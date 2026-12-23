@@ -1,303 +1,2126 @@
 //! A game's pictures, chosen by hand (`art.*`): for each kind (cover, background, logo, icon),
 //! SteamGridDB's to pick from (with a key), a picture file of one's own, or the store's again. A
 //! picture picked here stays, whatever the stores or an update bring.
+//!
+//! A dialog ([`Pictures::new`]), or a tab of the game's settings ([`Pictures::embedded`]). What
+//! narrows the pictures is [`crate::picture_filters`]'s. Only the rows near the view are drawn, so
+//! only their pictures are fetched; the next page is asked for as the last row comes near.
 
 use crate::controls::{self, Off as _};
 use crate::data;
-use crate::downloads::{error_line, pick};
-use crate::i18n::t;
+use crate::downloads::pick;
+use crate::fade;
+use crate::goto::{self, Goto};
+use crate::help;
+use crate::i18n::{t, tf};
+use crate::keys::CloseTop;
+use crate::looks::Looks;
 use crate::panels::modal;
+use crate::picture_filters::{Hidden, Kind, Moving, Wanted, language_name, style_name};
+use crate::remote;
 use crate::theme;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::ButtonVariants as _;
+use crate::video::{Setup, VideoView};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, DismissEvent, EventEmitter, IntoElement, ObjectFit, ParentElement, Render,
-    SharedString, Window, div, img, prelude::*, px,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, DismissEvent, Entity, EventEmitter,
+    FocusHandle, FontWeight, Global, ImgResourceLoader, IntoElement, ObjectFit, ParentElement,
+    Pixels, Render, RenderImage, Resource, Rgba, ScrollHandle, SharedString, Window, anchored,
+    canvas, deferred, div, img, point, prelude::*, px,
 };
 use ludrift_core::Engine;
+use ludrift_video::{Options, Player};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-/// The kinds, how they're named, and how big a choice is drawn (width, height).
-const KINDS: [(&str, &str, (f32, f32)); 4] = [
-    ("cover", "pictures-cover", (96., 144.)),
-    ("hero", "pictures-background", (240., 78.)),
-    ("logo", "pictures-logo", (180., 70.)),
-    ("icon", "pictures-icon", (64., 64.)),
-];
+/// Between the pictures.
+const GAP: f32 = 10.;
+/// The widest the dialog gets.
+const WIDEST: f32 = 780.;
+/// Pictures kept read once they're far from the view: more than these are let go of.
+const KEPT: usize = 120;
+/// First frames of animated pictures read at once.
+const AT_ONCE: usize = 3;
+/// How long an answer may take before the list it replaces is dimmed.
+const SLOW: Duration = Duration::from_millis(400);
+/// How often it's looked whether a key was given, while there's none.
+const KEY_LOOK: Duration = Duration::from_secs(2);
 
 /// A picture to choose from (`art.options`).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 struct Picture {
     url: String,
     thumb: String,
+    width: u32,
+    height: u32,
+    style: Option<String>,
+    animated: bool,
+    mime: Option<String>,
+    language: Option<String>,
+    author: Option<String>,
 }
 
-/// The dialog.
+/// A page of them.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Page {
+    pictures: Vec<Picture>,
+    page: usize,
+    total: usize,
+    more: bool,
+    languages: Vec<String>,
+    every_language: bool,
+}
+
+/// Whether a SteamGridDB key is set (`art.settings`).
+#[derive(Deserialize)]
+struct KeySet {
+    steamgriddb_key: bool,
+}
+
+/// A game's picture of a kind as it's shown now (`art.shown`).
+#[derive(Clone, Debug, Deserialize)]
+struct Now {
+    from: String,
+    picture: Option<String>,
+}
+
+/// What was found of a kind: the pages asked for so far.
+#[derive(Default)]
+struct Found {
+    pictures: Vec<Rc<Picture>>,
+    page: usize,
+    total: usize,
+    more: bool,
+}
+
+impl Found {
+    /// The next page, after the ones before it.
+    fn add(&mut self, page: Page) {
+        // one that moved from a page to the next meanwhile is there already
+        let mut seen: HashSet<String> = self.pictures.iter().map(|p| p.url.clone()).collect();
+        self.pictures.extend(
+            page.pictures
+                .into_iter()
+                .filter(|p| seen.insert(p.url.clone()))
+                .map(Rc::new),
+        );
+        self.page = page.page;
+        self.total = page.total;
+        self.more = page.more;
+    }
+
+    /// How many match. SteamGridDB counts a few it doesn't give: once all are here, they're counted.
+    fn count(&self) -> usize {
+        match self.more {
+            true => self.total,
+            false => self.pictures.len(),
+        }
+    }
+}
+
+/// One kind's list.
+struct List {
+    wanted: Wanted,
+    /// What the pictures shown were asked with (`None`: nothing was asked yet).
+    asked: Option<Wanted>,
+    /// The number of the last question: an answer to an older one is dropped.
+    question: u64,
+    /// The pictures (an error: none to show, and why). The old ones stay until the new ones come.
+    found: Option<Result<Found, String>>,
+    /// An answer is on its way, to replace them; and it takes long.
+    waiting: bool,
+    slow: bool,
+    /// The next page is on its way, or why it didn't come.
+    turning: bool,
+    stuck: Option<String>,
+    languages: BTreeSet<String>,
+    /// Those are all there are.
+    every_language: bool,
+}
+
+impl List {
+    /// Keeps the languages a page tells of; the last one read of all the pictures completes them.
+    fn learn(&mut self, page: &Page) {
+        self.languages.extend(page.languages.iter().cloned());
+        let all = self.asked.as_ref().is_some_and(Wanted::every_language);
+        self.every_language |= all && (page.every_language || !page.more);
+    }
+
+    /// Whether SteamGridDB wants a key, or another one.
+    fn wants_key(&self) -> bool {
+        matches!(&self.found, Some(Err(e)) if goto::fix_for(e) == Some(Goto::SteamGridDb))
+    }
+}
+
+/// A menu that stays open while something in it changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Language,
+    Hidden,
+}
+
+/// A filter's choice: its name, whether it's the one picked, and what picking it changes.
+type Choice = (SharedString, bool, Rc<dyn Fn(&mut Wanted)>);
+
+/// An animated picture's first frame.
+enum Still {
+    Coming,
+    Here(Arc<RenderImage>),
+    Failed,
+}
+
+/// The pictures of a game, to choose by hand.
 pub struct Pictures {
     engine: Arc<Engine>,
     game: i64,
     name: String,
-    kind: &'static str,
-    /// The choices of each kind, once asked (an error: none to show, and why).
-    options: HashMap<&'static str, Result<Vec<Picture>, String>>,
-    /// The small pictures fetched so far: address → file.
-    thumbs: HashMap<String, PathBuf>,
-    note: Option<&'static str>,
+    embedded: bool,
+    kind: Kind,
+    lists: [List; 4],
+    now: HashMap<String, Now>,
     error: Option<String>,
-    busy: bool,
+    /// There's no SteamGridDB key: it's looked for one now and then.
+    keyless: bool,
+    /// What's being changed: a picture's address, or "" for the rest.
+    busy: Option<String>,
+    menu: Option<Menu>,
+    /// The picture seen larger, by its place in the list, and what had the keyboard before.
+    larger: Option<usize>,
+    focus: FocusHandle,
+    focused: Option<(AnyWindowHandle, FocusHandle)>,
+    playing: Option<(String, Entity<VideoView>)>,
+    stills: HashMap<String, Still>,
+    /// The pictures read so far, by their address: let go of when they're too many.
+    read: HashSet<String>,
+    scroll: ScrollHandle,
+    /// Where the list was when it was last drawn.
+    place: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<DismissEvent> for Pictures {}
 
-impl Pictures {
-    pub fn new(engine: Arc<Engine>, game: i64, name: String, cx: &mut Context<Self>) -> Pictures {
-        let mut p = Pictures {
-            engine,
-            game,
-            name,
-            kind: "cover",
-            options: HashMap::new(),
-            thumbs: HashMap::new(),
-            note: None,
-            error: None,
-            busy: false,
+/// For pictures and tests of the window: answers the actions in the engine's place (`None`: no
+/// answer ever comes).
+type Answers = dyn Fn(&str, &Value) -> Option<Result<Value, String>>;
+struct Rehearsed(Rc<Answers>);
+impl Global for Rehearsed {}
+
+/// Has these answers stand for the engine's, for pictures and tests.
+pub fn rehearse(
+    answers: impl Fn(&str, &Value) -> Option<Result<Value, String>> + 'static,
+    cx: &mut App,
+) {
+    cx.set_global(Rehearsed(Rc::new(answers)));
+}
+
+// ---- how the pictures are laid out ----
+
+/// How one kind's pictures stand in a list of a width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lay {
+    columns: usize,
+    width: f32,
+    height: f32,
+}
+
+impl Lay {
+    fn of(kind: Kind, room: f32) -> Lay {
+        // the narrowest one gets, and its width over its height
+        let (least, shape) = match kind {
+            Kind::Cover => (112., 2. / 3.),
+            Kind::Hero => (250., 1920. / 620.),
+            Kind::Logo => (170., 2.),
+            Kind::Icon => (76., 1.),
         };
-        p.show(KINDS[0].0, cx);
-        p
+        // a little larger where there's a lot of room
+        let least = least * (1. + ((room - 700.) / 2000.).clamp(0., 0.4));
+        let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
+        let width = ((room - GAP * (columns - 1) as f32) / columns as f32).max(1.);
+        Lay {
+            columns,
+            width,
+            height: (width / shape).round(),
+        }
     }
 
-    /// The same as a tab of the game's settings: no frame, title or Close of its own.
+    /// From one row to the next.
+    fn step(&self) -> f32 {
+        self.height + GAP
+    }
+
+    fn rows(&self, count: usize) -> usize {
+        count.div_ceil(self.columns)
+    }
+
+    /// The rows in the view, or a scroll away from it: the list starts at `top` in a window `view`
+    /// high.
+    fn near(&self, top: f32, view: f32, rows: usize) -> Range<usize> {
+        let reach = view * 0.6;
+        let first = ((-top - reach) / self.step()).floor().max(0.) as usize;
+        let last = ((view + reach - top) / self.step()).ceil().max(0.) as usize;
+        first.min(rows)..last.min(rows)
+    }
+
+    /// A place in the list, empty.
+    fn cell(&self, n: usize) -> gpui_kit::Div {
+        div()
+            .absolute()
+            .left(px((n % self.columns) as f32 * (self.width + GAP)))
+            .top(px((n / self.columns) as f32 * self.step()))
+            .w(px(self.width))
+            .h(px(self.height))
+    }
+
+    /// The list, while it's on its way.
+    fn shape(self, high: f32) -> AnyElement {
+        let rows = (high / self.step()).ceil().max(1.) as usize;
+        div()
+            .relative()
+            .w_full()
+            .h(px(high))
+            .overflow_hidden()
+            .children(
+                (0..rows * self.columns)
+                    .map(|n| self.cell(n).child(fade::bone().size_full().rounded_lg())),
+            )
+            .into_any_element()
+    }
+}
+
+/// How large a picture is shown in a room: as large as fits, a small one twice its size at most. One
+/// whose size isn't known takes all of it.
+fn larger_size(own: (u32, u32), room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (own.0 as f32, own.1 as f32);
+    if w < 1. || h < 1. {
+        return room;
+    }
+    let by = (room.0 / w).min(room.1 / h).min(2.);
+    (w * by, h * by)
+}
+
+/// What's behind a picture that shows through: a logo or an icon. White words need a dark one, black
+/// words a light one.
+fn plate(kind: Kind, style: Option<&str>) -> Rgba {
+    match (kind, style, theme::is_light()) {
+        (Kind::Logo, Some("black"), true) => theme::hover(),
+        (Kind::Logo, Some("black"), false) => theme::text_dim(),
+        (Kind::Logo, _, true) => theme::text_dim(),
+        (Kind::Icon, _, true) => theme::hover(),
+        _ => theme::card(),
+    }
+}
+
+// ---- what a picture is, in words ----
+
+fn file_type(mime: &str) -> String {
+    match mime {
+        "image/png" => "PNG".into(),
+        "image/jpeg" => "JPEG".into(),
+        "image/webp" => "WebP".into(),
+        "image/vnd.microsoft.icon" => "ICO".into(),
+        other => other.rsplit('/').next().unwrap_or(other).to_uppercase(),
+    }
+}
+
+/// "Alternate · 600 × 900 · PNG · English"
+fn facts(p: &Picture) -> String {
+    let size = (p.width > 0 && p.height > 0).then(|| format!("{} × {}", p.width, p.height));
+    // (an animated PNG is drawn as its first frame: gpui plays only WebP and GIF)
+    let moves = p.animated.then(|| match p.mime.as_deref() {
+        Some("image/png") => t("pictures-animated-still"),
+        _ => t("pictures-animated"),
+    });
+    [
+        p.style.as_deref().map(|s| style_name(s).to_string()),
+        size,
+        p.mime.as_deref().map(file_type),
+        p.language.as_deref().map(|l| language_name(l).to_string()),
+        moves.map(String::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+fn by(p: &Picture) -> Option<String> {
+    let author = p.author.as_deref()?;
+    Some(tf("pictures-by", &[("author", author.into())]))
+}
+
+fn dim(text: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .text_sm()
+        .text_color(theme::text_dim())
+        .child(text.into())
+}
+
+impl Pictures {
+    /// The dialog.
+    pub fn new(engine: Arc<Engine>, game: i64, name: String, cx: &mut Context<Self>) -> Pictures {
+        Pictures::made(engine, game, name, false, cx)
+    }
+
+    /// The same as a tab of the game's settings: no frame, title or Close of its own. It's as wide
+    /// as its place and as long as its pictures.
     pub fn embedded(
         engine: Arc<Engine>,
         game: i64,
         name: String,
         cx: &mut Context<Self>,
     ) -> Pictures {
-        Pictures::new(engine, game, name, cx)
+        Pictures::made(engine, game, name, true, cx)
+    }
+
+    fn made(
+        engine: Arc<Engine>,
+        game: i64,
+        name: String,
+        embedded: bool,
+        cx: &mut Context<Self>,
+    ) -> Pictures {
+        remote::follow(cx);
+        // what was read for it leaves with it
+        cx.on_release(|this: &mut Pictures, cx| {
+            for (_, still) in this.stills.drain() {
+                if let Still::Here(image) = still {
+                    cx.drop_image(image, None);
+                }
+            }
+            for url in std::mem::take(&mut this.read) {
+                this.forget(&url, cx);
+            }
+        })
+        .detach();
+        let tastes = Looks::load().pictures;
+        let list = || List {
+            wanted: Wanted {
+                narrow: Default::default(),
+                tastes,
+            },
+            asked: None,
+            question: 0,
+            found: None,
+            waiting: false,
+            slow: false,
+            turning: false,
+            stuck: None,
+            languages: BTreeSet::new(),
+            every_language: false,
+        };
+        let mut p = Pictures {
+            engine,
+            game,
+            name,
+            embedded,
+            kind: Kind::Cover,
+            lists: [list(), list(), list(), list()],
+            now: HashMap::new(),
+            error: None,
+            keyless: false,
+            busy: None,
+            menu: None,
+            larger: None,
+            focus: cx.focus_handle(),
+            focused: None,
+            playing: None,
+            stills: HashMap::new(),
+            read: HashSet::new(),
+            scroll: ScrollHandle::new(),
+            place: Rc::default(),
+        };
+        p.look(cx);
+        p.show(Kind::Cover, cx);
+        p
+    }
+
+    /// Calls an action (or the answers that stand for it).
+    fn call<T: DeserializeOwned + Send + 'static>(
+        &self,
+        action: &'static str,
+        input: Value,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) {
+        let Some(answers) = cx.try_global::<Rehearsed>().map(|r| r.0.clone()) else {
+            return data::call(&self.engine, action, input, cx, done);
+        };
+        let Some(answer) = answers(action, &input) else {
+            return;
+        };
+        let result = answer.and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()));
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |this, cx| {
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn list(&self) -> &List {
+        &self.lists[self.kind as usize]
+    }
+
+    fn list_mut(&mut self) -> &mut List {
+        &mut self.lists[self.kind as usize]
+    }
+
+    /// The pictures of the kind shown that are here.
+    fn pictures(&self) -> &[Rc<Picture>] {
+        match &self.list().found {
+            Some(Ok(f)) => &f.pictures,
+            _ => &[],
+        }
+    }
+
+    // ---- asking ----
+
+    /// Asks where each kind's picture comes from now.
+    fn look(&self, cx: &mut Context<Self>) {
+        self.call(
+            "art.shown",
+            json!({ "game": format!("#{}", self.game) }),
+            cx,
+            |this, r: Result<HashMap<String, Now>, String>, _| match r {
+                Ok(now) => this.now = now,
+                Err(e) => this.error = Some(e),
+            },
+        );
     }
 
     /// Shows a kind's choices, asking for them the first time.
-    fn show(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+    fn show(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.note = None;
-        if self.options.contains_key(kind) {
-            cx.notify();
-            return;
+        self.error = None;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.refresh(cx);
+    }
+
+    /// Asks for the kind's pictures when they aren't the ones wanted, or didn't come.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let list = self.list();
+        let failed = matches!(list.found, Some(Err(_)));
+        if failed || list.asked.as_ref() != Some(&list.wanted) {
+            self.ask(cx);
         }
-        data::call(
-            &self.engine,
-            "art.options",
-            json!({ "game": format!("#{}", self.game), "kind": kind }),
-            cx,
-            move |this: &mut Pictures, r: Result<Vec<Picture>, String>, cx| {
-                if let Ok(list) = &r {
-                    for p in list {
-                        this.fetch(p.thumb.clone(), cx);
-                    }
-                }
-                this.options.insert(kind, r);
-            },
-        );
         cx.notify();
     }
 
-    /// Fetches a small picture into the art cache, to draw it.
-    fn fetch(&self, url: String, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        struct Fetched {
-            path: PathBuf,
+    /// Asks for the kind's first page.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let (game, kind) = (self.game, self.kind);
+        let list = self.list_mut();
+        list.asked = Some(list.wanted.clone());
+        list.question += 1;
+        list.waiting = true;
+        list.turning = false;
+        list.stuck = None;
+        let question = list.question;
+        // shown as a new list once they're asked for again after an error
+        if matches!(list.found, Some(Err(_))) {
+            list.found = None;
         }
-        data::call(
-            &self.engine,
-            "art.fetch",
-            json!({ "url": url }),
-            cx,
-            move |this: &mut Pictures, r: Result<Fetched, String>, _| {
-                if let Ok(f) = r {
-                    this.thumbs.insert(url, f.path);
-                }
-            },
-        );
-    }
-
-    fn act(
-        &mut self,
-        action: &'static str,
-        input: Value,
-        note: &'static str,
-        cx: &mut Context<Self>,
-    ) {
-        let mut input = input;
-        input["game"] = format!("#{}", self.game).into();
-        input["kind"] = self.kind.into();
-        self.busy = true;
-        self.error = None;
-        data::call(
-            &self.engine,
-            action,
+        let input = list.wanted.input(game, kind, 0);
+        self.call(
+            "art.options",
             input,
             cx,
-            move |this: &mut Pictures, r: Result<Value, String>, _| {
-                this.busy = false;
-                match r {
-                    Ok(_) => this.note = Some(note),
-                    Err(e) => this.error = Some(e),
+            move |this, r: Result<Page, String>, cx| {
+                let list = &mut this.lists[kind as usize];
+                if list.question != question {
+                    return;
+                }
+                list.waiting = false;
+                list.slow = false;
+                list.found = Some(r.map(|page| {
+                    list.learn(&page);
+                    let mut found = Found::default();
+                    found.add(page);
+                    found
+                }));
+                if list.wants_key() && !this.keyless {
+                    this.await_key(cx);
+                }
+                if this.kind == kind {
+                    this.close_larger(cx);
+                    this.scroll.set_offset(point(px(0.), px(0.)));
                 }
             },
         );
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW).await;
+            this.update(cx, |this, cx| {
+                let list = &mut this.lists[kind as usize];
+                if list.waiting && list.question == question {
+                    list.slow = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Without a key, looks for one until there is: it's given in Settings, elsewhere in the window.
+    fn await_key(&mut self, cx: &mut Context<Self>) {
+        self.call(
+            "art.settings",
+            json!({}),
+            cx,
+            |this, r: Result<KeySet, String>, cx| {
+                let given = r.map_or(true, |s| s.steamgriddb_key);
+                if !given {
+                    this.keyless = true;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(KEY_LOOK).await;
+                        this.update(cx, |this, cx| this.await_key(cx)).ok();
+                    })
+                    .detach();
+                } else if std::mem::take(&mut this.keyless) {
+                    this.refresh(cx);
+                }
+            },
+        );
+    }
+
+    /// Asks for the kind's next page, unless it's on its way.
+    fn turn(&mut self, cx: &mut Context<Self>) {
+        let (game, kind) = (self.game, self.kind);
+        let list = self.list_mut();
+        let Some(Ok(found)) = &list.found else { return };
+        if !found.more || list.turning || list.waiting || list.stuck.is_some() {
+            return;
+        }
+        let question = list.question;
+        let Some(asked) = &list.asked else { return };
+        let input = asked.input(game, kind, found.page + 1);
+        list.turning = true;
+        self.call(
+            "art.options",
+            input,
+            cx,
+            move |this, r: Result<Page, String>, _| {
+                let list = &mut this.lists[kind as usize];
+                if list.question != question {
+                    return;
+                }
+                list.turning = false;
+                match (r, matches!(list.found, Some(Ok(_)))) {
+                    (Ok(page), true) => {
+                        list.learn(&page);
+                        if let Some(Ok(found)) = &mut list.found {
+                            found.add(page);
+                        }
+                    }
+                    (Err(e), _) => list.stuck = Some(e),
+                    _ => {}
+                }
+            },
+        );
+    }
+
+    /// Reads every page, for the languages there are: SteamGridDB doesn't tell them otherwise.
+    fn learn_languages(&mut self, cx: &mut Context<Self>) {
+        let (game, kind) = (self.game, self.kind);
+        let list = self.list();
+        if list.every_language {
+            return;
+        }
+        // of all the pictures, not only of those a filter lets through
+        let all = Wanted {
+            narrow: Default::default(),
+            tastes: list.wanted.tastes,
+        };
+        let mut input = all.input(game, kind, 0);
+        input["whole"] = true.into();
+        input["limit"] = 1.into();
+        self.call(
+            "art.options",
+            input,
+            cx,
+            move |this, r: Result<Page, String>, _| {
+                let list = &mut this.lists[kind as usize];
+                // without an answer, the ones known are all there is to choose from
+                list.every_language = true;
+                if let Ok(page) = r {
+                    list.languages.extend(page.languages);
+                }
+            },
+        );
+    }
+
+    /// Changes what narrows the kind's pictures.
+    fn narrow(&mut self, change: impl FnOnce(&mut Wanted), cx: &mut Context<Self>) {
+        let before = self.list().wanted.tastes;
+        change(&mut self.list_mut().wanted);
+        let tastes = self.list().wanted.tastes;
+        if tastes != before {
+            // a taste is the same for every kind and every game
+            for list in &mut self.lists {
+                list.wanted.tastes = tastes;
+                // more pictures may bring more languages
+                list.every_language = false;
+            }
+            let mut looks = Looks::load();
+            looks.pictures = tastes;
+            self.error = looks.save().err();
+        }
+        self.refresh(cx);
+    }
+
+    // ---- changing the game's picture ----
+
+    /// Changes the kind's picture; `what`: the picture's address (else "").
+    fn act(&mut self, action: &'static str, input: Value, what: String, cx: &mut Context<Self>) {
+        let mut input = input;
+        input["game"] = format!("#{}", self.game).into();
+        input["kind"] = self.kind.key().into();
+        self.busy = Some(what);
+        self.error = None;
+        self.call(action, input, cx, |this, r: Result<Value, String>, cx| {
+            this.busy = None;
+            match r {
+                Ok(_) => {
+                    this.close_larger(cx);
+                    this.look(cx);
+                }
+                Err(e) => this.error = Some(e),
+            }
+        });
         cx.notify();
     }
 
-    fn choice(&self, p: &Picture, (w, h): (f32, f32), cx: &mut Context<Self>) -> AnyElement {
-        let url = p.url.clone();
+    fn choose(&mut self, p: &Picture, cx: &mut Context<Self>) {
+        if self.busy.is_none() {
+            self.act("art.choose", json!({ "picture": p.url }), p.url.clone(), cx);
+        }
+    }
+
+    fn choose_file(&mut self, cx: &mut Context<Self>) {
+        pick(
+            true,
+            t("pictures-file-prompt"),
+            cx,
+            |this: &mut Pictures, r, cx| match r {
+                Ok(file) => {
+                    let file = file.display().to_string();
+                    this.act("art.choose", json!({ "picture": file }), String::new(), cx)
+                }
+                Err(e) => this.error = Some(e),
+            },
+        )
+    }
+
+    /// The address of the kind's picture, when it isn't the store's.
+    fn chosen(&self) -> Option<&str> {
+        let now = self.now.get(self.kind.key())?;
+        now.picture.as_deref().filter(|_| now.from != "store")
+    }
+
+    /// Where the kind's picture comes from now, in a line.
+    fn now_line(&self) -> SharedString {
+        let Some(now) = self.now.get(self.kind.key()) else {
+            return "".into();
+        };
+        match (now.from.as_str(), &now.picture) {
+            ("hand", Some(p)) if !p.starts_with("http") => {
+                let file = Path::new(p).file_name().unwrap_or_default();
+                tf(
+                    "pictures-now-file",
+                    &[("file", file.to_string_lossy().into_owned().into())],
+                )
+                .into()
+            }
+            ("hand", _) => t("pictures-now-picked").into(),
+            ("steamgriddb", _) => t("pictures-now-griddb").into(),
+            (_, Some(_)) => t("pictures-now-store").into(),
+            (_, None) => t("pictures-now-none").into(),
+        }
+    }
+
+    // ---- one seen larger ----
+
+    fn open_larger(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.larger.is_none() {
+            self.focused = window.focused(cx).map(|f| (window.window_handle(), f));
+        }
+        window.focus(&self.focus, cx);
+        self.look_at(n, cx);
+    }
+
+    /// Shows the picture at a place in the list, larger.
+    fn look_at(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(p) = self.pictures().get(n).cloned() else {
+            return;
+        };
+        self.larger = Some(n);
+        // an animated one plays: its small video, whose frames are light
+        self.playing = (p.animated && crate::video::supported()).then(|| {
+            let video = remote::here(&p.thumb, cx).unwrap_or_else(|| p.thumb.clone());
+            let view = cx.new(|cx| VideoView::new(video, Setup::clip(), cx));
+            (p.thumb.clone(), view)
+        });
+        if n + 1 >= self.pictures().len() {
+            self.turn(cx);
+        }
+        cx.notify();
+    }
+
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let to = self.larger.and_then(|n| match forward {
+            true => Some(n + 1),
+            false => n.checked_sub(1),
+        });
+        if let Some(n) = to {
+            self.look_at(n, cx);
+        }
+    }
+
+    fn close_larger(&mut self, cx: &mut Context<Self>) {
+        if self.larger.take().is_none() {
+            return;
+        }
+        self.playing = None;
+        if let Some((of, before)) = self.focused.take() {
+            // (once this is done: the window may be the one at work)
+            cx.defer(move |cx| {
+                of.update(cx, |_, window, cx| window.focus(&before, cx))
+                    .ok();
+            });
+        }
+        cx.notify();
+    }
+
+    // ---- the pictures' files ----
+
+    /// A picture's file, once it's here (a file of its own is).
+    fn file(url: &str, cx: &App) -> Option<PathBuf> {
+        match url.starts_with("http") {
+            true => remote::here(url, cx).map(PathBuf::from),
+            false => Some(url.into()),
+        }
+    }
+
+    /// Lets go of a picture that was read: gpui keeps each one, whole, until it's told not to.
+    fn forget(&self, url: &str, cx: &mut App) {
+        // the one the game's page shows stays
+        if self.now.values().any(|n| n.picture.as_deref() == Some(url)) {
+            return;
+        }
+        if let Some(file) = Self::file(url, cx) {
+            cx.remove_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(file.as_path())));
+        }
+    }
+
+    /// Lets go of the pictures far from the view, when there are many.
+    fn tidy(&mut self, near: &[Rc<Picture>], cx: &mut App) {
+        if self.read.len() + self.stills.len() <= KEPT.max(near.len() * 2) {
+            return;
+        }
+        let near: HashSet<&str> = near.iter().map(|p| p.thumb.as_str()).collect();
+        let far: Vec<String> = self
+            .read
+            .iter()
+            .filter(|u| !near.contains(u.as_str()))
+            .cloned()
+            .collect();
+        for url in far {
+            self.read.remove(&url);
+            self.forget(&url, cx);
+        }
+        self.stills.retain(|url, still| {
+            let keep = near.contains(url.as_str()) || matches!(still, Still::Coming);
+            if let (false, Still::Here(image)) = (keep, still) {
+                cx.drop_image(image.clone(), None);
+            }
+            keep
+        });
+    }
+
+    /// An animated picture's first frame, once read: its thumbnail is a video.
+    fn first_frame(&mut self, url: &str, cx: &mut Context<Self>) {
+        let coming = self.stills.values().filter(|s| matches!(s, Still::Coming));
+        if self.stills.contains_key(url) || coming.count() >= AT_ONCE {
+            return;
+        }
+        let file = match url.starts_with("http") {
+            false => url.to_string(),
+            true => match remote::fetch(url, cx) {
+                remote::Stage::Coming => return,
+                remote::Stage::Here(p) => p.path,
+                remote::Stage::Failed => {
+                    self.stills.insert(url.into(), Still::Failed);
+                    return;
+                }
+            },
+        };
+        let still = Options {
+            muted: true,
+            silent: true,
+            looping: false,
+            autoplay: false,
+            max_width: 480,
+        };
+        let player = match crate::video::supported().then(|| Player::open(&file, still)) {
+            Some(Ok(p)) => p,
+            _ => {
+                self.stills.insert(url.into(), Still::Failed);
+                return;
+            }
+        };
+        self.stills.insert(url.into(), Still::Coming);
+        let (tell, mut told) = futures::channel::mpsc::unbounded::<()>();
+        player.on_change(move || {
+            let _ = tell.unbounded_send(());
+        });
+        let url = url.to_string();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            let mut patience = Box::pin(cx.background_executor().timer(Duration::from_secs(10)));
+            let frame = loop {
+                if let Some(frame) = player.frame_since(0) {
+                    break Some(frame);
+                }
+                if player.error().is_some() {
+                    break None;
+                }
+                let next = futures::future::select(told.next(), &mut patience).await;
+                if matches!(next, futures::future::Either::Right(_)) {
+                    break None;
+                }
+            };
+            drop(player);
+            let image = frame.and_then(|f| {
+                let pixels = image::RgbaImage::from_raw(f.width, f.height, f.data.to_vec())?;
+                Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+            });
+            this.update(cx, |this, cx| {
+                this.stills
+                    .insert(url, image.map_or(Still::Failed, Still::Here));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---- drawing ----
+
+    /// The kinds: which one's pictures show.
+    fn tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id(SharedString::from(format!("picture-{}", p.url)))
-            .w(px(w))
-            .h(px(h))
-            .flex_none()
+            .flex()
+            .gap_1()
+            .children(Kind::ALL.map(|kind| {
+                let label = t(match kind {
+                    Kind::Cover => "pictures-cover",
+                    Kind::Hero => "pictures-background",
+                    Kind::Logo => "pictures-logo",
+                    Kind::Icon => "pictures-icon",
+                });
+                controls::button(SharedString::from(format!("pictures-{}", kind.key())))
+                    .small()
+                    .label(label)
+                    .when(self.kind == kind, |b| b.primary())
+                    .when(self.kind != kind, |b| b.ghost())
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(kind, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// Where the kind's picture comes from now; or what went wrong.
+    fn status(&self) -> AnyElement {
+        let (text, color) = match &self.error {
+            Some(e) => (e.clone().into(), theme::danger()),
+            None => (self.now_line(), theme::text_dim()),
+        };
+        controls::line("pictures-now", text)
+            .flex_1()
+            .h(px(20.))
+            .line_height(px(20.))
+            .text_sm()
+            .text_color(color)
+            .into_any_element()
+    }
+
+    /// Your own file, and the store's again.
+    fn sources(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        let busy = self.busy.is_some();
+        [
+            controls::button("pictures-file")
+                .ghost()
+                .label(t("pictures-file"))
+                .off(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))),
+            controls::button("pictures-store")
+                .ghost()
+                .label(t("pictures-store"))
+                .off(busy || self.chosen().is_none())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.act("art.unchoose", json!({}), String::new(), cx)
+                })),
+        ]
+    }
+
+    /// A filter's button: what it's on, or its name.
+    fn filter(id: &'static str, label: impl Into<SharedString>, on: bool) -> Button {
+        controls::button(id)
+            .outline()
+            .small()
+            .dropdown_caret(true)
+            .label(label)
+            .when(on, |b| {
+                b.text_color(theme::accent()).border_color(theme::accent())
+            })
+    }
+
+    /// A filter with a choice of one.
+    fn choice(&self, button: Button, choices: Vec<Choice>, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        button
+            .dropdown_menu(move |mut menu, _, _| {
+                for (label, on, change) in &choices {
+                    let (entity, change) = (entity.clone(), change.clone());
+                    menu = menu.item(controls::menu_choice(label.clone(), *on).on_click(
+                        move |_, _, cx| {
+                            entity
+                                .update(cx, |this, cx| this.narrow(|w| change(w), cx))
+                                .ok();
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    fn style_filter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picked = self.list().wanted.narrow.style;
+        let label = picked.map_or(t("picture-filters-style").into(), style_name);
+        let mut choices: Vec<Choice> = vec![(
+            t("picture-filters-any-style").into(),
+            picked.is_none(),
+            Rc::new(|w| w.narrow.style = None),
+        )];
+        for &style in self.kind.styles() {
+            choices.push((
+                style_name(style),
+                picked == Some(style),
+                Rc::new(move |w| w.narrow.style = Some(style)),
+            ));
+        }
+        let button = Self::filter("pictures-style", label, picked.is_some());
+        self.choice(button, choices, cx)
+    }
+
+    fn size_filter(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sizes = self.kind.sizes();
+        if sizes.is_empty() {
+            return None;
+        }
+        let picked = self.list().wanted.narrow.size;
+        let label = picked
+            .and_then(|n| sizes.get(n))
+            .map_or(t("picture-filters-size").to_string(), |s| s.name.clone());
+        let mut choices: Vec<Choice> = vec![(
+            t("picture-filters-any-size").into(),
+            picked.is_none(),
+            Rc::new(|w| w.narrow.size = None),
+        )];
+        for (n, size) in sizes.into_iter().enumerate() {
+            choices.push((
+                size.name.into(),
+                picked == Some(n),
+                Rc::new(move |w| w.narrow.size = Some(n)),
+            ));
+        }
+        let button = Self::filter("pictures-size", label, picked.is_some());
+        Some(self.choice(button, choices, cx))
+    }
+
+    fn moving_filter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picked = self.list().wanted.tastes.moving;
+        let choices = Moving::ALL
+            .map(|m| {
+                let set: Rc<dyn Fn(&mut Wanted)> = Rc::new(move |w| w.tastes.moving = m);
+                (m.name().into(), m == picked, set)
+            })
+            .into();
+        let button = Self::filter("pictures-moving", picked.name(), picked != Moving::Still);
+        self.choice(button, choices, cx)
+    }
+
+    fn order_filter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let newest = self.list().wanted.narrow.newest;
+        let name = |newest: bool| match newest {
+            true => t("picture-filters-newest"),
+            false => t("picture-filters-best"),
+        };
+        let choices = [false, true]
+            .map(|n| {
+                let set: Rc<dyn Fn(&mut Wanted)> = Rc::new(move |w| w.narrow.newest = n);
+                (name(n).into(), n == newest, set)
+            })
+            .into();
+        let button = controls::button("pictures-order")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .label(name(newest));
+        self.choice(button, choices, cx)
+    }
+
+    /// A menu that stays open while things in it change.
+    fn popover(
+        &self,
+        which: Menu,
+        button: Button,
+        body: fn(&mut Pictures, &mut Context<Pictures>) -> AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (picker, view) = (cx.entity(), cx.entity());
+        let id = match which {
+            Menu::Language => "pictures-language-menu",
+            Menu::Hidden => "pictures-hidden-menu",
+        };
+        Popover::new(id)
+            .anchor(Anchor::TopLeft)
+            .trigger(button)
+            .open(self.menu == Some(which))
+            .on_open_change(move |open, _, cx| {
+                picker.update(cx, |p, cx| {
+                    p.menu = open.then_some(which);
+                    if p.menu == Some(Menu::Language) {
+                        p.learn_languages(cx);
+                    }
+                    cx.notify();
+                })
+            })
+            .p_0()
             .rounded_lg()
             .overflow_hidden()
-            .bg(theme::card())
+            .bg(theme::flyout())
             .border_1()
             .border_color(theme::edge())
-            .cursor_pointer()
-            .hover(|s| s.border_color(theme::accent()))
-            .children(
-                self.thumbs
-                    .get(&p.thumb)
-                    .map(|f| img(f.clone()).size_full().object_fit(ObjectFit::Contain)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.act(
-                    "art.choose",
-                    json!({ "picture": url }),
-                    "pictures-chosen",
-                    cx,
-                )
+            .content(move |_, _, cx| view.update(cx, body))
+            .into_any_element()
+    }
+
+    /// The language of the pictures' words: when there's more than one, or there may be.
+    fn language_filter(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let list = self.list();
+        let picked = list.wanted.narrow.language.as_deref();
+        let more = matches!(&list.found, Some(Ok(f)) if f.more) && !list.every_language;
+        // most games have more than one: it's there from the start, so it pushes nothing aside later
+        let first = list.found.is_none();
+        // nor does it go away under its own menu, once that finds there's one only
+        let open = self.menu == Some(Menu::Language);
+        if picked.is_none() && list.languages.len() < 2 && !more && !first && !open {
+            return None;
+        }
+        let label = picked.map_or(t("picture-filters-language").into(), language_name);
+        let button = Self::filter("pictures-language", label, picked.is_some()).off(first);
+        Some(self.popover(Menu::Language, button, Self::language_list, cx))
+    }
+
+    fn language_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let list = self.list();
+        let picked = list.wanted.narrow.language.clone();
+        let mut named: Vec<(SharedString, Option<String>)> = list
+            .languages
+            .iter()
+            .map(|code| (language_name(code), Some(code.clone())))
+            .collect();
+        named.sort();
+        named.insert(0, (t("picture-filters-any-language").into(), None));
+        let all = list.every_language;
+        div()
+            .id("pictures-languages")
+            .min_w(px(180.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p_1()
+            .children(named.into_iter().map(|(name, code)| {
+                let on = code == picked;
+                div()
+                    .id(SharedString::from(format!("language-{code:?}")))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .when(on, |d| d.child(Icon::new(IconName::Check).size(px(14.)))),
+                    )
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        let code = code.clone();
+                        this.narrow(|w| w.narrow.language = code, cx);
+                    }))
             }))
+            .when(!all, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(28.))
+                        .px_2()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(Spinner::new().xsmall().color(theme::text_dim().into()))
+                        .child(t("picture-filters-reading-languages")),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The kinds left out from the start: one menu, a switch for each.
+    fn hidden_filter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tastes = self.list().wanted.tastes;
+        let any = Hidden::ALL.into_iter().any(|h| tastes.shows(h));
+        let button = Self::filter("pictures-hidden", tastes.hidden_label(), any);
+        self.popover(Menu::Hidden, button, Self::hidden_list, cx)
+    }
+
+    fn hidden_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let tastes = self.list().wanted.tastes;
+        div()
+            .w(px(260.))
+            .flex()
+            .flex_col()
+            .py_2()
+            .child(
+                div()
+                    .px_3()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(t("picture-filters-hidden-title")),
+            )
+            .children(Hidden::ALL.map(|h| {
+                let detail = (h == Hidden::Flashing).then(|| t("picture-filters-flashing-detail"));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_h(px(36.))
+                    .px_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(h.name()))
+                            .children(
+                                detail.map(|d| {
+                                    div().text_xs().text_color(theme::text_dim()).child(d)
+                                }),
+                            ),
+                    )
+                    .child(
+                        controls::switch(SharedString::from(format!("pictures-{}", h.key())))
+                            .checked(tastes.shows(h))
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                let on = *on;
+                                this.narrow(|w| w.tastes.set(h, on), cx)
+                            })),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        self.narrow(Wanted::clear, cx);
+    }
+
+    /// The line over the pictures: what narrows them, how many there are, their order.
+    fn filters(&self, cx: &mut Context<Self>) -> AnyElement {
+        let list = self.list();
+        let count = match &list.found {
+            Some(Ok(f)) if f.count() > 0 => tf("pictures-count", &[("count", f.count().into())]),
+            _ => String::new(),
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .child(self.style_filter(cx))
+            .children(self.size_filter(cx))
+            .child(self.moving_filter(cx))
+            .child(self.hidden_filter(cx))
+            .children(self.language_filter(cx))
+            .when(list.wanted.narrows(), |d| {
+                d.child(
+                    controls::button("pictures-clear")
+                        .ghost()
+                        .small()
+                        .label(t("picture-filters-clear"))
+                        .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        // (its place is there before it is)
+                        dim(count)
+                            .min_w(px(90.))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_right(),
+                    )
+                    .child(self.order_filter(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// A small mark over a picture.
+    fn mark(icon: impl Into<Icon>, strong: bool) -> gpui_kit::Div {
+        let (back, ink) = match strong {
+            true => (theme::accent(), theme::on_accent()),
+            false => (theme::flyout(), theme::text()),
+        };
+        div()
+            .absolute()
+            .size(px(22.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(back)
+            .child(icon.into().size(px(13.)).text_color(ink))
+    }
+
+    /// The small picture of a choice, filling its place.
+    fn thumb(&mut self, n: usize, p: &Picture, cx: &mut Context<Self>) -> AnyElement {
+        let fit = || match self.kind {
+            Kind::Cover | Kind::Hero => ObjectFit::Cover,
+            Kind::Logo | Kind::Icon => ObjectFit::Contain,
+        };
+        if !p.animated {
+            self.read.insert(p.thumb.clone());
+            return fade::picture(("picture-thumb", n), Some(p.thumb.clone()))
+                .fit(fit())
+                .rounded_lg()
+                .into_any_element();
+        }
+        let fit = fit();
+        self.first_frame(&p.thumb, cx);
+        let content = match self.stills.get(&p.thumb) {
+            Some(Still::Here(image)) => Some(
+                img(image.clone())
+                    .size_full()
+                    .rounded_lg()
+                    .object_fit(fit)
+                    .into_any_element(),
+            ),
+            Some(Still::Failed) => Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(Lucide::Film)
+                            .size(px(24.))
+                            .text_color(theme::text_dim()),
+                    )
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        fade::swap(("picture-still", n), content.map(whole), || {
+            whole(fade::bone().size_full().rounded_lg())
+        })
+        .size_full()
+        .into_any_element()
+    }
+
+    /// A picture to choose.
+    fn tile(&mut self, n: usize, p: &Rc<Picture>, lay: &Lay, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.chosen() == Some(p.url.as_str());
+        let busy = self.busy.as_ref() == Some(&p.url);
+        let inner = matches!(self.kind, Kind::Logo | Kind::Icon);
+        let tip = [by(p), Some(facts(p))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let thumb = self.thumb(n, p, cx);
+        // (without its first frame, the same sign is all there is of it)
+        let blank = matches!(self.stills.get(&p.thumb), Some(Still::Failed));
+        let picked = p.clone();
+        let tile = lay
+            .cell(n)
+            .id(("picture", n))
+            .group("picture")
+            .rounded_lg()
+            .bg(plate(self.kind, p.style.as_deref()))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(&picked, cx)))
+            .child(
+                div()
+                    .size_full()
+                    .when(inner, |d| d.p(px((lay.height * 0.12).min(14.))))
+                    .child(thumb),
+            )
+            // over the picture, which fills the place
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_lg()
+                    .when(chosen, |d| d.border_2().border_color(theme::accent()))
+                    .when(!chosen, |d| {
+                        d.border_1()
+                            .border_color(theme::edge())
+                            .group_hover("picture", |s| s.border_color(theme::accent()))
+                    }),
+            )
+            .when(p.animated && !blank, |d| {
+                d.child(Self::mark(Lucide::Film, false).left(px(6.)).bottom(px(6.)))
+            })
+            .when(chosen && !busy, |d| {
+                d.child(Self::mark(IconName::Check, true).right(px(6.)).top(px(6.)))
+            })
+            .when(busy, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_lg()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(Rgba {
+                            a: 0.6,
+                            ..theme::ground()
+                        })
+                        .child(Spinner::new().small().color(theme::text().into())),
+                )
+            })
+            .child(help::hover(
+                Self::mark(Lucide::Maximize2, false)
+                    .id(("picture-larger", n))
+                    .right(px(6.))
+                    .bottom(px(6.))
+                    .invisible()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .group_hover("picture", |s| s.visible())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_larger(n, window, cx)
+                    })),
+                t("pictures-larger"),
+            ));
+        help::hover(tile, tip).into_any_element()
+    }
+
+    /// The pictures: the rows near the view, in the room of all of them.
+    fn grid(&mut self, lay: Lay, top: f32, view: f32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(Ok(found)) = &self.list().found else {
+            return div().into_any_element();
+        };
+        let here = found.pictures.len();
+        // places for the next page: what's left of the last row, and one more
+        let coming = match found.more && self.list().stuck.is_none() {
+            true => (here / lay.columns + 2) * lay.columns - here,
+            false => 0,
+        };
+        let rows = lay.rows(here + coming);
+        let near = lay.near(top, view, rows);
+        let cells = near.start * lay.columns..(near.end * lay.columns).min(here + coming);
+        let shown: Vec<(usize, Rc<Picture>)> = cells
+            .clone()
+            .filter_map(|n| Some((n, found.pictures.get(n)?.clone())))
+            .collect();
+        let slow = self.list().slow;
+        if cells.end >= here && self.place.get().is_some() {
+            self.turn(cx);
+        }
+        let pictures: Vec<Rc<Picture>> = shown.iter().map(|(_, p)| p.clone()).collect();
+        self.tidy(&pictures, cx);
+        let tiles: Vec<AnyElement> = shown
+            .iter()
+            .map(|(n, p)| self.tile(*n, p, &lay, cx))
+            .collect();
+        div()
+            .relative()
+            .w_full()
+            .h(px((rows as f32 * lay.step() - GAP).max(0.)))
+            .when(slow, |d| d.opacity(0.5))
+            .children(tiles)
+            .children(
+                cells
+                    .filter(|n| *n >= here)
+                    .map(|n| lay.cell(n).child(fade::bone().size_full().rounded_lg())),
+            )
+            .into_any_element()
+    }
+
+    /// Something said in the place of the pictures, with what can be done about it.
+    fn instead(lines: Vec<AnyElement>, buttons: Vec<AnyElement>, high: f32) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(high))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .text_center()
+            .children(lines)
+            .when(!buttons.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap_2()
+                        .children(buttons),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Why there are no pictures: a key to give, say, with the way to it.
+    fn trouble(&self, why: &str, high: f32, cx: &mut Context<Self>) -> AnyElement {
+        let mut lines = vec![dim(why.to_string()).into_any_element()];
+        let mut buttons = Vec::new();
+        let again = || {
+            controls::button("pictures-again")
+                .outline()
+                .small()
+                .label(t("pictures-again"))
+                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                .into_any_element()
+        };
+        match goto::fix_button("pictures-fix", why) {
+            Some(fix) => {
+                buttons.push(fix.into_any_element());
+                if !self.keyless {
+                    // (without a key it goes on by itself once there's one)
+                    buttons.push(again());
+                } else {
+                    lines.push(dim(t("pictures-key-where")).into_any_element());
+                    buttons.push(
+                        controls::button("pictures-key-get")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::ExternalLink))
+                            .label(t("pictures-key-get"))
+                            .on_click(|_, _, _| {
+                                crate::pages::open(
+                                    "https://www.steamgriddb.com/profile/preferences/api",
+                                )
+                            })
+                            .into_any_element(),
+                    );
+                }
+            }
+            None => buttons.push(again()),
+        }
+        Self::instead(lines, buttons, high)
+    }
+
+    /// The pictures of the kind, or what stands for them. `high`: how much of them shows at once.
+    fn body(
+        &mut self,
+        room: f32,
+        high: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let place = self.place.get();
+        let width = place.map_or(room, |p| f32::from(p.size.width));
+        let lay = Lay::of(self.kind, width);
+        let view = f32::from(window.viewport_size().height);
+        let top = place.map_or(0., |p| f32::from(p.top()));
+        let stuck = self.list().stuck.clone();
+        let content = match &self.list().found {
+            None => None,
+            Some(Err(e)) => {
+                let e = e.clone();
+                Some(self.trouble(&e, high, cx))
+            }
+            Some(Ok(f)) if f.pictures.is_empty() => {
+                let narrowed = self.list().asked.as_ref().is_some_and(Wanted::narrows);
+                Some(match narrowed {
+                    true => Self::instead(
+                        vec![dim(t("pictures-no-match")).into_any_element()],
+                        vec![
+                            controls::button("pictures-clear-all")
+                                .outline()
+                                .small()
+                                .label(t("picture-filters-clear"))
+                                .on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
+                                .into_any_element(),
+                        ],
+                        high,
+                    ),
+                    false => Self::instead(
+                        vec![dim(t("pictures-none")).into_any_element()],
+                        Vec::new(),
+                        high,
+                    ),
+                })
+            }
+            Some(Ok(_)) => Some(self.grid(lay, top, view, cx)),
+        };
+        let seen = self.place.clone();
+        let entity = cx.entity().downgrade();
+        div()
+            .relative()
+            .w_full()
+            .min_h(px(high))
+            .child(
+                fade::swap(
+                    SharedString::from(format!("pictures-list-{}", self.kind.key())),
+                    content,
+                    move || lay.shape(high),
+                )
+                .w_full(),
+            )
+            // where it is now: once that brings other rows near, or another width, they're drawn
+            .child(
+                canvas(
+                    move |at, window, cx| {
+                        let old = seen.replace(Some(at));
+                        let row = |top: Pixels| (f32::from(top) / lay.step() * 2.).round();
+                        let same = old.is_some_and(|o| {
+                            o.size.width == at.size.width && row(o.top()) == row(at.top())
+                        });
+                        if !same {
+                            window.defer(cx, move |_, cx| {
+                                entity.update(cx, |_, cx| cx.notify()).ok();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(stuck.map(|e| {
+                // the next page didn't come
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .pt_3()
+                    .child(dim(e))
+                    .child(
+                        controls::button("pictures-more-again")
+                            .outline()
+                            .small()
+                            .label(t("pictures-again"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.list_mut().stuck = None;
+                                this.turn(cx);
+                                cx.notify();
+                            })),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    /// One picture larger, over the whole window: what it is, the ones beside it, and the button
+    /// that picks it.
+    fn overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.larger?;
+        let p = self.pictures().get(n)?.clone();
+        let (last, count) = match &self.list().found {
+            Some(Ok(f)) => (n + 1 >= f.pictures.len(), f.count()),
+            _ => (true, 0),
+        };
+        let playing = self
+            .playing
+            .as_ref()
+            .filter(|(url, _)| *url == p.thumb)
+            .map(|(_, v)| v.clone());
+        let white = gpui_kit::rgb(0xffffff);
+        let grey = gpui_kit::rgb(0xb0b0b0);
+        let picture: AnyElement = match playing {
+            Some(video) => video.into_any_element(),
+            None if p.animated => self.thumb(n, &p, cx),
+            None => {
+                // the small one until the whole one is here
+                let whole = !p.url.starts_with("http")
+                    || matches!(remote::fetch(&p.url, cx), remote::Stage::Here(_));
+                let source = if whole { &p.url } else { &p.thumb };
+                self.read.insert(source.clone());
+                fade::picture("pictures-larger-shown", Some(source.clone()))
+                    .fit(ObjectFit::Contain)
+                    .plain()
+                    .into_any_element()
+            }
+        };
+        let arrow = |id: &'static str, icon: IconName, forward: bool, there: bool| {
+            div().w(px(56.)).flex().justify_center().when(there, |d| {
+                d.child(
+                    controls::button(id)
+                        .ghost()
+                        .large()
+                        // (white in the light theme too: it's over black)
+                        .icon(Icon::new(icon).text_color(white))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.step(forward, cx)
+                        })),
+                )
+            })
+        };
+        let (before, after) = (
+            arrow("pictures-before", IconName::ChevronLeft, false, n > 0),
+            arrow("pictures-after", IconName::ChevronRight, true, !last),
+        );
+        let size = window.viewport_size();
+        // the room between the arrows, and between what's over the picture and under it
+        let room = (f32::from(size.width) - 112., f32::from(size.height) - 140.);
+        let (across, down) = larger_size((p.width, p.height), room);
+        let ground = plate(self.kind, p.style.as_deref());
+        let picked = p.clone();
+        let title = by(&p).unwrap_or_else(|| style_name(p.style.as_deref().unwrap_or("")).into());
+        let layer = div()
+            .id("pictures-larger")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CloseTop, _, cx| this.close_larger(cx)))
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                match e.keystroke.key.as_str() {
+                    "escape" => this.close_larger(cx),
+                    "left" => this.step(false, cx),
+                    "right" => this.step(true, cx),
+                    "enter" => {
+                        let p = this.larger.and_then(|n| this.pictures().get(n).cloned());
+                        if let Some(p) = p {
+                            this.choose(&p, cx);
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .w(size.width)
+            .h(size.height)
+            .flex()
+            .flex_col()
+            .bg(Rgba {
+                a: 0.92,
+                ..gpui_kit::rgb(0x000000)
+            })
+            .text_color(white)
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| this.close_larger(cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .child(div().text_xs().text_color(grey).child(facts(&p))),
+                    )
+                    .child(div().flex_none().text_xs().text_color(grey).child(tf(
+                        "pictures-place",
+                        &[("at", (n + 1).into()), ("count", count.into())],
+                    )))
+                    .child(
+                        controls::button("pictures-larger-close")
+                            .ghost()
+                            .icon(Icon::new(Lucide::X).text_color(white))
+                            .tooltip(t("pages-close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_larger(cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .child(before)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .id("pictures-larger-picture")
+                                    .relative()
+                                    .w(px(across))
+                                    .h(px(down))
+                                    .max_w_full()
+                                    .max_h_full()
+                                    // what shows through is on the same ground as in the list
+                                    .when(matches!(self.kind, Kind::Logo | Kind::Icon), |d| {
+                                        d.p_4().rounded_xl().bg(ground)
+                                    })
+                                    // a click on the picture keeps it open
+                                    .on_click(|_, _, cx| cx.stop_propagation())
+                                    .child(picture),
+                            ),
+                    )
+                    .child(after),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .py_4()
+                    .children(
+                        self.error
+                            .clone()
+                            .map(|e| div().text_sm().text_color(grey).child(e)),
+                    )
+                    .child(
+                        controls::button("pictures-use")
+                            .primary()
+                            .label(t("pictures-use"))
+                            .loading(self.busy.is_some())
+                            .off(self.busy.is_some() || self.chosen() == Some(p.url.as_str()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.choose(&picked, cx)
+                            })),
+                    ),
+            );
+        Some(
+            deferred(anchored().position(point(px(0.), px(0.))).child(layer))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+}
+
+/// Something filling the place it fades in.
+fn whole(e: impl IntoElement) -> AnyElement {
+    div().size_full().child(e).into_any_element()
+}
+
+impl Render for Pictures {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window.viewport_size();
+        let (wide, high) = (f32::from(size.width), f32::from(size.height));
+        // without a key there's nothing to narrow
+        let keyless = self.list().wants_key();
+        let filters = (!keyless).then(|| self.filters(cx));
+        let tabs = self.tabs(cx);
+        let status = self.status();
+        let [file, store] = self.sources(cx);
+        if self.embedded {
+            let list = self.body(600., (high * 0.5).clamp(200., 420.), window, cx);
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().child(tabs))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .gap_1()
+                                .child(file.small())
+                                .child(store.small()),
+                        ),
+                )
+                .child(div().flex().child(status))
+                .children(filters)
+                .child(list)
+                .children(self.overlay(window, cx))
+                .into_any_element();
+        }
+        let width = (wide - 48.).clamp(320., WIDEST);
+        // (as high as ever without the filters)
+        let tall = (high - 330.).clamp(160., 480.) + if keyless { 36. } else { 0. };
+        let list = self.body(width - 42., tall, window, cx);
+        let list = div()
+            .id("pictures-scroll")
+            .h(px(tall))
+            .track_scroll(&self.scroll)
+            .overflow_y_scrollbar()
+            .child(list);
+        let mut body = vec![tabs, div().flex().child(status).into_any_element()];
+        body.extend(filters);
+        body.push(list.into_any_element());
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(file)
+            .child(store)
+            .child(div().flex_1())
+            .child(
+                controls::button("pictures-done")
+                    .primary()
+                    .label(t("pictures-done"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+            );
+        let title = tf("pictures-title", &[("game", self.name.as_str().into())]);
+        div()
+            .absolute()
+            .inset_0()
+            .child(modal(width, title, body, buttons.into_any_element()))
+            .children(self.overlay(window, cx))
             .into_any_element()
     }
 }
 
-impl Render for Pictures {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = div()
-            .flex()
-            .gap_1()
-            .children(KINDS.iter().map(|&(kind, label, _)| {
-                controls::button(SharedString::from(format!("pictures-{kind}")))
-                    .small()
-                    .label(t(label))
-                    .when(self.kind == kind, |b| b.primary())
-                    .when(self.kind != kind, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(kind, cx)))
-            }));
-        let size = KINDS
-            .iter()
-            .find(|(k, _, _)| *k == self.kind)
-            .map_or((96., 144.), |(_, _, s)| *s);
-        let choices: AnyElement = match self.options.get(self.kind) {
-            None => div()
-                .text_sm()
-                .text_color(theme::text_dim())
-                .child(t("pictures-loading"))
-                .into_any_element(),
-            // a key to give, say: a button that goes there
-            Some(Err(e)) => div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child(e.clone()),
-                )
-                .children(crate::goto::fix_button("pictures-fix", e))
-                .into_any_element(),
-            Some(Ok(list)) if list.is_empty() => div()
-                .text_sm()
-                .text_color(theme::text_dim())
-                .child(t("pictures-none"))
-                .into_any_element(),
-            Some(Ok(list)) => {
-                let list = list.clone();
-                div()
-                    .id("pictures-list")
-                    .max_h(px(360.))
-                    .overflow_y_scrollbar()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .children(list.iter().map(|p| self.choice(p, size, cx))),
-                    )
-                    .into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::HeadlessAppContext;
+
+    fn page(urls: &[&str], page: usize, total: usize, more: bool) -> Page {
+        Page {
+            pictures: urls
+                .iter()
+                .map(|u| Picture {
+                    url: u.to_string(),
+                    ..Picture::default()
+                })
+                .collect(),
+            page,
+            total,
+            more,
+            ..Page::default()
+        }
+    }
+
+    #[test]
+    fn the_pictures_fill_their_room() {
+        for kind in Kind::ALL {
+            for room in [380., 600., 738., 1400.] {
+                let lay = Lay::of(kind, room);
+                let used = lay.width * lay.columns as f32 + GAP * (lay.columns - 1) as f32;
+                assert!((used - room).abs() < 0.1, "{kind:?} {room}");
             }
+        }
+        assert_eq!(Lay::of(Kind::Hero, 380.).columns, 1);
+        assert!(Lay::of(Kind::Cover, 380.).columns >= 3);
+        // narrower than one: still one
+        assert_eq!(Lay::of(Kind::Hero, 120.).columns, 1);
+    }
+
+    #[test]
+    fn only_the_rows_near_the_view_are_drawn() {
+        let lay = Lay {
+            columns: 4,
+            width: 100.,
+            height: 90.,
         };
-        let mut body = vec![tabs.into_any_element(), choices];
-        body.extend(self.note.map(|n| {
-            div()
-                .text_sm()
-                .text_color(theme::text_dim())
-                .child(t(n))
-                .into_any_element()
-        }));
-        body.extend(error_line(self.error.as_ref()));
-        modal(
-            620.,
-            crate::i18n::tf("pictures-title", &[("game", self.name.as_str().into())]),
-            body,
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    controls::button("pictures-file")
-                        .ghost()
-                        .label(t("pictures-file"))
-                        .off(self.busy)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            pick(
-                                true,
-                                t("pictures-file-prompt"),
-                                cx,
-                                |this: &mut Pictures, r, cx| match r {
-                                    Ok(file) => this.act(
-                                        "art.choose",
-                                        json!({ "picture": file.display().to_string() }),
-                                        "pictures-chosen",
-                                        cx,
-                                    ),
-                                    Err(e) => this.error = Some(e),
-                                },
-                            )
-                        })),
-                )
-                .child(
-                    controls::button("pictures-store")
-                        .ghost()
-                        .label(t("pictures-store"))
-                        .off(self.busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.act("art.unchoose", json!({}), "pictures-back", cx)
-                        })),
-                )
-                .child(div().flex_1())
-                .child(
-                    controls::button("pictures-done")
-                        .primary()
-                        .label(t("pictures-done"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                )
-                .into_any_element(),
-        )
+        assert_eq!(lay.rows(9), 3);
+        // at the top of the list, in a window 500 high: five rows, and three in reach
+        assert_eq!(lay.near(0., 500., 50), 0..8);
+        // scrolled 2000 down
+        assert_eq!(lay.near(-2000., 500., 50), 17..28);
+        // the end, and a list shorter than the view
+        assert_eq!(lay.near(-4900., 500., 50), 46..50);
+        assert_eq!(lay.near(0., 500., 2), 0..2);
+        // not scrolled to yet
+        assert_eq!(lay.near(2000., 500., 50), 0..0);
+    }
+
+    #[test]
+    fn a_larger_picture_keeps_its_shape() {
+        assert_eq!(larger_size((600, 900), (1000., 450.)), (300., 450.));
+        assert_eq!(larger_size((3840, 1240), (960., 900.)), (960., 310.));
+        assert_eq!(larger_size((64, 64), (1000., 700.)), (128., 128.));
+        assert_eq!(larger_size((0, 0), (1000., 700.)), (1000., 700.));
+    }
+
+    #[test]
+    fn pages_follow_one_another_with_no_picture_twice() {
+        let mut found = Found::default();
+        found.add(page(&["a", "b"], 0, 5, true));
+        assert_eq!(found.count(), 5);
+        // SteamGridDB's count holds one it never gives
+        found.add(page(&["b", "c", "d"], 1, 5, false));
+        let urls: Vec<&str> = found.pictures.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(urls, ["a", "b", "c", "d"]);
+        assert_eq!((found.page, found.count()), (1, 4));
+    }
+
+    /// The view with no window, and answers in SteamGridDB's place: 120 pictures named after their
+    /// style, once a key was given.
+    fn asked(given: bool) -> (HeadlessAppContext, Entity<Pictures>, Rc<Cell<bool>>) {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(crate::assets::Assets), || Ok(None));
+        let key = Rc::new(Cell::new(given));
+        let has = key.clone();
+        let view = cx.update(|cx| {
+            rehearse(
+                move |action, input| {
+                    Some(match action {
+                        "art.settings" => Ok(json!({ "steamgriddb_key": has.get() })),
+                        "art.options" if has.get() => {
+                            let page = input["page"].as_u64().unwrap_or(0) as usize;
+                            let style = input["styles"][0].as_str().unwrap_or("any");
+                            let named = |n| json!({ "url": format!("{style}-{n}") });
+                            let language = ["en", "it", "ru"][page];
+                            let here = page * 50..(page * 50 + 50).min(120);
+                            Ok(json!({ "pictures": here.map(named).collect::<Vec<_>>(),
+                                "page": page, "total": 120, "more": page < 2,
+                                "languages": [language] }))
+                        }
+                        "art.options" => Err("Give a SteamGridDB key in Settings first.".into()),
+                        _ => Ok(json!({})),
+                    })
+                },
+                cx,
+            );
+            let engine = Arc::new(Engine::builder().build().unwrap());
+            cx.new(|cx| Pictures::embedded(engine, 1, "Cuphead".into(), cx))
+        });
+        cx.run_until_parked();
+        (cx, view, key)
+    }
+
+    #[test]
+    fn the_last_filter_chosen_is_the_one_that_counts() {
+        let (mut cx, view, _) = asked(true);
+        view.update(&mut cx, |p, cx| {
+            assert_eq!(p.pictures()[0].url, "any-0");
+            p.narrow(|w| w.narrow.style = Some("blurred"), cx);
+            p.narrow(|w| w.narrow.style = Some("material"), cx);
+            // the old ones stay until the new ones are here
+            assert_eq!(p.pictures()[0].url, "any-0");
+        });
+        cx.run_until_parked();
+        view.update(&mut cx, |p, cx| {
+            assert_eq!(p.pictures()[0].url, "material-0");
+            assert!(!p.list().waiting && !p.list().every_language);
+            // another kind has filters of its own
+            p.show(Kind::Hero, cx);
+            assert_eq!(p.list().wanted.narrow, Default::default());
+            p.show(Kind::Cover, cx);
+            p.clear(cx);
+        });
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| assert_eq!(p.pictures()[0].url, "any-0"));
+    }
+
+    #[test]
+    fn pages_come_one_at_a_time_until_the_last() {
+        let (mut cx, view, _) = asked(true);
+        for count in [100, 120, 120] {
+            view.update(&mut cx, |p, cx| {
+                p.turn(cx);
+                p.turn(cx);
+            });
+            cx.run_until_parked();
+            view.update(&mut cx, |p, _| assert_eq!(p.pictures().len(), count));
+        }
+        // each page told of another language: that's all of them
+        view.update(&mut cx, |p, _| {
+            assert_eq!(p.list().languages.len(), 3);
+            assert!(p.list().every_language);
+        });
+    }
+
+    #[test]
+    fn a_key_given_meanwhile_brings_the_pictures() {
+        let (mut cx, view, key) = asked(false);
+        view.update(&mut cx, |p, _| assert!(p.keyless && p.list().wants_key()));
+        cx.advance_clock(KEY_LOOK);
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| assert!(p.keyless));
+        key.set(true);
+        cx.advance_clock(KEY_LOOK);
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| {
+            assert!(!p.keyless);
+            assert_eq!(p.pictures().len(), 50);
+        });
+    }
+
+    #[test]
+    fn a_picture_is_put_in_words() {
+        let p = Picture {
+            width: 600,
+            height: 900,
+            style: Some("no_logo".into()),
+            mime: Some("image/png".into()),
+            language: Some("it".into()),
+            author: Some("Someone".into()),
+            ..Picture::default()
+        };
+        assert_eq!(facts(&p), "No logo · 600 × 900 · PNG · Italian");
+        assert_eq!(by(&p).as_deref(), Some("By Someone"));
+        let moving = |mime: &str| {
+            facts(&Picture {
+                animated: true,
+                mime: Some(mime.into()),
+                ..Picture::default()
+            })
+        };
+        assert_eq!(moving("image/webp"), "WebP · Animated");
+        assert!(moving("image/png").ends_with("first frame"));
+        assert_eq!(facts(&Picture::default()), "");
+        assert_eq!(file_type("image/vnd.microsoft.icon"), "ICO");
     }
 }

@@ -27,6 +27,8 @@ pub struct Looks {
     pub compact: bool,
     /// How the library column shows games.
     pub library: LibraryView,
+    /// The pictures shown to choose from: still or animated, and the kinds left out from the start.
+    pub pictures: crate::picture_filters::Tastes,
     /// Where the windows over the page (Settings, Downloads…) were put, and their sizes.
     pub windows: std::collections::BTreeMap<String, crate::float::Place>,
 }
@@ -178,6 +180,7 @@ mod tests {
             motion: Motion::Less,
             compact: false,
             library: LibraryView::default(),
+            pictures: Default::default(),
             windows: Default::default(),
         })
         .unwrap();
@@ -189,6 +192,7 @@ mod tests {
         let back: Looks = toml::from_str(&text).unwrap();
         assert_eq!(back.library, LibraryView::default());
         assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
+        assert!(text.contains("[pictures]\nmoving = \"still\""), "{text}");
         // the column's share, as dragged; one edited to nonsense is the usual one
         assert!(text.contains("share = 0.26\n"), "{text}");
         assert_eq!(LibraryView::rounded(0.333_333_34), 0.3333);

@@ -68,6 +68,7 @@ pub mod pages;
 pub mod palette;
 pub mod panel_window;
 pub mod panels;
+pub mod picture_filters;
 pub mod pictures;
 pub mod play;
 pub mod prefs_panel;

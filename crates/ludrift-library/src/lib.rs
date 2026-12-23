@@ -821,16 +821,28 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.options",
-            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network).",
+            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network). With `page`, a page of them, how many match and whether there are more.",
             Safety::Reads,
-            |_, i: PictureKind| {
+            |_, i: griddb::Ask| {
                 let info = with_game(&i.game, queries::info)?;
                 let steam = info
                     .copies
                     .iter()
                     .find(|c| c.store == "steam")
                     .map(|c| c.store_id.clone());
-                griddb::pictures(&info.summary.name, steam.as_deref(), &i.kind).map_err(failed)
+                griddb::options(&info.summary.name, steam.as_deref(), &i)
+                    .map(|page| griddb::Answer::of(page, &i))
+                    .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.shown",
+            "Shows where each of a game's pictures (cover, hero, logo, icon) comes from now: picked by hand, SteamGridDB or a store.",
+            Safety::Reads,
+            |_, g: GameRef| {
+                with_game(&g.game, |conn, id| {
+                    griddb::shown(conn, id, &queries::info(conn, id)?.summary.art)
+                })
             },
         ));
         r.action(action(

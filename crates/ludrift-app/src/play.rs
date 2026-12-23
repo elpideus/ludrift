@@ -67,6 +67,17 @@ pub fn work() -> Vec<String> {
     work.iter().cloned().collect()
 }
 
+/// Whether something is worked on that Ludrift doesn't quit under. What the user paused waits for
+/// the next start just as well.
+pub fn busy() -> bool {
+    let work = work();
+    if work.is_empty() || !ludrift_core::line::held() {
+        return !work.is_empty();
+    }
+    let line = ludrift_core::line::places();
+    work.iter().any(|w| line.iter().all(|p| p.name != *w))
+}
+
 /// Keeps the engine's failed starts (event `game.failed`) and what it works on
 /// (`downloads.progress`).
 pub fn listen(engine: &ludrift_core::Engine) {

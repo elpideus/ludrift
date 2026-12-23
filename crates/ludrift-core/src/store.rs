@@ -17,11 +17,65 @@ pub const STOPPED: &str = "Stopped.";
 pub struct Progress<'a> {
     at: &'a dyn Fn(u64, u64),
     stopped: &'a dyn Fn() -> bool,
+    speeds: Option<&'a dyn Fn(Speeds)>,
+}
+
+/// How fast a store's own program says it goes, in bytes a second; what it doesn't say is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Speeds {
+    /// What comes from the network.
+    pub network: Option<u64>,
+    /// What is written to the drive: more than that where it comes packed.
+    pub disk: Option<u64>,
+}
+
+impl Speeds {
+    /// From a line legendary and gogdl write every second:
+    /// `+ Disk - 87.18 MiB/s (write) / 0.00 MiB/s (read)`, and the same for `+ Download`.
+    fn from_line(line: &str) -> Option<Speeds> {
+        let of = |what: &str| {
+            let (_, rest) = line.split_once(what)?;
+            let (n, _) = rest.split_once("MiB/s")?;
+            let n: f64 = n.trim().trim_start_matches('-').trim().parse().ok()?;
+            Some((n * 1024. * 1024.) as u64)
+        };
+        let s = Speeds {
+            network: of("+ Download"),
+            disk: of("+ Disk"),
+        };
+        (s != Speeds::default()).then_some(s)
+    }
 }
 
 impl<'a> Progress<'a> {
     pub fn new(at: &'a dyn Fn(u64, u64), stopped: &'a dyn Fn() -> bool) -> Progress<'a> {
-        Progress { at, stopped }
+        Progress {
+            at,
+            stopped,
+            speeds: None,
+        }
+    }
+
+    /// `speeds` hears how fast it goes, before how far it is.
+    pub fn with_speeds(self, speeds: &'a dyn Fn(Speeds)) -> Progress<'a> {
+        Progress {
+            speeds: Some(speeds),
+            ..self
+        }
+    }
+
+    /// It goes this fast.
+    pub fn speeds(&self, s: Speeds) {
+        if let Some(f) = self.speeds {
+            f(s)
+        }
+    }
+
+    /// A line legendary or gogdl wrote: it may say how fast it goes.
+    pub fn line(&self, line: &str) {
+        if let Some(s) = Speeds::from_line(line) {
+            self.speeds(s)
+        }
     }
 
     /// So much is done (total 0: not known).
@@ -544,4 +598,25 @@ pub struct StoreCategory {
     /// What `storefront.category` takes: Steam's tag id.
     pub id: String,
     pub name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speeds_from_the_stores_programs() {
+        let mib = |n: f64| Some((n * 1024. * 1024.) as u64);
+        let of = |line: &str| Speeds::from_line(line).map(|s| (s.network, s.disk));
+        assert_eq!(
+            of("[DLManager] INFO:  + Download\t- 25.40 MiB/s (raw) / 87.18 MiB/s (decompressed)"),
+            Some((mib(25.40), None))
+        );
+        assert_eq!(
+            of("[PROGRESS] INFO:  + Disk\t- 87.18 MiB/s (write) / 0.00 MiB/s (read)"),
+            Some((None, mib(87.18)))
+        );
+        assert_eq!(of("[DLManager] INFO: = Progress: 9.57% (43/449)"), None);
+        assert_eq!(of("[cli] INFO: Download size: 30.00 GiB"), None);
+    }
 }

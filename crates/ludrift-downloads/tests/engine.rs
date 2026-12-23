@@ -102,7 +102,7 @@ fn answer(mut stream: TcpStream, data: &[u8], seen: &Seen) -> Option<()> {
             if !ok {
                 break;
             }
-            match path.as_str() {
+            match path.split('?').next().unwrap_or_default() {
                 "/slow" => std::thread::sleep(Duration::from_millis(64)),
                 "/fussy" => std::thread::sleep(Duration::from_millis(8)),
                 _ => {}
@@ -337,6 +337,38 @@ fn the_engine() {
     let slow = desk.until(&slow, |i| i["state"] == "done");
     same(slow["file"].as_str().unwrap(), &data);
     assert!(seen.most.load(Ordering::SeqCst) > 4, "many connections");
+
+    // one at a time: the second waits for its turn, and gets it when it's asked for
+    let one = add(url("slow?1")).unwrap()["id"].clone();
+    let two = add(url("slow?2")).unwrap()["id"].clone();
+    let works = |i: &Value| i["speed"].as_u64() > Some(0);
+    desk.until(&one, works);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(desk.item(&two)["state"], "waiting");
+    let line = || desk.call("downloads.line", Value::Null).unwrap();
+    assert_eq!(line()["now"], format!("link:{one}"));
+    desk.call("downloads.resume", json!({ "item": format!("link:{two}") }))
+        .unwrap();
+    desk.until(&two, works);
+    assert_eq!(desk.item(&one)["state"], "waiting");
+    // paused, the first doesn't go on in its place
+    desk.call("downloads.pause", json!({ "id": two })).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(desk.item(&one)["state"], "waiting");
+    assert_eq!(
+        (&line()["held"], &line()["now"]),
+        (&json!(true), &Value::Null)
+    );
+    // taken out, the line isn't held for one that's gone, but the user's pause stays
+    for id in [&two, &one] {
+        desk.call("downloads.remove", json!({ "id": id })).unwrap();
+    }
+    let from = Instant::now();
+    while line()["items"] != json!([]) || left().len() > 3 {
+        assert!(from.elapsed() < Duration::from_secs(10), "{}", line());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(line()["held"], false);
 
     // a server that won't have many connections still gives its file
     let fussy = add(url("fussy")).unwrap()["id"].clone();

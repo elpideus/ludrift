@@ -11,6 +11,7 @@
 
 use crate::aria2::Aria2;
 use crate::item::{Item, Settings, Source, State, file_name};
+use ludrift_core::line;
 use ludrift_core::waiting::{self, Wait};
 use ludrift_core::{Context, Event, Notification};
 use serde::{Deserialize, Serialize};
@@ -168,6 +169,12 @@ pub fn with<T>(f: impl FnOnce(&mut List) -> Result<T, String>) -> Result<T, Stri
 /// Whether this process works on the list.
 pub fn hosting() -> bool {
     shared().hosting
+}
+
+/// The line changed: the one whose turn it is now starts without waiting for the next look.
+pub fn wake() {
+    let _s = shared();
+    CHANGED.notify_all();
 }
 
 /// The settings changed, or what one download starts with did: aria2 hears of it.
@@ -344,6 +351,42 @@ pub fn keep_torrent(file: &Path) -> Result<PathBuf, String> {
 struct Run {
     gid: String,
     tuner: Tuner,
+    /// Its turn in the line, given back when it stops. (None: it doesn't stand there.)
+    _turn: Option<line::Turn>,
+}
+
+/// Its place in the line of everything that downloads.
+fn place(i: &Item) -> line::Item {
+    line::Item::Link(i.id)
+}
+
+/// Whether it stands in the line. What another part of Ludrift fetches doesn't: a game's start or an
+/// install waits for it. A torrent that only sends doesn't either.
+fn in_line(i: &Item) -> bool {
+    !i.quiet
+        && matches!(
+            i.state,
+            State::Paused | State::Running | State::Waiting | State::Offline
+        )
+}
+
+/// Brings the line in step with the list: a new download goes to its end, one that's over leaves.
+pub fn stand(items: &[Item]) {
+    for i in items.iter().filter(|i| in_line(i)) {
+        line::join(line::Place {
+            item: place(i),
+            name: i.name.clone(),
+            paused: i.state == State::Paused,
+            again: None,
+        });
+    }
+    for p in line::places() {
+        if matches!(p.item, line::Item::Link(_))
+            && !items.iter().any(|i| place(i) == p.item && in_line(i))
+        {
+            line::leave(p.item);
+        }
+    }
 }
 
 /// Finds out whether many connections help. Where the line itself is slow they don't, and get in
@@ -576,8 +619,19 @@ impl Work {
                 )],
             );
         }
-        let wanted =
-            |i: &Item| wait.is_none() && i.state.active() && only.is_none_or(|id| id == i.id);
+        // a command that follows one download has no line
+        if only.is_none() {
+            stand(&items);
+            line::tell(cx.engine());
+        }
+        let wanted = |i: &Item| {
+            wait.is_none()
+                && i.state.active()
+                && match only {
+                    Some(id) => id == i.id,
+                    None => !in_line(i) || line::turn(place(i)),
+                }
+        };
         let unwanted: Vec<u64> = self
             .runs
             .keys()
@@ -605,8 +659,17 @@ impl Work {
             {
                 continue;
             }
+            let turn = (only.is_none() && in_line(item)).then(|| line::take(place(item)));
+            // what worked before is still stopping
+            if turn.as_ref().is_some_and(Option::is_none) {
+                continue;
+            }
             match self.start(cx, item) {
                 Ok(run) => {
+                    let run = Run {
+                        _turn: turn.flatten(),
+                        ..run
+                    };
                     self.runs.insert(item.id, run);
                     edit(item.id, |i| {
                         if i.state != State::Seeding {
@@ -743,6 +806,7 @@ impl Work {
                 chosen || item.from.is_torrent(),
                 Instant::now(),
             ),
+            _turn: None,
         })
     }
 
@@ -915,6 +979,8 @@ impl Work {
                     i.state = State::Offline;
                     i.speed = 0;
                 });
+                // its server may be the only one that doesn't answer: the others don't wait for it
+                line::place(place(item), None);
             }
             Then::Fail(why) => {
                 // with something in it, it can be gone on with
@@ -1009,10 +1075,8 @@ fn connections(item: &Item, settings: &Settings) -> u8 {
 /// The options for all downloads together.
 fn global(s: &Settings) -> [(&'static str, String); 2] {
     [
-        (
-            "max-concurrent-downloads",
-            s.at_once.clamp(1, 16).to_string(),
-        ),
+        // which ones run is the line's to say: what aria2 is given runs
+        ("max-concurrent-downloads", "64".into()),
         ("max-overall-download-limit", format!("{}K", s.limit)),
     ]
 }

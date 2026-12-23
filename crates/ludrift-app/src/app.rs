@@ -336,6 +336,7 @@ pub fn start(
     })
     .detach();
     follow_library(&engine, cx);
+    go_on(&engine);
     // Ludrift's own downloads are worked on here for as long as it runs
     let downloads = engine.clone();
     std::thread::spawn(move || {
@@ -438,9 +439,38 @@ fn follow_library(engine: &Arc<Engine>, cx: &mut App) {
     .detach();
 }
 
+/// What was in the line of downloads when Ludrift was closed goes on, in the same order; what the user
+/// had paused stays so.
+fn go_on(engine: &Arc<Engine>) {
+    use ludrift_core::line;
+    for place in line::keep() {
+        // links have a list of their own, that says so
+        let Some((action, input)) = place.again else {
+            continue;
+        };
+        if !matches!(
+            action.as_str(),
+            "game.install" | "game.update" | "game.repair"
+        ) {
+            line::leave(place.item);
+            continue;
+        }
+        let engine = engine.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = engine.call(ludrift_core::Caller::Window, &action, input) {
+                log::warn!("{}: {e}", place.name);
+            }
+            // it never came to stand in the line: it doesn't hold the others up
+            line::leave(place.item);
+            line::tell(&engine);
+        });
+    }
+}
+
 /// Before quitting: what's being installed or updated stops, a few seconds at most, so no download
-/// goes on without Ludrift. What was downloaded stays.
+/// goes on without Ludrift. What was downloaded stays, and goes on at the next start.
 async fn end_work(engine: &Arc<Engine>, cx: &mut gpui_kit::AsyncApp) {
+    ludrift_core::line::settle();
     let downloads = engine.clone();
     cx.background_executor()
         .spawn(async move {
@@ -495,7 +525,7 @@ fn done(cx: &App) -> bool {
     cx.windows().is_empty()
         && waited
         && app.asks.read(cx).is_empty()
-        && crate::play::work().is_empty()
+        && !crate::play::busy()
         && !crate::downloads::active()
         && !ludrift_core::playing::anyone()
 }
@@ -510,7 +540,7 @@ fn out_of_sight_and_idle(cx: &App) -> bool {
     app.stays
         && cx.windows().is_empty()
         && app.asks.read(cx).is_empty()
-        && crate::play::work().is_empty()
+        && !crate::play::busy()
         && !crate::downloads::active()
         && !ludrift_core::playing::anyone()
 }

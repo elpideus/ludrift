@@ -23,6 +23,7 @@ pub mod engine;
 pub mod event;
 pub mod files;
 pub mod known;
+pub mod line;
 pub mod module;
 pub mod playing;
 pub mod prefs;
@@ -46,6 +47,6 @@ pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{
     Art, Dlc, GameDetails, Leftover, LogoSpot, News, Offer, Prices, Progress, Question, Rating,
-    Review, ReviewPage, ReviewQuery, STOPPED, Store, StoreGame, StoreWay, Trailer,
+    Review, ReviewPage, ReviewQuery, STOPPED, Speeds, Store, StoreGame, StoreWay, Trailer,
 };
 pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

@@ -2,15 +2,17 @@
 //! thing at a time per game, and never while it's being played. Each shows in Downloads while it
 //! runs (event `downloads.progress`) and tells how it ended, window open or not.
 //!
-//! While any game runs, and outside the user's download hours, the work waits ([`Pause`],
-//! [`ludrift_core::waiting`]): a download is stopped as the user would stop it, and goes on from
-//! what it has afterwards.
+//! Installs, updates and repairs stand in the one line of everything that downloads
+//! ([`ludrift_core::line`]): only the first works. While it isn't a game's turn, while the user paused
+//! it, while any game runs, and outside the user's download hours, the work waits ([`Pause`]): it is
+//! stopped as the user would stop it, and goes on from what it has afterwards.
 
 use crate::launch;
 use crate::model::Copy;
 use crate::{db, folders, queries};
+use ludrift_core::line::{self, Item, Place};
 use ludrift_core::waiting::{self, Wait};
-use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Store, playing};
+use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Speeds, Store, playing};
 use serde::Serialize;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +40,16 @@ impl Work {
             Work::Repair => "repaired",
             Work::Move => "moved",
             Work::Uninstall => "uninstalled",
+        }
+    }
+
+    /// The action that does it again, for work that downloads and so stands in the line.
+    fn again(self) -> Option<&'static str> {
+        match self {
+            Work::Install => Some("game.install"),
+            Work::Update => Some("game.update"),
+            Work::Repair => Some("game.repair"),
+            Work::Move | Work::Uninstall => None,
         }
     }
 }
@@ -146,7 +158,8 @@ impl Drop for Hold {
     }
 }
 
-/// The stores working now: each one's tool does one game at a time, the others wait their turn.
+/// The stores working now: each one's tool does one game at a time. (A move and an uninstall don't
+/// stand in the line, but they need their store's tool too.)
 static STORES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static STORE_FREE: Condvar = Condvar::new();
 
@@ -184,20 +197,51 @@ impl Drop for Turn {
     }
 }
 
-/// Whether work waits now, and why. It's asked often: looked up once a second.
+/// A game's place in the line of downloads, until it's dropped.
+struct InLine<'a>(Item, &'a Context<'a>);
+
+impl<'a> InLine<'a> {
+    fn new(cx: &'a Context<'a>, place: Place) -> InLine<'a> {
+        let item = place.item;
+        line::join(place);
+        line::tell(cx.engine());
+        InLine(item, cx)
+    }
+}
+
+impl Drop for InLine<'_> {
+    fn drop(&mut self) {
+        line::leave(self.0);
+        line::tell(self.1.engine());
+    }
+}
+
+/// Why work waits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Why {
+    /// The user paused it.
+    Asked,
+    /// Others are before it.
+    Turn,
+    Wait(Wait),
+}
+
+/// Whether work waits now, and why.
 struct Pause {
-    /// This work can wait.
-    on: bool,
+    /// Its place in the line, when it stands in it.
+    item: Option<Item>,
+    /// It's asked often: looked up once a second.
     looked: Cell<(Option<Instant>, Option<Wait>)>,
     look: fn() -> Option<Wait>,
 }
 
 impl Pause {
-    fn of(work: Work) -> Pause {
+    fn of(work: Work, item: Option<Item>) -> Pause {
         Pause {
-            on: work != Work::Uninstall,
+            item,
             looked: Cell::new((None, None)),
             look: match work {
+                Work::Uninstall => || None,
                 // a move downloads nothing: only games matter to it
                 Work::Move => || waiting::now().filter(|w| *w == Wait::Game),
                 _ => waiting::now,
@@ -205,21 +249,26 @@ impl Pause {
         }
     }
 
-    fn now(&self) -> Option<Wait> {
-        if !self.on {
-            return None;
+    fn now(&self) -> Option<Why> {
+        if let Some(item) = self.item {
+            if line::paused(item) {
+                return Some(Why::Asked);
+            }
+            if !line::turn(item) {
+                return Some(Why::Turn);
+            }
         }
         let (at, was) = self.looked.get();
         if at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return was;
+            return was.map(Why::Wait);
         }
         let now = (self.look)();
         self.looked.set((Some(Instant::now()), now));
-        now
+        now.map(Why::Wait)
     }
 
     /// Waits until it may go on; `told` hears why, when that changes. False: `stopped` meanwhile.
-    fn wait(&self, stopped: &dyn Fn() -> bool, told: impl Fn(Wait)) -> bool {
+    fn wait(&self, stopped: &dyn Fn() -> bool, told: impl Fn(Why)) -> bool {
         let mut last = None;
         while let Some(why) = self.now() {
             if last != Some(why) {
@@ -229,7 +278,7 @@ impl Pause {
             if stopped() {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            line::wait(Duration::from_millis(200));
         }
         true
     }
@@ -240,14 +289,23 @@ impl Pause {
 fn giving_way(
     pause: &Pause,
     stopped: &dyn Fn() -> bool,
-    waits: &dyn Fn(Wait),
+    waits: &dyn Fn(Why),
     once: impl Fn(&dyn Fn() -> bool) -> Result<(), String>,
 ) -> Result<(), String> {
     loop {
         if !pause.wait(stopped, waits) {
             return Err(STOPPED.into());
         }
+        // what worked before may still be stopping
+        let turn = match pause.item.map(line::take) {
+            Some(None) => {
+                line::wait(Duration::from_millis(200));
+                continue;
+            }
+            t => t.flatten(),
+        };
         let result = once(&|| stopped() || pause.now().is_some());
+        drop(turn);
         // stopped, and not by the user: it has to wait
         if stopped() || result.as_ref().err().map(String::as_str) != Some(STOPPED) {
             return result;
@@ -309,33 +367,77 @@ pub fn work(
     };
     // how far it is, for while it waits
     let far = Cell::new((0, 0));
+    let fast = Cell::new(Speeds::default());
     let at = |done: u64, total: u64| {
         far.set((done, total));
-        show(serde_json::json!(work), done, total);
-    };
-    let stopped = || hold.stopped();
-    let waits = |why: Wait| {
-        let (done, total) = far.get();
+        let Speeds { network, disk } = fast.get();
         cx.emit(Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": name, "what": "paused", "done": done, "total": total,
-                "why": why.text(), "wait": why.key() }),
+            serde_json::json!({ "name": name, "what": work, "done": done, "total": total,
+                "speed": network, "disk": disk }),
         ));
     };
-    let pause = Pause::of(work);
-    let result = match Turn::of(&copy.store, &stopped, || show("wait".into(), 0, 0)) {
-        // a move can't go on from what it has: it waits where it is, between two pieces of a file
-        Some(_turn) if work == Work::Move => {
+    // each may be told on its own
+    let speeds = |s: Speeds| {
+        let was = fast.get();
+        fast.set(Speeds {
+            network: s.network.or(was.network),
+            disk: s.disk.or(was.disk),
+        });
+    };
+    let stopped = || hold.stopped();
+    let waits = |why: Why| {
+        let (done, total) = far.get();
+        let (what, wait) = match why {
+            Why::Turn => ("wait", None),
+            Why::Asked => ("paused", None),
+            Why::Wait(w) => ("paused", Some(w)),
+        };
+        cx.emit(Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": name, "what": what, "done": done, "total": total,
+                "why": wait.map(Wait::text), "wait": wait.map(Wait::key) }),
+        ));
+    };
+    let place = work.again().map(|action| {
+        // where it was asked to go, not where it goes by itself: that can change until then
+        let mut input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store });
+        if let Some(to) = to {
+            input["to"] = to.into();
+        }
+        InLine::new(
+            cx,
+            Place {
+                item: Item::Game(game),
+                name: name.clone(),
+                paused: false,
+                again: Some((action.into(), input)),
+            },
+        )
+    });
+    let pause = Pause::of(work, place.as_ref().map(|p| p.0));
+    let turn = |stop: &dyn Fn() -> bool| {
+        Turn::of(&copy.store, stop, || {
+            show("wait".into(), far.get().0, far.get().1)
+        })
+    };
+    let result = if work == Work::Move {
+        // it can't go on from what it has: it waits where it is, between two pieces of a file
+        turn(&stopped).map_or(Err(STOPPED.into()), |_turn| {
             let stop = || !pause.wait(&stopped, waits) || stopped();
             at(0, 0);
             run(cx, s, &copy, work, &library, &Progress::new(&at, &stop))
-        }
-        Some(_turn) => giving_way(&pause, &stopped, &waits, |stop| {
+        })
+    } else {
+        giving_way(&pause, &stopped, &waits, |stop| {
+            let _turn = turn(stop).ok_or(STOPPED)?;
+            fast.set(Speeds::default());
             at(far.get().0, far.get().1);
-            run(cx, s, &copy, work, &library, &Progress::new(&at, stop))
-        }),
-        None => Err(STOPPED.into()),
+            let progress = Progress::new(&at, stop).with_speeds(&speeds);
+            run(cx, s, &copy, work, &library, &progress)
+        })
     };
+    drop(place);
     if result.is_ok() && work == Work::Install {
         folders::remember(&library);
     }
@@ -592,13 +694,13 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         static PLAYS: AtomicBool = AtomicBool::new(false);
         let pause = || Pause {
-            on: true,
+            item: None,
             looked: Cell::new((None, None)),
             look: || PLAYS.load(Ordering::Relaxed).then_some(Wait::Game),
         };
         let (runs, waited) = (Cell::new(0), Cell::new(0));
-        let waits = |why: Wait| {
-            assert_eq!(why, Wait::Game);
+        let waits = |why: Why| {
+            assert_eq!(why, Why::Wait(Wait::Game));
             waited.set(waited.get() + 1);
             // the game is closed a moment later
             std::thread::spawn(|| {
@@ -629,7 +731,7 @@ mod tests {
         // turned off, games don't matter
         PLAYS.store(true, Ordering::Relaxed);
         let off = Pause {
-            on: false,
+            look: || None,
             ..pause()
         };
         assert!(
@@ -639,6 +741,69 @@ mod tests {
             })
             .is_ok()
         );
+    }
+
+    #[test]
+    fn one_download_at_a_time_and_the_user_says_which() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static WORKING: AtomicBool = AtomicBool::new(false);
+        static END: AtomicBool = AtomicBool::new(false);
+        let (said, hears) = std::sync::mpsc::channel::<String>();
+        let work = |id: i64| {
+            let item = Item::Game(id);
+            line::join(Place {
+                item,
+                name: format!("Game {id}"),
+                paused: false,
+                again: None,
+            });
+            let said = said.clone();
+            std::thread::spawn(move || {
+                let pause = Pause {
+                    item: Some(item),
+                    looked: Cell::new((None, None)),
+                    look: || None,
+                };
+                let waits = |why: Why| said.send(format!("{id} {why:?}")).unwrap();
+                let result = giving_way(&pause, &|| false, &waits, |stop| {
+                    assert!(!WORKING.swap(true, Ordering::SeqCst), "two at once");
+                    said.send(format!("{id} works")).unwrap();
+                    while !stop() && !END.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    // stopping takes a moment
+                    std::thread::sleep(Duration::from_millis(50));
+                    WORKING.store(false, Ordering::SeqCst);
+                    if stop() { Err(STOPPED.into()) } else { Ok(()) }
+                });
+                line::leave(item);
+                assert_eq!(result, Ok(()));
+                said.send(format!("{id} done")).unwrap();
+            })
+        };
+        let next = || hears.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (a, b) = (Item::Game(-1), Item::Game(-2));
+        let first = work(-1);
+        assert_eq!(next(), "-1 works");
+        let second = work(-2);
+        assert_eq!(next(), "-2 Turn");
+        // paused: the other one doesn't begin
+        line::pause(a);
+        assert_eq!(next(), "-1 Asked");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(hears.try_recv().is_err() && !WORKING.load(Ordering::SeqCst));
+        // unless it's asked for
+        line::first(b);
+        assert_eq!(next(), "-2 works");
+        // and back
+        line::first(a);
+        let mut said = [next(), next()];
+        said.sort();
+        assert_eq!(said, ["-1 works", "-2 Turn"]);
+        END.store(true, Ordering::SeqCst);
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(line::places().is_empty());
     }
 
     #[test]

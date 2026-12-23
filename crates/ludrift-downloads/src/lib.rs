@@ -330,7 +330,10 @@ fn resume_in_line(cx: &Context, which: &WhichInput) -> Result<usize, String> {
         Some(line::Item::Link(id)) => {
             let n = each(Some(id), resume)?;
             // a failed one left the line
-            manager::with(|l| Ok(manager::stand(&l.items)))?;
+            manager::with(|l| {
+                manager::stand(&l.items);
+                Ok(())
+            })?;
             n
         }
         Some(_) => 1,

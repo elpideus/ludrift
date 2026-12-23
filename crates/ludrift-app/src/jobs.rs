@@ -8,6 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{AppContext as _, Context, ElementId, Entity};
 use ludrift_core::Engine;
+use serde::Deserialize as _;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,20 +24,35 @@ pub fn label(doing: &str) -> &'static str {
         "move" => t("jobs-moving"),
         "uninstall" => t("jobs-uninstalling"),
         "prepare" => t("jobs-preparing"),
-        "wait" => t("jobs-waiting"),
+        "wait" | "later" => t("jobs-waiting"),
         "paused" => t("jobs-paused-plain"),
         "art" => t("jobs-pictures"),
         _ => t("jobs-downloading"),
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// What a line says that waits to be done ([`Job::of`]): "Install", "Update"…
+pub fn kind(of: &str) -> Option<&'static str> {
+    Some(match of {
+        "install" => t("jobs-kind-install"),
+        "update" => t("jobs-kind-update"),
+        "repair" => t("jobs-kind-repair"),
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub name: String,
     /// What is done: "install", "update", "repair", "move", "uninstall", "prepare"; empty for a plain download.
     pub what: String,
+    /// While it waits or is paused: what it's for ("install").
+    pub of: String,
     pub done: u64,
     pub total: u64,
+    /// Bytes a second from the network and to the drive, when whoever downloads tells them.
+    pub speed: Option<u64>,
+    pub disk: Option<u64>,
     /// While it's paused: when it goes on (the engine's words).
     pub why: String,
     /// The same, as the engine names it (see [`wait_words`]).
@@ -70,7 +86,8 @@ pub fn wait_words(wait: &serde_json::Value) -> Option<String> {
 
 impl Job {
     /// What is done, as a key for [`label`] and [`Job::stop_hint`]: install, update, repair, move,
-    /// uninstall, prepare, wait, paused, download.
+    /// uninstall, prepare, wait (its turn), later (a game's end, the hours), paused (by the user),
+    /// download.
     pub fn doing(&self) -> &'static str {
         match self.what.as_str() {
             "install" => "install",
@@ -84,6 +101,7 @@ impl Job {
             // the Windows folder of a game's first start
             "prepare" => "prepare",
             "wait" => "wait",
+            "paused" if self.wait["kind"].is_string() => "later",
             "paused" => "paused",
             // pictures from SteamGridDB
             "art" => "art",
@@ -95,7 +113,15 @@ impl Job {
     pub fn stoppable(doing: &str) -> bool {
         matches!(
             doing,
-            "install" | "setup" | "installer" | "update" | "repair" | "move" | "wait" | "paused"
+            "install"
+                | "setup"
+                | "installer"
+                | "update"
+                | "repair"
+                | "move"
+                | "wait"
+                | "later"
+                | "paused"
         )
     }
 
@@ -106,14 +132,28 @@ impl Job {
             "setup" | "installer" => t("jobs-stop-setup"),
             "wait" => t("jobs-stop-wait"),
             // an install asks; one that waits may be one
-            "install" | "paused" => t("jobs-stop-ask"),
+            "install" | "later" | "paused" => t("jobs-stop-ask"),
             _ => t("jobs-stop"),
         }
     }
 
+    /// Work that can be paused: it stands in the line of downloads.
+    pub fn pausable(doing: &str) -> bool {
+        matches!(doing, "install" | "update" | "repair" | "later")
+    }
+
     /// It tells how far it is in bytes (some tell files, or parts of a hundred): it has a speed.
     pub fn moves_bytes(&self) -> bool {
-        self.total >= 1 << 20 && matches!(self.doing(), "install" | "update" | "move" | "download")
+        self.total >= 1 << 20
+            && matches!(
+                self.doing(),
+                "install" | "update" | "move" | "download" | "setup"
+            )
+    }
+
+    /// Nothing happens to it now.
+    fn rests(&self) -> bool {
+        matches!(self.doing(), "wait" | "later" | "paused")
     }
 
     /// 0.0 to 1.0 (0 when the total isn't known).
@@ -133,6 +173,10 @@ pub struct Trace {
     seen: VecDeque<(Instant, u64)>,
     /// Bytes a second, one for each second, newest last.
     pub rates: VecDeque<f32>,
+    /// The same to the drive; empty when nobody tells it.
+    pub disk: VecDeque<f32>,
+    /// What whoever downloads told last: from the network, to the drive.
+    told: Option<(Instant, f32, Option<f32>)>,
     /// The fastest of them all.
     pub peak: f32,
     /// When the last one was taken.
@@ -180,9 +224,27 @@ impl Trace {
         (to - from) as f32 / over.as_secs_f32()
     }
 
+    /// Whoever downloads says how fast it goes.
+    fn tell(&mut self, now: Instant, speed: u64, disk: Option<u64>) {
+        self.told = Some((now, speed as f32, disk.map(|d| d as f32)));
+    }
+
     /// Takes the speed of this second, when it's time. Whether it did.
     pub fn tick(&mut self, now: Instant) -> bool {
-        self.keep(now, self.now(now))
+        let Some((at, speed, disk)) = self.told else {
+            return self.keep(now, self.now(now));
+        };
+        // it says nothing any more
+        let here = now.duration_since(at) < Self::OVER;
+        let kept = self.keep(now, if here { speed } else { 0. });
+        if kept && (disk.is_some() || !self.disk.is_empty()) {
+            self.disk
+                .push_back(disk.filter(|_| here).unwrap_or_default());
+            if self.disk.len() > Self::SECONDS {
+                self.disk.pop_front();
+            }
+        }
+        kept
     }
 
     /// Keeps a speed told by whoever downloads, when it's time. Whether it did.
@@ -206,13 +268,62 @@ impl Trace {
     pub fn speed(&self) -> Option<f32> {
         self.rates.back().copied().filter(|r| *r >= 1.)
     }
+
+    /// The speed over the last seconds: the time that's left is told from it, and doesn't jump.
+    pub fn lately(&self) -> Option<f32> {
+        let last = || self.rates.iter().rev().take(15).filter(|r| **r >= 1.);
+        let n = last().count();
+        (n > 0).then(|| last().sum::<f32>() / n as f32)
+    }
+}
+
+/// The line of downloads (event `downloads.line`): games and links, in their order.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub items: Vec<InLine>,
+    /// The user paused what worked: nothing goes on until they say so.
+    pub held: bool,
+    /// Whose turn it is.
+    pub now: Option<String>,
+}
+
+/// Something that stands in the line.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct InLine {
+    /// `game:5`, `link:3`.
+    pub item: String,
+    pub name: String,
+    pub paused: bool,
+}
+
+impl Line {
+    /// The one that's looked at: the one that works, or the one the user paused.
+    pub fn first(&self) -> Option<&str> {
+        let first = || self.items.first().map(|i| i.item.as_str());
+        self.now.as_deref().or_else(first)
+    }
+}
+
+/// Work that's done.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    pub name: String,
+    /// What it was ([`Job::doing`]).
+    pub what: &'static str,
+    /// How much was downloaded, when it told.
+    pub bytes: Option<u64>,
+    /// Unix seconds.
+    pub at: u64,
 }
 
 #[derive(Default)]
 pub struct Jobs {
     pub running: Vec<Job>,
-    /// The latest finished jobs' names, newest first (this session).
-    pub finished: Vec<String>,
+    /// The latest finished jobs, newest first (this session).
+    pub finished: Vec<Finished>,
+    pub line: Line,
     /// How fast those that tell bytes go, by name.
     traces: HashMap<String, Trace>,
 }
@@ -230,8 +341,12 @@ impl Jobs {
     /// Takes the speeds of this second. Whether anything changed.
     fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        for t in self.traces.values_mut() {
-            changed |= t.tick(now);
+        for (name, t) in &mut self.traces {
+            // the speeds of one that's paused stay as they were
+            let rests = |j: &Job| j.name == *name && j.rests();
+            if !self.running.iter().any(rests) {
+                changed |= t.tick(now);
+            }
         }
         changed
     }
@@ -239,12 +354,20 @@ impl Jobs {
     fn update(&mut self, job: Job, now: Instant) {
         let finished = job.failed || (job.total > 0 && job.done >= job.total);
         let place = self.running.iter().position(|j| j.name == job.name);
-        let was_running = place.is_some();
-        if finished || !job.moves_bytes() {
+        if job.rests() && !finished {
+            if let Some(t) = self.traces.get_mut(&job.name) {
+                // it begins again from there
+                t.told = None;
+                t.seen.clear();
+            }
+        } else if finished || !job.moves_bytes() {
             self.traces.remove(&job.name);
         } else {
             let trace = self.traces.entry(job.name.clone()).or_default();
             trace.at(now, job.done);
+            if let Some(speed) = job.speed {
+                trace.tell(now, speed, job.disk);
+            }
         }
         // each keeps its place in the list while it runs
         if !finished {
@@ -254,11 +377,23 @@ impl Jobs {
             }
             return;
         }
-        self.running.retain(|j| j.name != job.name);
-        if was_running && !job.failed {
-            self.finished.retain(|n| n != &job.name);
-            self.finished.insert(0, job.name);
-            self.finished.truncate(10);
+        // the end is told as 1 of 1: how much it was, it said before
+        let was = place.map(|i| self.running.remove(i));
+        if let Some(was) = was.filter(|_| !job.failed) {
+            self.finished.retain(|f| f.name != job.name);
+            self.finished.insert(
+                0,
+                Finished {
+                    what: match was.doing() {
+                        "wait" | "later" | "paused" => job.doing(),
+                        d => d,
+                    },
+                    bytes: was.moves_bytes().then_some(was.total),
+                    name: job.name,
+                    at: crate::notices::now(),
+                },
+            );
+            self.finished.truncate(20);
         }
     }
 }
@@ -296,24 +431,51 @@ pub fn mute_button(
 /// The jobs model, following the engine's progress events.
 pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<Jobs> {
     let jobs = cx.new(|_| Jobs::default());
-    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    enum News {
+        Job(Box<Job>),
+        Line(Line),
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<News>();
+    let line = |v: &serde_json::Value| Line::deserialize(v).ok().map(News::Line);
+    // what is in it already, for a window opened later
+    let (first, asked) = (tx.clone(), engine.clone());
+    cx.background_executor()
+        .spawn(async move {
+            let v = asked.call(
+                ludrift_core::Caller::Window,
+                "downloads.line",
+                serde_json::Value::Null,
+            );
+            if let Some(news) = v.ok().and_then(|v| line(&v)) {
+                first.send(news).ok();
+            }
+        })
+        .detach();
     engine.subscribe("", move |event| {
+        let d = &event.data;
+        if event.topic == "downloads.line"
+            && let Some(news) = line(d)
+        {
+            tx.send(news).ok();
+        }
         if !event.topic.ends_with(".progress") {
             return;
         }
-        let d = &event.data;
         let field = |k: &str| d.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
         if let Some(name) = d.get("name").and_then(serde_json::Value::as_str) {
-            tx.send(Job {
+            tx.send(News::Job(Box::new(Job {
                 name: name.to_string(),
                 what: d["what"].as_str().unwrap_or_default().to_string(),
+                of: d["of"].as_str().unwrap_or_default().to_string(),
                 done: field("done"),
                 total: field("total"),
+                speed: d["speed"].as_u64(),
+                disk: d["disk"].as_u64(),
                 why: d["why"].as_str().unwrap_or_default().to_string(),
                 wait: d["wait"].clone(),
                 failed: d["ok"] == serde_json::Value::Bool(false),
                 muted: d["muted"].as_bool(),
-            })
+            })))
             .ok();
         }
     });
@@ -323,12 +485,15 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            let news: Vec<Job> = rx.try_iter().collect();
+            let news: Vec<News> = rx.try_iter().collect();
             let now = cx.background_executor().now();
             let alive = model.update(cx, |j, cx| {
                 let mut changed = !news.is_empty();
-                for job in news {
-                    j.update(job, now);
+                for n in news {
+                    match n {
+                        News::Job(job) => j.update(*job, now),
+                        News::Line(line) => j.line = line,
+                    }
                 }
                 changed |= j.tick(now);
                 if changed {
@@ -405,10 +570,7 @@ mod tests {
             what: what.into(),
             done: 0,
             total,
-            why: String::new(),
-            wait: serde_json::Value::Null,
-            failed: false,
-            muted: None,
+            ..Job::default()
         };
         assert!(job("install", 4 << 30).moves_bytes());
         assert!(job("", 500 << 20).moves_bytes());
@@ -423,27 +585,20 @@ mod tests {
         let mut j = Jobs::default();
         j.take(Job {
             name: "GE-Proton10-26".into(),
-            what: String::new(),
             done: 10,
             total: 100,
-            why: String::new(),
-            wait: serde_json::Value::Null,
-            failed: false,
-            muted: None,
+            ..Job::default()
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.take(Job {
             name: "GE-Proton10-26".into(),
-            what: String::new(),
             done: 100,
             total: 100,
-            why: String::new(),
-            wait: serde_json::Value::Null,
-            failed: false,
-            muted: None,
+            ..Job::default()
         });
         assert!(j.running.is_empty());
-        assert_eq!(j.finished, ["GE-Proton10-26"]);
+        assert_eq!(j.finished.len(), 1);
+        assert_eq!(j.finished[0].name, "GE-Proton10-26");
     }
 
     #[test]
@@ -453,15 +608,75 @@ mod tests {
             what: "install".into(),
             done,
             total: 1,
-            why: String::new(),
-            wait: serde_json::Value::Null,
             failed,
-            muted: None,
+            ..Job::default()
         };
         let mut j = Jobs::default();
         j.take(job(0, false));
         j.take(job(1, true));
         assert!(j.running.is_empty());
         assert!(j.finished.is_empty());
+    }
+    #[test]
+    fn speeds_that_are_told_are_kept_and_rest_with_the_work() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let job = |what: &str, speed| Job {
+            name: "Cuphead".into(),
+            what: what.into(),
+            of: "install".into(),
+            done: 1 << 30,
+            total: 4 << 30,
+            speed,
+            disk: speed.map(|s| s * 2),
+            ..Job::default()
+        };
+        let mut j = Jobs::default();
+        for s in 0..4 {
+            j.update(job("install", Some(5_000_000)), at(s));
+            j.tick(at(s));
+        }
+        let t = j.trace("Cuphead").unwrap();
+        assert_eq!((t.speed(), t.rates.len()), (Some(5e6), 4));
+        assert_eq!(t.disk.back(), Some(&1e7));
+        // paused: what there was stays to be seen, and nothing is added
+        j.update(job("paused", None), at(4));
+        assert!(!j.tick(at(5)) && !j.tick(at(30)));
+        assert_eq!(j.trace("Cuphead").unwrap().rates.len(), 4);
+        // it goes on, and stops telling
+        j.update(job("install", Some(7_000_000)), at(31));
+        j.tick(at(31));
+        assert_eq!(j.trace("Cuphead").unwrap().speed(), Some(7e6));
+        j.tick(at(40));
+        assert_eq!(j.trace("Cuphead").unwrap().speed(), None);
+    }
+
+    #[test]
+    fn paused_is_the_users_later_is_not() {
+        let job = |wait: serde_json::Value| Job {
+            what: "paused".into(),
+            wait,
+            ..Job::default()
+        };
+        assert_eq!(job(serde_json::Value::Null).doing(), "paused");
+        let game = serde_json::json!({ "kind": "game" });
+        assert_eq!(job(game).doing(), "later");
+    }
+
+    #[test]
+    fn the_line_shows_what_works_or_what_was_paused() {
+        let line = |held, now: Option<&str>| Line {
+            items: ["game:1", "link:2"]
+                .map(|i| InLine {
+                    item: i.into(),
+                    ..InLine::default()
+                })
+                .to_vec(),
+            held,
+            now: now.map(String::from),
+        };
+        assert_eq!(line(false, Some("link:2")).first(), Some("link:2"));
+        assert_eq!(line(true, None).first(), Some("game:1"));
+        assert_eq!(Line::default().first(), None);
     }
 }

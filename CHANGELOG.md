@@ -4,6 +4,14 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## Unreleased
 
+- **One download at a time.** Games from every store and links wait in one line. Drag to change the order,
+  or press Download now.
+- **Every download can be paused**, in Downloads and on the game's page. Pausing the one that downloads
+  pauses the others too. It goes on from where it was.
+- **A new Downloads page.** What downloads is shown large, over its game's picture, with the network and disk
+  speed and a graph of the last minute. What's finished has a Play button.
+- **Downloads go on when Ludrift opens again**, in the same order. What was paused stays paused.
+- The "At the same time" setting is gone: it's always one.
 - **Install takes a game from its store** when you also added it with your own installer.
 - **Uninstalling your own game can remove it from the library too**, with a box to tick.
 - **Steam games with no license to accept install again.** Ludrift took Steam's "no license" for a failure.

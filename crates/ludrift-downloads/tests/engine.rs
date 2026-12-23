@@ -370,6 +370,27 @@ fn the_engine() {
     }
     assert_eq!(line()["held"], false);
 
+    // a game stands in the same line: the link waits until it's done
+    let game = ludrift_core::line::Item::Game(1);
+    ludrift_core::line::join(ludrift_core::line::Place {
+        item: game,
+        name: "Syberia".into(),
+        paused: false,
+        again: None,
+    });
+    let working = ludrift_core::line::take(game).unwrap();
+    let link = add(url("slow?3")).unwrap()["id"].clone();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(desk.item(&link)["state"], "waiting");
+    ludrift_core::line::leave(game);
+    // (it has its turn, and waits until the game has stopped)
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(desk.item(&link)["state"], "waiting");
+    drop(working);
+    desk.until(&link, works);
+    desk.call("downloads.remove", json!({ "id": link }))
+        .unwrap();
+
     // a server that won't have many connections still gives its file
     let fussy = add(url("fussy")).unwrap()["id"].clone();
     let fussy = desk.until(&fussy, |i| i["state"] == "done" || i["state"] == "failed");

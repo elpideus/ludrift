@@ -179,10 +179,22 @@
   20 s with an error shows "didn't start" with its exit code or signal and Gamescope's last error.
   What `ludrift-run` says when it holds a Steam game back comes the same way, once.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
-  legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. **Downloads**
-  shows every download (game installs, Proton and Wine builds, Ludrift's tools): what downloads now
-  large, with its speed, the fastest, the time left and a graph of the last minute; then the queue, the
-  games with an update, and what's finished. The rail's Downloads shows the speed and a thin bar.
+  legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`.
+- **Downloads** works as Steam's page does. **One download at a time**: installs, updates and repairs of
+  every store and the links stand in one line (`ludrift_core::line`). The one at work is large, over its
+  game's picture: network, peak and disk speed, a bar for each second of the last minute and a line for
+  the disk, how much there is, the time left, **Pause**. Then **Up next** (drag to reorder, Download now,
+  cancel), other work (Proton and Wine builds, Ludrift's tools, moves: these don't stand in the line),
+  what failed and why, the games with an update, what's finished (with Play).
+  - Pausing the one at work pauses the line, as in Steam; Resume or Download now on any of them goes on.
+    A paused one that isn't at work is passed over. The game's page has Pause and Resume too, the
+    rail says "Paused". In the terminal: `downloads line`, `downloads pause`, `downloads resume`,
+    `downloads place`.
+  - The line is kept (`state/line.json`): closing Ludrift stops what downloads, the next start goes on
+    with it in the same order, and what was paused stays so.
+  - Tests: a pretend store of two games (`ludrift-library/tests/line.rs`), links against a local server
+    (`ludrift-downloads/tests/engine.rs`), the page's Pause button and dragging. Not yet paused with a
+    real Steam, Epic or GOG download.
 - **Store comparison** (`prices compare`): a Prices card on the game page and the Store's game pages:
   the cheapest offer large, then every seller with its site's icon, cheapest first; official stores
   with a badge (and a filter for them alone); each seller's edition, region and code (a click copies
@@ -233,8 +245,8 @@
   connections and speed.
   - Made in a hidden folder beside its place and moved there when whole: nothing half done is taken for
     the real thing, and a taken name gets a number.
-  - Settings → Downloads: folder, hours (the stores' installs keep them too), speed, how many at once,
-    connections, sending torrents on (off; until as much is sent as was got).
+  - Settings → Downloads: folder, hours (the stores' installs keep them too), speed, connections,
+    sending torrents on (off; until as much is sent as was got).
   - Proton and Wine builds download through it too.
   - Checked live: Debian's image by link and by its torrent (its published SHA-512 fits), across a
     killed and reopened Ludrift, outside the hours and while a game ran; a magnet link; sending a
@@ -365,7 +377,7 @@
   from the prepared one, started through umu with legendary's sign-in, stopped, uninstalled.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
-  **Update all** (one game at a time per store). **Check and repair files** (⋯ menu) checks every
+  **Update all** (one game at a time). **Check and repair files** (⋯ menu) checks every
   file and downloads the damaged and missing ones. **Uninstall** works for Epic and GOG too. Any
   install, update or repair can be **stopped**; what was downloaded stays, and doing it again goes
   on from there. A game isn't started or changed while something is done to it, or changed while

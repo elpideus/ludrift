@@ -46,6 +46,8 @@ pub struct Link {
     pub folder: String,
     pub file: Option<String>,
     pub why: Option<String>,
+    /// Unix seconds.
+    pub finished: Option<u64>,
 }
 
 impl Link {
@@ -243,7 +245,6 @@ struct Chosen {
     folder: PathBuf,
     connections: u8,
     limit: u64,
-    at_once: u8,
     seed: bool,
     hours: Option<String>,
     has_aria2: bool,
@@ -1005,12 +1006,6 @@ impl Render for DownloadSettings {
                             menu
                         })
                 },
-            ))
-            .child(setting(
-                t("downloads-at-once"),
-                "",
-                t("downloads-at-once-about"),
-                self.stepper("at_once", c.at_once, cx),
             ))
             .child(setting(
                 t("downloads-connections"),

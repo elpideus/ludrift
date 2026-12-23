@@ -1,8 +1,9 @@
-//! What the Downloads window shows. On top, what goes on now, large: the game's picture, how fast it
-//! comes (now, at most, and over the last minute and a half), how much is there, how long it takes.
-//! Under it what waits its turn, the updates there are, and what's finished. Both kinds of work are
-//! here alike: the stores' and Ludrift's own on games and Proton builds ([`crate::jobs`]), and links
-//! and torrents ([`crate::downloads`]).
+//! What the Downloads window shows, laid out as Steam's page is. On top, the one that downloads: the
+//! game's picture, how fast it comes over the last minute and a half, how far it is, Pause. Under it
+//! the others in the order they'll come, which the user changes by dragging; what else Ludrift does
+//! at the same time; the updates there are; what's completed. Both kinds of downloads are here alike:
+//! the stores' and Ludrift's own work on games ([`crate::jobs`]), and links and torrents
+//! ([`crate::downloads`]).
 
 use crate::data::{self, Library};
 use crate::downloads::{self, Link, act, left};
@@ -10,7 +11,8 @@ use crate::float;
 use crate::goto::{self, Goto};
 use crate::help;
 use crate::i18n::{t, tf};
-use crate::jobs::{self, Job, Jobs, Trace};
+use crate::jobs::{self, Finished, Job, Jobs, Trace};
+use crate::notices;
 use crate::panels;
 use crate::shell::{Panel, Shell};
 use crate::theme;
@@ -19,8 +21,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, IntoElement, ObjectFit, PathBuilder,
-    Pixels, Rgba, SharedString, Window, canvas, div, img, point, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, FontFeatures, FontWeight, IntoElement,
+    ObjectFit, PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div, img,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde_json::{Value, json};
@@ -34,7 +37,7 @@ enum State {
     Running,
     /// Its turn comes, or its time.
     Waiting,
-    /// The user stopped it for now, or a game that runs did.
+    /// The user stopped it for now.
     Paused,
     /// Sending a finished torrent on.
     Sending,
@@ -58,6 +61,8 @@ struct Item {
     state: State,
     /// "Updating", "Paused", "Looking for it…"
     doing: SharedString,
+    /// What it will do once it's its turn: "Install".
+    kind: Option<&'static str>,
     /// Why it waits, or what went wrong.
     why: Option<String>,
     done: u64,
@@ -67,6 +72,10 @@ struct Item {
     /// Bytes a second, when it's known.
     speed: Option<f32>,
     trace: Trace,
+    /// Its speed is the drive's: an installer that unpacks, a game that moves.
+    drive: bool,
+    /// Its place in the line ([`jobs::Line`]): `game:5`. None: it doesn't stand there.
+    place: Option<String>,
     /// The game it's for, with its pictures: the wide one and its cover.
     game: Option<i64>,
     wide: Option<String>,
@@ -75,6 +84,8 @@ struct Item {
     icon: Lucide,
     /// A finished one's file.
     file: Option<String>,
+    /// When it was finished (Unix seconds).
+    at: Option<u64>,
     /// An installer's music ([`Job::muted`]).
     muted: Option<bool>,
 }
@@ -85,21 +96,25 @@ impl Item {
         let game = library.games.iter().find(|g| g.name == j.name);
         let trace = jobs.trace(&j.name).cloned().unwrap_or_default();
         let state = match j.doing() {
-            "wait" => State::Waiting,
+            "wait" | "later" => State::Waiting,
             "paused" => State::Paused,
             _ => State::Running,
         };
+        let place = jobs.line.items.iter().find(|i| i.name == j.name);
         Item {
             name: j.name.clone(),
             from: From::Job(j.doing()),
             state,
             doing: jobs::label(j.doing()).into(),
+            kind: jobs::kind(&j.of),
             why: Some(j.why_words()).filter(|w| !w.is_empty()),
             done: j.done,
             total: j.total,
-            bytes: j.moves_bytes() || (state == State::Paused && j.total >= 1 << 20),
+            bytes: j.moves_bytes() || (state != State::Running && j.total >= 1 << 20),
             speed: trace.speed().filter(|_| state == State::Running),
             trace,
+            drive: matches!(j.doing(), "setup" | "move"),
+            place: place.map(|p| p.item.clone()),
             game: game.map(|g| g.id),
             wide: game.and_then(|g| g.art.hero.clone()),
             cover: game.and_then(|g| g.art.cover.clone()),
@@ -111,6 +126,7 @@ impl Item {
                 _ => Lucide::Gamepad2,
             },
             file: None,
+            at: None,
             muted: j.muted,
         }
     }
@@ -127,22 +143,27 @@ impl Item {
             "failed" => (State::Failed, t("downloads-failed")),
             _ => (State::Paused, jobs::label("paused")),
         };
+        let over = matches!(state, State::Done | State::Failed | State::Sending);
         Item {
             name: l.name.clone(),
             from: From::Link(l.id),
             state,
             doing: doing.into(),
+            kind: (l.state == "waiting").then(|| t("downloads-kind-link")),
             why: l.why.clone().filter(|_| state == State::Failed),
             done: l.done,
             total: l.total,
             bytes: true,
             speed: Some(l.speed as f32).filter(|s| state == State::Running && *s >= 1.),
             trace: trace.cloned().unwrap_or_default(),
+            drive: false,
+            place: (!over).then(|| format!("link:{}", l.id)),
             game: None,
             wide: None,
             cover: None,
             icon: Lucide::FileDown,
             file: l.file.clone(),
+            at: l.finished,
             muted: None,
         }
     }
@@ -159,7 +180,7 @@ impl Item {
         (self.total > 0).then(|| format!("{}%", (self.fraction() * 100.).floor()))
     }
 
-    /// `340 of 795 MB`; none while it isn't known, or isn't told in bytes.
+    /// `340 MB of 795 MB`; none while it isn't known, or isn't told in bytes.
     fn amount(&self) -> Option<String> {
         (self.bytes && self.total > 0).then(|| {
             tf(
@@ -172,21 +193,41 @@ impl Item {
         })
     }
 
-    /// `3 min`: how long it still takes, at this speed.
+    /// `3 min`: how long it still takes, at the speed of the last seconds.
     fn time_left(&self) -> Option<String> {
-        let speed = self.speed?;
+        self.speed?;
+        let speed = self.trace.lately().or(self.speed)?;
         Some(left(
             (self.total.saturating_sub(self.done) as f32 / speed) as u64,
         ))
     }
 
-    /// The line under a row's name: `Downloading · 42% · 41 MB/s · 3 min`.
+    /// The line under a row's name: `Downloading · 42% · 41 MB/s · 3 min`, `Install · 34 GB`,
+    /// `Paused · 12% of 34 GB`.
     fn line(&self) -> String {
+        let whole = (self.bytes && self.total > 0).then(|| data::size(self.total));
         let mut parts = vec![self.doing.to_string()];
         match self.state {
-            State::Done => parts = vec![data::size(self.total)],
+            State::Done => {
+                parts = Vec::new();
+                parts.extend(whole);
+                parts.extend(self.at.map(|at| notices::ago(at, notices::now())));
+            }
             State::Failed | State::Sending => {}
-            _ => {
+            State::Waiting | State::Paused => {
+                if let (State::Waiting, Some(kind)) = (self.state, self.kind) {
+                    parts = vec![kind.to_string()];
+                }
+                parts.extend(match (self.percent(), whole) {
+                    (_, whole) if self.done == 0 => whole,
+                    (Some(percent), Some(whole)) => Some(tf(
+                        "downloads-percent-of",
+                        &[("percent", percent.into()), ("total", whole.into())],
+                    )),
+                    (percent, _) => percent,
+                });
+            }
+            State::Running => {
                 parts.extend(self.percent());
                 parts.extend(self.speed.map(per_second));
                 parts.extend(self.time_left());
@@ -214,24 +255,65 @@ pub fn per_second(rate: f32) -> String {
     tf("downloads-per-second", &[("amount", amount.into())])
 }
 
-/// Everything that goes on or waits, what goes on first; then what's over.
-fn items(jobs: &Jobs, links: &downloads::Links, library: &Library) -> (Vec<Item>, Vec<Item>) {
+/// Everything there is, as the page shows it.
+#[derive(Default)]
+struct Sorted {
+    /// The one that's shown large: whose turn it is, or what the user paused.
+    first: Option<Item>,
+    /// The others in the line, in their order.
+    next: Vec<Item>,
+    /// What doesn't stand in the line and goes on beside it: an installer, a move, a Proton build.
+    beside: Vec<Item>,
+    failed: Vec<Item>,
+    /// Links that are complete, the latest first.
+    done: Vec<Item>,
+}
+
+fn sorted(jobs: &Jobs, links: &downloads::Links, library: &Library) -> Sorted {
     let work = jobs.running.iter().map(|j| Item::of_job(j, jobs, library));
     let own = links
         .items
         .iter()
         .map(|l| Item::of_link(l, links.trace(l.id)));
-    let (mut on, over): (Vec<Item>, Vec<Item>) = work
-        .chain(own)
-        .partition(|i| !matches!(i.state, State::Done | State::Failed | State::Sending));
-    on.sort_by_key(|i| match i.state {
-        // one that tells its speed has more to show
-        State::Running if i.bytes => 0,
-        State::Running => 1,
-        State::Paused => 2,
-        _ => 3,
-    });
-    (on, over)
+    sort(work.chain(own).collect(), &jobs.line)
+}
+
+fn sort(all: Vec<Item>, line: &jobs::Line) -> Sorted {
+    let mut out = Sorted::default();
+    let at = |i: &Item| {
+        let place = i.place.as_ref()?;
+        line.items.iter().position(|p| p.item == *place)
+    };
+    for i in all {
+        match i.state {
+            State::Failed => out.failed.push(i),
+            State::Done | State::Sending => out.done.push(i),
+            // (one just asked for has its place a moment later)
+            _ if i.place.is_some() || i.state != State::Running => out.next.push(i),
+            _ => out.beside.push(i),
+        }
+    }
+    out.next.sort_by_key(|i| at(i).unwrap_or(usize::MAX));
+    out.done.sort_by_key(|i| std::cmp::Reverse(i.at));
+    let first = line.first();
+    let place = out
+        .next
+        .iter()
+        .position(|i| i.place.is_some() && i.place.as_deref() == first);
+    out.first = match place {
+        Some(i) => Some(out.next.remove(i)),
+        None if !out.beside.is_empty() => Some(out.beside.remove(0)),
+        None if !out.next.is_empty() => Some(out.next.remove(0)),
+        None => None,
+    };
+    // held, though it isn't the one that was paused: that one is gone
+    if let Some(i) = out.first.as_mut().filter(|i| i.place.is_some())
+        && line.held
+    {
+        i.state = State::Paused;
+        i.doing = jobs::label("paused").into();
+    }
+    out
 }
 
 /// What downloads now, all together, for the rail and the window's title bar.
@@ -248,7 +330,7 @@ pub fn now(jobs: &Jobs, links: &downloads::Links) -> Option<Now> {
     let mut far: Option<f32> = None;
     let mut any = false;
     for j in &jobs.running {
-        if matches!(j.doing(), "wait" | "paused") {
+        if matches!(j.doing(), "wait" | "later" | "paused") {
             continue;
         }
         any = true;
@@ -274,7 +356,7 @@ pub fn bar(far: f32, height: f32, color: Rgba) -> gpui_kit::Div {
         .w_full()
         .flex_none()
         .rounded_full()
-        .bg(theme::control())
+        .bg(theme::edge())
         .child(
             div()
                 .h_full()
@@ -292,56 +374,66 @@ fn bar_color(i: &Item) -> Rgba {
     }
 }
 
-/// The speed over the last minute and a half, newest on the right: a line, filled under it.
-fn graph(rates: Vec<f32>, peak: f32) -> impl IntoElement {
-    let top = peak.max(1.) * 1.12;
+/// Figures keep their width while they count.
+fn tabular() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
+
+/// A colour, let through.
+fn faint(a: f32, color: Rgba) -> Rgba {
+    Rgba { a, ..color }
+}
+
+/// The speed over the last minute and a half, a bar a second, newest on the right and the oldest
+/// fading away; what goes to the drive is a line over them.
+fn graph(rates: Vec<f32>, disk: Vec<f32>, color: Rgba, line_color: Rgba) -> impl IntoElement {
+    let top = rates.iter().chain(&disk).copied().fold(1., f32::max);
     canvas(
         |_, _, _| {},
         move |at: Bounds<Pixels>, _, window, _| {
             let (w, h) = (f32::from(at.size.width), f32::from(at.size.height));
-            // where it's half as fast, and the ground
-            for part in [0.5, 1.] {
-                window.paint_quad(gpui_kit::fill(
-                    Bounds::new(
-                        point(at.left(), at.top() + px((h * part - 1.).max(0.))),
-                        gpui_kit::size(at.size.width, px(1.)),
-                    ),
-                    theme::edge(),
-                ));
-            }
-            if rates.len() < 2 {
-                return;
-            }
-            let step = w / (Trace::SECONDS - 1) as f32;
-            let spot = |i: usize| {
-                point(
-                    at.right() - px(step * (rates.len() - 1 - i) as f32),
-                    at.top() + px(h - (rates[i] / top) * (h - 2.) - 1.),
-                )
-            };
-            let mut under = PathBuilder::fill();
-            under.move_to(point(spot(0).x, at.bottom()));
-            for i in 0..rates.len() {
-                under.line_to(spot(i));
-            }
-            under.line_to(point(at.right(), at.bottom()));
-            under.close();
-            if let Ok(path) = under.build() {
-                window.paint_path(
-                    path,
-                    Rgba {
-                        a: 0.16,
-                        ..theme::accent()
-                    },
+            let step = w / Trace::SECONDS as f32;
+            let wide = (step * 0.62).clamp(1.5, 7.);
+            // how far from the right, as a part of the whole
+            let age = |back: usize| 1. - back as f32 / Trace::SECONDS as f32;
+            // the seconds there's nothing of yet are there too, as the ground they'll stand on
+            let ground = std::iter::repeat_n(None, Trace::SECONDS.saturating_sub(rates.len()));
+            let all = rates.iter().rev().map(|r| Some(*r)).chain(ground);
+            for (back, rate) in all.enumerate() {
+                let high = (rate.unwrap_or_default() / top * h).max(2.);
+                let color = match rate {
+                    Some(_) => faint(0.12 + 0.78 * age(back).powi(2), color),
+                    None => faint(0.3, theme::text_dim()),
+                };
+                window.paint_quad(
+                    gpui_kit::fill(
+                        Bounds::new(
+                            point(
+                                at.right() - px(step * back as f32 + wide),
+                                at.bottom() - px(high),
+                            ),
+                            gpui_kit::size(px(wide), px(high)),
+                        ),
+                        color,
+                    )
+                    .corner_radii(px((wide / 2.).min(2.))),
                 );
             }
-            let mut line = PathBuilder::stroke(px(1.5));
-            line.move_to(spot(0));
-            for i in 1..rates.len() {
-                line.line_to(spot(i));
-            }
-            if let Ok(path) = line.build() {
-                window.paint_path(path, theme::accent());
+            let spot = |back: usize, rate: f32| {
+                point(
+                    at.right() - px(step * back as f32 + wide / 2.),
+                    at.bottom() - px((rate / top * (h - 2.)).max(1.)),
+                )
+            };
+            // in pieces, so it fades with the bars
+            let disk: Vec<f32> = disk.iter().rev().copied().collect();
+            for (n, piece) in disk.windows(2).enumerate() {
+                let mut line = PathBuilder::stroke(px(1.5));
+                line.move_to(spot(n, piece[0]));
+                line.line_to(spot(n + 1, piece[1]));
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, faint(line_color.a * age(n), line_color));
+                }
             }
         },
     )
@@ -356,7 +448,8 @@ fn picture(file: Option<&String>, icon: Lucide, width: f32, height: f32) -> AnyE
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::control())
+            .rounded_md()
+            .bg(theme::hover())
             .child(
                 Icon::new(icon)
                     .size(px((width * 0.4).clamp(16., 30.)))
@@ -374,11 +467,40 @@ fn picture(file: Option<&String>, icon: Lucide, width: f32, height: f32) -> AnyE
             Some(f) => img(PathBuf::from(f))
                 .size_full()
                 .object_fit(ObjectFit::Cover)
+                .rounded_md()
                 .with_fallback(tile)
                 .into_any_element(),
             None => tile(),
         })
         .into_any_element()
+}
+
+/// A download on its way to another place in the line.
+#[derive(Clone)]
+struct Moving {
+    item: String,
+    name: String,
+    /// Where it was, among those that wait.
+    from: usize,
+}
+
+/// What follows the pointer meanwhile.
+impl Render for Moving {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(320.))
+            .px_3()
+            .py_2()
+            .rounded_lg()
+            .bg(theme::control())
+            .border_1()
+            .border_color(theme::accent())
+            .shadow_lg()
+            .text_sm()
+            .text_color(theme::text())
+            .truncate()
+            .child(self.name.clone())
+    }
 }
 
 /// What the buttons act on.
@@ -390,366 +512,560 @@ struct Hands {
 }
 
 impl Hands {
-    /// A download's buttons: pause and go on, its folder, stop or remove.
-    fn buttons(&self, i: &Item) -> Vec<AnyElement> {
-        let mut out: Vec<AnyElement> = Vec::new();
-        let button = |part: &str, icon: Icon, tip: &'static str| {
-            Button::new(i.id(part))
-                .ghost()
-                .small()
-                .icon(icon)
-                .tooltip(tip)
+    /// Does something to one of the line: `downloads.pause`, `downloads.resume`.
+    fn line_action(
+        &self,
+        action: &'static str,
+        i: &Item,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let engine = self.engine.clone();
+        let input = match (&i.from, &i.place) {
+            // a link that failed stands in no line
+            (From::Link(id), _) => json!({ "id": id }),
+            (_, place) => json!({ "item": place }),
         };
-        match i.from {
-            From::Job(doing) => {
-                let press = |what: fn(&mut Library, i64, &mut Context<Library>)| {
-                    let (library, game) = (self.library.clone(), i.game);
-                    move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-                        if let Some(id) = game {
-                            library.update(cx, |l, cx| what(l, id, cx));
-                        }
-                    }
-                };
-                if i.game.is_none() {
-                    return out;
-                }
-                if doing == "installer" {
-                    out.push(
-                        Button::new(i.id("continue"))
-                            .outline()
-                            .small()
-                            .label(t("panels-continue"))
-                            .tooltip(t("panels-continue-hint"))
-                            .on_click(press(Library::installer_done))
-                            .into_any_element(),
-                    );
-                }
-                if let Some(muted) = i.muted {
-                    out.push(
-                        jobs::mute_button(i.id("mute"), muted, &self.jobs, &self.engine)
-                            .into_any_element(),
-                    );
-                }
-                if Job::stoppable(doing) {
-                    out.push(
-                        button("stop", Icon::new(IconName::Close), Job::stop_hint(doing))
-                            .on_click(press(Library::cancel))
-                            .into_any_element(),
-                    );
-                }
+        move |_, _, cx| act(&engine, action, input.clone(), cx)
+    }
+
+    /// Does something to its game.
+    fn game_action(
+        &self,
+        i: &Item,
+        what: fn(&mut Library, i64, &mut Context<Library>),
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (library, game) = (self.library.clone(), i.game);
+        move |_, _, cx| {
+            if let Some(id) = game {
+                library.update(cx, |l, cx| what(l, id, cx));
             }
-            From::Link(id) => {
-                let does = |action: &'static str| {
-                    let engine = self.engine.clone();
-                    move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-                        act(&engine, action, json!({ "id": id }), cx)
-                    }
-                };
-                // a finished one's folder
-                if let Some(file) = i
-                    .file
-                    .clone()
-                    .filter(|_| matches!(i.state, State::Done | State::Sending))
-                {
-                    out.push(
-                        button(
-                            "place",
-                            Icon::new(IconName::FolderOpen),
-                            t("downloads-open-folder"),
-                        )
-                        .on_click(move |_, _, _| {
-                            let folder = Path::new(&file).parent().unwrap_or(Path::new("/"));
-                            crate::pages::open(&folder.display().to_string())
-                        })
-                        .into_any_element(),
-                    );
-                }
-                let first = match i.state {
-                    State::Running | State::Waiting => Some((
-                        "pause",
-                        Icon::new(IconName::Pause),
-                        t("downloads-pause"),
-                        "downloads.pause",
-                    )),
-                    State::Paused => Some((
-                        "resume",
-                        Icon::new(IconName::Play),
-                        t("downloads-resume"),
-                        "downloads.resume",
-                    )),
-                    State::Failed => Some((
-                        "retry",
-                        Icon::new(Lucide::RotateCw),
-                        t("downloads-retry"),
-                        "downloads.resume",
-                    )),
-                    State::Sending => Some((
-                        "stop",
-                        Icon::new(IconName::Pause),
-                        t("downloads-stop-sending"),
-                        "downloads.pause",
-                    )),
-                    State::Done => None,
-                };
-                out.extend(first.map(|(part, icon, tip, action)| {
-                    button(part, icon, tip)
-                        .on_click(does(action))
-                        .into_any_element()
-                }));
-                let over = matches!(i.state, State::Done | State::Failed | State::Sending);
-                out.push(
-                    button(
-                        "remove",
-                        Icon::new(IconName::Close),
-                        if over {
-                            t("downloads-remove")
-                        } else {
-                            t("downloads-cancel")
-                        },
-                    )
-                    .on_click(does("downloads.remove"))
+        }
+    }
+
+    /// An installer's own buttons: Continue, and its music.
+    fn installer(&self, i: &Item, doing: &str) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if i.game.is_some() && doing == "installer" {
+            out.push(
+                Button::new(i.id("continue"))
+                    .outline()
+                    .label(t("panels-continue"))
+                    .tooltip(t("panels-continue-hint"))
+                    .on_click(self.game_action(i, Library::installer_done))
                     .into_any_element(),
-                );
-            }
+            );
+        }
+        if let Some(muted) = i.muted {
+            out.push(
+                jobs::mute_button(i.id("mute"), muted, &self.jobs, &self.engine).into_any_element(),
+            );
         }
         out
     }
 
-    /// The one that goes on now, large.
-    fn large(&self, i: &Item, width: f32) -> AnyElement {
-        let small = width < 560.;
-        let (cover_w, cover_h) = if small { (54., 81.) } else { (84., 126.) };
-        let figure = |name: &'static str, value: String| {
+    /// Stops it for good: what becomes of what there is, its hint says.
+    fn stop(&self, i: &Item) -> Option<AnyElement> {
+        let button = |tip: &'static str| {
+            Button::new(i.id("stop"))
+                .ghost()
+                .icon(IconName::Close)
+                .tooltip(tip)
+        };
+        match i.from {
+            From::Job(doing) => (i.game.is_some() && Job::stoppable(doing)).then(|| {
+                button(Job::stop_hint(doing))
+                    .on_click(self.game_action(i, Library::cancel))
+                    .into_any_element()
+            }),
+            From::Link(_) => Some(
+                button(match i.state {
+                    State::Done | State::Failed | State::Sending => t("downloads-remove"),
+                    _ => t("downloads-cancel"),
+                })
+                .on_click(self.line_action("downloads.remove", i))
+                .into_any_element(),
+            ),
+        }
+    }
+
+    /// The buttons of the one that's shown large: Pause or Resume in words.
+    fn first_buttons(&self, i: &Item) -> Vec<AnyElement> {
+        let mut out = match i.from {
+            From::Job(doing) => self.installer(i, doing),
+            From::Link(_) => Vec::new(),
+        };
+        if i.place.is_some() {
+            out.push(match i.state {
+                State::Paused => Button::new(i.id("resume"))
+                    .primary()
+                    .icon(IconName::Play)
+                    .label(t("downloads-resume"))
+                    .on_click(self.line_action("downloads.resume", i))
+                    .into_any_element(),
+                _ => Button::new(i.id("pause"))
+                    .outline()
+                    .icon(IconName::Pause)
+                    .label(t("downloads-pause"))
+                    .tooltip(t("downloads-pause-tip"))
+                    .on_click(self.line_action("downloads.pause", i))
+                    .into_any_element(),
+            });
+        }
+        out.extend(self.stop(i));
+        out
+    }
+
+    /// The buttons of one on a line.
+    fn row_buttons(&self, i: &Item) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        let button = |part: &str, icon: Icon, tip: &'static str| {
+            Button::new(i.id(part)).ghost().icon(icon).tooltip(tip)
+        };
+        if let From::Job(doing) = i.from {
+            out.extend(self.installer(i, doing));
+        }
+        // a finished one's folder
+        if let (Some(file), State::Done | State::Sending) = (i.file.clone(), i.state) {
+            out.push(
+                button(
+                    "place",
+                    Icon::new(IconName::FolderOpen),
+                    t("downloads-open-folder"),
+                )
+                .on_click(move |_, _, _| {
+                    let folder = Path::new(&file).parent().unwrap_or(Path::new("/"));
+                    crate::pages::open(&folder.display().to_string())
+                })
+                .into_any_element(),
+            );
+        }
+        let first = match i.state {
+            State::Waiting if i.place.is_some() => Some((
+                "now",
+                Icon::new(Lucide::ArrowUpToLine),
+                t("downloads-now"),
+                "downloads.resume",
+            )),
+            State::Paused if i.place.is_some() => Some((
+                "resume",
+                Icon::new(IconName::Play),
+                t("downloads-resume"),
+                "downloads.resume",
+            )),
+            State::Failed => Some((
+                "retry",
+                Icon::new(Lucide::RotateCw),
+                t("downloads-retry"),
+                "downloads.resume",
+            )),
+            State::Sending => Some((
+                "stop-sending",
+                Icon::new(IconName::Pause),
+                t("downloads-stop-sending"),
+                "downloads.pause",
+            )),
+            _ => None,
+        };
+        out.extend(first.map(|(part, icon, tip, action)| {
+            button(part, icon, tip)
+                .on_click(self.line_action(action, i))
+                .into_any_element()
+        }));
+        out.extend(self.stop(i));
+        out
+    }
+
+    /// How fast it goes, over the game's picture: the picture fades to the right, where the newest
+    /// speed is.
+    fn stage(&self, i: &Item, small: bool) -> AnyElement {
+        const ROUND: f32 = 11.;
+        let running = i.state == State::Running;
+        let rests = matches!(i.state, State::Paused | State::Waiting);
+        let color = match (running, i.drive) {
+            (false, _) => theme::text_dim(),
+            (_, true) => theme::text(),
+            _ => theme::accent(),
+        };
+        let card = theme::card();
+        let figure = |name: &'static str, mark: Option<Rgba>, value: String| {
             div()
                 .flex()
                 .flex_col()
-                .min_w(px(76.))
-                .child(div().text_xs().text_color(theme::text_dim()).child(t(name)))
+                .items_end()
+                .min_w(px(if small { 72. } else { 88. }))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .children(mark.map(|c| div().size(px(7.)).rounded_xs().bg(c)))
+                        .child(div().text_xs().text_color(theme::text_dim()).child(t(name))),
+                )
+                .child(
+                    div()
+                        .text_size(px(if small { 15. } else { 18. }))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .font_features(tabular())
                         .whitespace_nowrap()
                         .child(value),
                 )
         };
-        let running = i.state == State::Running;
-        let none = || "–".to_string();
-        // the figures of a download: only what is told of it
+        // the figures there are: what isn't told isn't shown
         let mut figures = Vec::new();
-        if i.bytes && running {
-            figures.push(figure(
-                "downloads-figure-speed",
-                i.speed.map_or_else(none, per_second),
-            ));
-            figures.push(figure(
-                "downloads-figure-peak",
-                match i.trace.peak {
-                    p if p >= 1. => per_second(p),
-                    _ => none(),
-                },
-            ));
+        if running && i.bytes {
+            let now = per_second(i.speed.unwrap_or_default());
+            if i.drive {
+                figures.push(figure("downloads-figure-disk", Some(color), now));
+            } else {
+                figures.push(figure("downloads-figure-network", Some(color), now));
+                figures.push(figure(
+                    "downloads-figure-peak",
+                    None,
+                    per_second(i.trace.peak),
+                ));
+                figures.extend(i.trace.disk.back().map(|d| {
+                    let line = theme::text();
+                    figure("downloads-figure-disk", Some(line), per_second(*d))
+                }));
+            }
         }
-        figures.extend(i.amount().map(|a| figure("downloads-figure-amount", a)));
-        if i.bytes && running {
-            figures.push(figure(
-                "downloads-figure-left",
-                i.time_left().unwrap_or_else(none),
-            ));
-        }
-        let graphed = i.bytes && running;
+        let picture = match &i.wide {
+            Some(wide) => div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.72))
+                .overflow_hidden()
+                .when(rests, |d| d.opacity(0.45))
+                .child(
+                    img(PathBuf::from(wide))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .rounded_tl(px(ROUND)),
+                ),
+            // nothing to show of a file: its kind, large and quiet
+            None => div()
+                .absolute()
+                .left(px(24.))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(
+                    Icon::new(i.icon)
+                        .size(px(if small { 40. } else { 56. }))
+                        .text_color(faint(0.35, theme::text_dim())),
+                ),
+        };
+        let shade = |angle: f32, from: f32| {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_t(px(ROUND))
+                .bg(linear_gradient(
+                    angle,
+                    linear_color_stop(faint(0., card), from),
+                    linear_color_stop(card, 1.),
+                ))
+        };
         div()
-            .flex_none()
             .relative()
+            .h(px(if small { 132. } else { 188. }))
+            .flex_none()
+            .child(picture)
+            .when(i.wide.is_some(), |d| {
+                d.child(
+                    // the picture ends before the card does
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(0.725))
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(faint(0., card), if small { 0. } else { 0.25 }),
+                            linear_color_stop(card, if small { 0.75 } else { 0.95 }),
+                        )),
+                )
+                .child(shade(180., 0.45))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(16.))
+                    .right(px(16.))
+                    .bottom_0()
+                    .h(px(if small { 66. } else { 104. }))
+                    .child(graph(
+                        i.trace.rates.iter().copied().collect(),
+                        i.trace.disk.iter().copied().collect(),
+                        color,
+                        faint(if running { 0.85 } else { 0.35 }, theme::text()),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(14.))
+                    .right(px(16.))
+                    .flex()
+                    .gap(px(if small { 12. } else { 24. }))
+                    .children(figures),
+            )
+            .into_any_element()
+    }
+
+    /// The one that downloads, large.
+    fn first(&self, i: &Item, width: f32) -> AnyElement {
+        let small = width < 560.;
+        let running = i.state == State::Running;
+        let far = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_sm()
+            .font_features(tabular())
+            .text_color(theme::text_dim())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .children(i.amount().or_else(|| i.percent())),
+            )
+            .children(i.time_left().map(|l| {
+                div()
+                    .flex_none()
+                    .child(tf("downloads-left", &[("time", l.into())]))
+            }))
+            .children(i.amount().and(i.percent()).map(|p| {
+                div()
+                    .flex_none()
+                    .min_w(px(36.))
+                    .text_right()
+                    .text_color(theme::text())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(p)
+            }));
+        div()
+            .id("downloads-first")
+            .flex_none()
+            .flex()
+            .flex_col()
             .rounded_xl()
             .overflow_hidden()
             .bg(theme::card())
             .border_1()
             .border_color(theme::edge())
-            // the game's wide picture behind it, faint
-            .children(i.wide.as_ref().map(|w| {
-                div().absolute().inset_0().opacity(0.14).child(
-                    img(PathBuf::from(w))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-            }))
+            .child(self.stage(i, small))
             .child(
                 div()
-                    .relative()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .p_4()
+                    .px_4()
+                    .pt_4()
+                    .pb_4()
                     .child(
                         div()
                             .flex()
-                            .gap_4()
-                            .child(picture(i.cover.as_ref(), i.icon, cover_w, cover_h))
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap_2()
                                     .child(
                                         div()
-                                            .flex()
-                                            .items_start()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .child(
-                                                        div()
-                                                            .text_lg()
-                                                            .font_weight(FontWeight::BOLD)
-                                                            .truncate()
-                                                            .child(i.name.clone()),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .text_color(if running {
-                                                                theme::accent()
-                                                            } else {
-                                                                theme::text_dim()
-                                                            })
-                                                            .child(i.doing.clone()),
-                                                    )
-                                                    .children(i.why.clone().map(|w| {
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(theme::text_dim())
-                                                            .child(w)
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .flex()
-                                                    .items_center()
-                                                    .children(self.buttons(i)),
-                                            ),
+                                            .text_lg()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(i.name.clone()),
                                     )
-                                    .when(graphed, |d| {
-                                        d.child(
-                                            div()
-                                                .flex_1()
-                                                .min_h(px(if small { 34. } else { 60. }))
-                                                .child(graph(
-                                                    i.trace.rates.iter().copied().collect(),
-                                                    i.trace
-                                                        .rates
-                                                        .iter()
-                                                        .copied()
-                                                        .fold(0., f32::max),
-                                                )),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .when(!figures.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_x(px(if small { 18. } else { 32. }))
-                                .gap_y_2()
-                                .children(figures),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(div().flex_1().min_w_0().child(bar(
-                                i.fraction(),
-                                8.,
-                                bar_color(i),
-                            )))
-                            .children(i.percent().map(|p| {
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .truncate()
+                                            .text_color(if running {
+                                                theme::accent()
+                                            } else {
+                                                theme::text_dim()
+                                            })
+                                            .child(match &i.why {
+                                                Some(why) => format!("{} · {why}", i.doing),
+                                                None => i.doing.to_string(),
+                                            }),
+                                    ),
+                            )
+                            .child(
                                 div()
                                     .flex_none()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(p)
-                            })),
-                    ),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    // the last one's cross ends where the bar does
+                                    .mr(px(-8.))
+                                    .children(self.first_buttons(i)),
+                            ),
+                    )
+                    .child(bar(i.fraction(), 8., bar_color(i)))
+                    .child(far),
             )
             .into_any_element()
     }
 
     /// Any other, on a line.
-    fn row(&self, i: &Item) -> AnyElement {
-        let started = i.total > 0 && !matches!(i.state, State::Done | State::Sending);
-        line(
-            i.id("row"),
-            picture(i.cover.as_ref(), i.icon, 36., 48.),
-            i.name.clone(),
-            (i.line(), theme::text_dim()),
-            i.why.clone().map(|w| {
-                let color = match i.state {
-                    State::Failed => theme::danger(),
-                    _ => theme::text_dim(),
-                };
-                (w, color)
-            }),
-            started.then(|| bar(i.fraction(), 4., bar_color(i))),
-            self.buttons(i),
-        )
+    fn row(&self, i: &Item) -> Row {
+        let shows = match i.state {
+            State::Running | State::Paused => i.total > 0,
+            State::Waiting | State::Failed => i.done > 0,
+            State::Done | State::Sending => false,
+        };
+        Row {
+            id: i.id("row"),
+            picture: picture(i.cover.as_ref(), i.icon, 36., 48.),
+            name: i.name.clone(),
+            under: match (i.state, &i.why) {
+                // that it failed, the heading says
+                (State::Failed, Some(why)) => (why.clone(), theme::danger()),
+                (_, Some(why)) => (format!("{} · {why}", i.line()), theme::text_dim()),
+                _ => (i.line(), theme::text_dim()),
+            },
+            bar: shows.then(|| bar(i.fraction(), 4., bar_color(i))),
+            buttons: self.row_buttons(i),
+        }
+    }
+
+    /// Those that wait for their turn: each can be dragged to another place.
+    fn queue(&self, next: &[Item]) -> Vec<AnyElement> {
+        let many = next.len() > 1;
+        let rows = next.iter().enumerate().map(|(n, i)| {
+            let row = self.row(i);
+            let Some(item) = i.place.clone().filter(|_| many) else {
+                return row.draw().into_any_element();
+            };
+            let moving = Moving {
+                item: item.clone(),
+                name: i.name.clone(),
+                from: n,
+            };
+            let after = next.get(n + 1).and_then(|i| i.place.clone());
+            let engine = self.engine.clone();
+            row.draw()
+                .relative()
+                .group("queued")
+                .cursor_grab()
+                // it can be taken hold of
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-1.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .opacity(0.)
+                        .group_hover("queued", |s| s.opacity(1.))
+                        .child(
+                            Icon::new(Lucide::GripVertical)
+                                .size(px(14.))
+                                .text_color(theme::text_dim()),
+                        ),
+                )
+                .on_drag(moving, |m, _, _, cx| cx.new(|_| m.clone()))
+                // the line it would come to: over this one, or from above under it
+                .drag_over::<Moving>(move |s, m, _, _| {
+                    let s = s.bg(theme::hover());
+                    match m.from.cmp(&n) {
+                        std::cmp::Ordering::Equal => s,
+                        std::cmp::Ordering::Greater => s.border_t_2().border_color(theme::accent()),
+                        std::cmp::Ordering::Less => s.border_b_2().border_color(theme::accent()),
+                    }
+                })
+                .on_drop::<Moving>(move |m, _, cx| {
+                    if m.from == n {
+                        return;
+                    }
+                    let before = match m.from < n {
+                        true => after.clone(),
+                        false => Some(item.clone()),
+                    };
+                    let mut input = json!({ "item": m.item });
+                    if let Some(before) = before {
+                        input["before"] = before.into();
+                    }
+                    act(&engine, "downloads.place", input, cx);
+                })
+                .into_any_element()
+        });
+        rows.collect()
     }
 }
 
 /// A line of a list: a picture, a name with what's said under it, its bar, its buttons.
-fn line(
+struct Row {
     id: SharedString,
     picture: AnyElement,
     name: String,
     under: (String, Rgba),
-    why: Option<(String, Rgba)>,
     bar: Option<gpui_kit::Div>,
     buttons: Vec<AnyElement>,
-) -> AnyElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .border_t_1()
-        .border_color(theme::edge())
-        .child(picture)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(div().text_sm().truncate().child(name))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(under.1)
-                        .truncate()
-                        .child(under.0),
-                )
-                .children(why.map(|(w, color)| div().text_xs().text_color(color).child(w)))
-                .children(bar.map(|b| b.mt_1())),
-        )
-        .child(div().flex_none().flex().items_center().children(buttons))
-        .into_any_element()
 }
 
-/// A list under its heading, with a button beside it.
-fn list(title: String, button: Option<Button>, rows: Vec<AnyElement>) -> AnyElement {
+impl Row {
+    fn draw(self) -> gpui_kit::Stateful<gpui_kit::Div> {
+        div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap_3()
+            .pl_3()
+            .pr_2()
+            .py_2()
+            .border_t_1()
+            .border_color(theme::edge())
+            .hover(|s| s.bg(faint(0.5, theme::hover())))
+            .child(self.picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(self.name),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_features(tabular())
+                            .text_color(self.under.1)
+                            .truncate()
+                            .child(self.under.0),
+                    )
+                    .children(self.bar.map(|b| b.mt_1())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .children(self.buttons),
+            )
+    }
+}
+
+/// A list under its heading and how many it has, with a button beside it.
+fn list(title: &'static str, button: Option<Button>, rows: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -758,27 +1074,26 @@ fn list(title: String, button: Option<Button>, rows: Vec<AnyElement>) -> AnyElem
             div()
                 .flex()
                 .items_center()
-                .h(px(26.))
+                .gap_2()
+                .h(px(28.))
                 .px_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t(title)),
+                )
                 .child(
                     div()
                         .flex_1()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .text_color(theme::text_dim())
+                        .child(rows.len().to_string()),
                 )
                 .children(button),
         )
         .child(help::card().child(help::rows().children(rows)))
         .into_any_element()
-}
-
-/// A heading with how many are under it.
-fn counted(title: &'static str, n: usize) -> String {
-    match n {
-        0 | 1 => t(title).to_string(),
-        n => format!("{} ({n})", t(title)),
-    }
 }
 
 impl Shell {
@@ -801,45 +1116,45 @@ impl Shell {
             jobs: self.jobs.clone(),
             engine: library.engine().clone(),
         };
-        let (on, over) = items(jobs, links, library);
-        let mut body: Vec<AnyElement> = Vec::new();
-        // why all the links wait
-        let waits = jobs::wait_words(&links.wait).or_else(|| links.waits.clone());
-        body.extend(
-            waits
-                .filter(|_| on.iter().any(|i| matches!(i.from, From::Link(_))))
-                .map(|w| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_1()
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child(Icon::new(Lucide::Clock).size(px(14.)))
-                        .child(w)
-                        .into_any_element()
-                }),
-        );
-        let mut on = on.into_iter();
-        if let Some(first) = on.next() {
-            body.push(hands.large(&first, width));
+        let mut all = sorted(jobs, links, library);
+        // why a link waits, the whole list says; a game's work says it itself
+        if let Some(first) = all
+            .first
+            .as_mut()
+            .filter(|i| matches!(i.from, From::Link(_)) && i.state == State::Waiting)
+        {
+            first.why = jobs::wait_words(&links.wait).or_else(|| links.waits.clone());
         }
-        let next: Vec<Item> = on.collect();
-        if !next.is_empty() {
-            body.push(list(
-                counted("downloads-next", next.len()),
-                None,
-                next.iter().map(|i| hands.row(i)).collect(),
-            ));
+        let mut body: Vec<AnyElement> = Vec::new();
+        body.extend(all.first.as_ref().map(|i| hands.first(i, width)));
+        let rows = |items: &[Item]| -> Vec<AnyElement> {
+            let row = |i: &Item| hands.row(i).draw().into_any_element();
+            items.iter().map(row).collect()
+        };
+        if !all.next.is_empty() {
+            body.push(list("downloads-next", None, hands.queue(&all.next)));
+        }
+        if !all.beside.is_empty() {
+            body.push(list("downloads-beside", None, rows(&all.beside)));
+        }
+        if !all.failed.is_empty() {
+            body.push(list("downloads-failed", None, rows(&all.failed)));
         }
         body.extend(self.updates_list(&hands, jobs, library));
-        // links that ended, then the work done since Ludrift started
-        let finished = over
+        // the work done since Ludrift started, and the links: the latest first
+        let mut finished: Vec<(u64, AnyElement)> = all
+            .done
             .iter()
-            .map(|i| hands.row(i))
-            .chain(jobs.finished.iter().map(|name| finished_job(name, library)));
-        let finished: Vec<AnyElement> = finished.collect();
+            .map(|i| {
+                let row = hands.row(i).draw().into_any_element();
+                (i.at.unwrap_or_default(), row)
+            })
+            .chain(jobs.finished.iter().map(|f| {
+                let row = finished_job(f, library, &hands).draw();
+                (f.at, row.into_any_element())
+            }))
+            .collect();
+        finished.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         if !finished.is_empty() {
             let clear = hands.clone();
             let jobs = self.jobs.clone();
@@ -856,9 +1171,9 @@ impl Shell {
                     });
                 });
             body.push(list(
-                counted("downloads-finished", finished.len()),
+                "downloads-finished",
                 Some(button),
-                finished,
+                finished.into_iter().map(|(_, row)| row).collect(),
             ));
         }
         if body.is_empty() {
@@ -867,38 +1182,33 @@ impl Shell {
                 t("panels-nothing-downloading"),
             ));
         }
-        let now = now(self.jobs.read(cx), self.links.read(cx));
-        let mut bar = float::Bar::new(
+        let bar = float::Bar::new(
             Panel::Downloads,
             Lucide::Download,
             panels::title(Panel::Downloads),
             popped,
+        )
+        .extra([
+            Button::new("add-download")
+                .ghost()
+                .small()
+                .icon(IconName::Plus)
+                .tooltip(t("shell-add-download"))
+                .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
+                .into_any_element(),
+            Button::new("downloads-settings")
+                .ghost()
+                .small()
+                .icon(Icon::new(Lucide::SlidersHorizontal))
+                .tooltip(t("downloads-settings"))
+                .on_click(|_, window, cx| goto::open(Goto::Downloads, window, cx))
+                .into_any_element(),
+        ])
+        .draw(
+            cx.listener(|this, _, _, cx| this.pop_out_panel(Panel::Downloads, cx)),
+            cx.listener(|this, _, _, cx| this.close_panel(cx)),
+            cx,
         );
-        if let Some(speed) = now.and_then(|n| n.speed) {
-            bar = bar.under(per_second(speed));
-        }
-        let bar = bar
-            .extra([
-                Button::new("add-download")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Plus)
-                    .tooltip(t("shell-add-download"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
-                    .into_any_element(),
-                Button::new("downloads-settings")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(Lucide::SlidersHorizontal))
-                    .tooltip(t("downloads-settings"))
-                    .on_click(|_, window, cx| goto::open(Goto::Downloads, window, cx))
-                    .into_any_element(),
-            ])
-            .draw(
-                cx.listener(|this, _, _, cx| this.pop_out_panel(Panel::Downloads, cx)),
-                cx.listener(|this, _, _, cx| this.close_panel(cx)),
-                cx,
-            );
         float::filled(
             bar,
             div()
@@ -908,14 +1218,14 @@ impl Shell {
                 .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_5()
                 .p_4()
                 .children(body),
         )
         .into_any_element()
     }
 
-    /// The installed games that have an update: each on its own, or all.
+    /// The installed games that have an update: each on its own, or all. They join the line.
     fn updates_list(&self, hands: &Hands, jobs: &Jobs, library: &Library) -> Option<AnyElement> {
         let waiting: Vec<&data::Game> = library
             .games
@@ -931,7 +1241,7 @@ impl Shell {
         }
         let update = |ids: Vec<i64>| {
             let model = hands.library.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 model.update(cx, |l, cx| ids.iter().for_each(|id| l.update(*id, cx)))
             }
         };
@@ -939,14 +1249,13 @@ impl Shell {
         let rows = waiting
             .iter()
             .map(|g| {
-                line(
-                    format!("update-row-{}", g.id).into(),
-                    picture(g.art.cover.as_ref(), Lucide::Gamepad2, 36., 48.),
-                    g.name.clone(),
-                    (t("downloads-update-there").into(), theme::text_dim()),
-                    None,
-                    None,
-                    vec![
+                let row = Row {
+                    id: format!("update-row-{}", g.id).into(),
+                    picture: picture(g.art.cover.as_ref(), Lucide::Gamepad2, 36., 48.),
+                    name: g.name.clone(),
+                    under: (t("downloads-update-there").into(), theme::text_dim()),
+                    bar: None,
+                    buttons: vec![
                         Button::new(("update", g.id as usize))
                             .outline()
                             .small()
@@ -954,7 +1263,8 @@ impl Shell {
                             .on_click(update(vec![g.id]))
                             .into_any_element(),
                     ],
-                )
+                };
+                row.draw().into_any_element()
             })
             .collect();
         let button = (all.len() > 1).then(|| {
@@ -964,16 +1274,43 @@ impl Shell {
                 .label(t("shell-update-all"))
                 .on_click(update(all.clone()))
         });
-        Some(list(counted("shell-updates", all.len()), button, rows))
+        Some(list("shell-updates", button, rows))
     }
 }
 
-/// Work that's done, on a line.
-fn finished_job(name: &str, library: &Library) -> AnyElement {
-    let game = library.games.iter().find(|g| g.name == name);
-    line(
-        format!("finished-{name}").into(),
-        picture(
+/// Work that's done, on a line: a game that's there now can be played from here.
+fn finished_job(f: &Finished, library: &Library, hands: &Hands) -> Row {
+    let game = library.games.iter().find(|g| g.name == f.name);
+    let what = match f.what {
+        "install" | "setup" | "installer" => t("downloads-installed"),
+        "update" => t("downloads-updated"),
+        "repair" => t("downloads-checked"),
+        "move" => t("downloads-moved"),
+        "uninstall" => t("downloads-uninstalled"),
+        _ => t("downloads-done"),
+    };
+    let mut parts = vec![what.to_string()];
+    parts.extend(f.bytes.map(data::size));
+    parts.push(notices::ago(f.at, notices::now()));
+    let play = game
+        .filter(|g| {
+            g.installed
+                && f.what != "uninstall"
+                && library.play.of(g.id, None) == crate::play::State::Idle
+        })
+        .map(|g| {
+            let (library, id) = (hands.library.clone(), g.id);
+            Button::new(("finished-play", g.id as usize))
+                .outline()
+                .small()
+                .icon(IconName::Play)
+                .label(t("pages-play"))
+                .on_click(move |_, _, cx| library.update(cx, |l, cx| l.launch(id, cx)))
+                .into_any_element()
+        });
+    Row {
+        id: format!("finished-{}", f.name).into(),
+        picture: picture(
             game.and_then(|g| g.art.cover.as_ref()),
             match game {
                 Some(_) => Lucide::Gamepad2,
@@ -982,21 +1319,11 @@ fn finished_job(name: &str, library: &Library) -> AnyElement {
             36.,
             48.,
         ),
-        name.to_string(),
-        (t("downloads-done").into(), theme::text_dim()),
-        None,
-        None,
-        vec![
-            div()
-                .pr_2()
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(px(16.))
-                        .text_color(theme::accent()),
-                )
-                .into_any_element(),
-        ],
-    )
+        name: f.name.clone(),
+        under: (parts.join(" · "), theme::text_dim()),
+        bar: None,
+        buttons: play.into_iter().collect(),
+    }
 }
 
 #[cfg(test)]
@@ -1021,7 +1348,8 @@ mod tests {
             "Downloading · 25% · 10 MB/s · 15 s"
         );
         assert_eq!(link("running", 50, 0).line(), "Downloading · 25%");
-        assert_eq!(link("paused", 50, 0).line(), "Paused · 25%");
+        assert_eq!(link("paused", 50, 0).line(), "Paused · 25% of 200 MB");
+        assert_eq!(link("waiting", 0, 0).line(), "Download · 200 MB");
         assert_eq!(link("done", 200, 0).line(), "200 MB");
         assert_eq!(link("failed", 3, 0).line(), "Failed");
         assert_eq!(link("running", 50, 10).amount().unwrap(), "50 MB of 200 MB");
@@ -1050,5 +1378,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!((n.speed, n.far), (Some(5000.), Some(0.25)));
+    }
+    #[test]
+    fn the_page_follows_the_line() {
+        let item = |id: u64, state: &str| {
+            Item::of_link(
+                &Link {
+                    id,
+                    name: id.to_string(),
+                    state: state.into(),
+                    finished: Some(id),
+                    ..Link::default()
+                },
+                None,
+            )
+        };
+        let line = |order: &[u64], held, now: Option<u64>| jobs::Line {
+            items: order
+                .iter()
+                .map(|i| jobs::InLine {
+                    item: format!("link:{i}"),
+                    ..Default::default()
+                })
+                .collect(),
+            held,
+            now: now.map(|i| format!("link:{i}")),
+        };
+        let names = |items: &[Item]| items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+        let all = || {
+            vec![
+                item(1, "waiting"),
+                item(2, "done"),
+                item(3, "running"),
+                item(4, "paused"),
+                item(5, "failed"),
+                item(6, "done"),
+            ]
+        };
+        let s = sort(all(), &line(&[3, 4, 1], false, Some(3)));
+        assert_eq!(s.first.as_ref().unwrap().name, "3");
+        assert_eq!(names(&s.next), ["4", "1"]);
+        assert_eq!(
+            (names(&s.done), names(&s.failed)),
+            (vec!["6".into(), "2".into()], vec!["5".into()])
+        );
+        assert!(s.beside.is_empty());
+        // paused by the user, and then taken out: the next one is held in its place
+        let s = sort(vec![item(1, "waiting")], &line(&[1], true, None));
+        assert_eq!(s.first.unwrap().state, State::Paused);
+        // something beside the line is shown large when nothing is in it
+        let mut other = item(7, "running");
+        other.place = None;
+        let s = sort(vec![other.clone()], &line(&[], false, None));
+        assert_eq!(s.first.unwrap().name, "7");
+        let s = sort(vec![other, item(3, "running")], &line(&[3], false, Some(3)));
+        assert_eq!(
+            (s.first.unwrap().name.as_str(), names(&s.beside)),
+            ("3", vec!["7".into()])
+        );
     }
 }

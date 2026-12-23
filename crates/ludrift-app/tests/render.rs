@@ -812,6 +812,50 @@ fn downloads_show_and_can_be_added() {
 }
 
 #[test]
+fn downloads_are_paused_and_put_elsewhere_by_hand() {
+    use ludrift_core::line::{self, Item};
+    // what the page shows is pretended; what its buttons do reaches the real line
+    let stands = [Item::Game(2), Item::Game(3), Item::Link(5), Item::Link(4)];
+    for item in stands {
+        line::join(line::Place {
+            item,
+            name: String::new(),
+            paused: false,
+            again: None,
+        });
+    }
+    let view = || View {
+        empty: true,
+        panel: Some(Panel::Downloads),
+        downloading: true,
+        speeds: true,
+        links: true,
+        ..View::default()
+    };
+    // the third of those that wait, dropped on the first
+    let dragged = draw(View {
+        drag: Some(((600., 713.), (600., 573.))),
+        ..view()
+    });
+    let order: Vec<Item> = line::places().iter().map(|p| p.item).collect();
+    let paused = draw(View {
+        then_click: Some((984., 390.)),
+        ..view()
+    });
+    let held = (line::paused(Item::Game(2)), line::held());
+    stands.into_iter().for_each(line::leave);
+    if dragged.is_err() || paused.is_err() {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    }
+    assert_eq!(
+        order,
+        [Item::Game(2), Item::Link(4), Item::Game(3), Item::Link(5)]
+    );
+    assert_eq!(held, (true, true));
+}
+
+#[test]
 fn ways_to_start_show() {
     let view = |ways, managing| View {
         empty: true,

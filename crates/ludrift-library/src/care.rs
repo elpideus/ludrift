@@ -359,12 +359,6 @@ pub fn work(
         .engine()
         .store(&copy.store)
         .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
-    let show = |what: serde_json::Value, done: u64, total: u64| {
-        cx.emit(Event::new(
-            "downloads.progress",
-            serde_json::json!({ "name": name, "what": what, "done": done, "total": total }),
-        ));
-    };
     // how far it is, for while it waits
     let far = Cell::new((0, 0));
     let fast = Cell::new(Speeds::default());
@@ -395,7 +389,7 @@ pub fn work(
         };
         cx.emit(Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": name, "what": what, "done": done, "total": total,
+            serde_json::json!({ "name": name, "what": what, "of": work, "done": done, "total": total,
                 "why": wait.map(Wait::text), "wait": wait.map(Wait::key) }),
         ));
     };
@@ -416,11 +410,7 @@ pub fn work(
         )
     });
     let pause = Pause::of(work, place.as_ref().map(|p| p.0));
-    let turn = |stop: &dyn Fn() -> bool| {
-        Turn::of(&copy.store, stop, || {
-            show("wait".into(), far.get().0, far.get().1)
-        })
-    };
+    let turn = |stop: &dyn Fn() -> bool| Turn::of(&copy.store, stop, || waits(Why::Turn));
     let result = if work == Work::Move {
         // it can't go on from what it has: it waits where it is, between two pieces of a file
         turn(&stopped).map_or(Err(STOPPED.into()), |_turn| {

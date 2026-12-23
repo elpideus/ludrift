@@ -15,6 +15,7 @@ pub mod instance;
 pub mod libraries;
 mod licenses;
 pub mod notes;
+mod overlay;
 pub mod private_net;
 mod storefront;
 mod stuck;

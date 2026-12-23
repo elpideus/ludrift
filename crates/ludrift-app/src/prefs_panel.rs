@@ -19,8 +19,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, IntoElement, ParentElement,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;

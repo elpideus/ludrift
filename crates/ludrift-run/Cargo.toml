@@ -17,3 +17,6 @@ ludrift-steam.workspace = true
 libc.workspace = true
 minisign.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

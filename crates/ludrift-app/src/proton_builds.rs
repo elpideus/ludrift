@@ -14,8 +14,8 @@ use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit,
-    ParentElement, Render, SharedString, Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit, ParentElement,
+    Render, SharedString, Window, div, img, prelude::*, px, rgb,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -615,8 +615,7 @@ impl ProtonBuilds {
                 }),
         );
         let current = self.chosen.clone().unwrap_or_default();
-        self.picker
-            .update(cx, |p, cx| p.offer(offers, current, cx));
+        self.picker.update(cx, |p, cx| p.offer(offers, current, cx));
         help::row(
             Label::new("proton-default", t("proton-builds-default"))
                 .help(t("proton-builds-default-help")),

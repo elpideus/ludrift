@@ -1977,59 +1977,58 @@ impl Render for Shell {
             .panel
             .zip(held)
             .map(|(p, held)| float::window(p, held, window, cx).into_any_element());
-        let root = div()
-            .track_focus(&self.focus)
-            .key_context(keys::SHELL)
-            .on_action(cx.listener(Self::toggle_palette))
-            .on_action(cx.listener(Self::next_focus))
-            .on_action(cx.listener(Self::previous_focus))
-            .on_action(cx.listener(Self::find_game))
-            .on_action(cx.listener(Self::close_top))
-            .on_action(cx.listener(Self::reload))
-            .on_action(
-                cx.listener(|this, _: &keys::ShowLibrary, _, cx| this.show(RailItem::Library, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &keys::ShowStore, _, cx| this.show(RailItem::Store, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &keys::ShowClips, _, cx| this.show(RailItem::Clips, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &keys::ShowSettings, _, cx| {
+        let root =
+            div()
+                .track_focus(&self.focus)
+                .key_context(keys::SHELL)
+                .on_action(cx.listener(Self::toggle_palette))
+                .on_action(cx.listener(Self::next_focus))
+                .on_action(cx.listener(Self::previous_focus))
+                .on_action(cx.listener(Self::find_game))
+                .on_action(cx.listener(Self::close_top))
+                .on_action(cx.listener(Self::reload))
+                .on_action(cx.listener(|this, _: &keys::ShowLibrary, _, cx| {
+                    this.show(RailItem::Library, cx)
+                }))
+                .on_action(
+                    cx.listener(|this, _: &keys::ShowStore, _, cx| this.show(RailItem::Store, cx)),
+                )
+                .on_action(
+                    cx.listener(|this, _: &keys::ShowClips, _, cx| this.show(RailItem::Clips, cx)),
+                )
+                .on_action(cx.listener(|this, _: &keys::ShowSettings, _, cx| {
                     this.show(RailItem::Settings, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &keys::ShowDownloads, _, cx| {
-                this.show(RailItem::Downloads, cx)
-            }))
-            // a program or an installer dropped on the window is a game to add
-            .on_drop(
-                cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
-                    if let Some(file) = dropped.paths().first() {
-                        this.add_game(Some(file.clone()), window, cx);
-                    }
-                }),
-            )
-            .size_full()
-            .relative()
-            .flex()
-            .gap_2()
-            .p_2()
-            .bg(theme::ground())
-            .font_family(theme::ui_font())
-            .text_color(theme::text())
-            .child(self.rail(window, cx))
-            .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
-            .children(panel)
-            .children(self.lightbox_view(window, cx))
-            .children(self.palette_view(cx))
-            .children(self.setup_view(window, cx))
-            .children(self.confirm(cx))
-            .children(crate::libraries::question(self, cx))
-            .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
-            .children(self.question(cx))
-            .children(self.approval(cx));
+                }))
+                .on_action(cx.listener(|this, _: &keys::ShowDownloads, _, cx| {
+                    this.show(RailItem::Downloads, cx)
+                }))
+                // a program or an installer dropped on the window is a game to add
+                .on_drop(
+                    cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
+                        if let Some(file) = dropped.paths().first() {
+                            this.add_game(Some(file.clone()), window, cx);
+                        }
+                    }),
+                )
+                .size_full()
+                .relative()
+                .flex()
+                .gap_2()
+                .p_2()
+                .bg(theme::ground())
+                .font_family(theme::ui_font())
+                .text_color(theme::text())
+                .child(self.rail(window, cx))
+                .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
+                .children(panel)
+                .children(self.lightbox_view(window, cx))
+                .children(self.palette_view(cx))
+                .children(self.setup_view(window, cx))
+                .children(self.confirm(cx))
+                .children(crate::libraries::question(self, cx))
+                .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
+                .children(self.question(cx))
+                .children(self.approval(cx));
         float::follow(root, cx)
     }
 }

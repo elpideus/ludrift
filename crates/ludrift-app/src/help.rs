@@ -52,6 +52,47 @@ pub struct Label {
     help: Option<SharedString>,
     dim: bool,
     badge: Option<(SharedString, bool)>,
+    maker: Option<Maker>,
+}
+
+/// A maker of graphics cards, whose logo marks what only does something on its cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Nvidia,
+    Amd,
+}
+
+impl Maker {
+    /// By name ("nvidia"), as settings say it, or by PCI vendor id ("10de"), as cards do.
+    pub fn of(name: &str) -> Option<Maker> {
+        match name {
+            "nvidia" | "10de" => Some(Maker::Nvidia),
+            "amd" | "1002" => Some(Maker::Amd),
+            _ => None,
+        }
+    }
+
+    /// Its logo, in its own colour: NVIDIA's green, AMD's red.
+    pub fn logo(self) -> AnyElement {
+        let (path, width, height, color) = match self {
+            Maker::Nvidia => (crate::assets::NVIDIA, 18., 12., 0x76b900),
+            Maker::Amd => (crate::assets::AMD, 32., 8., 0xed1c24),
+        };
+        gpui_kit::svg()
+            .path(path)
+            .flex_none()
+            .w(px(width))
+            .h(px(height))
+            .text_color(gpui_kit::rgb(color))
+            .into_any_element()
+    }
+
+    fn only(self) -> &'static str {
+        crate::i18n::t(match self {
+            Maker::Nvidia => "help-only-nvidia",
+            Maker::Amd => "help-only-amd",
+        })
+    }
 }
 
 impl Label {
@@ -63,7 +104,14 @@ impl Label {
             help: None,
             dim: false,
             badge: None,
+            maker: None,
         }
+    }
+
+    /// It only does something on this maker's cards: its logo, after the name.
+    pub fn maker(mut self, maker: Option<Maker>) -> Label {
+        self.maker = maker;
+        self
     }
 
     /// A small tag after the name (where its value comes from); `strong` tints it.
@@ -152,6 +200,19 @@ impl RenderOnce for Label {
                     )
                 })
         });
+        let maker = self.maker.map(|m| {
+            hover(
+                div()
+                    .id(ElementId::from(SharedString::from(format!(
+                        "{}-maker",
+                        self.id
+                    ))))
+                    .flex_none()
+                    .ml_1()
+                    .child(m.logo()),
+                m.only(),
+            )
+        });
         let body = div()
             .id(ElementId::from(SharedString::from(format!(
                 "{}-label",
@@ -169,6 +230,7 @@ impl RenderOnce for Label {
                     .items_center()
                     .gap_1()
                     .child(div().min_w_0().text_sm().child(self.title))
+                    .children(maker)
                     .children(info)
                     .children(self.badge.map(|(b, strong)| {
                         div()
@@ -417,18 +479,23 @@ pub fn title(text: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
-/// Which of two columns each group goes in, by how long the groups are (their settings, a heading
-/// counting as one): in order, always under the shorter column.
-fn split(lengths: &[usize]) -> Vec<bool> {
-    let (mut left, mut right) = (0, 0);
-    lengths
-        .iter()
-        .map(|n| {
-            let second = left > right;
-            *(if second { &mut right } else { &mut left }) += n + 1;
-            second
-        })
-        .collect()
+/// How many of the groups go in the left of two columns, by how long the groups are (their settings,
+/// a heading counting as one): in order, the right column goes on where the left one ends, and the
+/// longer of the two is as short as it can be.
+fn split(lengths: &[usize]) -> usize {
+    let long = |part: &[usize]| part.iter().map(|n| n + 1).sum::<usize>();
+    (1..lengths.len())
+        .min_by_key(|&n| long(&lengths[..n]).max(long(&lengths[n..])))
+        .unwrap_or(lengths.len())
+}
+
+/// How wide a group of settings is in `width`: a column, or one of two.
+pub fn column(width: f32) -> f32 {
+    if width < TWO_FROM {
+        width.min(WIDEST)
+    } else {
+        (width - PAD) / 2.
+    }
 }
 
 /// Groups of settings, each with how many it holds: one under the other, or in two columns where
@@ -441,21 +508,15 @@ pub fn flow(groups: Vec<(usize, AnyElement)>, width: f32) -> AnyElement {
             .children(groups.into_iter().map(|(_, g)| g))
             .into_any_element();
     }
-    let sides = split(&groups.iter().map(|(n, _)| *n).collect::<Vec<_>>());
-    let (mut left, mut right) = (column(), column());
-    for ((_, group), second) in groups.into_iter().zip(sides) {
-        if second {
-            right = right.child(group);
-        } else {
-            left = left.child(group);
-        }
-    }
+    let cut = split(&groups.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+    let mut left: Vec<AnyElement> = groups.into_iter().map(|(_, g)| g).collect();
+    let right = left.split_off(cut);
     div()
         .flex()
         .items_start()
         .gap_4()
-        .child(left)
-        .child(right)
+        .child(column().children(left))
+        .child(column().children(right))
         .into_any_element()
 }
 
@@ -573,12 +634,11 @@ mod tests {
 
     #[test]
     fn groups_fill_two_columns_evenly() {
-        // the long one keeps the left column to itself until the right one has caught up
-        assert_eq!(
-            super::split(&[8, 2, 3, 2, 1]),
-            [false, true, true, true, false]
-        );
-        assert_eq!(super::split(&[3]), [false]);
+        // the long one has the left column to itself
+        assert_eq!(super::split(&[8, 2, 3, 2]), 1);
+        assert_eq!(super::split(&[3, 2, 5]), 2);
+        assert_eq!(super::split(&[2, 1, 7]), 2);
+        assert_eq!(super::split(&[3]), 1);
     }
 
     #[test]

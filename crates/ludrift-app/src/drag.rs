@@ -2,8 +2,8 @@
 //! [`crate::float`].)
 
 use gpui_kit::{
-    AppContext as _, Context, InteractiveElement, IntoElement, Render,
-    StatefulInteractiveElement, Styled as _, Window, div, px,
+    AppContext as _, Context, InteractiveElement, IntoElement, Render, StatefulInteractiveElement,
+    Styled as _, Window, div, px,
 };
 
 /// What follows the pointer during a drag: nothing (the edge itself moves).

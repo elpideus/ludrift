@@ -87,7 +87,7 @@ pub struct Plan {
     pub argv: Vec<String>,
     /// variables to set, in order (a later one wins)
     pub env: Vec<(String, String)>,
-    /// check the NVIDIA card first; warn below this many MiB of free video memory
+    /// check the graphics card first; warn below this many MiB of free video memory
     pub gpu_check: Option<i64>,
     pub mouse: Option<MouseAction>,
     /// built-in fixes to run first
@@ -141,6 +141,33 @@ fn is_assignment(w: &str) -> bool {
             && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && !k.starts_with(|c: char| c.is_ascii_digit())
     })
+}
+
+/// vkd3d-proton's options: the descriptor heap's switch, then those picked or typed, each once. A
+/// typed `descriptor_heap` or `no_descriptor_heap` wins over the switch. vkd3d-proton skips the
+/// names it doesn't know, so an older one isn't bothered.
+fn vkd3d_config(descriptor_heap: bool, options: &str) -> String {
+    let typed = options
+        .split([',', ';', ' '])
+        .map(str::trim)
+        .filter(|o| !o.is_empty());
+    let mut all: Vec<&str> = Vec::new();
+    for o in typed {
+        if !all.contains(&o) {
+            all.push(o);
+        }
+    }
+    if !all.iter().any(|o| o.ends_with("descriptor_heap")) {
+        all.insert(
+            0,
+            if descriptor_heap {
+                "descriptor_heap"
+            } else {
+                "no_descriptor_heap"
+            },
+        );
+    }
+    all.join(",")
 }
 
 pub fn build(
@@ -252,9 +279,11 @@ pub fn build(
         set("DXVK_FILTER_DEVICE_NAME", "NVIDIA".into());
         set("VKD3D_FILTER_DEVICE_NAME", "NVIDIA".into());
     }
-    let vkd3d = r.text("vkd3d_config");
-    if !vkd3d.is_empty() {
-        set("VKD3D_CONFIG", vkd3d);
+    if schema.get("descriptor_heap").is_some() {
+        set(
+            "VKD3D_CONFIG",
+            vkd3d_config(r.on("descriptor_heap"), &r.text("vkd3d_config")),
+        );
     }
     let dlss = r.text("dlss_preset");
     if !dlss.is_empty() && dlss != "game" {
@@ -264,6 +293,9 @@ pub fn build(
             "DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION",
             format!("render_preset_{}", dlss.to_ascii_lowercase()),
         );
+    }
+    if r.on("fsr4_upgrade") {
+        set("PROTON_FSR4_UPGRADE", "1".into());
     }
     if r.on("low_latency") {
         set("PROTON_DXVK_LOWLATENCY", "1".into());
@@ -789,7 +821,7 @@ mod tests {
     fn defaults_change_nothing() {
         let p = plan_for(&[], "unreal", &Host::default());
         assert_eq!(p.argv, cmd());
-        assert!(p.env.is_empty(), "{:?}", p.env);
+        assert_eq!(others(&p), [] as [&str; 0]);
         assert!(p.gpu_check.is_none() && p.fixes.is_empty() && p.mouse.is_none());
     }
 
@@ -966,9 +998,46 @@ mod tests {
         assert_eq!(p.env_value("__GLX_VENDOR_LIBRARY_NAME"), Some("nvidia"));
         assert_eq!(p.env_value("DRI_PRIME"), None);
         // not chosen, or taken out of the PC: nothing is set
-        assert!(plan_for(&[], "", &host).env.is_empty());
+        assert!(others(&plan_for(&[], "", &host)).is_empty());
         let p = plan_for(&[("gpu", "1002:73df".into())], "", &host);
-        assert!(p.env.is_empty() && p.notes.len() == 1);
+        assert!(others(&p).is_empty() && p.notes.len() == 1);
+    }
+
+    /// The variables set, without the one every Windows game gets.
+    fn others(p: &Plan) -> Vec<&str> {
+        p.env
+            .iter()
+            .filter(|(k, v)| (k.as_str(), v.as_str()) != ("VKD3D_CONFIG", "descriptor_heap"))
+            .map(|(k, _)| k.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_descriptor_heap_and_vkd3ds_options_are_one_variable() {
+        assert_eq!(vkd3d_config(true, ""), "descriptor_heap");
+        assert_eq!(vkd3d_config(false, ""), "no_descriptor_heap");
+        assert_eq!(
+            vkd3d_config(true, "nodxr, single_queue;nodxr"),
+            "descriptor_heap,nodxr,single_queue"
+        );
+        assert_eq!(
+            vkd3d_config(true, "no_descriptor_heap,nodxr"),
+            "no_descriptor_heap,nodxr"
+        );
+        let of = |values: &[(&str, Value)]| {
+            plan_for(values, "", &Host::default())
+                .env_value("VKD3D_CONFIG")
+                .map(str::to_string)
+        };
+        assert_eq!(
+            of(&[("descriptor_heap", false.into())]).as_deref(),
+            Some("no_descriptor_heap")
+        );
+        // your own variable wins
+        assert_eq!(
+            of(&[("env", "VKD3D_CONFIG=nodxr".into())]).as_deref(),
+            Some("nodxr")
+        );
     }
 
     /// Roblox as roblox-launch starts it.

@@ -84,14 +84,10 @@ pub fn nothing(icon: gpui_kit::assets::IconName, text: &'static str) -> AnyEleme
         .justify_center()
         .gap_3()
         .p_4()
-        .child(
-            Icon::new(icon)
-                .size(px(28.))
-                .text_color(gpui_kit::Rgba {
-                    a: 0.6,
-                    ..theme::text_dim()
-                }),
-        )
+        .child(Icon::new(icon).size(px(28.)).text_color(gpui_kit::Rgba {
+            a: 0.6,
+            ..theme::text_dim()
+        }))
         .child(
             div()
                 .text_sm()

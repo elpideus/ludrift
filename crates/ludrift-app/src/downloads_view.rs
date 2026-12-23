@@ -204,7 +204,7 @@ impl Item {
 pub fn per_second(rate: f32) -> String {
     const MB: f32 = 1024. * 1024.;
     let amount = match rate {
-        r if r >= MB && r < 10. * MB => format!("{:.1} MB", r / MB),
+        r if (MB..10. * MB).contains(&r) => format!("{:.1} MB", r / MB),
         r => data::size(r as u64),
     };
     tf("downloads-per-second", &[("amount", amount.into())])
@@ -213,7 +213,10 @@ pub fn per_second(rate: f32) -> String {
 /// Everything that goes on or waits, what goes on first; then what's over.
 fn items(jobs: &Jobs, links: &downloads::Links, library: &Library) -> (Vec<Item>, Vec<Item>) {
     let work = jobs.running.iter().map(|j| Item::of_job(j, jobs, library));
-    let own = links.items.iter().map(|l| Item::of_link(l, links.trace(l.id)));
+    let own = links
+        .items
+        .iter()
+        .map(|l| Item::of_link(l, links.trace(l.id)));
     let (mut on, over): (Vec<Item>, Vec<Item>) = work
         .chain(own)
         .partition(|i| !matches!(i.state, State::Done | State::Failed | State::Sending));
@@ -386,7 +389,11 @@ impl Hands {
     fn buttons(&self, i: &Item) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         let button = |part: &str, icon: Icon, tip: &'static str| {
-            Button::new(i.id(part)).ghost().small().icon(icon).tooltip(tip)
+            Button::new(i.id(part))
+                .ghost()
+                .small()
+                .icon(icon)
+                .tooltip(tip)
         };
         match i.from {
             From::Job(doing) => {
@@ -506,12 +513,7 @@ impl Hands {
                 .flex()
                 .flex_col()
                 .min_w(px(76.))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t(name)),
-                )
+                .child(div().text_xs().text_color(theme::text_dim()).child(t(name)))
                 .child(
                     div()
                         .text_size(px(15.))
@@ -625,12 +627,17 @@ impl Hands {
                                     )
                                     .when(graphed, |d| {
                                         d.child(
-                                            div().flex_1().min_h(px(if small { 34. } else { 60. })).child(
-                                                graph(
+                                            div()
+                                                .flex_1()
+                                                .min_h(px(if small { 34. } else { 60. }))
+                                                .child(graph(
                                                     i.trace.rates.iter().copied().collect(),
-                                                    i.trace.rates.iter().copied().fold(0., f32::max),
-                                                ),
-                                            ),
+                                                    i.trace
+                                                        .rates
+                                                        .iter()
+                                                        .copied()
+                                                        .fold(0., f32::max),
+                                                )),
                                         )
                                     }),
                             ),
@@ -650,12 +657,11 @@ impl Hands {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(bar(i.fraction(), 8., bar_color(i))),
-                            )
+                            .child(div().flex_1().min_w_0().child(bar(
+                                i.fraction(),
+                                8.,
+                                bar_color(i),
+                            )))
                             .children(i.percent().map(|p| {
                                 div()
                                     .flex_none()
@@ -817,11 +823,10 @@ impl Shell {
         }
         body.extend(self.updates_list(&hands, jobs, library));
         // links that ended, then the work done since Ludrift started
-        let finished = over.iter().map(|i| hands.row(i)).chain(
-            jobs.finished
-                .iter()
-                .map(|name| finished_job(name, library)),
-        );
+        let finished = over
+            .iter()
+            .map(|i| hands.row(i))
+            .chain(jobs.finished.iter().map(|name| finished_job(name, library)));
         let finished: Vec<AnyElement> = finished.collect();
         if !finished.is_empty() {
             let clear = hands.clone();

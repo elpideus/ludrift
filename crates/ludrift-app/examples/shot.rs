@@ -5,7 +5,8 @@
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
-//! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer.
+//! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer; SHOT_LAST_CLICK=x,y once
+//! more after that.
 //! SHOT_SIZE=WxH draws a window of that size (logical pixels).
 //! SHOT_GAME="a game" opens that game of the library.
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
@@ -80,6 +81,8 @@ fn main() {
         linked: has("linked"),
         checking: has("checking"),
         speeds: has("speeds"),
+        kept: true,
+        saves: false,
         store_id: None,
         // leaked: the picture is taken once, then the program ends
         compare: std::env::var("SHOT_COMPARE")
@@ -129,6 +132,10 @@ fn main() {
             .and_then(|w| w.parse().ok())
             .unwrap_or(0.),
         then_click: std::env::var("SHOT_THEN_CLICK").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 2).then(|| (n[0], n[1]))
+        }),
+        last_click: std::env::var("SHOT_LAST_CLICK").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 2).then(|| (n[0], n[1]))
         }),

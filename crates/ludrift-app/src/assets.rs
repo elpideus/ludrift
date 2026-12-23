@@ -82,12 +82,6 @@ gpui_kit::assets::icon_assets!(
         PackagePlus,
         Minimize2,
         FileDown,
-        ArrowUp,
-        PencilLine,
-        FlaskConical,
-        Eye,
-        MousePointer,
-        PackageOpen,
     ]
 );
 
@@ -134,7 +128,7 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::assets::{IconName, IconNamed as _};
+    use gpui_kit::assets::IconName;
 
     /// The names after each `mark` in a text (`Lucide::Clock` gives `Clock`).
     fn named<'a>(text: &'a str, mark: &'a str) -> impl Iterator<Item = &'a str> {
@@ -148,7 +142,7 @@ mod tests {
             (before.is_none_or(|c| !c.is_alphanumeric() && c != ':')
                 && name.starts_with(|c: char| c.is_ascii_uppercase())
                 && !name.chars().all(|c| c.is_ascii_uppercase()) | (name == "X"))
-            .then_some(name)
+                .then_some(name)
         })
     }
 
@@ -160,7 +154,10 @@ mod tests {
         for f in std::fs::read_dir(src).unwrap().flatten() {
             let text = std::fs::read_to_string(f.path()).unwrap();
             let mut marks = vec!["gpui_kit::assets::IconName::"];
-            for (alias, mark) in [("IconName as Lucide", "Lucide::"), ("IconName as I;", "I::")] {
+            for (alias, mark) in [
+                ("IconName as Lucide", "Lucide::"),
+                ("IconName as I;", "I::"),
+            ] {
                 if text.contains(&format!("gpui_kit::assets::{alias}")) {
                     marks.push(mark);
                 }

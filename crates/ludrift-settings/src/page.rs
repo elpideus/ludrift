@@ -274,6 +274,18 @@ fn install_dir(game: &GameConfig) -> Option<PathBuf> {
         .map(|a| a.install_dir)
 }
 
+/// A setting with the choices that do something now: the mouse isn't slowed through Gamescope while
+/// Gamescope is off (kept where it's what's picked).
+fn offered(d: &SettingDef, resolved: &resolve::Resolved) -> SettingDef {
+    let mut d = d.clone();
+    if d.key == "mouse" && !resolved.on("gamescope") {
+        let picked = resolved.get("mouse");
+        d.choices
+            .retain(|c| c.value.as_str() != "gamescope" || c.value.same(&picked));
+    }
+    d
+}
+
 fn page_of(
     app: &AppConfig,
     profiles: &Profiles,
@@ -307,7 +319,14 @@ fn page_of(
     let settings = schema
         .settings
         .iter()
-        .filter(|d| !d.hidden || game.own().contains_key(&d.key))
+        .filter(|d| {
+            !d.hidden
+                || game.own().contains_key(&d.key)
+                || resolved
+                    .source
+                    .get(&d.key)
+                    .is_some_and(|s| *s != Source::Default)
+        })
         .map(|d| Item {
             value: resolved.get(&d.key),
             source: resolved
@@ -325,7 +344,7 @@ fn page_of(
                     why: s.why.clone(),
                 }),
             suggested_why: followed.get(&d.key).cloned(),
-            def: d.clone(),
+            def: offered(d, &resolved),
         })
         .collect();
     Page {

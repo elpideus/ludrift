@@ -258,6 +258,8 @@ struct Floats {
     held: Option<Held>,
     /// Saves the places once the window rests.
     saving: Option<Task<()>>,
+    /// Where windows are put isn't kept (see [`rehearse`]).
+    unsaved: bool,
 }
 
 impl Global for Floats {}
@@ -295,6 +297,17 @@ pub fn init(cx: &mut App) {
     }
 }
 
+/// For pictures and tests: windows open where they first do unless they're to open where they were
+/// `kept`, and where they're put is saved only if it `saves`.
+pub fn rehearse(kept: bool, saves: bool, cx: &mut App) {
+    init(cx);
+    let floats = cx.global_mut::<Floats>();
+    floats.unsaved = !saves;
+    if !kept {
+        floats.places.clear();
+    }
+}
+
 fn view_of(window: &Window) -> (f32, f32) {
     let v = window.viewport_size();
     (f32::from(v.width), f32::from(v.height))
@@ -328,6 +341,11 @@ fn put(panel: Panel, place: Place, cx: &mut App) {
     if !cx.has_global::<Floats>() {
         cx.set_global(Floats::default());
     }
+    let floats = cx.global_mut::<Floats>();
+    floats.places.insert(key(panel).to_string(), place);
+    if floats.unsaved {
+        return;
+    }
     let saving = cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(400))
@@ -340,9 +358,7 @@ fn put(panel: Panel, place: Place, cx: &mut App) {
             }
         });
     });
-    let floats = cx.global_mut::<Floats>();
-    floats.places.insert(key(panel).to_string(), place);
-    floats.saving = Some(saving);
+    cx.global_mut::<Floats>().saving = Some(saving);
 }
 
 /// As large as it gets, or back to the size it had.
@@ -501,12 +517,7 @@ pub struct Bar {
 }
 
 impl Bar {
-    pub fn new(
-        panel: Panel,
-        icon: Lucide,
-        title: impl Into<SharedString>,
-        popped: bool,
-    ) -> Bar {
+    pub fn new(panel: Panel, icon: Lucide, title: impl Into<SharedString>, popped: bool) -> Bar {
         Bar {
             panel,
             icon,
@@ -617,10 +628,14 @@ impl Bar {
                 )
                 .child(
                     match big {
-                        true => button("maximize", Icon::new(Lucide::Minimize2), t("float-restore")),
-                        false => {
-                            button("maximize", Icon::new(Lucide::Maximize2), t("float-maximize"))
+                        true => {
+                            button("maximize", Icon::new(Lucide::Minimize2), t("float-restore"))
                         }
+                        false => button(
+                            "maximize",
+                            Icon::new(Lucide::Maximize2),
+                            t("float-maximize"),
+                        ),
                     }
                     .on_click(move |_, _, cx| toggle_maximized(panel, cx)),
                 )

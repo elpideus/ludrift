@@ -225,9 +225,6 @@ mod tests {
     fn messages_come_in_words() {
         assert_eq!(words("jobs-installing", None).unwrap(), "Installing");
         assert_eq!(t("no-such-message"), "no-such-message");
-        assert_eq!(
-            tf("downloads-minutes", &[("minutes", 43.into())]),
-            "43 min"
-        );
+        assert_eq!(tf("downloads-minutes", &[("minutes", 43.into())]), "43 min");
     }
 }

@@ -377,9 +377,8 @@ impl ProtonPicker {
         let on = o.value == self.current;
         let value = o.value.clone();
         // Valve's Protons Steam doesn't have yet, a build only the settings name
-        let away = !o.value.is_empty()
-            && !self.builds.is_empty()
-            && build_of(o, &self.builds).is_none();
+        let away =
+            !o.value.is_empty() && !self.builds.is_empty() && build_of(o, &self.builds).is_none();
         let row = div()
             .id(SharedString::from(format!("proton-pick-{n}-{}", o.value)))
             .flex()
@@ -476,7 +475,7 @@ impl ProtonPicker {
                     bubble("proton-new", t("proton-picker-new")).on_click(cx.listener(
                         |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.to_settings(window, cx);
+                            this.open_settings(window, cx);
                         },
                     )),
                     tf(
@@ -498,13 +497,11 @@ impl ProtonPicker {
     }
 
     /// Closes the list and opens Settings where builds are fetched and updated.
-    fn to_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         cx.notify();
         // the shell may be drawing this: it opens Settings once that's done
-        window.defer(cx, |window, cx| {
-            goto::open(Goto::Compatibility, window, cx)
-        });
+        window.defer(cx, |window, cx| goto::open(Goto::Compatibility, window, cx));
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -582,7 +579,7 @@ impl ProtonPicker {
                         .cursor_pointer()
                         .text_sm()
                         .hover(|s| s.bg(theme::hover()))
-                        .on_click(cx.listener(|this, _, window, cx| this.to_settings(window, cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
                         .child(
                             Icon::new(Lucide::Download)
                                 .size(px(15.))

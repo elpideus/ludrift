@@ -10,8 +10,11 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 /// For an installer's environment: PipeWire doesn't keep that it was muted for the next program of
-/// the same name.
-pub(crate) const NOT_KEPT: (&str, &str) = ("PULSE_PROP", "state.restore-props=false");
+/// the same name. Some Proton builds play through PulseAudio, others straight through PipeWire.
+pub(crate) const NOT_KEPT: [(&str, &str); 2] = [
+    ("PULSE_PROP", "state.restore-props=false"),
+    ("PIPEWIRE_PROPS", "{ state.restore-props = false }"),
+];
 
 /// Whether installers are muted; none: this PC has nothing to mute one with.
 pub(crate) fn muted() -> Option<bool> {
@@ -46,10 +49,11 @@ impl Sound {
                 if !on && !told.values().any(|m| *m) {
                     continue;
                 }
-                let Some(all) = pactl(&["-f", "json", "list", "sink-inputs"]) else {
+                let list = |what| pactl(&["-f", "json", "list", what]);
+                let (Some(all), Some(clients)) = (list("sink-inputs"), list("clients")) else {
                     continue;
                 };
-                for (stream, pid) in streams(&all) {
+                for (stream, pid) in streams(&all, &clients) {
                     // told once: what the user does in their own mixer stays
                     if told.get(&stream).copied().unwrap_or(false) != on
                         && runs::carries(pid, &mark)
@@ -84,13 +88,24 @@ fn pactl(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// What is played now, from `pactl`'s list: each stream, with the process it comes from.
-fn streams(list: &str) -> Vec<(u64, i32)> {
-    let all: Vec<serde_json::Value> = serde_json::from_str(list).unwrap_or_default();
-    all.iter()
+/// What is played now, from `pactl`'s lists: each stream, with the process it comes from. One that
+/// plays straight through PipeWire tells it only as a client, not on its stream.
+fn streams(list: &str, clients: &str) -> Vec<(u64, i32)> {
+    let read =
+        |json: &str| -> Vec<serde_json::Value> { serde_json::from_str(json).unwrap_or_default() };
+    let process = |of: &serde_json::Value| -> Option<i32> {
+        let pid = of["properties"]["application.process.id"].as_str()?;
+        pid.parse().ok()
+    };
+    let clients: HashMap<String, i32> = read(clients)
+        .iter()
+        .filter_map(|c| Some((c["index"].as_u64()?.to_string(), process(c)?)))
+        .collect();
+    read(list)
+        .iter()
         .filter_map(|s| {
-            let pid = s["properties"]["application.process.id"].as_str()?;
-            Some((s["index"].as_u64()?, pid.parse().ok()?))
+            let client = || clients.get(s["client"].as_str()?).copied();
+            Some((s["index"].as_u64()?, process(s).or_else(client)?))
         })
         .collect()
 }
@@ -105,32 +120,50 @@ mod tests {
     fn a_stream_tells_whose_it_is() {
         let list = r#"[
             {"index":5350,"mute":false,"properties":{"application.name":"Spotify"}},
-            {"index":7719,"mute":false,"properties":{"application.name":"setup.tmp",
-                "application.process.id":"627013"}}]"#;
-        assert_eq!(streams(list), [(7719, 627013)]);
-        assert_eq!(streams("Connection refused"), []);
+            {"index":7719,"client":"7718","mute":false,"properties":{
+                "application.name":"setup.tmp","application.process.id":"627013"}},
+            {"index":26067,"client":"26066","mute":false,"properties":{
+                "application.name":"setup.tmp"}}]"#;
+        let clients = r#"[
+            {"index":46,"properties":{"application.name":"WirePlumber"}},
+            {"index":26066,"properties":{"application.process.id":"833931"}}]"#;
+        assert_eq!(streams(list, clients), [(7719, 627013), (26067, 833931)]);
+        assert_eq!(streams(list, "Connection refused"), [(7719, 627013)]);
+        assert_eq!(streams("Connection refused", clients), []);
     }
 
     /// By hand: `cargo test -p ludrift-library --lib sound -- --ignored`.
     #[test]
     #[ignore = "needs a sound server (it plays silence)"]
     fn only_the_installers_own_sound_is_muted() {
-        let play = |game: &str| {
-            Command::new("pacat")
-                .args(["--raw", "/dev/zero"])
+        let play = |with: &[&str], game: &str| {
+            Command::new(with[0])
+                .args(&with[1..])
+                .stdin(std::fs::File::open("/dev/zero").unwrap())
                 .env("LUDRIFT_TEST_SOUND", game)
-                .env(NOT_KEPT.0, NOT_KEPT.1)
+                .envs(NOT_KEPT)
                 .spawn()
                 .unwrap()
         };
-        let (mut one, mut other) = (play("1"), play("2"));
-        let is_muted = |pid: u32| {
-            let list = pactl(&["-f", "json", "list", "sink-inputs"]).unwrap();
-            let all: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
-            let pid = pid.to_string();
-            all.iter()
-                .find(|s| s["properties"]["application.process.id"] == pid.as_str())
-                .map(|s| s["mute"] == true)
+        // through PulseAudio, and straight through PipeWire
+        let (pulse, pipewire) = (["pacat", "--raw"], ["pw-cat", "-p", "--raw", "-"]);
+        let mut all = [
+            play(&pulse, "1"),
+            play(&pipewire, "1"),
+            play(&pulse, "2"),
+            play(&pipewire, "2"),
+        ];
+        let pids = all.each_ref().map(|p| p.id() as i32);
+        let are_muted = || {
+            let list = |what| pactl(&["-f", "json", "list", what]).unwrap();
+            let (list, clients) = (list("sink-inputs"), list("clients"));
+            let read: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
+            let streams = streams(&list, &clients);
+            pids.map(|pid| {
+                let (stream, _) = streams.iter().find(|(_, p)| *p == pid)?;
+                let found = read.iter().find(|s| s["index"] == *stream)?;
+                found["mute"].as_bool()
+            })
         };
         let on = Arc::new(AtomicBool::new(false));
         let want = on.clone();
@@ -139,14 +172,15 @@ mod tests {
         for muted in [false, true, false] {
             on.store(muted, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(1500));
-            seen.push((is_muted(one.id()), is_muted(other.id())));
+            seen.push(are_muted());
         }
         drop(sound);
-        for p in [&mut one, &mut other] {
+        for p in &mut all {
             p.kill().unwrap();
             p.wait().unwrap();
         }
-        let heard = Some(false);
-        assert_eq!(seen, [(heard, heard), (Some(true), heard), (heard, heard)]);
+        let (heard, muted) = (Some(false), Some(true));
+        let all_heard = [heard; 4];
+        assert_eq!(seen, [all_heard, [muted, muted, heard, heard], all_heard]);
     }
 }

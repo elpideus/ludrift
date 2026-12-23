@@ -9,6 +9,7 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Repacks no longer stop at 0 %.** With Proton, their unpacker can crash at the start, by chance. Ludrift
   notices within seconds and starts it again by itself.
 - **An installer that crashed or stopped going on is told**, also while its music plays.
+- **Mute works with every Proton build.** With some, an installer's music played on.
 - **A game you uninstalled isn't taken for installed** by its installer any more.
 - **Stopping your own installer asks nothing**, also for a game you have in a store.
 

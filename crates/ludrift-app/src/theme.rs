@@ -158,6 +158,11 @@ pub fn control() -> Rgba {
     pick(0x252525, 0xffffff)
 }
 
+/// The shapes that stand for what loads: seen on islands and cards alike.
+pub fn bone() -> Rgba {
+    pick(0x272727, 0xe6e6e6)
+}
+
 /// Hover on islands, cards and controls.
 pub fn hover() -> Rgba {
     pick(0x2c2c2c, 0xefefef)

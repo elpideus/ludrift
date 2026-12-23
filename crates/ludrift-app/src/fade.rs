@@ -106,7 +106,7 @@ impl RenderOnce for Bone {
         };
         div()
             .rounded_md()
-            .bg(theme::control())
+            .bg(theme::bone())
             .refine_style(&self.style)
             .opacity(strength)
     }

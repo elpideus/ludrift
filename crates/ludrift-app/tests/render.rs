@@ -845,6 +845,22 @@ fn adding_a_game_shows_what_a_file_is() {
 }
 
 #[test]
+fn an_installers_music_has_a_button() {
+    let view = |dialog| View {
+        empty: true,
+        pretend: true,
+        dialog: Some(dialog),
+        ..View::default()
+    };
+    let (Ok(heard), Ok(muted)) = (draw(view("installing")), draw(view("installing-muted"))) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the button shows which it is
+    assert_ne!(heard.as_raw(), muted.as_raw());
+}
+
+#[test]
 fn the_window_answers_the_keyboard() {
     let pretend = |focus_games, select, keys, panel| View {
         empty: true,

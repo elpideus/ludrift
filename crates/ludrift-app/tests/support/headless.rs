@@ -88,7 +88,8 @@ pub struct View {
     pub popped: Option<&'static str>,
     /// A dialog of the selected pretend game: "pictures" or "backups"; "info", of the selected game;
     /// or the one that adds a game:
-    /// "add-game", with a file "add-game:/path/Setup.exe".
+    /// "add-game", with a file "add-game:/path/Setup.exe"; "installing" or "installing-muted": the
+    /// same with an installer at work.
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -162,6 +163,13 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             "downloads.progress",
             serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10,
                 "why": "It goes on when the game is closed.", "wait": { "kind": "game" } }),
+        ));
+    }
+    if let Some(d @ ("installing" | "installing-muted")) = view.dialog {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Syberia", "what": "setup", "done": 3u64 << 30,
+                "total": 80u64 << 30, "muted": d == "installing-muted" }),
         ));
     }
     if let Some(shell) = &shell_entity {
@@ -457,6 +465,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                 d if d.starts_with("add-game:") => {
                     s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx)
                 }
+                "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
                 _ => s.backups(1, "Cuphead".into(), cx),
             })
         })

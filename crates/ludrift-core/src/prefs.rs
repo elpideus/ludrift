@@ -67,6 +67,8 @@ pub struct Prefs {
     pub setup_done: bool,
     /// Downloads run only between these hours. Unset: at any time.
     pub download_hours: Option<crate::waiting::Hours>,
+    /// The music installers play is muted.
+    pub mute_installers: bool,
     /// What Ludrift does while a game runs.
     pub while_playing: WhilePlaying,
     /// A folder a sync program keeps the same on your computers: the library syncs through it.
@@ -232,6 +234,7 @@ mod tests {
             runtime: Some("GE-Proton10-25".into()),
             setup_done: true,
             download_hours: crate::waiting::Hours::parse("23:30-07:00"),
+            mute_installers: true,
             while_playing: WhilePlaying {
                 quiet: false,
                 ..WhilePlaying::default()

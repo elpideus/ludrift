@@ -10,6 +10,7 @@
 use crate::care::{self, Hold, Work};
 use crate::model::Copy;
 use crate::screen::Screen;
+use crate::sound::{self, Sound};
 use crate::{db, folders, launch, prefix, queries, runs, umu};
 use ludrift_core::{Context, Event, Question, STOPPED, files};
 use ludrift_installers::programs::{self, Places, Program};
@@ -235,7 +236,9 @@ fn attempt(
     let show = |what: &str, done: u64, total: u64| {
         cx.emit(Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": name, "what": what, "done": done, "total": total }),
+            // "muted": whether its music is, for the button that does it
+            serde_json::json!({ "name": name, "what": what, "done": done, "total": total,
+                "muted": sound::muted() }),
         ));
     };
     let by_itself = look.by_itself && !installer.own_window;
@@ -409,6 +412,7 @@ fn in_prefix(
         .envs(&env)
         .envs(&umu.env)
         .env(MARK, game.to_string())
+        .env(sound::NOT_KEPT.0, sound::NOT_KEPT.1)
         .env("PROTON_VERB", "waitforexitandrun")
         // Proton's helper for playing menus with a gamepad reads every window: slow, and not needed
         .env("PROTON_USE_XALIA", "0");
@@ -433,6 +437,7 @@ fn in_prefix(
             None => eprintln!("ludrift: no screen to hide {name}'s installer on (Xvfb, Gamescope)"),
         }
     }
+    let _sound = sound::muted().map(|_| Sound::of(&mark, || sound::muted() == Some(true)));
     let over = || {
         stopped()
             || open_windows().get(&game) == Some(&true)

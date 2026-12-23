@@ -25,6 +25,7 @@ pub mod report;
 pub mod runs;
 mod screen;
 pub mod shared;
+mod sound;
 pub mod sync;
 pub mod umu;
 pub mod ways;
@@ -450,6 +451,13 @@ struct InstallerInput {
     to: Option<String>,
     /// The Proton build it's installed and played with (`runtimes list`; default: Ludrift's).
     runtime: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MuteInput {
+    /// Muted, or heard.
+    muted: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1479,6 +1487,15 @@ impl Module for LibraryModule {
                     Ok((id, queries::info(conn, id)?.summary.name))
                 })?;
                 own::done(id, &name).map_err(failed)?;
+                Ok(true)
+            },
+        ));
+        r.action(action(
+            "installer.mute",
+            "Mutes the music installers play, or lets it be heard: those at work now and the next ones.",
+            Safety::Changes,
+            |_, i: MuteInput| {
+                sound::mute(i.muted).map_err(failed)?;
                 Ok(true)
             },
         ));

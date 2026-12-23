@@ -279,9 +279,10 @@
   minutes of doing nothing is a question nobody sees, and is told. Parts that only bring Visual C++ or
   DirectX aren't shown: every prefix has them. An install is whole when what the installer's shortcuts
   start is there, and a repack's own list of files. Adding an uninstalled game again brings the same one
-  back. (Wine's `Graphics=null` hangs Inno Setup under dwproton. Tried with an ordinary Inno Setup
-  installer; no repack was run here, only read. Hidden with `/VERYSILENT` and no screen, one
-  stopped with error 253, whose cause isn't known: the install log has Setup's log and Wine's errors now.)
+  back. An installer's music, and only that, can be muted (`sound.rs`, `installer.mute`: `pactl`, the streams of its
+  own processes; without `pactl` there's no button), and the choice is kept. (Wine's `Graphics=null`
+  hangs Inno Setup under dwproton. A real repack of 87 GB installed this way on 2026-12-23: every file
+  on its list was there.)
   The game goes to `PC_Games/Custom/<Game>`, or stays in its prefix when its installer has its own
   mind. What starts it is found from the shortcuts it made, its name and its files; with several,
   Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its

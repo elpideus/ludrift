@@ -224,6 +224,23 @@ impl AddGame {
         dialog
     }
 
+    /// An install at work, as it shows once one is started (for pictures of it).
+    #[doc(hidden)]
+    pub fn at_work(
+        engine: Arc<Engine>,
+        jobs: Entity<Jobs>,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AddGame {
+        let step = Step::Working {
+            name,
+            look: Look::default(),
+            stopping: false,
+        };
+        AddGame::at(engine, jobs, step, window, cx)
+    }
+
     fn at(
         engine: Arc<Engine>,
         jobs: Entity<Jobs>,
@@ -796,12 +813,20 @@ impl AddGame {
     fn working(&self, name: &str, cx: &Context<Self>) -> (Vec<AnyElement>, bool) {
         let job = self.jobs.read(cx).get(name);
         let open = job.is_some_and(|j| j.doing() == "installer");
+        // many play music
+        let mute = job
+            .and_then(|j| j.muted)
+            .map(|m| crate::jobs::mute_button("add-game-mute", m, &self.jobs, &self.engine));
         if open {
             return (
                 vec![
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .text_sm()
-                        .child(t("add-game-window-open"))
+                        .child(div().flex_1().min_w_0().child(t("add-game-window-open")))
+                        .children(mute)
                         .into_any_element(),
                     dim(t("add-game-window-open-about")),
                 ],
@@ -822,7 +847,8 @@ impl AddGame {
                 .gap_2()
                 .text_sm()
                 .child(Spinner::new().small().color(theme::text_dim().into()))
-                .child(words)
+                .child(div().flex_1().min_w_0().child(words))
+                .children(mute)
                 .into_any_element(),
         ];
         if let Some(f) = far {

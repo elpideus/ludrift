@@ -75,6 +75,8 @@ struct Item {
     icon: Lucide,
     /// A finished one's file.
     file: Option<String>,
+    /// An installer's music ([`Job::muted`]).
+    muted: Option<bool>,
 }
 
 impl Item {
@@ -109,6 +111,7 @@ impl Item {
                 _ => Lucide::Gamepad2,
             },
             file: None,
+            muted: j.muted,
         }
     }
 
@@ -140,6 +143,7 @@ impl Item {
             cover: None,
             icon: Lucide::FileDown,
             file: l.file.clone(),
+            muted: None,
         }
     }
 
@@ -381,6 +385,7 @@ fn picture(file: Option<&String>, icon: Lucide, width: f32, height: f32) -> AnyE
 #[derive(Clone)]
 struct Hands {
     library: Entity<Library>,
+    jobs: Entity<Jobs>,
     engine: Arc<Engine>,
 }
 
@@ -416,6 +421,12 @@ impl Hands {
                             .label(t("panels-continue"))
                             .tooltip(t("panels-continue-hint"))
                             .on_click(press(Library::installer_done))
+                            .into_any_element(),
+                    );
+                }
+                if let Some(muted) = i.muted {
+                    out.push(
+                        jobs::mute_button(i.id("mute"), muted, &self.jobs, &self.engine)
                             .into_any_element(),
                     );
                 }
@@ -787,6 +798,7 @@ impl Shell {
         );
         let hands = Hands {
             library: self.library.clone(),
+            jobs: self.jobs.clone(),
             engine: library.engine().clone(),
         };
         let (on, over) = items(jobs, links, library);

@@ -108,12 +108,14 @@ pub(crate) fn marked(wanted: &str) -> Vec<i32> {
     };
     all.flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| *pid != own)
-        .filter(|pid| {
-            std::fs::read(format!("/proc/{pid}/environ"))
-                .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == wanted.as_bytes()))
-        })
+        .filter(|pid| *pid != own && carries(*pid, wanted))
         .collect()
+}
+
+/// Whether a process has a variable (`NAME=value`) in its environment.
+pub(crate) fn carries(pid: i32, wanted: &str) -> bool {
+    std::fs::read(format!("/proc/{pid}/environ"))
+        .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == wanted.as_bytes()))
 }
 
 /// How long the processor worked for each of these, in hundredths of a second.

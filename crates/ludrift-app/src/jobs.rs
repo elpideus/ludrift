@@ -3,7 +3,10 @@
 //! until it's done. Views observe the model to draw progress bars.
 
 use crate::i18n::t;
-use gpui_kit::{AppContext as _, Context, Entity};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::{AppContext as _, Context, ElementId, Entity};
 use ludrift_core::Engine;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -41,6 +44,8 @@ pub struct Job {
     /// It ended without doing it (failed or stopped: the engine's `"ok": false`). It leaves the
     /// running jobs without a "Done" line; a notification tells what happened.
     pub failed: bool,
+    /// An installer's music: whether it's muted. None: there's none, or nothing to mute it with.
+    pub muted: Option<bool>,
 }
 
 impl Job {
@@ -255,6 +260,36 @@ impl Jobs {
     }
 }
 
+/// The button that mutes an installer's music, or lets it be heard. The next installers stay so.
+pub fn mute_button(
+    id: impl Into<ElementId>,
+    muted: bool,
+    jobs: &Entity<Jobs>,
+    engine: &Arc<Engine>,
+) -> Button {
+    let (jobs, engine) = (jobs.clone(), engine.clone());
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::new(if muted {
+            Lucide::VolumeX
+        } else {
+            Lucide::Volume2
+        }))
+        .tooltip(t(if muted { "jobs-unmute" } else { "jobs-mute" }))
+        .on_click(move |_, _, cx| {
+            let input = serde_json::json!({ "muted": !muted });
+            crate::downloads::act(&engine, "installer.mute", input, cx);
+            // the button turns at once
+            jobs.update(cx, |j, cx| {
+                for job in j.running.iter_mut().filter(|j| j.muted.is_some()) {
+                    job.muted = Some(!muted);
+                }
+                cx.notify();
+            });
+        })
+}
+
 /// The jobs model, following the engine's progress events.
 pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<Jobs> {
     let jobs = cx.new(|_| Jobs::default());
@@ -274,6 +309,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
                 why: d["why"].as_str().unwrap_or_default().to_string(),
                 wait: d["wait"].clone(),
                 failed: d["ok"] == serde_json::Value::Bool(false),
+                muted: d["muted"].as_bool(),
             })
             .ok();
         }
@@ -353,6 +389,7 @@ mod tests {
             why: String::new(),
             wait: serde_json::Value::Null,
             failed: false,
+            muted: None,
         };
         assert!(job("install", 4 << 30).moves_bytes());
         assert!(job("", 500 << 20).moves_bytes());
@@ -373,6 +410,7 @@ mod tests {
             why: String::new(),
             wait: serde_json::Value::Null,
             failed: false,
+            muted: None,
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
         j.take(Job {
@@ -383,6 +421,7 @@ mod tests {
             why: String::new(),
             wait: serde_json::Value::Null,
             failed: false,
+            muted: None,
         });
         assert!(j.running.is_empty());
         assert_eq!(j.finished, ["GE-Proton10-26"]);
@@ -398,6 +437,7 @@ mod tests {
             why: String::new(),
             wait: serde_json::Value::Null,
             failed,
+            muted: None,
         };
         let mut j = Jobs::default();
         j.take(job(0, false));

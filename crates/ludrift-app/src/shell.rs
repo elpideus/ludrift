@@ -627,6 +627,15 @@ impl Shell {
         self.show_add_game(dialog, cx);
     }
 
+    /// The same dialog with an install at work (for pictures of it).
+    #[doc(hidden)]
+    pub fn game_at_work(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.library.read(cx).engine().clone();
+        let jobs = self.jobs.clone();
+        let dialog = cx.new(|cx| crate::add_game::AddGame::at_work(engine, jobs, name, window, cx));
+        self.show_add_game(dialog, cx);
+    }
+
     /// Which program starts one of your own games.
     pub fn program_of(
         &mut self,

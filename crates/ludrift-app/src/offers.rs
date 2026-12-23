@@ -3,18 +3,19 @@
 //! under its name (a click on the code copies it). A row opens its offer in the browser. Used on a
 //! game's page and in the Store.
 
+use crate::controls;
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::remote;
 use crate::theme;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, div, img, prelude::*, px,
+    AnyElement, App, ClipboardItem, ElementId, FontWeight, IntoElement, ObjectFit, ParentElement,
+    RenderOnce, SharedString, Styled, Window, div, prelude::*, px,
 };
 use ludrift_core::{Offer, Prices};
-use std::path::PathBuf;
 
 #[derive(IntoElement)]
 pub struct Offers {
@@ -182,7 +183,12 @@ fn icon(o: &Offer, size: f32, cx: &mut App) -> AnyElement {
         .justify_center();
     match path {
         Some(p) => frame
-            .child(img(PathBuf::from(p)).size_full().rounded(px(size * 0.25)))
+            .child(
+                fade::picture("icon", Some(p))
+                    .fit(ObjectFit::Contain)
+                    .rounded(px(size * 0.25))
+                    .plain(),
+            )
             .into_any_element(),
         None => frame
             .bg(theme::control())
@@ -242,7 +248,7 @@ fn best(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().text_sm().truncate().child(o.seller.clone()))
+                        .child(controls::line("seller", o.seller.clone()).text_sm())
                         .when(o.official, |d| d.child(badge())),
                 ),
         )
@@ -311,7 +317,7 @@ fn row(key: &str, i: usize, o: &Offer, currency: &str, cx: &mut App) -> AnyEleme
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().text_xs().truncate().child(o.seller.clone()))
+                        .child(controls::line("seller", o.seller.clone()).text_xs())
                         .when(o.official, |d| d.child(badge())),
                 )
                 .when(what.is_some() || code.is_some(), |d| {
@@ -322,7 +328,7 @@ fn row(key: &str, i: usize, o: &Offer, currency: &str, cx: &mut App) -> AnyEleme
                             .gap_1p5()
                             .text_color(theme::text_dim())
                             .text_size(px(11.))
-                            .children(what.map(|w| div().min_w_0().truncate().child(w)))
+                            .children(what.map(|w| controls::line("kind", w)))
                             .children(code.map(|c| coupon(key, i, c))),
                     )
                 }),
@@ -364,6 +370,7 @@ fn coupon(key: &str, i: usize, code: String) -> AnyElement {
         .rounded_sm()
         .border_1()
         .border_color(theme::edge())
+        .cursor_pointer()
         .hover(|s| s.border_color(theme::accent()))
         .child(Icon::new(IconName::Copy).size(px(10.)))
         .child(code)

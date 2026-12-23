@@ -194,14 +194,7 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                 .when(on, |d| d.bg(theme::card()))
                 .hover(|s| s.bg(theme::hover()))
                 .child(crate::panels::radio(on))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .truncate()
-                        .child(p.name()),
-                )
+                .child(controls::line("folder", p.name()).path().flex_1().text_sm())
                 .child(
                     div()
                         .text_xs()

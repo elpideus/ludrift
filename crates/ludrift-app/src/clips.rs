@@ -3,6 +3,7 @@
 
 use crate::controls;
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::pages::open;
 use crate::theme;
@@ -11,7 +12,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, ObjectFit,
-    ParentElement, Render, SharedString, Window, div, img, prelude::*, px,
+    ParentElement, Render, SharedString, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -208,13 +209,20 @@ impl ClipsPage {
         c: &Clip,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let picture = if c.is_video() {
+        let file = if c.is_video() {
             c.thumbnail
                 .clone()
                 .or_else(|| self.thumbs.get(&c.path).cloned().flatten())
         } else {
             Some(c.thumbnail.clone().unwrap_or_else(|| c.path.clone()))
         };
+        let file = file.map(|p| p.to_string_lossy().into_owned());
+        let picture = fade::picture("picture", file)
+            .absolute()
+            .inset_0()
+            .rounded_lg()
+            // (a recording's may never come: nothing stands for it)
+            .when(c.is_video(), fade::Picture::plain);
         div()
             .id(("clip", gi * 100_000 + ci))
             .relative()
@@ -229,13 +237,7 @@ impl ClipsPage {
             .cursor_pointer()
             .hover(|s| s.border_color(theme::accent()))
             .on_click(cx.listener(move |this, _, window, cx| this.click(gi, ci, window, cx)))
-            .children(picture.map(|p| {
-                img(p)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-            }))
+            .child(picture)
             .when(c.is_video(), |d| {
                 d.child(
                     div()
@@ -288,10 +290,9 @@ impl ClipsPage {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
+                        controls::line(("clips-name", gi), g.game.clone())
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(g.game.clone()),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
                         div()
@@ -372,12 +373,17 @@ impl ClipsPage {
                         .px_4()
                         .py_3()
                         .child(
-                            div()
+                            controls::line("clip-viewer-name", group.game.clone())
                                 .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(group.game.clone()),
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
-                        .child(div().text_xs().text_color(theme::text_dim()).child(meta))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme::text_dim())
+                                .child(meta),
+                        )
                         .child(div().flex_1())
                         .child(
                             controls::button("clip-open")
@@ -417,9 +423,12 @@ impl ClipsPage {
                         .child(side("clip-prev", IconName::ChevronLeft, has_prev, false))
                         .child(
                             div().flex_1().h_full().min_w_0().child(
-                                img(clip.path.clone())
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
+                                fade::picture(
+                                    "clip-shown",
+                                    Some(clip.path.to_string_lossy().into_owned()),
+                                )
+                                .fit(ObjectFit::Contain)
+                                .plain(),
                             ),
                         )
                         .child(side("clip-next", IconName::ChevronRight, has_next, true)),
@@ -465,31 +474,24 @@ impl Render for ClipsPage {
         let body = if let Some(e) = &self.error {
             // the engine's words, as they come
             message(t("clips-unread"), e.clone())
-        } else if self.loading {
-            message(t("clips-loading"), String::new())
-        } else if self.groups.is_empty() {
+        } else if !self.loading && self.groups.is_empty() {
             message(t("clips-none"), t("clips-none-text").to_string())
         } else {
-            let groups: Vec<_> = self
-                .groups
-                .iter()
-                .enumerate()
-                .map(|(gi, g)| self.group_view(gi, g, cx))
-                .collect();
+            let groups = (!self.loading).then(|| {
+                let groups: Vec<_> = self
+                    .groups
+                    .iter()
+                    .enumerate()
+                    .map(|(gi, g)| self.group_view(gi, g, cx))
+                    .collect();
+                column().children(groups).into_any_element()
+            });
             div()
                 .id("clips-body")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_6()
-                        .px_4()
-                        .pb_4()
-                        .children(groups),
-                )
+                .child(fade::swap("clips", groups, shape))
                 .into_any_element()
         };
         let viewer = self.viewing.and_then(|(g, c)| self.viewer(g, c, cx));
@@ -507,6 +509,45 @@ impl Render for ClipsPage {
             .child(body)
             .children(viewer)
     }
+}
+
+/// The games, one under another.
+fn column() -> gpui_kit::Div {
+    div().flex().flex_col().gap_6().px_4().pb_4()
+}
+
+/// The clips to come: two games, each with its name over a few tiles.
+fn shape() -> AnyElement {
+    let game = |name: f32, tiles: usize| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .child(fade::bone().h(px(12.)).w(px(name)).rounded_sm()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children((0..tiles).map(|_| {
+                        fade::bone()
+                            .w(px(TILE_W))
+                            .h(px(TILE_H))
+                            .flex_none()
+                            .rounded_lg()
+                    })),
+            )
+    };
+    column()
+        .child(game(96., 8))
+        .child(game(144., 4))
+        .into_any_element()
 }
 
 fn message(title: &'static str, text: String) -> AnyElement {

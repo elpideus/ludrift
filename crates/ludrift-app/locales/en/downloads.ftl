@@ -50,7 +50,6 @@ downloads-download = Download
 downloads-download-size = Download { $size }
 downloads-installers-title = Installers of { $game }
 downloads-installers-about = GOG's own installers, yours to keep. They work without Ludrift.
-downloads-asking-gog = Asking GOG…
 downloads-no-installers = GOG has none for this game.
 downloads-extras = Extras
 downloads-links-need-aria2 = Links and torrents need aria2: install it with your system.

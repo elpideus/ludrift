@@ -513,12 +513,8 @@ impl Render for Toast {
                             .flex_col()
                             .gap_0p5()
                             .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_ellipsis()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(notice.heading()),
+                                controls::line("heading", notice.heading())
+                                    .font_weight(FontWeight::BOLD),
                             )
                             .child(
                                 div()

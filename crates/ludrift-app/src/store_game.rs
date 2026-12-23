@@ -5,6 +5,7 @@
 
 use crate::controls::{self, Off as _};
 use crate::data::{self, Library, Part};
+use crate::fade::bone;
 use crate::i18n::{t, tf};
 use crate::pages;
 use crate::shapes;
@@ -18,7 +19,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Rgba, SharedString,
-    WeakEntity, Window, div, prelude::*, px,
+    WeakEntity, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::{GameDetails, PriceHistory, StoreItem};
 
@@ -182,7 +183,7 @@ pub fn page(
             game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
             shapes::players,
         ),
-        Some(facts_card(item, d.as_ref(), cx)),
+        Some(facts_card(item, d.as_ref(), details_come, cx)),
         shapes::arriving(
             "card-dlc",
             loads(
@@ -362,16 +363,13 @@ fn buy_bar(
                 .min_w_0()
                 .text_sm()
                 .text_color(theme::text_dim())
-                .truncate()
-                .children(lowest),
+                .children(lowest.map(|l| controls::line("lowest", l))),
         )
         .children(error.map(|e| {
-            div()
+            controls::line("steam-error", e)
                 .max_w(px(320.))
                 .text_sm()
-                .truncate()
                 .text_color(theme::danger())
-                .child(e)
         }))
         .into_any_element()
 }
@@ -622,19 +620,24 @@ fn history_card(
 }
 
 /// Who made it, when, what kind, how it runs here, and the game elsewhere.
-fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyElement {
-    let mut rows: Vec<(&'static str, String)> = Vec::new();
+fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut App) -> AnyElement {
+    // a value of `None` is still on its way
+    let mut rows: Vec<(&'static str, Option<String>)> = Vec::new();
     if let Some(r) = item
         .release
         .clone()
         .or_else(|| d.and_then(|d| d.release_date.clone()))
     {
-        rows.push((t("pages-released"), r));
+        rows.push((t("pages-released"), Some(r)));
     }
-    if let Some(d) = d {
-        rows.push((t("pages-developer"), d.developers.join(", ")));
-        rows.push((t("pages-publisher"), d.publishers.join(", ")));
-        rows.push((t("pages-genres"), d.genres.join(", ")));
+    for (label, names) in [
+        (t("pages-developer"), d.map(|d| &d.developers)),
+        (t("pages-publisher"), d.map(|d| &d.publishers)),
+        (t("pages-genres"), d.map(|d| &d.genres)),
+    ] {
+        if names.is_some() || coming {
+            rows.push((label, names.map(|n| n.join(", "))));
+        }
     }
     let systems: Vec<&str> = [
         item.windows.then_some("Windows"),
@@ -643,11 +646,11 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyEle
     .into_iter()
     .flatten()
     .collect();
-    rows.push((t("store-game-systems"), systems.join(", ")));
+    rows.push((t("store-game-systems"), Some(systems.join(", "))));
     if let Some(deck) = &item.deck {
-        rows.push(("Steam Deck", deck.clone()));
+        rows.push(("Steam Deck", Some(deck.clone())));
     }
-    rows.retain(|(_, v)| !v.is_empty());
+    rows.retain(|(_, v)| v.as_ref().is_none_or(|v| !v.is_empty()));
     let id = &item.app_id;
     let mut links: Vec<(gpui_kit::SharedString, gpui_kit::SharedString, String)> = [
         ("Steam", "https://store.steampowered.com/app/"),
@@ -677,7 +680,18 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyEle
                         .text_color(theme::text_dim())
                         .child(label),
                 )
-                .child(div().flex_1().min_w_0().text_xs().child(value))
+                .child(
+                    div().flex_1().min_w_0().text_xs().child(match value {
+                        Some(value) => value.into_any_element(),
+                        // as tall as a line of it
+                        None => div()
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
+                            .into_any_element(),
+                    }),
+                )
         }))
         .children(pages::links_line(links, cx))
         .into_any_element()

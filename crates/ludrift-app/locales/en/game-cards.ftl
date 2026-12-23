@@ -1,6 +1,5 @@
 # Cards both game pages show: a game's DLC.
 game-cards-dlc = DLC
-game-cards-dlc-loading = Looking for DLC…
 # $owned of $count DLC the account has
 game-cards-dlc-owned-of = { $owned } of { $count } owned
 game-cards-dlc-count = { $count ->

@@ -7,6 +7,7 @@ use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
 use crate::fade;
 use crate::i18n::{t, tf};
+use crate::shapes;
 use crate::theme;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -64,7 +65,8 @@ pub struct StorePage {
     /// Where Back goes.
     back: Vec<View>,
     home: Asked<StoreHome>,
-    categories: Vec<StoreCategory>,
+    /// `None` while they come.
+    categories: Option<Vec<StoreCategory>>,
     /// A category's games, by its id.
     lists: HashMap<String, Asked<StoreSection>>,
     /// What a search found, by what was searched.
@@ -122,7 +124,7 @@ impl StorePage {
             view: View::Home,
             back: Vec::new(),
             home: None,
-            categories: Vec::new(),
+            categories: None,
             lists: HashMap::new(),
             results: HashMap::new(),
             prices: HashMap::new(),
@@ -156,7 +158,7 @@ impl StorePage {
             json!(null),
             cx,
             |this: &mut StorePage, r: Result<Vec<StoreCategory>, String>, cx| {
-                this.categories = r.unwrap_or_default();
+                this.categories = Some(r.unwrap_or_default());
                 cx.notify();
             },
         );
@@ -607,7 +609,7 @@ impl StorePage {
 
     /// The categories, as chips.
     fn category_chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chips = self.categories.iter().map(|c| {
+        let chips = self.categories.iter().flatten().map(|c| {
             let (id, name) = (c.id.clone(), c.name.clone());
             div()
                 .id(ElementId::from(SharedString::from(format!(
@@ -743,9 +745,14 @@ impl StorePage {
         };
         let mut out = Vec::new();
         out.extend(self.featured(&home.featured, cx));
-        if !self.categories.is_empty() {
-            out.push(self.category_chips(cx));
-        }
+        let some = self.categories.as_ref().is_some_and(|c| !c.is_empty());
+        let chips = some.then(|| self.category_chips(cx));
+        out.extend(shapes::arriving(
+            "store-categories",
+            self.categories.is_none(),
+            chips,
+            categories_shape,
+        ));
         for section in &home.sections {
             out.push(self.row(section, per_row, cx));
         }
@@ -784,19 +791,23 @@ impl StorePage {
     /// Every store's price for a name, cheapest first.
     fn prices_list(&self, name: &str) -> AnyElement {
         let body = match self.prices.get(name) {
-            None | Some(None) => fade::lines(&[1., 0.92, 0.96, 0.8]),
-            Some(Some(Err(e))) => div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(tf("store-prices-unread", &[("error", e.as_str().into())]))
-                .into_any_element(),
-            Some(Some(Ok(p))) if p.offers.is_empty() => div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(t("store-no-offers"))
-                .into_any_element(),
+            None | Some(None) => None,
+            Some(Some(Err(e))) => Some(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(tf("store-prices-unread", &[("error", e.as_str().into())]))
+                    .into_any_element(),
+            ),
+            Some(Some(Ok(p))) if p.offers.is_empty() => Some(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(t("store-no-offers"))
+                    .into_any_element(),
+            ),
             Some(Some(Ok(p))) => {
-                crate::offers::Offers::new("store-offers", p, MAX_OFFERS).into_any_element()
+                Some(crate::offers::Offers::new("store-offers", p, MAX_OFFERS).into_any_element())
             }
         };
         div()
@@ -809,7 +820,7 @@ impl StorePage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("store-compare")),
             )
-            .child(body)
+            .child(fade::swap("store-prices", body, shapes::offers))
             .into_any_element()
     }
 
@@ -1000,13 +1011,30 @@ fn home_shape(per_row: usize) -> AnyElement {
         .flex_col()
         .gap_6()
         .child(fade::bone().w_full().h(px(340.)).rounded_xl())
+        .child(categories_shape())
+        .children((0..3).map(|_| row()))
+        .into_any_element()
+}
+
+/// The categories to come: their title, and chips.
+fn categories_shape() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .child(fade::bone().h(px(18.)).w(px(140.)).rounded_sm()),
+        )
         .child(
             div().flex().flex_wrap().gap_2().children(
-                [92., 110., 74., 98., 120., 80., 86., 104.]
-                    .map(|w: f32| fade::bone().h(px(32.)).w(px(w)).rounded_full()),
+                [92., 110., 74., 98., 120., 80., 86., 104., 96., 88., 116.]
+                    .map(|w: f32| fade::bone().h(px(34.)).w(px(w)).rounded_full()),
             ),
         )
-        .children((0..3).map(|_| row()))
         .into_any_element()
 }
 

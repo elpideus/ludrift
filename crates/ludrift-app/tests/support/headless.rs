@@ -109,7 +109,8 @@ pub struct View {
     pub paused: bool,
     /// A Proton build comes at the same time, and two games are done.
     pub beside: bool,
-    /// The stores are being asked for new games (the library column's mark).
+    /// The stores are being asked for new games (the library column's mark); with no games, the
+    /// first start.
     pub checking: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
@@ -345,6 +346,16 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                             "installed": true, "install_dir": null, "size_bytes": null }] }))
                     .ok();
                 }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    // the first start: no games yet, while the stores are asked
+    if view.checking && !view.pretend {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.checking = 1;
                 cx.notify();
             })
         });

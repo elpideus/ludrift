@@ -244,18 +244,32 @@ pub fn players() -> AnyElement {
         .into_any_element()
 }
 
+/// One seller's line.
+fn price_row() -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(bone().size(px(18.)).flex_none())
+        .child(bone().h(px(11.)).w(relative(0.5)).rounded_sm())
+        .child(div().flex_1())
+        .child(bone().h(px(11.)).w(px(46.)).rounded_sm())
+}
+
 pub fn prices() -> AnyElement {
     pages::card(t("pages-prices"))
-        .children((0..4).map(|_| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(bone().size(px(18.)).flex_none())
-                .child(bone().h(px(11.)).w(relative(0.5)).rounded_sm())
-                .child(div().flex_1())
-                .child(bone().h(px(11.)).w(px(46.)).rounded_sm())
-        }))
+        .children((0..4).map(|_| price_row()))
+        .into_any_element()
+}
+
+/// A price list on its own (the Store's): the cheapest large, then the others.
+pub fn offers() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(bone().w_full().h(px(54.)).rounded_lg())
+        .children((0..4).map(|_| price_row().py(px(3.))))
         .into_any_element()
 }
 

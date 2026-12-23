@@ -1,7 +1,6 @@
 # The Library page: the library column, and the selected game's details and cards.
 
 ## The library column
-pages-reading-library = Reading library…
 pages-library-unreadable = Library unreadable
 pages-no-games = No games
 pages-no-games-hint = Sign in to a store in Settings, or add your own.
@@ -38,7 +37,6 @@ pages-group-by = Group by
 pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus
-pages-loading = Loading…
 pages-no-game-selected = No game selected
 pages-last-played = Last played { $date }
 pages-played-last = { $playtime } · last played { $date }
@@ -103,7 +101,6 @@ pages-no-reviews-match = No reviews match.
 pages-more-reviews = More reviews
 pages-about = About
 pages-about-from = Source: { $site }
-pages-loading-description = Loading description…
 pages-requirements = Requirements
 pages-minimum = Minimum
 pages-recommended = Recommended
@@ -124,7 +121,6 @@ pages-website = Website
 
 ## Will it run here?
 pages-will-it-run = Will it run here?
-pages-checking = Checking…
 pages-verdict-great = Runs great here
 pages-verdict-should = Should run
 pages-verdict-struggle = Might struggle
@@ -156,7 +152,6 @@ pages-hardware-estimate = Hardware compared by estimate.
 
 ## Prices
 pages-prices = Prices
-pages-loading-prices = Loading prices…
 pages-no-offers = No offers found.
 pages-all-sellers = All { $count } sellers on AllKeyShop
 pages-prices-from = Prices from AllKeyShop

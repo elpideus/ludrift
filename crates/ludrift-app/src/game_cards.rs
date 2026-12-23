@@ -1,6 +1,7 @@
 //! Cards both game pages show (the library's and the Store's): what players and critics think,
 //! how many play it, and videos about it.
 
+use crate::controls;
 use crate::data::{self, Library};
 use crate::fade;
 use crate::i18n::{t, tf};
@@ -10,11 +11,10 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, Rgba, SharedString, WeakEntity, div,
-    img, prelude::*, px,
+    AnyElement, App, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba, SharedString,
+    WeakEntity, div, prelude::*, px,
 };
 use ludrift_core::{Critics, Dlc, GameDetails, Players, Score, Video};
-use std::path::PathBuf;
 
 /// A card as the game page's: its title, then its parts.
 pub(crate) fn card(title: &'static str, icon: Lucide) -> gpui_kit::Div {
@@ -128,6 +128,7 @@ pub(crate) fn videos_card(
                 .text_xs()
                 .text_color(if on { theme::accent() } else { theme::text() })
                 .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
                 .child(format!("{words} {n}"))
                 .on_click(move |_, _, cx| {
                     library
@@ -227,9 +228,9 @@ pub(crate) fn videos_card(
                         .gap_1()
                         .text_xs()
                         .text_color(theme::text_dim())
-                        .child(v.channel.clone())
+                        .child(controls::line("channel", v.channel.clone()))
                         .when(v.channel_verified, |d| {
-                            d.child(Icon::new(Lucide::BadgeCheck).xsmall())
+                            d.child(Icon::new(Lucide::BadgeCheck).xsmall().flex_none())
                         }),
                 )
                 .when(!meta.is_empty(), |d| d.child(note(meta.join(" · "))))
@@ -401,7 +402,13 @@ fn score_row(i: usize, s: &Score, score: u32, cx: &mut App) -> AnyElement {
                         .gap_1p5()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .children(icon.map(|p| img(PathBuf::from(p)).size(px(12.)).rounded_sm()))
+                        .children(icon.map(|p| {
+                            fade::picture("favicon", Some(p))
+                                .plain()
+                                .fit(ObjectFit::Contain)
+                                .size(px(12.))
+                                .rounded_sm()
+                        }))
                         .child(who),
                 )
                 .when(!what.is_empty(), |d| d.child(note(what.join(" · ")))),

@@ -14,8 +14,9 @@ use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{downloads_view, float, keys, pages, panels, theme, watch};
+use crate::{downloads_view, fade, float, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -826,6 +827,12 @@ impl Shell {
             commands.iter().map(|e| e.cmd).collect::<Vec<_>>(),
             games.iter().map(|e| e.cmd).collect::<Vec<_>>(),
         ]);
+        // the games on their way: their places (a row can't be picked)
+        let coming = if pages::awaited(self.library.read(cx)) {
+            3
+        } else {
+            0
+        };
         let shell = cx.entity().downgrade();
         let cancel = shell.clone();
         let command = Command::new(state)
@@ -839,7 +846,12 @@ impl Shell {
             .group(
                 CommandGroup::new()
                     .label(t("shell-palette-games"))
-                    .items(games.iter().map(item)),
+                    .items(games.iter().map(item))
+                    .items((0..coming).map(|_| {
+                        CommandItem::new()
+                            .disabled(true)
+                            .child(|_, _| fade::lines(&[0.4]))
+                    })),
             )
             .on_confirm(move |ix, window, cx| {
                 let Some(cmd) = groups.get(ix.section).and_then(|g| g.get(ix.row)).copied() else {
@@ -860,6 +872,7 @@ impl Shell {
                 .pt(px(80.))
                 .bg(gpui_kit::rgba(0x00000080))
                 .occlude()
+                .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx)))
                 .child(
                     div()
@@ -873,6 +886,7 @@ impl Shell {
                         .border_1()
                         .border_color(theme::edge())
                         .shadow_lg()
+                        .cursor_default()
                         // clicks inside the palette don't close it
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(command),
@@ -1193,12 +1207,11 @@ impl Shell {
                                         .id("license-url")
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
                                         .text_xs()
                                         .text_color(theme::text_dim())
                                         .cursor_pointer()
                                         .hover(|s| s.text_color(theme::text()))
-                                        .child(q.url.clone())
+                                        .child(controls::line("url", q.url.clone()))
                                         .on_click(move |_, _, _| crate::pages::open(&url)),
                                 )
                                 .child(
@@ -1418,9 +1431,8 @@ impl Shell {
             .gap_1()
             .rounded_lg()
             .when(active, |d| d.bg(theme::control()))
-            .when(available && !active, |d| {
-                d.cursor_pointer().hover(|s| s.bg(theme::hover()))
-            })
+            .when(available, |d| d.cursor_pointer())
+            .when(available && !active, |d| d.hover(|s| s.bg(theme::hover())))
             .when(!available, |d| d.opacity(0.4))
             .when_some(focus.filter(|_| available), |d, f| d.track_focus(&f))
             .when(ringed, |d| d.border_2().border_color(theme::accent()))
@@ -1904,15 +1916,13 @@ impl Shell {
                             .gap_2()
                             .text_sm()
                             .child(
-                                div()
+                                controls::line("heading", n.heading())
                                     .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(n.heading()),
+                                    .font_weight(FontWeight::BOLD),
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_xs()
                                     .text_color(theme::text_dim())
                                     .child(crate::notices::ago(n.at, now)),

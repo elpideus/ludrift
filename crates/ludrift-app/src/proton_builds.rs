@@ -9,12 +9,12 @@ use crate::downloads::error_note;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
+use crate::proton_picker::{Offer, Picked, ProtonPicker};
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit,
     ParentElement, Render, SharedString, Window, div, img, prelude::*, px, rgb,
 };
 use ludrift_core::Engine;
@@ -25,19 +25,32 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize)]
-struct Build {
-    name: String,
-    kind: String,
-    source: String,
+pub(crate) struct Build {
+    pub name: String,
+    pub kind: String,
+    pub source: String,
     version: Option<String>,
     removable: bool,
     /// The source a build of Ludrift's came from.
     #[serde(default)]
-    from: Option<String>,
+    pub from: Option<String>,
     path: PathBuf,
 }
 
 impl Build {
+    /// A build known only by its name.
+    pub fn named(name: &str) -> Build {
+        Build {
+            name: name.into(),
+            kind: "proton".into(),
+            source: String::new(),
+            version: None,
+            removable: false,
+            from: None,
+            path: PathBuf::new(),
+        }
+    }
+
     /// Its folder's name, which `runtimes remove` takes.
     fn folder(&self) -> String {
         self.path
@@ -56,8 +69,8 @@ struct Source {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Release {
-    name: String,
+pub(crate) struct Release {
+    pub name: String,
     installed: bool,
     size_bytes: u64,
     #[serde(default)]
@@ -68,10 +81,10 @@ struct Release {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Update {
-    source: String,
+pub(crate) struct Update {
+    pub source: String,
     source_name: String,
-    newest: Release,
+    pub newest: Release,
     replaces: Vec<String>,
 }
 
@@ -133,9 +146,9 @@ pub struct ProtonBuilds {
     engine: Arc<Engine>,
     jobs: Entity<Jobs>,
     builds: Vec<Build>,
-    /// The default build chosen (None: the newest GE-Proton), and the one that is now.
+    /// The default build chosen (None: the newest GE-Proton).
     chosen: Option<String>,
-    default_now: Option<String>,
+    picker: Entity<ProtonPicker>,
     sources: Vec<Source>,
     /// The sources folded out, and the releases of each asked for so far.
     open: BTreeSet<String>,
@@ -158,12 +171,17 @@ pub struct ProtonBuilds {
 impl ProtonBuilds {
     pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> ProtonBuilds {
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
+        let picker = cx.new(|cx| ProtonPicker::new(engine.clone(), true, cx));
+        cx.subscribe(&picker, |this, _, Picked(name), cx| {
+            this.set_default(Some(name.clone()), cx)
+        })
+        .detach();
         let s = ProtonBuilds {
+            picker,
             engine,
             jobs,
             builds: Vec::new(),
             chosen: None,
-            default_now: None,
             sources: Vec::new(),
             open: BTreeSet::new(),
             releases: BTreeMap::new(),
@@ -199,17 +217,9 @@ impl ProtonBuilds {
         s
     }
 
-    /// Where builds come from, drawn: the project's own picture, else Ludrift's mark.
+    /// Where builds come from, drawn.
     fn logo(&self, source: &str) -> AnyElement {
-        match self.logos.get(source) {
-            Some(path) => img(path.clone())
-                .flex_none()
-                .size(px(32.))
-                .rounded_md()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => mark(source),
-        }
+        picture(&self.logos, source, 32.)
     }
 
     /// The words the settings' search finds this by.
@@ -248,7 +258,6 @@ impl ProtonBuilds {
             |this: &mut ProtonBuilds, r: Result<Value, String>, _| {
                 if let Ok(v) = r {
                     this.chosen = v["chosen"].as_str().map(str::to_string);
-                    this.default_now = v["runtime"]["name"].as_str().map(str::to_string);
                 }
             },
         );
@@ -592,53 +601,26 @@ impl ProtonBuilds {
 
     /// The default build, picked from the Proton builds here.
     fn default_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = match (&self.chosen, &self.default_now) {
-            (Some(name), _) => name.clone(),
-            (None, Some(now)) => tf(
-                "proton-builds-newest-ge-is",
-                &[("name", now.as_str().into())],
-            ),
-            (None, None) => t("proton-builds-newest-ge").to_string(),
-        };
-        let entity = cx.entity().downgrade();
-        let chosen = self.chosen.clone();
-        let protons: Vec<String> = self
-            .builds
-            .iter()
-            .filter(|b| b.kind == "proton")
-            .map(|b| b.name.clone())
-            .collect();
-        let picker = Button::new("proton-default")
-            .outline()
-            .small()
-            .label(label)
-            .dropdown_menu(move |mut menu, _, _| {
-                let pick = |name: Option<String>| {
-                    let entity = entity.clone();
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        entity
-                            .update(cx, |p, cx| p.set_default(name.clone(), cx))
-                            .ok();
-                    }
-                };
-                menu = menu.item(
-                    PopupMenuItem::new(t("proton-builds-newest-ge"))
-                        .checked(chosen.is_none())
-                        .on_click(pick(None)),
-                );
-                for name in &protons {
-                    menu = menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(chosen.as_deref() == Some(name.as_str()))
-                            .on_click(pick(Some(name.clone()))),
-                    );
-                }
-                menu
-            });
+        let mut offers = vec![Offer {
+            value: String::new(),
+            label: t("proton-builds-newest-ge").to_string(),
+        }];
+        offers.extend(
+            self.builds
+                .iter()
+                .filter(|b| b.kind == "proton")
+                .map(|b| Offer {
+                    value: b.name.clone(),
+                    label: b.name.clone(),
+                }),
+        );
+        let current = self.chosen.clone().unwrap_or_default();
+        self.picker
+            .update(cx, |p, cx| p.offer(offers, current, cx));
         help::row(
             Label::new("proton-default", t("proton-builds-default"))
                 .help(t("proton-builds-default-help")),
-            picker,
+            self.picker.clone(),
         )
     }
 
@@ -825,9 +807,27 @@ impl ProtonBuilds {
     }
 }
 
+/// Where builds come from, drawn: the project's own picture, else Ludrift's mark.
+pub(crate) fn picture(logos: &BTreeMap<String, PathBuf>, source: &str, size: f32) -> AnyElement {
+    let id = if source == "steam-runtime" {
+        "valve"
+    } else {
+        source
+    };
+    match logos.get(id) {
+        Some(path) => img(path.clone())
+            .flex_none()
+            .size(px(size))
+            .rounded(px(size * 0.19))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => mark(source, size),
+    }
+}
+
 /// Ludrift's mark for where builds come from, until its picture is here (or when it can't be
 /// fetched): a coloured tile with a short name.
-fn mark(source: &str) -> AnyElement {
+fn mark(source: &str, size: f32) -> AnyElement {
     let (text, color) = match source {
         "ge-proton" => ("GE", 0xc8582a),
         "umu-proton" => ("UMU", 0x7457c9),
@@ -837,19 +837,19 @@ fn mark(source: &str) -> AnyElement {
         "proton-sarek" => ("S", 0x3467c0),
         "proton-sarek-async" => ("SA", 0x2a86b8),
         "proton-rtsp" => ("RT", 0x3a8a47),
-        "valve" => ("V", 0x4d5b6b),
+        "valve" | "steam-runtime" => ("V", 0x4d5b6b),
         "wine" => ("W", 0x6e4a4a),
         _ => ("P", 0x555555),
     };
     div()
         .flex_none()
-        .size(px(32.))
-        .rounded_md()
+        .size(px(size))
+        .rounded(px(size * 0.19))
         .bg(rgb(color))
         .flex()
         .items_center()
         .justify_center()
-        .text_xs()
+        .text_size(px((size * 0.38).max(7.)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(0xffffff))
         .child(text)
@@ -858,7 +858,7 @@ fn mark(source: &str) -> AnyElement {
 
 /// Where a build here comes from: its source, else one guessed from its name (a build of the
 /// system's), else Valve, Wine or Proton.
-fn build_source(b: &Build) -> &str {
+pub(crate) fn build_source(b: &Build) -> &str {
     if let Some(from) = &b.from {
         return from;
     }

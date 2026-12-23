@@ -2,7 +2,6 @@
 proton-builds-default = Default build
 proton-builds-default-help = Windows games that don't pick a build of their own run with this one.
 proton-builds-newest-ge = Newest GE-Proton
-proton-builds-newest-ge-is = Newest GE-Proton ({ $name })
 proton-builds-update = Update
 proton-builds-update-detail = Newer { $source }, after { $old } · { $size }
 proton-builds-update-tip = Gets { $name }. Older { $source } builds no game uses are removed.

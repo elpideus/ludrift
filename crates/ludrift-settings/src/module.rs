@@ -260,7 +260,7 @@ fn with_choices(
             if !name.is_empty() && !is_here {
                 item.def.choices.push(Choice {
                     value: Value::str(&name),
-                    label: format!("{name} (not on this PC)"),
+                    label: name.clone(),
                 });
                 page.missing_build = Some(name);
             }

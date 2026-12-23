@@ -5,6 +5,7 @@ use crate::data::{self, GameInfo};
 use crate::float;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
+use crate::proton_picker::{Offer, Picked, ProtonPicker};
 use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -224,6 +225,8 @@ pub struct GameSettings {
     asking: Option<PresetAsk>,
     /// The Proton build being fetched for the game.
     fetching: Option<String>,
+    /// Picks its Proton build.
+    proton: Entity<ProtonPicker>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -318,7 +321,13 @@ impl GameSettings {
             }),
             (None, None) => json!({ "game": name }),
         };
+        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), false, cx));
+        cx.subscribe(&proton, |this, _, Picked(name), cx| {
+            this.set("runtime", json!(name), cx)
+        })
+        .detach();
         let panel = GameSettings {
+            proton,
             engine,
             which,
             name,
@@ -936,6 +945,19 @@ impl GameSettings {
     fn control(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = |part: &str| ElementId::from(SharedString::from(format!("{part}-{}", s.key)));
         let key = s.key.clone();
+        if s.key == "runtime" {
+            let offers = s
+                .choices
+                .iter()
+                .map(|c| Offer {
+                    value: text_of(&c.value),
+                    label: c.label.clone(),
+                })
+                .collect();
+            self.proton
+                .update(cx, |p, cx| p.offer(offers, text_of(&s.value), cx));
+            return self.proton.clone().into_any_element();
+        }
         match s.kind.as_str() {
             "toggle" => {
                 let on = s.value.as_bool().unwrap_or(false);

@@ -1,6 +1,6 @@
 //! Repacks: installers whose own script unpacks the game from big archives beside them. The script
-//! draws on the installer's window and asks things at the end, so without its window it fails or
-//! waits forever.
+//! draws on the installer's window, and once the game is there it starts things that wait for
+//! someone: it runs with its windows on a screen nobody sees, until its log says the game is there.
 
 use crate::links;
 use std::path::Path;
@@ -14,6 +14,37 @@ pub fn is_one<'a>(mut files: impl Iterator<Item = &'a str>) -> bool {
         let name = f.rsplit(['\\', '/']).next().unwrap_or_default();
         UNPACKERS.iter().any(|u| name.eq_ignore_ascii_case(u))
     })
+}
+
+/// Whether a part only installs what every game of Ludrift's has already (Visual C++, DirectX).
+pub fn is_runtime(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["directx", "c++", "vcredist", "vc_redist", "vc redist"]
+        .iter()
+        .any(|r| name.contains(r))
+}
+
+/// Whether Setup's log says that all it does by itself is done: what's left are the programs its
+/// last page offers (a check of the files that waits for a click, a website).
+pub fn is_done(log: &str) -> bool {
+    log.contains("Need to restart Windows?")
+}
+
+/// What Setup's log says went wrong: the last message it would have shown.
+pub fn message(log: &str) -> Option<String> {
+    // "2026-12-23 12:44:01.123   Text"; a message's further lines are only indented
+    let text = |l: &str| {
+        let stamped = l.len() > 23 && l.as_bytes()[4] == b'-' && l.is_char_boundary(23);
+        if stamped { &l[23..] } else { l }.trim().to_string()
+    };
+    let lines: Vec<String> = log.lines().map(text).collect();
+    let at = lines.iter().rposition(|l| {
+        l.starts_with("Defaulting to ") && l.contains("suppressed message box")
+            || l == "Exception message:"
+            || l.starts_with("Message box (")
+    })?;
+    let said = lines[at + 1..].iter().find(|l| !l.is_empty())?;
+    Some(said.chars().take(200).collect())
 }
 
 /// How many of the game's files aren't there, and how many there should be, as the repack's own
@@ -68,6 +99,39 @@ mod tests {
             ["{app}\\game.exe", "{tmp}\\isdone.txt"].into_iter()
         ));
         assert!(!is_one([].into_iter()));
+    }
+
+    #[test]
+    fn runtimes_are_told_from_the_games_parts() {
+        for name in ["Update DirectX", "Download and Install C++ Redist 2012 x86"] {
+            assert!(is_runtime(name), "{name}");
+        }
+        for name in [
+            "Main game files",
+            "Online fix",
+            "French voices",
+            "Bonus content",
+        ] {
+            assert!(!is_runtime(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn setups_log_tells_how_it_went() {
+        let log = "2026-12-23 12:44:01.123   Installation process succeeded.\r\n";
+        assert!(!is_done(log));
+        assert_eq!(message(log), None);
+        let whole = format!("{log}2026-12-23 12:59:01.123   Need to restart Windows? No\r\n");
+        assert!(is_done(&whole));
+        let failed = format!(
+            "{log}2026-12-23 12:44:02.000   Defaulting to OK for suppressed message box (OK):\r\n\
+             \x20                          An error occurred while unpacking.\r\n\
+             2026-12-23 12:44:03.000   Deinitializing Setup.\r\n"
+        );
+        assert_eq!(
+            message(&failed).as_deref(),
+            Some("An error occurred while unpacking.")
+        );
     }
 
     #[test]

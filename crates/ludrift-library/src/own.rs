@@ -9,13 +9,14 @@
 
 use crate::care::{self, Hold, Work};
 use crate::model::Copy;
+use crate::screen::Screen;
 use crate::{db, folders, launch, prefix, queries, runs, umu};
 use ludrift_core::{Context, Event, Question, STOPPED, files};
 use ludrift_installers::programs::{self, Places, Program};
 use ludrift_installers::{self as installers, Choices, Look};
 use serde::{Deserialize, Serialize};
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -423,7 +424,20 @@ fn in_prefix(
         let _ = std::fs::remove_dir(folder);
     }
     let _window = (!by_itself).then(|| Window::open(cx, game, name));
-    let over = || stopped() || open_windows().get(&game) == Some(&true);
+    let mut unseen = (by_itself && look.repack).then(|| Unseen::new(&prefix, &mark));
+    if let Some(u) = &unseen {
+        // what goes wrong is in the log
+        c.env("WINEDEBUG", "err+all,fixme-all");
+        match &u.screen {
+            Some(s) => s.show(&mut c),
+            None => eprintln!("ludrift: no screen to hide {name}'s installer on (Xvfb, Gamescope)"),
+        }
+    }
+    let over = || {
+        stopped()
+            || open_windows().get(&game) == Some(&true)
+            || unseen.as_ref().is_some_and(Unseen::over)
+    };
     let total = look.size_bytes.filter(|_| by_itself).unwrap_or(0);
     let measured: Cell<Option<Instant>> = Cell::new(None);
     let measure = || {
@@ -436,6 +450,9 @@ fn in_prefix(
                 // it's never all there before the installer says so
                 t => prefix::dir_size(folder).min(t / 100 * 99),
             };
+            if let Some(u) = &unseen {
+                u.look(prefix::dir_size(folder));
+            }
             // "installer": its own window is open, and the user goes through it
             show(if by_itself { "setup" } else { "installer" }, done, total);
             measured.set(Some(Instant::now()));
@@ -461,16 +478,28 @@ fn in_prefix(
     }
     // the user went on before it ended by itself
     let cut = over();
+    let stuck = unseen.as_ref().is_some_and(|u| u.stuck.get());
     if !stopped() {
         // its window is done with: what's left is Ludrift's
         show("setup", 0, 0);
     }
     close(&mark);
+    let said = unseen.take().map(|u| u.end(log.as_mut()));
     if stopped() {
         return Err(STOPPED.into());
     }
     if let Some(f) = &mut log {
         let _ = writeln!(f, "ludrift: the installer ended: {status}");
+    }
+    let said = said
+        .flatten()
+        .map_or(String::new(), |s| format!(" It said: {s}"));
+    // one that waits with the whole game there only offers something
+    let whole = || installers::repack::missing(folder).is_some_and(|(gone, _)| gone == 0);
+    if stuck && !whole() {
+        return Err(format!(
+            "Its installer stopped going on: it may be asking something.{said} Try its own window."
+        ));
     }
     let found = programs::find(
         name,
@@ -491,7 +520,7 @@ fn in_prefix(
         }),
         (true, false) => Err("Nothing was installed.".into()),
         _ => match unfinished_game(look, &found, folder, by_itself, cut, status.code()) {
-            Some(why) => Err(why),
+            Some(why) => Err(why + &said),
             None => Ok((prefix, found)),
         },
     }
@@ -535,6 +564,117 @@ fn unfinished_game(
         ));
     }
     None
+}
+
+/// A repack's installer at work on a screen nobody sees. Once the game is there it would open what
+/// waits for someone (a check of the files, a website): it's over then.
+struct Unseen {
+    screen: Option<Screen>,
+    mark: String,
+    prefix: PathBuf,
+    done: Cell<bool>,
+    stuck: Cell<bool>,
+    seen: RefCell<Seen>,
+}
+
+/// What an installer had done when it was last looked at.
+struct Seen {
+    at: Instant,
+    worked: HashMap<i32, u64>,
+    bytes: u64,
+    /// When it last did something.
+    busy: Instant,
+}
+
+impl Unseen {
+    fn new(prefix: &Path, mark: &str) -> Unseen {
+        let _ = std::fs::remove_file(setup_log(prefix));
+        Unseen {
+            screen: Screen::new(),
+            mark: mark.to_string(),
+            prefix: prefix.to_path_buf(),
+            done: Cell::new(false),
+            stuck: Cell::new(false),
+            seen: RefCell::new(Seen {
+                at: Instant::now(),
+                worked: HashMap::new(),
+                bytes: 0,
+                busy: Instant::now(),
+            }),
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.done.get() || self.stuck.get()
+    }
+
+    /// Looks at how far it is; `bytes`: what's in the game's folder.
+    fn look(&self, bytes: u64) {
+        self.done
+            .set(self.done.get() || installers::repack::is_done(&read(&setup_log(&self.prefix))));
+        let mut seen = self.seen.borrow_mut();
+        if seen.at.elapsed() < Duration::from_secs(20) {
+            return;
+        }
+        let worked = runs::worked(&runs::marked(&self.mark));
+        if !seen.is_idle(&worked, bytes, seen.at.elapsed()) {
+            seen.busy = Instant::now();
+        }
+        // unpacking keeps the processor busy: nothing for minutes is a question nobody sees
+        self.stuck
+            .set(seen.busy.elapsed() > Duration::from_secs(180));
+        (seen.at, seen.worked, seen.bytes) = (Instant::now(), worked, bytes);
+    }
+
+    /// It has ended: its log goes to Ludrift's, and what it left in the prefix's temporary folder
+    /// goes (it was closed before it could). Gives the last thing it would have told.
+    fn end(self, log: Option<&mut std::fs::File>) -> Option<String> {
+        use std::io::Write as _;
+        let text = read(&setup_log(&self.prefix));
+        if let Some(f) = log {
+            let from = text.len().saturating_sub(100_000);
+            let from = (from..=text.len()).find(|i| text.is_char_boundary(*i));
+            let _ = writeln!(
+                f,
+                "ludrift: Setup's own log:\n{}",
+                &text[from.unwrap_or(0)..]
+            );
+        }
+        let _ = std::fs::remove_file(setup_log(&self.prefix));
+        let users = std::fs::read_dir(self.prefix.join("drive_c/users"));
+        for user in users.into_iter().flatten().flatten() {
+            let temp = std::fs::read_dir(user.path().join("AppData/Local/Temp"));
+            for e in temp.into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                let setups = name.starts_with("is-") && name.ends_with(".tmp");
+                if setups && e.file_type().is_ok_and(|t| t.is_dir()) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+        installers::repack::message(&text)
+    }
+}
+
+impl Seen {
+    /// Whether next to nothing was done since, in `time`: under a fiftieth of one processor, and
+    /// nothing written.
+    fn is_idle(&self, worked: &HashMap<i32, u64>, bytes: u64, time: Duration) -> bool {
+        let more: u64 = worked
+            .iter()
+            .map(|(pid, w)| w.saturating_sub(self.worked.get(pid).copied().unwrap_or(0)))
+            .sum();
+        bytes == self.bytes && more * 50 < time.as_millis() as u64 / 10
+    }
+}
+
+fn setup_log(prefix: &Path) -> PathBuf {
+    prefix.join("drive_c").join(installers::SETUP_LOG)
+}
+
+/// A file's text, whatever it's written in; nothing when it isn't there.
+fn read(file: &Path) -> String {
+    String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()).into_owned()
 }
 
 /// An installer's own window, from when it opens until the install goes on.
@@ -858,6 +998,71 @@ mod tests {
         assert!(save.exists());
         assert_eq!(new(7), "Cave_Story");
         assert!(!save.exists());
+    }
+
+    #[test]
+    fn an_unseen_installer_is_over_once_the_game_is_there() {
+        let d = tempfile::tempdir().unwrap();
+        let temp = d.path().join("drive_c/users/me/AppData/Local/Temp");
+        std::fs::create_dir_all(temp.join("is-ABC12.tmp")).unwrap();
+        std::fs::create_dir_all(temp.join("other")).unwrap();
+        let log = setup_log(d.path());
+        let start = Instant::now();
+        let unseen = Unseen {
+            screen: None,
+            mark: "LUDRIFT_NOTHING=1".into(),
+            prefix: d.path().to_path_buf(),
+            done: Cell::new(false),
+            stuck: Cell::new(false),
+            seen: RefCell::new(Seen {
+                at: start,
+                worked: HashMap::new(),
+                bytes: 0,
+                busy: start,
+            }),
+        };
+        unseen.look(5);
+        assert!(!unseen.over());
+        std::fs::write(
+            &log,
+            "2026-12-23 12:44:01.123   Installation process succeeded.",
+        )
+        .unwrap();
+        unseen.look(5);
+        assert!(!unseen.over());
+        std::fs::write(
+            &log,
+            "2026-12-23 12:44:01.123   Need to restart Windows? No",
+        )
+        .unwrap();
+        unseen.look(5);
+        assert!(unseen.over() && !unseen.stuck.get());
+        assert_eq!(unseen.end(None), None);
+        assert!(!log.exists() && !temp.join("is-ABC12.tmp").exists());
+        assert!(temp.join("other").exists());
+    }
+
+    #[test]
+    fn an_installer_that_waits_is_told_from_one_at_work() {
+        let minute = Duration::from_secs(60);
+        let seen = Seen {
+            at: Instant::now(),
+            worked: HashMap::from([(1, 1000), (2, 50)]),
+            bytes: 7,
+            busy: Instant::now(),
+        };
+        let idle = |worked: &[(i32, u64)], bytes| {
+            seen.is_idle(&worked.iter().copied().collect(), bytes, minute)
+        };
+        // Wine's own programs always do a little
+        assert!(idle(&[(1, 1020), (2, 60)], 7));
+        assert!(idle(&[(2, 50)], 7));
+        assert!(!idle(&[(1, 1020), (2, 60)], 8));
+        assert!(!idle(&[(1, 1200), (2, 50)], 7));
+        // a decoder that wasn't there before
+        assert!(!idle(&[(1, 1000), (2, 50), (3, 900)], 7));
+        let own = std::process::id() as i32;
+        assert!(runs::worked(&[own, -1]).contains_key(&own));
     }
 
     #[test]

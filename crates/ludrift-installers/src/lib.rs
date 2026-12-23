@@ -98,8 +98,7 @@ pub struct Look {
     pub kind: Kind,
     /// Ludrift can install it without its window.
     pub by_itself: bool,
-    /// Its own script unpacks the game, on its window ([`repack`]): the window opens with what was
-    /// chosen here.
+    /// Its own script unpacks the game, on its window ([`repack`]).
     pub repack: bool,
     /// The game's name, as far as the file tells.
     pub name: String,
@@ -351,6 +350,9 @@ pub struct Command {
     pub args: Vec<String>,
 }
 
+/// Where a repack's Setup writes what it does, on the prefix's own drive.
+pub const SETUP_LOG: &str = "ludrift-setup.log";
+
 /// How to run an installer, into `folder` (its path as Windows sees it): by itself with the user's
 /// choices, or (`own_window`) with its own window, which then offers that folder. A repack's window
 /// has the choices made too.
@@ -360,9 +362,15 @@ pub fn command(look: &Look, choices: &Choices, folder: &str, own_window: bool) -
     match look.kind {
         Kind::Inno => {
             if !own_window {
-                args.extend(
-                    ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"].map(String::from),
-                );
+                // a repack's script draws on the window: it's there, on a screen nobody sees
+                let silent = match look.repack {
+                    true => "/SILENT",
+                    false => "/VERYSILENT",
+                };
+                args.extend([silent, "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"].map(String::from));
+                if look.repack {
+                    args.push(format!("/LOG=C:\\{SETUP_LOG}"));
+                }
             }
             if !own_window || look.repack {
                 args.extend(inno_setup::choices(look, choices));
@@ -556,14 +564,15 @@ mod tests {
         assert_eq!(run(&l, true).args, ["/DIR=Z:\\g\\X"]);
         assert_eq!(run(&l, false).args.last().unwrap(), "/DIR=Z:\\g\\X");
         assert_eq!(run(&l, false).args[0], "/VERYSILENT");
-        // a repack's window always opens, with the choices made
+        // a repack's own window has the choices made; by itself it has a window nobody sees
         l.repack = true;
-        l.by_itself = false;
-        let same = ["/MERGETASKS=!desktopicon", "/DIR=Z:\\g\\X"];
-        assert_eq!(run(&l, false).args, same);
-        assert_eq!(run(&l, true).args, same);
+        let choices = ["/MERGETASKS=!desktopicon", "/DIR=Z:\\g\\X"];
+        assert_eq!(run(&l, true).args, choices);
+        let args = run(&l, false).args;
+        assert_eq!(args[0], "/SILENT");
+        assert_eq!(args[4], "/LOG=C:\\ludrift-setup.log");
+        assert_eq!(args[5..], choices);
         l.repack = false;
-        l.by_itself = true;
         l.kind = Kind::Msi;
         l.folder_property = Some("INSTALLDIR".into());
         let c = run(&l, false);

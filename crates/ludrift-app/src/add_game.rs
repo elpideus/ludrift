@@ -40,7 +40,7 @@ pub struct Look {
     /// `linux`, `windows`, or an installer: `inno`, `nsis`, `msi`, `installer` (of another make).
     pub kind: String,
     pub by_itself: bool,
-    /// Its own script unpacks the game: its window opens, with what's chosen here.
+    /// Its own script unpacks the game: its own window has what's chosen here too.
     pub repack: bool,
     pub name: String,
     pub publisher: Option<String>,
@@ -753,7 +753,7 @@ impl AddGame {
     }
 
     fn installer(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let asked = look.repack || look.by_itself && !self.own_window;
+        let asked = look.by_itself && (look.repack || !self.own_window);
         let mut body = vec![dim(about(look)), self.name_line()];
         body.extend(self.place_line(cx));
         if asked {
@@ -787,10 +787,7 @@ impl AddGame {
                     .into_any_element(),
             );
         } else {
-            body.push(dim(t(match look.repack {
-                true => "add-game-repack",
-                false => "add-game-its-window",
-            })));
+            body.push(dim(t("add-game-its-window")));
         }
         body
     }

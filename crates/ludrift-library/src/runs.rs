@@ -116,6 +116,19 @@ pub(crate) fn marked(wanted: &str) -> Vec<i32> {
         .collect()
 }
 
+/// How long the processor worked for each of these, in hundredths of a second.
+pub(crate) fn worked(pids: &[i32]) -> std::collections::HashMap<i32, u64> {
+    pids.iter()
+        .filter_map(|pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // behind its name, which can have spaces: user and system time are the 12th and 13th
+            let mut rest = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+            let mut next = || rest.next()?.parse::<u64>().ok();
+            Some((*pid, next()? + next()?))
+        })
+        .collect()
+}
+
 /// The game itself among a session's processes: the biggest one in memory. A Steam game's session
 /// holds its Steam too, so with its id only the processes Steam started for the game count.
 pub fn game_process(session: u32, steam: Option<&str>) -> Option<i32> {

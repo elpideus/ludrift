@@ -193,6 +193,11 @@
   - The line is kept (`state/line.json`): closing Ludrift stops what downloads, the next start goes on
     with it in the same order, and what was paused stays so.
   - An uninstall doesn't stand in the line: the download of its store gives way for the seconds it takes.
+  - What has Ludrift's Steam (`Instance::busy`): a game (Steam's `reaper` runs), a download in its own
+    window (its content log), or Ludrift itself (the private bus's name). A Steam that serves nobody,
+    its window left open or one whose Ludrift ended, is closed before a start, install or uninstall.
+  - A game whose download had damaged files is noted in `state/steam-damaged`, and Steam checks all its
+    files before it counts as installed. Not yet seen with a real damaged download.
   - A download Steam pauses by itself (`stuck.rs`: damaged files, a full drive) is asked to go on, up to
     three times, then its reason is told. A Steam left running by a Ludrift that ended is closed first.
     Not yet seen with a real one: found on a game whose record outlived its files.

@@ -23,6 +23,35 @@ const XDG: [&str; 3] = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"];
 /// How Ludrift always starts its Steam: no main window, no friends list, no chat.
 pub const HIDDEN: [&str; 3] = ["-silent", "-nofriendsui", "-nochatui"];
 
+/// What has Ludrift's Steam.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Busy {
+    /// A game runs in it.
+    Game(String),
+    /// Its own window downloads a game.
+    Download(String),
+    /// Ludrift itself: a download, a game that starts or ends, a sign-in.
+    Ludrift,
+}
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Busy::Game(name) => write!(f, "{name} runs in Ludrift's Steam: close it first."),
+            Busy::Download(name) => write!(
+                f,
+                "Steam's own window is downloading {name}: try again when it's done."
+            ),
+            Busy::Ludrift => {
+                write!(
+                    f,
+                    "Ludrift's Steam is busy (a game or a download): try again after it."
+                )
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Instance {
     pub home: PathBuf,
@@ -58,21 +87,47 @@ impl Instance {
         ludrift_steam::steam_running(&self.root())
     }
 
-    /// Whether something has it: a download, a game, its own window. One that a Ludrift left running
-    /// when it ended (it crashed, or was closed under it) serves nobody: it's closed first.
-    pub fn in_use(&self) -> bool {
-        self.close_left_behind();
-        self.running()
+    /// What has it, if anything. One that serves nobody is closed first: its own window left open (it
+    /// stays in the background when it's closed), or one whose Ludrift has ended.
+    pub fn busy(&self) -> Option<Busy> {
+        if !self.running() {
+            return None;
+        }
+        let proc = Path::new("/proc");
+        if let Some(app) = game_in(proc, &self.root()) {
+            return Some(Busy::Game(self.name_of(app)));
+        }
+        match owner(proc, &self.steam_sh()) {
+            Owner::Ludrift => return Some(Busy::Ludrift),
+            Owner::User => {
+                if let Some(app) = self.downloading() {
+                    return Some(Busy::Download(self.name_of(app)));
+                }
+            }
+            // what it downloads goes on when it's asked for again
+            Owner::Gone => {}
+        }
+        self.shutdown_and_wait();
+        self.running().then_some(Busy::Ludrift)
     }
 
-    /// Closes it when the Ludrift that started it is gone, unless a game runs in it.
-    pub fn close_left_behind(&self) {
-        if self.running()
-            && self.running_app().is_none()
-            && left_behind(Path::new("/proc"), &self.steam_sh())
-        {
-            self.shutdown_and_wait();
-        }
+    fn name_of(&self, app: u64) -> String {
+        ludrift_steam::app_info(&self.root(), app)
+            .map(|a| a.name)
+            .unwrap_or_else(|| format!("Steam game {app}"))
+    }
+
+    /// The game it downloads now, from its log: the game's record says the same of one that was
+    /// stopped.
+    fn downloading(&self) -> Option<u64> {
+        use std::io::{Seek as _, SeekFrom};
+        let mut log = std::fs::File::open(self.root().join("logs/content_log.txt")).ok()?;
+        let long = log.metadata().ok()?.len();
+        log.seek(SeekFrom::Start(long.saturating_sub(1 << 20)))
+            .ok()?;
+        let mut end = Vec::new();
+        log.read_to_end(&mut end).ok()?;
+        downloading_in(&String::from_utf8_lossy(&end))
     }
 
     /// The game it says is running.
@@ -345,11 +400,22 @@ fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     subdirs.iter().find_map(|d| find_file(d, name, depth - 1))
 }
 
-/// Whether the Steam started by `steam_sh` has outlived the Ludrift that started it: the private
-/// bus it was given is named after that one's process ([`crate::hidden::Session`]).
-fn left_behind(proc: &Path, steam_sh: &Path) -> bool {
+/// Who started a running Steam.
+#[derive(Debug, PartialEq)]
+enum Owner {
+    /// A Ludrift that still runs.
+    Ludrift,
+    /// One that has ended.
+    Gone,
+    /// The user: its own window.
+    User,
+}
+
+/// Who started the Steam of `steam_sh`: Ludrift gives its own a private bus, named after its process
+/// ([`crate::hidden::Session`]); its window has the desktop's.
+fn owner(proc: &Path, steam_sh: &Path) -> Owner {
     use std::os::unix::ffi::OsStrExt as _;
-    let started_by = |pid: &Path| -> Option<u32> {
+    let bus = |pid: &Path| -> Option<String> {
         // `bash …/steam.sh -silent …`
         let line = std::fs::read(pid.join("cmdline")).ok()?;
         line.split(|b| *b == 0)
@@ -359,21 +425,73 @@ fn left_behind(proc: &Path, steam_sh: &Path) -> bool {
         let vars = std::fs::read(pid.join("environ")).ok()?;
         let bus = vars
             .split(|b| *b == 0)
-            .find_map(|v| v.strip_prefix(b"DBUS_SESSION_BUS_ADDRESS="))?;
-        let bus = String::from_utf8_lossy(bus);
-        let (owner, _) = bus.split_once("/ludrift/steam-")?.1.split_once('-')?;
-        owner.parse().ok()
+            .find_map(|v| v.strip_prefix(b"DBUS_SESSION_BUS_ADDRESS="))
+            .unwrap_or_default();
+        Some(String::from_utf8_lossy(bus).into_owned())
+    };
+    let starter = |bus: &str| -> Option<u32> {
+        let (pid, _) = bus.split_once("/ludrift/steam-")?.1.split_once('-')?;
+        pid.parse().ok()
     };
     let lives = |pid: u32| {
         std::fs::read_to_string(proc.join(pid.to_string()).join("comm"))
             .is_ok_and(|name| name.starts_with("ludrift"))
     };
-    std::fs::read_dir(proc)
+    let all: Vec<Owner> = std::fs::read_dir(proc)
         .into_iter()
         .flatten()
         .flatten()
-        .find_map(|e| started_by(&e.path()))
-        .is_some_and(|owner| !lives(owner))
+        .filter_map(|e| bus(&e.path()))
+        .map(|bus| match starter(&bus) {
+            Some(pid) if lives(pid) => Owner::Ludrift,
+            Some(_) => Owner::Gone,
+            None => Owner::User,
+        })
+        .collect();
+    // asked for its window, a Ludrift's stays that one's; one that isn't seen isn't judged
+    if all.is_empty() || all.contains(&Owner::Ludrift) {
+        Owner::Ludrift
+    } else if all.contains(&Owner::User) {
+        Owner::User
+    } else {
+        Owner::Gone
+    }
+}
+
+/// The game that runs in the Steam in `root`: Steam starts each one through its `reaper`
+/// (`…/reaper SteamLaunch AppId=N -- …`), which stays until it ends. (Its registry doesn't always say.)
+fn game_in(proc: &Path, root: &Path) -> Option<u64> {
+    let root = format!("{}/", root.display());
+    std::fs::read_dir(proc).ok()?.flatten().find_map(|e| {
+        let line = std::fs::read(e.path().join("cmdline")).ok()?;
+        let line = String::from_utf8_lossy(&line);
+        let args: Vec<&str> = line.split('\0').collect();
+        args.windows(3).find_map(|a| {
+            (a[0].starts_with(&root) && a[0].ends_with("/reaper") && a[1] == "SteamLaunch")
+                .then(|| a[2].strip_prefix("AppId=")?.parse().ok())?
+        })
+    })
+}
+
+/// The game a Steam downloads, at the end of its log of downloads.
+fn downloading_in(log: &str) -> Option<u64> {
+    let mut now = BTreeMap::new();
+    for line in log.lines() {
+        // it was started again: what an earlier one did is over
+        if line.contains("] Client version: ") {
+            now.clear();
+        }
+        let Some((app, state)) = line
+            .split_once("] AppID ")
+            .and_then(|(_, rest)| rest.split_once(" App update changed : "))
+        else {
+            continue;
+        };
+        if let Ok(app) = app.parse::<u64>() {
+            now.insert(app, state.trim() != "None");
+        }
+    }
+    now.into_iter().find_map(|(app, runs)| runs.then_some(app))
 }
 
 /// The crash reporters running from the Steam in `root`: the processes under `proc` whose program
@@ -414,42 +532,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A folder like `/proc`, with a process in it.
+    fn process(proc: &Path, pid: u32, name: &str, line: &str, env: &str) {
+        let p = proc.join(pid.to_string());
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("comm"), format!("{name}\n")).unwrap();
+        std::fs::write(p.join("cmdline"), line.replace(' ', "\0")).unwrap();
+        std::fs::write(p.join("environ"), env.replace(' ', "\0")).unwrap();
+    }
+
     #[test]
-    fn a_steam_whose_ludrift_is_gone_is_left_behind() {
+    fn a_running_steam_tells_who_started_it() {
         let d = tempfile::tempdir().unwrap();
         let (proc, sh) = (d.path().join("proc"), d.path().join("ours/steam.sh"));
-        let process = |pid: u32, name: &str, line: &str, env: &str| {
-            let p = proc.join(pid.to_string());
-            std::fs::create_dir_all(&p).unwrap();
-            std::fs::write(p.join("comm"), format!("{name}\n")).unwrap();
-            std::fs::write(p.join("cmdline"), line.replace(' ', "\0")).unwrap();
-            std::fs::write(p.join("environ"), env.replace(' ', "\0")).unwrap();
-        };
-        let bus = |owner: u32| {
+        let bus = |starter: u32| {
             format!(
-                "HOME=/h DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/ludrift/steam-{owner}-0/dbus-x,guid=1 A=b"
+                "HOME=/h DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/ludrift/steam-{starter}-0/dbus-x,guid=1 A=b"
             )
         };
-        // none runs, or another Steam does
-        assert!(!left_behind(&proc, &sh));
-        process(20, "bash", "bash /theirs/steam.sh -silent", &bus(9));
-        assert!(!left_behind(&proc, &sh));
-        // ours, with its Ludrift
-        process(10, "ludrift-gui", "ludrift-gui", "");
+        // another Steam isn't ours, and one that isn't seen is left alone
+        process(&proc, 20, "bash", "bash /theirs/steam.sh -silent", &bus(9));
+        assert_eq!(owner(&proc, &sh), Owner::Ludrift);
         let ours = format!("bash {} -silent", sh.display());
-        process(30, "bash", &ours, &bus(10));
-        assert!(!left_behind(&proc, &sh));
-        // that one ended, and its number went to another program
-        process(10, "firefox", "firefox", "");
-        assert!(left_behind(&proc, &sh));
-        // one that isn't on a bus of Ludrift's isn't judged
+        process(&proc, 10, "ludrift-gui", "ludrift-gui", "");
+        process(&proc, 30, "bash", &ours, &bus(10));
+        assert_eq!(owner(&proc, &sh), Owner::Ludrift);
+        // that Ludrift ended, and its number went to another program
+        process(&proc, 10, "firefox", "firefox", "");
+        assert_eq!(owner(&proc, &sh), Owner::Gone);
+        // its own window, from Settings
+        let window = format!("bash {} steam://open/main", sh.display());
+        let desktop = "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus";
+        process(&proc, 30, "bash", &window, desktop);
+        assert_eq!(owner(&proc, &sh), Owner::User);
+        // the window of one that Ludrift uses
+        process(&proc, 11, "ludrift", "ludrift steam play", "");
+        process(&proc, 31, "bash", &ours, &bus(11));
+        assert_eq!(owner(&proc, &sh), Owner::Ludrift);
+    }
+
+    #[test]
+    fn a_game_is_seen_by_the_program_steam_starts_it_with() {
+        let d = tempfile::tempdir().unwrap();
+        let (proc, root) = (d.path().join("proc"), d.path().join("ours"));
+        let line = |root: &Path, app: u64| {
+            let bin = root.join("steamrt64");
+            format!(
+                "/bin/mangohud {0}/steam-launch-wrapper -- {0}/reaper SteamLaunch AppId={app} -- game.exe",
+                bin.display()
+            )
+        };
         process(
-            30,
-            "bash",
-            &ours,
-            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus",
+            &proc,
+            1,
+            "steam",
+            &format!("{}/steamrt64/steam -silent", root.display()),
+            "",
         );
-        assert!(!left_behind(&proc, &sh));
+        process(&proc, 2, "reaper", &line(Path::new("/theirs"), 5), "");
+        assert_eq!(game_in(&proc, &root), None);
+        process(&proc, 3, "reaper", &line(&root, 230410), "");
+        assert_eq!(game_in(&proc, &root), Some(230410));
+        assert_eq!(game_in(&d.path().join("none"), &root), None);
+    }
+
+    #[test]
+    fn a_download_is_seen_in_steams_log() {
+        let log = |lines: &[&str]| {
+            let lines = lines.iter().map(|l| format!("[2026-12-23 19:53:07] {l}\n"));
+            downloading_in(&lines.collect::<String>())
+        };
+        let begins = "AppID 1238840 App update changed : Running Update,Downloading,Staging,";
+        let ends = "AppID 1238840 App update changed : None";
+        assert_eq!(log(&[]), None);
+        assert_eq!(
+            log(&[begins, "Current download rate: 350.888 Mbps"]),
+            Some(1238840)
+        );
+        assert_eq!(log(&[begins, ends]), None);
+        // it crashed, and was started again
+        assert_eq!(log(&[begins, "Client version: 1797911173"]), None);
+        let other = "AppID 5 App update changed : Running Update,";
+        assert_eq!(log(&[begins, other, ends]), Some(5));
     }
 
     #[test]

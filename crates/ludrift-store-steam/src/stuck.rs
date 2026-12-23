@@ -1,6 +1,10 @@
 //! A download Steam paused by itself: something went wrong, its record says what, and it doesn't go
 //! on until it's asked. Damaged or missing pieces are the usual reason, and Steam fetches them again
 //! once it's asked. What asking doesn't help is told.
+//!
+//! What Steam fetches again then is what's missing or of the wrong size. A file of the right size with
+//! nothing in it stays, and the game doesn't start: so one that had damaged files is noted
+//! ([`note`]), and all its files are checked before it counts as installed.
 
 use crate::Download;
 use std::time::{Duration, Instant};
@@ -47,6 +51,42 @@ impl Stuck {
     }
 }
 
+/// Whether Steam stopped over damaged or missing files (corrupt content, update files, download, or
+/// missing ones).
+pub fn is_damage(error: u64) -> bool {
+    matches!(error, 13 | 31 | 36 | 42)
+}
+
+/// Where a game with damaged files is noted: the download may be paused, and Ludrift closed, before
+/// they can be checked.
+fn place(app: u64) -> std::path::PathBuf {
+    ludrift_core::dirs::state()
+        .join("steam-damaged")
+        .join(app.to_string())
+}
+
+pub fn note(app: u64) {
+    let place = place(app);
+    if let Some(dir) = place.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if !place.exists()
+        && let Err(e) = std::fs::write(&place, "")
+    {
+        eprintln!("ludrift: {}: {e}", place.display());
+    }
+}
+
+/// Whether a game's files are to be checked once they're all there.
+pub fn damaged(app: u64) -> bool {
+    place(app).exists()
+}
+
+/// They were checked, or are gone.
+pub fn mended(app: u64) {
+    let _ = std::fs::remove_file(place(app));
+}
+
 fn no_space(error: u64) -> bool {
     matches!(error, 12 | 43)
 }
@@ -58,7 +98,7 @@ fn why(error: u64) -> String {
         10 => "Steam couldn't read the drive.".into(),
         11 | 38 => "Steam couldn't write to the drive.".into(),
         6 | 7 | 21 => "Steam's servers can't be reached.".into(),
-        13 | 31 | 36 | 42 => {
+        e if is_damage(e) => {
             "Steam found damaged files in the download, and couldn't repair them.".into()
         }
         e => format!("Steam paused the download (its error {e})."),
@@ -77,6 +117,13 @@ mod tests {
             paused: true,
             error,
         }
+    }
+
+    #[test]
+    fn only_damage_asks_for_a_check_of_all_files() {
+        assert!(is_damage(31) && is_damage(13));
+        // a full drive, no connection, nothing wrong
+        assert!(!is_damage(12) && !is_damage(6) && !is_damage(0));
     }
 
     #[test]

@@ -204,8 +204,8 @@ fn remove_proton(app: u64) -> Result<serde_json::Value, String> {
     if !found.is_tool() || !found.install_dir.join("proton").is_file() {
         return Err(format!("{} isn't a Proton build.", found.name));
     }
-    if steam.in_use() {
-        return Err("Ludrift's Steam is busy (a game or a download): try again after it.".into());
+    if let Some(busy) = steam.busy() {
+        return Err(busy.to_string());
     }
     libraries::remove_game(&steam.root(), app)?;
     Ok(serde_json::json!({ "removed": found.name, "path": found.install_dir }))
@@ -736,13 +736,11 @@ impl Store for SteamStore {
         let mut private = None;
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
         let underway = download_state(&steam.root(), app).is_some();
-        if steam.in_use() {
-            // Steam runs for a game or its own window: Ludrift can't drive its installer now, and
-            // never shows Steam
+        if let Some(busy) = steam.busy() {
+            // Steam runs for a game or downloads in its own window: Ludrift can't drive its installer
+            // now, and never shows Steam
             if !underway {
-                return Err(format!(
-                    "Ludrift's Steam is in use (a game, or its window): install {name} after it closes."
-                ));
+                return Err(busy.to_string());
             }
         } else {
             libraries::sync(&steam)?;
@@ -772,6 +770,7 @@ impl Store for SteamStore {
         let emit = |e: ludrift_core::Event| self.events.emit(&e);
         let started = Instant::now();
         let mut stuck = stuck::Stuck::default();
+        let mut done_since = None;
         let result = loop {
             std::thread::sleep(Duration::from_secs(1));
             if let Some(p) = &private {
@@ -783,8 +782,17 @@ impl Store for SteamStore {
             }
             let state = download_state(&steam.root(), app);
             if state.as_ref().is_some_and(|d| d.done) {
-                break Ok(());
+                // its record says so before Steam ran what the game brings to set itself up
+                let since = *done_since.get_or_insert_with(Instant::now);
+                if since.elapsed() < Duration::from_secs(8) && steam.running() {
+                    continue;
+                }
+                break match &private {
+                    Some(p) if stuck::damaged(app) => self.verified(&steam, p, app, progress),
+                    _ => Ok(()),
+                };
             }
+            done_since = None;
             // closed before it was done (it crashed, or was closed elsewhere): nothing would go on
             let gone = match &private {
                 Some(p) => !p.alive(),
@@ -825,50 +833,32 @@ impl Store for SteamStore {
         let app = app_id(id)?;
         self.hidden(app, progress, |steam, private| {
             bridge(private, &["update", &app.to_string()])?;
-            self.until_downloaded(steam, private, app, progress)
+            self.until_downloaded(steam, private, app, progress)?;
+            if stuck::damaged(app) {
+                self.verified(steam, private, app, progress)?;
+            }
+            Ok(())
         })
     }
 
     /// Steam's "Verify integrity", out of sight: it checks every file, then downloads the damaged
     /// and missing ones.
     fn repair(&self, id: &str, progress: &ludrift_core::Progress) -> Result<(), String> {
-        use std::time::Duration;
         let app = app_id(id)?;
         self.hidden(app, progress, |steam, private| {
-            bridge(private, &["verify", &app.to_string()])?;
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                if progress.stopped() {
-                    return Err(ludrift_core::STOPPED.into());
-                }
-                if !private.alive() {
-                    return Err("Steam closed while it was checking.".into());
-                }
-                forward_notifications(private, Some(app), &|e| self.events.emit(&e));
-                let state = bridge(private, &["verify-state"])?;
-                let state: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
-                let n = |k: &str| state[k].as_u64().unwrap_or(0);
-                match state["task"].as_str() {
-                    // "Failed": it found damaged or missing files, and fetches them now
-                    Some("Completed" | "Failed") => break,
-                    // counted in files: never "done" before Steam says so
-                    _ if n("total") > 0 => progress.at(n("done").min(n("total") - 1), n("total")),
-                    _ => {}
-                }
-            }
-            self.until_downloaded(steam, private, app, progress)
+            self.verified(steam, private, app, progress)
         })
     }
 
     fn uninstall(&self, id: &str) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if steam.in_use() {
-            return Err(
-                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
-            );
+        if let Some(busy) = steam.busy() {
+            return Err(busy.to_string());
         }
-        libraries::remove_game(&steam.root(), app)
+        libraries::remove_game(&steam.root(), app)?;
+        stuck::mended(app);
+        Ok(())
     }
 
     /// A first download Steam began and didn't finish (stopped, or Steam closed): it goes on from
@@ -892,12 +882,12 @@ impl Store for SteamStore {
             return Err("Steam has nothing of it to delete.".into());
         }
         let steam = Instance::ludrift();
-        if steam.in_use() {
-            return Err(
-                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
-            );
+        if let Some(busy) = steam.busy() {
+            return Err(busy.to_string());
         }
-        libraries::remove_game(&self.root, app)
+        libraries::remove_game(&self.root, app)?;
+        stuck::mended(app);
+        Ok(())
     }
 
     /// Ludrift moves its files and Steam's record of it while Steam is closed: Steam finds it in
@@ -910,10 +900,8 @@ impl Store for SteamStore {
     ) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if steam.in_use() {
-            return Err(
-                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
-            );
+        if let Some(busy) = steam.busy() {
+            return Err(busy.to_string());
         }
         libraries::sync(&steam)?;
         let from = libraries::apps_of(&steam.root(), app).ok_or("It isn't installed.")?;
@@ -936,10 +924,8 @@ impl SteamStore {
         work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
     ) -> Result<(), String> {
         let steam = Instance::ludrift();
-        if steam.in_use() {
-            return Err(
-                "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
-            );
+        if let Some(busy) = steam.busy() {
+            return Err(busy.to_string());
         }
         if !private_net::available() || bridge_path().is_none() {
             return Err("Looking after Steam games needs pasta (the passt package).".into());
@@ -954,6 +940,41 @@ impl SteamStore {
         steam.shutdown_and_wait();
         private.end_rest(&steam.root());
         result
+    }
+
+    /// Has Steam check every file of a game, and fetch the damaged and missing ones.
+    fn verified(
+        &self,
+        steam: &Instance,
+        private: &private_net::Private,
+        app: u64,
+        progress: &ludrift_core::Progress,
+    ) -> Result<(), String> {
+        use std::time::Duration;
+        bridge(private, &["verify", &app.to_string()])?;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if progress.stopped() {
+                return Err(ludrift_core::STOPPED.into());
+            }
+            if !private.alive() {
+                return Err("Steam closed while it was checking.".into());
+            }
+            forward_notifications(private, Some(app), &|e| self.events.emit(&e));
+            let state = bridge(private, &["verify-state"])?;
+            let state: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
+            let n = |k: &str| state[k].as_u64().unwrap_or(0);
+            match state["task"].as_str() {
+                // "Failed": it found damaged or missing files, and fetches them now
+                Some("Completed" | "Failed") => break,
+                // counted in files: never "done" before Steam says so
+                _ if n("total") > 0 => progress.at(n("done").min(n("total") - 1), n("total")),
+                _ => {}
+            }
+        }
+        self.until_downloaded(steam, private, app, progress)?;
+        stuck::mended(app);
+        Ok(())
     }
 
     /// Waits until Steam has nothing left to download for a game: it takes a few seconds to begin.
@@ -1006,6 +1027,9 @@ fn unstick(
     private: Option<&private_net::Private>,
     app: u64,
 ) -> Result<(), String> {
+    if d.paused && stuck::is_damage(d.error) {
+        stuck::note(app);
+    }
     match stuck.see(d, moving, std::time::Instant::now()) {
         stuck::Step::Wait => {}
         stuck::Step::GoOn(n) => {
@@ -1266,8 +1290,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
             .iter()
             .any(|s| s.store == "steam" && Some(s.pid) != play_session.as_ref().map(|p| p.pid));
     let asked = Instant::now();
-    steam.close_left_behind();
-    while steam.running() {
+    while let Some(busy) = steam.busy() {
         if stop_asked() {
             phase(Phase::Ending);
             return Ok(Played {
@@ -1275,8 +1298,9 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
                 started_steam: false,
             });
         }
-        if !gives_way || asked.elapsed() > Duration::from_secs(120) {
-            return Err("Steam is busy (an install or a game): try again when it's done.".into());
+        let waits = gives_way && busy == instance::Busy::Ludrift;
+        if !waits || asked.elapsed() > Duration::from_secs(120) {
+            return Err(busy.to_string());
         }
         std::thread::sleep(Duration::from_millis(500));
     }

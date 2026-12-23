@@ -76,34 +76,59 @@ pub fn installed_build(text: &str) -> Option<Installed> {
     })
 }
 
-/// The record with another build in it: its number, and the manifest and size of each depot named
-/// (the others stay). `held`: Steam is to take it for the newest, and to leave it alone; else for
-/// one it still has to update.
+/// How Steam is to take the build written into its record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// The newest, and it's to leave it alone.
+    Held,
+    /// The newest.
+    Newest,
+    /// One it still has to update.
+    Behind,
+}
+
+/// The record with another build in it: its number, its branch, and the manifest and size of each
+/// depot named (the others stay; one with no manifest goes).
 pub fn with_build(
     text: &str,
     build: &str,
+    branch: &str,
     depots: &BTreeMap<u64, (String, u64)>,
-    held: bool,
+    told: Told,
 ) -> String {
     let mut v = Vdf::parse(text);
+    let of = |id: &str| id.parse().ok().and_then(|n: u64| depots.get(&n));
     let installed = v.map_at(&["AppState", "InstalledDepots"]);
+    installed.retain(|(id, _)| of(id).is_none_or(|(manifest, _)| !manifest.is_empty()));
     for (id, d) in installed.iter_mut() {
-        let Some((manifest, size)) = id.parse().ok().and_then(|n: u64| depots.get(&n)) else {
+        let (Some((manifest, size)), Vdf::Map(fields)) = (of(id), d) else {
             continue;
         };
-        let Vdf::Map(fields) = d else { continue };
         set(fields, "manifest", manifest);
         if *size > 0 {
             set(fields, "size", &size.to_string());
         }
     }
+    // what the user chose, and what's in place: two that differ are an update to Steam
+    for of in ["UserConfig", "MountedConfig"] {
+        if v.path(&["AppState", of]).is_none() {
+            continue;
+        }
+        let config = v.map_at(&["AppState", of]);
+        match branch {
+            "" => config.retain(|(k, _)| !k.eq_ignore_ascii_case("BetaKey")),
+            _ => set(config, "BetaKey", branch),
+        }
+    }
     let app = v.map_at(&["AppState"]);
     set(app, "buildid", build);
+    let newest = told != Told::Behind;
     // 6: installed, and an update is wanted
-    set(app, "StateFlags", if held { "4" } else { "6" });
-    set(app, "TargetBuildID", if held { build } else { "0" });
+    set(app, "StateFlags", if newest { "4" } else { "6" });
+    set(app, "TargetBuildID", if newest { build } else { "0" });
     // 1: only when it's started. By default Steam updates what it can while it runs for another game
-    set(app, "AutoUpdateBehavior", if held { "1" } else { "0" });
+    let when = if told == Told::Held { "1" } else { "0" };
+    set(app, "AutoUpdateBehavior", when);
     // nothing is under way, and no check of all its files is due
     for k in [
         "UpdateResult",
@@ -155,7 +180,7 @@ mod tests {
     #[test]
     fn a_held_game_is_the_newest_to_steam() {
         let newest = BTreeMap::from([(1002, ("112".to_string(), 2100)), (9999, ("1".into(), 1))]);
-        let text = with_build(RECORD, "9", &newest, true);
+        let text = with_build(RECORD, "9", "beta", &newest, Told::Held);
         let i = installed_build(&text).unwrap();
         assert_eq!((i.build.as_str(), i.flags), ("9", 4));
         assert!(!i.wants_update());
@@ -179,8 +204,15 @@ mod tests {
         assert!(!text.contains("FullValidate"));
         // and back: Steam sees the build that is there, and updates it
         let old = BTreeMap::from([(1002, ("111".to_string(), 2000))]);
-        let i = installed_build(&with_build(&text, "8", &old, false)).unwrap();
+        let behind = with_build(&text, "8", "", &old, Told::Behind);
+        let i = installed_build(&behind).unwrap();
         assert_eq!((i.build.as_str(), i.flags), ("8", 6));
-        assert_eq!(i.parts()[&1002], "111");
+        assert_eq!((i.parts()[&1002].as_str(), i.branch.as_str()), ("111", ""));
+        assert!(!behind.contains("BetaKey") && behind.contains("\"AutoUpdateBehavior\"\t\t\"0\""));
+        // a depot that isn't there any more goes: Steam fetches it again
+        let gone = BTreeMap::from([(1003, (String::new(), 0))]);
+        let i = with_build(RECORD, "9", "beta", &gone, Told::Newest);
+        let i = installed_build(&i).unwrap();
+        assert_eq!((i.depots.len(), i.flags), (1, 4));
     }
 }

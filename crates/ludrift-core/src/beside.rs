@@ -252,19 +252,20 @@ impl Beside {
     /// The bytes only the version that's there now has: what keeping it takes on a drive where copies
     /// share what's the same (elsewhere it takes all of it).
     pub fn own_bytes(&self) -> u64 {
-        if !files::shares_blocks(&self.game) {
-            return files::size(&self.game).unwrap_or(0);
+        own_bytes(&self.game, &self.next())
+    }
+
+    /// A store's own program changed the game in place, and [`Beside::copy`] is how it was before:
+    /// that one is kept under this name. Gives what it takes, in bytes.
+    pub fn keep_copy(&self, name: &str) -> Result<u64, String> {
+        let (from, to) = (self.place("next"), self.place(name));
+        if !plain(name) || to.exists() {
+            return Err("That name is taken.".into());
         }
-        let next = self.next();
-        let mut own = 0;
-        let _ = each(&self.game, Path::new(""), &mut |at, m| {
-            let same = fs::symlink_metadata(next.join(at)).is_ok_and(|n| {
-                n.len() == m.len() && (n.mtime(), n.mtime_nsec()) == (m.mtime(), m.mtime_nsec())
-            });
-            own += if same { 0 } else { m.len() };
-            Ok(())
-        });
-        own
+        let bytes = own_bytes(&self.next(), &self.game);
+        let _ = fs::remove_file(from.join("note.json"));
+        fs::rename(&from, &to).map_err(|e| told(&from, e))?;
+        Ok(bytes)
     }
 
     /// Puts the new version in the game's place. The old one is kept under the name `keep`, or
@@ -382,6 +383,22 @@ fn ours(kept: &Path) -> bool {
             .ancestors()
             .take(3)
             .all(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+}
+
+/// The bytes of a folder's files another one doesn't have alike (all, where copies share nothing).
+fn own_bytes(of: &Path, other: &Path) -> u64 {
+    if !files::shares_blocks(of) {
+        return files::size(of).unwrap_or(0);
+    }
+    let mut own = 0;
+    let _ = each(of, Path::new(""), &mut |at, m| {
+        let same = fs::symlink_metadata(other.join(at)).is_ok_and(|n| {
+            n.len() == m.len() && (n.mtime(), n.mtime_nsec()) == (m.mtime(), m.mtime_nsec())
+        });
+        own += if same { 0 } else { m.len() };
+        Ok(())
+    });
+    own
 }
 
 fn same_drive(a: &Path, b: &Path) -> bool {
@@ -683,6 +700,25 @@ mod tests {
         assert_eq!(told.take(), None);
         assert_eq!(read(&b, "game.exe").unwrap(), "new");
         assert!(!b.old().exists());
+    }
+
+    #[test]
+    fn a_copy_from_before_is_kept_or_put_back() {
+        // the store's program changed the game in place
+        let (_d, b) = game();
+        b.copy("before", &quiet()).unwrap();
+        fs::write(b.game().join("game.exe"), "newer").unwrap();
+        assert!(b.keep_copy("next").is_err());
+        let own = if files::shares_blocks(b.game()) {
+            3
+        } else {
+            16
+        };
+        assert_eq!(b.keep_copy("v1").unwrap(), own);
+        assert_eq!(read(&b, "game.exe").unwrap(), "newer");
+        b.take_kept(&b.kept("v1"), "v1").unwrap();
+        b.swap(None, NOTHING, Value::Null, &|_| Ok(())).unwrap();
+        assert_eq!(read(&b, "game.exe").unwrap(), "new");
     }
 
     #[test]

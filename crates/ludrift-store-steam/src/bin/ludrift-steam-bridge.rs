@@ -14,6 +14,13 @@
 //!     ludrift-steam-bridge progress <app id>                    how far its download is now
 //!                                                               (JSON, null when none)
 //!     ludrift-steam-bridge update <app id>                      fetches its update now
+//!     ludrift-steam-bridge wants-update <app id>                whether Steam would update it before
+//!                                                               it starts (yes, no)
+//!     ludrift-steam-bridge join <app id> <branch>               puts it on a branch (empty: the
+//!                                                               public one)
+//!     ludrift-steam-bridge join-with-password <app id>          the same, for the password it reads;
+//!                                                               prints the branch
+//!     ludrift-steam-bridge console <command>                    gives Steam's console a command
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers; its
 //!                                                               notifications come to Ludrift
@@ -64,6 +71,19 @@ fn main() {
             .and_then(|p| cdp::verify_state(&p))
             .map(|v| v.to_string()),
         ["update", a] => app(a).and_then(|a| cdp::update(&page()?, a).map(|_| "ok".to_string())),
+        ["wants-update", a] => app(a)
+            .and_then(|a| cdp::wants_update(&page()?, a))
+            .map(|r| if r { "yes" } else { "no" }.to_string()),
+        ["join", a, branch] => {
+            app(a).and_then(|a| cdp::join(&page()?, a, branch).map(|_| "ok".to_string()))
+        }
+        ["join-with-password", a] => app(a).and_then(|a| {
+            let password = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            cdp::join_with_password(&page()?, a, &password)
+        }),
+        ["console", command] => page()
+            .and_then(|p| cdp::console(&p, command))
+            .map(|_| "ok".to_string()),
         ["resume", a] => app(a).and_then(|a| cdp::resume(&page()?, a).map(|_| "ok".to_string())),
         ["stop", a] => app(a).and_then(|a| cdp::stop(&page()?, a).map(|_| "ok".to_string())),
         ["running", a] => app(a)
@@ -87,7 +107,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | wants-update <app> | join <app> <branch> | join-with-password <app> | console <command> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

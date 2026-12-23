@@ -242,13 +242,15 @@ fn attach(pid: u32, games: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs a program inside the private network of `private`, as the same user.
+/// Runs a program inside the private network of `private`, as the same user, with `input` to read.
 pub fn run_inside(
     private: &Private,
     program: &Path,
     args: &[&str],
+    input: &str,
 ) -> std::io::Result<std::process::Output> {
-    Command::new("nsenter")
+    use std::io::Write as _;
+    let mut child = Command::new("nsenter")
         .args([
             "--target",
             &private.pid.to_string(),
@@ -259,8 +261,15 @@ pub fn run_inside(
         ])
         .arg(program)
         .args(args)
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // one that doesn't read it may be gone already
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output()
 }
 
 #[cfg(test)]

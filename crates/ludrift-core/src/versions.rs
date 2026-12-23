@@ -105,6 +105,8 @@ pub struct Listed {
     pub builds: Vec<Build>,
     pub depots: Vec<Depot>,
     pub can: Can,
+    /// When the store's list was brought up to date last (Unix seconds; 0: now).
+    pub as_of: u64,
     /// The store's list couldn't be had, and why.
     pub problem: Option<String>,
 }
@@ -144,6 +146,8 @@ pub struct Plan {
     pub same: bool,
     /// What is downloaded, in bytes, when that's known.
     pub download: Option<u64>,
+    /// Else the most it can be.
+    pub most: Option<u64>,
     /// How many files change, when that's known.
     pub files: Option<u64>,
     /// What keeping the version that's there takes, in bytes, when that's known.
@@ -163,12 +167,20 @@ pub trait Versions: Send + Sync {
     /// What a change comes to. Nothing is changed.
     fn plan(&self, id: &str, wanted: &Wanted) -> Result<Plan, String>;
     /// Puts another version in the game's place, telling its progress. Stopped or failed, the game
-    /// is as it was; what was downloaded stays for the next try. Blocks until it's done.
+    /// is as it was; what was downloaded stays for the next try where the store's tool can go on
+    /// with it. Blocks until it's done.
     fn switch(&self, id: &str, wanted: &Wanted, progress: &Progress) -> Result<(), String>;
     /// The user wants the game to stay on its version, or not any more ([`Record::stay`] says so
-    /// already): the store's own program is told.
-    fn stays(&self, _id: &str, _stay: bool) -> Result<(), String> {
+    /// already): the store's own program is told, now or before it runs next.
+    fn stays(&self, _id: &str) {}
+    /// Ends a change that a crash cut in two ([`crate::beside::Beside::mend`]). Asked before
+    /// anything is done with the game.
+    fn mend(&self, _id: &str) -> Result<(), String> {
         Ok(())
+    }
+    /// When a build came out, as far as what's on this computer tells (Unix seconds; 0: not known).
+    fn date(&self, _id: &str, _build: &Build) -> u64 {
+        0
     }
 }
 
@@ -198,6 +210,8 @@ pub struct Record {
     pub unchecked: bool,
     /// What is really in its folder, while its store takes it for another build.
     pub on: Option<Build>,
+    /// That other build. When its store has yet another one, it has changed the folder itself.
+    pub told: Option<Build>,
     /// The builds seen in its folder, the last one first.
     pub seen: Vec<Build>,
     pub kept: Vec<Kept>,
@@ -215,23 +229,23 @@ impl Record {
         if build.id.is_empty() && build.parts.is_empty() {
             return false;
         }
-        if self.seen.first() == Some(build) {
-            return false;
-        }
-        let was = self.seen.iter().position(|b| b.same(build));
-        if was == Some(0) && self.seen[0].parts.len() >= build.parts.len() {
-            return false;
-        }
         let mut build = build.clone();
-        if let Some(i) = was {
-            let old = self.seen.remove(i);
+        if let Some(i) = self.seen.iter().position(|b| b.same(&build)) {
+            let old = &self.seen[i];
             // what was known of it, where that's more
             if build.name.is_empty() {
-                build.name = old.name;
+                build.name = old.name.clone();
             }
             if build.date == 0 {
                 build.date = old.date;
             }
+            if build.id.is_empty() {
+                build.id = old.id.clone();
+            }
+            if i == 0 && *old == build {
+                return false;
+            }
+            self.seen.remove(i);
         }
         self.seen.insert(0, build);
         self.seen.truncate(SEEN);
@@ -258,7 +272,9 @@ impl Record {
 #[serde(default)]
 pub struct After {
     pub stay: bool,
+    /// See [`Record::on`] and [`Record::told`].
     pub on: Option<Build>,
+    pub told: Option<Build>,
     /// The build that's there now.
     pub now: Build,
     pub kept: Option<Kept>,
@@ -271,6 +287,7 @@ impl After {
     pub fn apply(self, r: &mut Record) {
         r.stay = self.stay;
         r.on = self.on;
+        r.told = self.told;
         r.saw(&self.now);
         if let Some(k) = self.kept
             && !r.kept.iter().any(|x| x.folder == k.folder)
@@ -324,6 +341,23 @@ fn read(file: &Path) -> Record {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// The games of a store something is known of. (As their files are named: an id of plain letters
+/// and digits is itself.)
+pub fn known(store: &str) -> Vec<String> {
+    let prefix = format!("{store}-");
+    let names = std::fs::read_dir(folder()).into_iter().flatten().flatten();
+    names
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            Some(
+                name.strip_prefix(&prefix)?
+                    .strip_suffix(".json")?
+                    .to_string(),
+            )
+        })
+        .collect()
 }
 
 /// Changes what is known about a game's versions, one at a time over every program of Ludrift's.
@@ -462,6 +496,14 @@ mod tests {
         let ids: Vec<_> = r.seen.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["1", "2"]);
         assert_eq!(r.seen[0].date, 5);
+        // more is known of it now
+        let dated = Build {
+            date: 7,
+            ..r.seen[1].clone()
+        };
+        r.saw(&dated);
+        assert_eq!((r.seen.len(), r.seen[0].date), (2, 7));
+        r.saw(&build("1", &[(10, "a")]));
         // a DLC came to the same build
         assert!(r.saw(&build("1", &[(10, "a"), (11, "x")])));
         assert_eq!((r.seen.len(), r.seen[0].parts.len()), (2, 2));
@@ -513,6 +555,7 @@ mod tests {
         let after = After {
             stay: true,
             on: Some(build("1", &[])),
+            told: Some(build("3", &[])),
             now: build("1", &[]),
             kept: Some(kept),
             taken: None,

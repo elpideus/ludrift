@@ -23,7 +23,7 @@ pub use apps::{
     is_tool, manifest_dlc, user_apps,
 };
 pub use depot::{DepotFile, DepotFiles, Kind, depot_files, read_depot};
-pub use installed::{Installed, InstalledDepot, installed_build, with_build};
+pub use installed::{Installed, InstalledDepot, Told, installed_build, with_build};
 pub use launch_options::{
     launch_options, localconfig_path, running_app, set_launch_options, steam_running, with_wrapper,
     without_wrapper,

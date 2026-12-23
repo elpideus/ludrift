@@ -124,7 +124,7 @@ impl<'a> Overlay<'a> {
                 k,
                 Get {
                     depot: *depot,
-                    file: *f,
+                    file: f,
                 },
             ))
         })

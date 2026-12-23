@@ -7,6 +7,7 @@
 //! - [`db`]: the SQLite database and its schema.
 //! - [`queries`]: reading and changing it.
 //! - [`launch`]: starting games and tracking play sessions.
+//! - [`playtimes`]: how a game was played, and your edits of it.
 //! - [`model`]: what the actions take and return.
 
 pub mod art;
@@ -19,6 +20,7 @@ pub mod griddb;
 pub mod launch;
 pub mod model;
 pub mod own;
+pub mod playtimes;
 pub mod prefix;
 pub mod queries;
 pub mod report;
@@ -1411,6 +1413,7 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, i: NoteInput| set_field(cx, &i.game, || Field::Notes(i.notes)),
         ));
+        playtimes::register(r);
         r.action(action(
             "game.favorite",
             "Marks a game as a favourite (on=false to unmark).",

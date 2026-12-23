@@ -24,6 +24,7 @@ pub mod event;
 pub mod files;
 pub mod known;
 pub mod line;
+pub mod local;
 pub mod module;
 pub mod playing;
 pub mod prefs;

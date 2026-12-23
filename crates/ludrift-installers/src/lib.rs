@@ -11,6 +11,7 @@ mod msi_package;
 mod nullsoft;
 mod pe;
 pub mod programs;
+pub mod repack;
 
 use serde::{Deserialize, Serialize};
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -97,6 +98,9 @@ pub struct Look {
     pub kind: Kind,
     /// Ludrift can install it without its window.
     pub by_itself: bool,
+    /// Its own script unpacks the game, on its window ([`repack`]): the window opens with what was
+    /// chosen here.
+    pub repack: bool,
     /// The game's name, as far as the file tells.
     pub name: String,
     pub publisher: Option<String>,
@@ -109,6 +113,9 @@ pub struct Look {
     pub parts: Vec<Part>,
     /// The license installing it accepts.
     pub license: Option<String>,
+    /// What its shortcuts start, from the game's folder (`bin\\game.exe`): the game's programs.
+    #[serde(skip)]
+    pub starts: Vec<String>,
     /// The property of a Windows Installer package that takes the folder.
     #[serde(skip)]
     folder_property: Option<String>,
@@ -120,6 +127,7 @@ impl Look {
             file: file.to_path_buf(),
             kind,
             by_itself: kind.takes_a_folder(),
+            repack: false,
             name,
             publisher: None,
             version: None,
@@ -128,6 +136,7 @@ impl Look {
             language: None,
             parts: Vec::new(),
             license: None,
+            starts: Vec::new(),
             folder_property: None,
         }
     }
@@ -343,7 +352,8 @@ pub struct Command {
 }
 
 /// How to run an installer, into `folder` (its path as Windows sees it): by itself with the user's
-/// choices, or (`own_window`) with its own window, which then offers that folder.
+/// choices, or (`own_window`) with its own window, which then offers that folder. A repack's window
+/// has the choices made too.
 pub fn command(look: &Look, choices: &Choices, folder: &str, own_window: bool) -> Command {
     let own_window = own_window || !look.by_itself;
     let mut args = Vec::new();
@@ -353,6 +363,8 @@ pub fn command(look: &Look, choices: &Choices, folder: &str, own_window: bool) -
                 args.extend(
                     ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"].map(String::from),
                 );
+            }
+            if !own_window || look.repack {
                 args.extend(inno_setup::choices(look, choices));
             }
             args.push(format!("/DIR={folder}"));
@@ -544,6 +556,14 @@ mod tests {
         assert_eq!(run(&l, true).args, ["/DIR=Z:\\g\\X"]);
         assert_eq!(run(&l, false).args.last().unwrap(), "/DIR=Z:\\g\\X");
         assert_eq!(run(&l, false).args[0], "/VERYSILENT");
+        // a repack's window always opens, with the choices made
+        l.repack = true;
+        l.by_itself = false;
+        let same = ["/MERGETASKS=!desktopicon", "/DIR=Z:\\g\\X"];
+        assert_eq!(run(&l, false).args, same);
+        assert_eq!(run(&l, true).args, same);
+        l.repack = false;
+        l.by_itself = true;
         l.kind = Kind::Msi;
         l.folder_property = Some("INSTALLDIR".into());
         let c = run(&l, false);

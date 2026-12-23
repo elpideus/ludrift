@@ -15,6 +15,7 @@ add-game-tasks = Also
 add-game-own-window = Use its own installer
 add-game-own-window-about = Its window opens, and you go through it.
 add-game-its-window = Its own window opens. Go through it, then press Continue.
+add-game-repack = It's a repack: its own window opens, with these choices made. Go through it to the end, then press Continue.
 add-game-another = Another file…
 add-game-is-installer = It's an installer
 add-game-is-program = It's the game itself

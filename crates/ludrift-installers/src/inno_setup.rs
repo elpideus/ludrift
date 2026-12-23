@@ -1,7 +1,8 @@
 //! Installers made with Inno Setup (GOG's among them): what they offer is written in them.
 
-use crate::{Choices, Kind, Language, Look, Part, PartKind, pe, plain_text};
+use crate::{Choices, Kind, Language, Look, Part, PartKind, pe, plain_text, programs, repack};
 use inno::Inno;
+use inno::entry::RunFlags;
 use inno::header::HeaderFlags;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -33,6 +34,22 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
     let mut look = Look::new(file, Kind::Inno, String::new());
     // one that asks for a password is asked in its own window
     look.by_itself = !header.flags.contains(HeaderFlags::PASSWORD);
+    let files = inno.file_entries().iter();
+    if repack::is_one(files.filter_map(|f| f.destination())) {
+        look.repack = true;
+        look.by_itself = false;
+    }
+    let offered = inno.run_entries().iter();
+    look.starts = starts(
+        inno.icon_entries()
+            .iter()
+            .filter_map(|i| i.filename())
+            .chain(
+                offered
+                    .filter(|r| r.options().contains(RunFlags::POST_INSTALL))
+                    .filter_map(|r| r.name()),
+            ),
+    );
     look.languages = inno
         .languages()
         .iter()
@@ -287,6 +304,28 @@ fn is_for(wanted: &str, language: &str) -> bool {
         Some(yes) if words.peek().is_none() => yes,
         _ => true,
     }
+}
+
+/// The game's programs among what an installer's shortcuts and last page start (`{app}\\game.exe`),
+/// from the game's folder, in its order.
+fn starts<'a>(all: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for t in all {
+        let t = t.trim_matches('"').replace('/', "\\");
+        let inside = t
+            .get(..6)
+            .filter(|s| s.eq_ignore_ascii_case("{app}\\"))
+            .map(|_| t[6..].trim_start_matches('\\'));
+        let Some(rest) = inside.filter(|r| {
+            r.to_lowercase().ends_with(".exe") && !r.contains('{') && !programs::is_extra(r)
+        }) else {
+            continue;
+        };
+        if !found.iter().any(|f| f.eq_ignore_ascii_case(rest)) {
+            found.push(rest.to_string());
+        }
+    }
+    found
 }
 
 fn is_shortcut(id: &str) -> bool {
@@ -596,6 +635,24 @@ mod tests {
         };
         assert_eq!(told("en"), "/COMPONENTS=a");
         assert_eq!(told("ru"), "/COMPONENTS=a,b");
+    }
+
+    #[test]
+    fn shortcuts_tell_the_games_programs() {
+        let all = [
+            "{app}\\bf1.exe",
+            "{app}\\BF1.exe",
+            "\"{app}/bin\\editor.exe\"",
+            "{app}\\unins000.exe",
+            "{app}\\_Redist\\QuickSFV.exe",
+            "{app}\\_Redist\\check.exe",
+            "{app}\\manual.pdf",
+            "{app}\\{code:Which}.exe",
+            "{sys}\\cmd.exe",
+            "http://example.com",
+            "",
+        ];
+        assert_eq!(starts(all.into_iter()), ["bf1.exe", "bin\\editor.exe"]);
     }
 
     #[test]

@@ -1436,7 +1436,7 @@ impl Module for LibraryModule {
                 let summary = queries::info(&conn, id).map_err(failed)?.summary;
                 if let Some(build) = &i.runtime {
                     let copy = own::own_copy(&conn, id).map_err(failed)?;
-                    own::pick_runtime(cx, &copy, &summary.name, build).map_err(failed)?;
+                    own::pick_runtime(cx, &copy, &summary.name, Some(build)).map_err(failed)?;
                 }
                 changed(cx, Some(id));
                 Ok(summary)

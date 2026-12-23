@@ -599,8 +599,15 @@ pub fn add_custom(
     if name.is_empty() || program.trim().is_empty() {
         return Err("a game needs a name and a program".into());
     }
-    let game = new_custom(conn, name)?;
+    let game = match uninstalled_custom(conn, name)? {
+        Some(game) => {
+            crate::care::busy(game, name)?;
+            game
+        }
+        None => new_custom(conn, name)?,
+    };
     let own = own(conn, game)?.ok_or("it wasn't added")?;
+    set_installer(conn, &own.store_id, None)?;
     set_program(
         conn,
         &own.store_id,
@@ -611,6 +618,27 @@ pub fn add_custom(
     let folder = folder_of(Path::new(program));
     set_place(conn, &own.store_id, folder.as_deref(), None)?;
     Ok(game)
+}
+
+/// The game of your own with this name, when it was uninstalled: adding it again brings that one
+/// back, with its playtime and its settings. One whose drive isn't there is not uninstalled.
+pub fn uninstalled_custom(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    let Some(game) = db::game_called(conn, name).map_err(sql)? else {
+        return Ok(None);
+    };
+    let program: Option<String> = conn
+        .query_row(
+            "SELECT c.program FROM entries e JOIN custom c ON c.store_id = e.store_id
+             WHERE e.game = ?1 AND e.store = 'custom'
+             AND e.install_dir IS NULL AND c.folder IS NULL",
+            [game],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(sql)?;
+    Ok(program
+        .filter(|p| p.is_empty() || !is_there(Path::new(p)))
+        .map(|_| game))
 }
 
 /// A game of your own without a program yet. Returns its id.
@@ -743,10 +771,10 @@ pub fn set_size(conn: &Connection, store_id: &str, folder: &Path, size: u64) -> 
 }
 
 /// Keeps which installer one of your own games came in (JSON, [`crate::own::Installer`]).
-pub fn set_installer(conn: &Connection, store_id: &str, installer: &str) -> Result<()> {
+pub fn set_installer(conn: &Connection, store_id: &str, installer: Option<&str>) -> Result<()> {
     conn.execute(
         "UPDATE custom SET installer = ?2 WHERE store_id = ?1",
-        [store_id, installer],
+        params![store_id, installer],
     )
     .map(|_| ())
     .map_err(sql)
@@ -1262,6 +1290,23 @@ mod tests {
         assert_eq!(info(&conn, id).unwrap().copies[0].size_bytes, Some(6));
         remove_custom(&conn, id).unwrap();
         assert!(info(&conn, id).is_err());
+        // one that's there keeps its name; one that was uninstalled comes back as it was
+        let taken = add_custom(&conn, "other", "/bin/true", &[], None).unwrap_err();
+        assert!(taken.contains("already added"), "{taken}");
+        assert_eq!(uninstalled_custom(&conn, "Other").unwrap(), None);
+        let kept = store_id(other);
+        set_installer(&conn, &kept, Some("{}")).unwrap();
+        set_program(&conn, &kept, Path::new("/gone/other.exe"), &[], None).unwrap();
+        set_place(&conn, &kept, Some(Path::new("/gone")), None).unwrap();
+        // its drive may only be unplugged
+        assert_eq!(uninstalled_custom(&conn, "Other").unwrap(), None);
+        set_folder(&conn, &kept, None).unwrap();
+        assert_eq!(uninstalled_custom(&conn, "OTHER™").unwrap(), Some(other));
+        assert_eq!(uninstalled_custom(&conn, "Nobody").unwrap(), None);
+        let again = add_custom(&conn, "OTHER", "/bin/false", &[], None).unwrap();
+        assert_eq!((again, store_id(again)), (other, kept.clone()));
+        assert_eq!(installer(&conn, &kept).unwrap(), None);
+        assert!(info(&conn, other).unwrap().copies[0].installed);
         // a removed game's id isn't the next one's: its settings aren't either
         let removed = store_id(other);
         remove_custom(&conn, other).unwrap();

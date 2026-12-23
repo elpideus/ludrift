@@ -3225,7 +3225,11 @@ impl RenderOnce for MoreReviews {
         // the cursor last asked for: still the next one while that page is on its way (a new page
         // brings a new cursor, or none)
         let asked = window.use_keyed_state(("rv-asked", game as u64), cx, |_, _| None::<String>);
-        let coming = asked.read(cx).as_ref() == Some(&cursor);
+        // other reviews since (other filters): nothing is on its way, even if this cursor comes back
+        if asked.read(cx).as_ref().is_some_and(|c| *c != cursor) {
+            asked.update(cx, |asked, _| *asked = None);
+        }
+        let coming = asked.read(cx).is_some();
         div()
             .flex()
             .flex_col()

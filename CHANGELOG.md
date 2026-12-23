@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.3.2 - 2026-12-23
 
 - **Repacks install with their own window**, with the folder, language and parts picked in Ludrift. Their
   script needs that window: without it they stopped early.

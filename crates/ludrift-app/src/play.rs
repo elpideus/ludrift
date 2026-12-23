@@ -2,7 +2,7 @@
 //! The engine knows the play sessions (`game.playing`); the window adds what it just asked for and
 //! hasn't seen happen yet.
 
-use ludrift_core::playing::{Phase, Session};
+use ludrift_core::playing::{Look, Phase, Session};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
@@ -16,8 +16,8 @@ pub enum State {
     Working(&'static str, Option<f32>),
     /// Asked to start, not running yet.
     Starting,
-    /// Running since (Unix seconds).
-    Running(u64),
+    /// Running since (Unix seconds), and what its window does.
+    Running(u64, Look),
     /// Asked to stop, still running.
     Stopping,
     /// Closed; its saves sync and its launcher closes.
@@ -116,7 +116,7 @@ impl Play {
                     Some((what, far)) => State::Working(what, far),
                     None => State::Starting,
                 },
-                Phase::Running => State::Running(s.since),
+                Phase::Running => State::Running(s.since, s.look),
             };
         }
         if self.starting.contains(&game) {
@@ -173,9 +173,16 @@ impl Play {
     }
 }
 
-/// "Running", "Running · 12 min", "Running · 2 h 05 min".
-pub fn running_for(since: u64, now: u64) -> String {
+/// "Running", "Running · 12 min", "Running · 2 h 05 min"; or what its window does, when the game
+/// looks closed.
+pub fn running_for(since: u64, look: Look, now: u64) -> String {
     use crate::i18n::{t, tf};
+    match look {
+        Look::Fine => {}
+        Look::Minimised => return t("play-minimised").into(),
+        Look::Stuck => return t("play-stuck").into(),
+        Look::Gone => return t("play-gone").into(),
+    }
     match now.saturating_sub(since) / 60 {
         0 => t("play-running").into(),
         m if m < 60 => tf("play-running-minutes", &[("minutes", m.into())]),
@@ -214,7 +221,13 @@ mod tests {
         assert!(p.told(vec![session(1, Phase::Starting)]));
         assert_eq!(p.of(1, None), State::Starting);
         p.told(vec![session(1, Phase::Running)]);
-        assert_eq!(p.of(1, None), State::Running(100));
+        assert_eq!(p.of(1, None), State::Running(100, Look::Fine));
+        let stuck = Session {
+            look: Look::Stuck,
+            ..session(1, Phase::Running)
+        };
+        assert!(p.told(vec![stuck]));
+        assert_eq!(p.of(1, None), State::Running(100, Look::Stuck));
         p.stopped(1);
         assert_eq!(p.of(1, None), State::Stopping);
         p.told(vec![session(1, Phase::Ending)]);
@@ -223,7 +236,7 @@ mod tests {
         assert_eq!(p.of(1, None), State::Idle);
         // Stop was for that session: the next one runs
         p.told(vec![session(1, Phase::Running)]);
-        assert_eq!(p.of(1, None), State::Running(100));
+        assert_eq!(p.of(1, None), State::Running(100, Look::Fine));
         p.working(2, Some("update"));
         assert_eq!(p.of(2, None), State::Working("update", None));
         assert_eq!(
@@ -236,8 +249,11 @@ mod tests {
 
     #[test]
     fn times_running() {
-        assert_eq!(running_for(100, 130), "Running");
-        assert_eq!(running_for(0, 12 * 60), "Running · 12 min");
-        assert_eq!(running_for(0, 125 * 60), "Running · 2 h 05 min");
+        let fine = |since, now| running_for(since, Look::Fine, now);
+        assert_eq!(fine(100, 130), "Running");
+        assert_eq!(fine(0, 12 * 60), "Running · 12 min");
+        assert_eq!(fine(0, 125 * 60), "Running · 2 h 05 min");
+        let minimised = running_for(0, Look::Minimised, 12 * 60);
+        assert_eq!(minimised, "Running · minimised");
     }
 }

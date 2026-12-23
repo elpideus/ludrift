@@ -21,6 +21,7 @@ use gpui_kit::{
     relative,
 };
 use ludrift_core::GameDetails;
+use ludrift_core::playing::Look;
 use std::path::PathBuf;
 
 /// The Library page: the library column on the left, the selected game's details on the right
@@ -1115,7 +1116,7 @@ fn play_bar(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let played = match (state, game.last_played) {
-        (State::Running(since), _) => crate::play::running_for(*since, now),
+        (State::Running(since, look), _) => crate::play::running_for(*since, *look, now),
         // opened, but not for a minute yet
         (_, Some(at)) if game.playtime_minutes == 0 => {
             tf("pages-last-played", &[("date", data::date(at).into())])
@@ -1147,7 +1148,7 @@ fn play_bar(
                 .when_some(play_focus, |b, f| b.track_focus(f))
                 // Play invites; Stop doesn't
                 .map(|b| match state {
-                    State::Running(_) => b.outline(),
+                    State::Running(..) => b.outline(),
                     _ => b.primary(),
                 })
                 .large()
@@ -1157,7 +1158,7 @@ fn play_bar(
                     State::Idle => b
                         .icon(Icon::new(Lucide::Download))
                         .label(t("pages-install")),
-                    State::Running(_) => {
+                    State::Running(..) => {
                         b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop"))
                     }
                     State::Working("installer", _) => b
@@ -1192,7 +1193,7 @@ fn play_bar(
                             State::Working("paused", _) => l.in_line(id, "downloads.resume", cx),
                             State::Idle if installed => l.launch(id, cx),
                             State::Idle => l.install(id, cx),
-                            State::Running(_) => {
+                            State::Running(..) => {
                                 // Ludrift asks first: unsaved progress goes
                                 l.confirm_stop = Some(id);
                                 cx.notify();
@@ -1321,7 +1322,8 @@ fn play_bar(
                 .min_w_0()
                 .text_sm()
                 .text_color(match state {
-                    State::Running(_) => theme::accent(),
+                    State::Running(_, Look::Stuck | Look::Gone) => theme::warning(),
+                    State::Running(..) => theme::accent(),
                     _ => theme::text_dim(),
                 })
                 .truncate()

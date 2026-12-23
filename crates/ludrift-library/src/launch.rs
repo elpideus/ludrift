@@ -354,18 +354,46 @@ fn run(
     let mut asked: Option<std::time::Instant> = None;
     // from when the game runs until it closes (its saves may still sync then)
     let mut gaming: Option<crate::gaming::Gaming> = None;
+    let mut window: Option<crate::window::Watch> = None;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
         match (mark.told() == playing::Phase::Running, &mut gaming) {
-            (true, None) => gaming = Some(crate::gaming::Gaming::start(name)),
+            (true, None) => {
+                gaming = Some(crate::gaming::Gaming::start(name));
+                let steam = steam.then(|| copy.store_id.clone());
+                window = Some(crate::window::Watch::start(std::process::id(), steam));
+            }
             (true, Some(g)) => {
                 if let Some(held) = g.tick(steam.then_some(copy.store_id.as_str())) {
                     runs::note(log, &held);
                 }
             }
-            (false, g) => *g = None,
+            (false, g) => {
+                *g = None;
+                window = None;
+            }
+        }
+        for news in window.iter().flat_map(|w| w.news()) {
+            mark.looks(news.look);
+            cx.emit(Event::new(
+                "game.window",
+                serde_json::json!({ "game": game, "look": news.look }),
+            ));
+            // one that looks closed: whoever plays may not know it still runs
+            if news.unseen && !mark.stop_asked() {
+                runs::note(log, news.why());
+                cx.emit(
+                    ludrift_core::Notification {
+                        title: format!("{name} is still running"),
+                        body: format!("{} Stop it on its page.", news.why()),
+                        game: Some(format!("{}:{}", copy.store, copy.store_id)),
+                        group: Some(format!("window:{game}")),
+                    }
+                    .event(),
+                );
+            }
         }
         if !steam && mark.stop_asked() {
             match asked {

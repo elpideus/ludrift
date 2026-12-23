@@ -23,6 +23,8 @@ image = { version = "0.25", default-features = false, features = ["png", "ico", 
 # the performance profile, Do Not Disturb and GameMode while a game runs (the same zbus as the
 # window's)
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+# a running game's window: minimised, or not answering (the same x11rb as the window's)
+x11rb = "0.13.2"
 
 [dev-dependencies]
 tempfile.workspace = true

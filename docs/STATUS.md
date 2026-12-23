@@ -155,6 +155,12 @@
   game plays. Checked live: the icon registered with Plasma's tray; with the window closed
   Ludrift stayed; a click on the icon opened the window; Quit ended it and took the icon away; a
   copy started for a notification showed its icon and left after 31 s.
+- **A game that looks closed but still runs is told** (`crates/ludrift-library/src/window.rs`): the tracker
+  looks at the game's X11 window every 2 s and asks whether it answers (`_NET_WM_PING`, as desktops
+  do). The game's page says minimised, not responding (15 s without an answer) or no window (30 s
+  without one); a notice comes 15 s later when something else is in front. Nothing is known of
+  Wayland windows and of games inside Gamescope. Checked on a private KWin with a real Wine window
+  and with a whole play session, hung with SIGSTOP; not yet with a game that hangs by itself.
 - **Questions reach you with the window closed** (or behind a game): an AI's change to allow, an
   install's license to accept. The program holds them; a toast tells, its click opens the question.
 - **The Play button follows the game:** Play, Starting… (it can be called off: Steam may fetch an
@@ -597,7 +603,7 @@
 
 ## Checks
 
-530 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+535 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. With the graphics card busy, the tests also

@@ -29,6 +29,7 @@ mod sound;
 pub mod sync;
 pub mod umu;
 pub mod ways;
+mod window;
 
 use ludrift_core::{
     ActionError, Context, Event, GameDetails, Known, Module, ModuleInfo, NoInput, Registrar,

@@ -789,7 +789,7 @@ fn installers_shape() -> AnyElement {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(18.))
+            .h(px(20.))
             .child(fade::bone().size(px(16.)).flex_none().rounded_sm())
             .child(fade::bone().h(px(11.)).w(relative(wide)).rounded_sm())
             .child(div().flex_1())
@@ -804,6 +804,8 @@ fn installers_shape() -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_2()
+                // (the list keeps room for its scrollbar)
+                .pr_3()
                 .children([0.45, 0.35, 0.5].map(row)),
         )
         .child(

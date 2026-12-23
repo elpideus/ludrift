@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.6 - 2026-12-23
 
 - **Play asks about a game's license** when you haven't accepted it in Ludrift yet: a game moved in from
   another Steam, or one whose license is new. Such games didn't start before ("asks to accept a license").

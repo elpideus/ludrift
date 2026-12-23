@@ -8,6 +8,8 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   tells how much it takes. One that another game uses always stays.
 - **An installer's parts show in one language**, the one picked. Those with a list for each language showed
   all of them at once.
+- **An installer's parts are ticked as it has them**, and just what's ticked is installed. Some showed as off,
+  and were installed all the same.
 
 ## 0.3.0 - 2026-12-23
 

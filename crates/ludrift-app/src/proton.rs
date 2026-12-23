@@ -5,6 +5,7 @@
 
 use crate::controls;
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -139,10 +140,12 @@ fn medal_tag(tier: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// A small outlined chip with an icon.
-fn chip(icon: Lucide, text: impl Into<SharedString>, tint: Rgba) -> AnyElement {
+/// A small outlined chip with an icon. Words too long for its row are cut, and told on resting on
+/// them.
+fn chip(id: String, icon: Lucide, text: impl Into<SharedString>, tint: Rgba) -> AnyElement {
     div()
         .flex_none()
+        .max_w_full()
         .flex()
         .items_center()
         .gap_1()
@@ -154,7 +157,7 @@ fn chip(icon: Lucide, text: impl Into<SharedString>, tint: Rgba) -> AnyElement {
         .text_xs()
         .text_color(tint)
         .child(Icon::new(icon).xsmall())
-        .child(text.into())
+        .child(controls::line(SharedString::from(id), text))
         .into_any_element()
 }
 
@@ -198,6 +201,7 @@ fn device_name(device: Option<&str>) -> Option<(Lucide, &'static str)> {
 
 /// One player's report.
 fn report(i: usize, r: &ProtonReport) -> AnyElement {
+    let id = |what: &str| format!("proton-{i}-{what}");
     let mut top = div()
         .flex()
         .flex_wrap()
@@ -211,16 +215,20 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                 .child(data::date(r.at)),
         );
     if let Some((icon, name)) = device_name(r.device.as_deref()) {
-        top = top.child(chip(icon, name, theme::text_dim()));
+        top = top.child(chip(id("device"), icon, name, theme::text_dim()));
     }
     if let Some(p) = &r.proton {
-        top = top.child(chip(Lucide::Atom, p.clone(), theme::text()));
+        top = top.child(chip(id("build"), Lucide::Atom, p.clone(), theme::text()));
     }
-    top = match r.works_out_of_the_box {
-        Some(true) => top.child(chip(Lucide::BadgeCheck, t("proton-as-is"), theme::accent())),
-        Some(false) => top.child(chip(Lucide::Wrench, t("proton-tweaked"), theme::warning())),
-        None => top,
-    };
+    let works = r.works_out_of_the_box.map(|as_is| {
+        let (icon, what, tint) = if as_is {
+            (Lucide::BadgeCheck, t("proton-as-is"), theme::accent())
+        } else {
+            (Lucide::Wrench, t("proton-tweaked"), theme::warning())
+        };
+        chip(id("works"), icon, what, tint)
+    });
+    top = top.children(works);
     let options = r.launch_options.clone().filter(|o| !o.trim().is_empty());
     let launch = options.map(|o| {
         let copied = o.clone();
@@ -259,14 +267,27 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
     let changes: Vec<AnyElement> = r
         .tweaks
         .iter()
-        .map(|w| chip(Lucide::Wrench, w.clone(), theme::text_dim()))
-        .chain(r.faults.iter().map(|f| {
+        .enumerate()
+        .map(|(n, w)| {
+            chip(
+                id(&format!("tweak-{n}")),
+                Lucide::Wrench,
+                w.clone(),
+                theme::text_dim(),
+            )
+        })
+        .chain(r.faults.iter().enumerate().map(|(n, f)| {
             let what = if f.details.is_empty() {
                 f.topic.clone()
             } else {
                 format!("{}: {}", f.topic, f.details.join(", "))
             };
-            chip(Lucide::TriangleAlert, what, theme::warning())
+            chip(
+                id(&format!("fault-{n}")),
+                Lucide::TriangleAlert,
+                what,
+                theme::warning(),
+            )
         }))
         .collect();
     let notes: Vec<AnyElement> = r
@@ -335,6 +356,39 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
         .into_any_element()
 }
 
+/// A report while the first ones are on their way: its labels, its words, its hardware.
+fn report_shape() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_3()
+        .rounded_xl()
+        .bg(theme::card())
+        .border_1()
+        .border_color(theme::edge())
+        .child(
+            div().flex().gap_1p5().children(
+                [68., 74., 160.]
+                    .map(|w: f32| fade::bone().w(px(w)).h(px(23.)).flex_none().rounded_full()),
+            ),
+        )
+        .child(fade::lines(&[0.45]))
+        .child(fade::lines(&[0.15, 0.35]))
+        .child(fade::lines(&[0.7]))
+        .into_any_element()
+}
+
+/// The list while its first page is on its way.
+fn reports_shape() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children((0..4).map(|_| report_shape()))
+        .into_any_element()
+}
+
 /// A filter as a pill: its words and how many it lets through.
 fn pill(
     id: &'static str,
@@ -357,6 +411,7 @@ fn pill(
         .text_xs()
         .text_color(if on { theme::accent() } else { theme::text() })
         .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
         .child(format!("{label} {count}"))
         .on_click(cx.listener(move |this, _, _, cx| {
             click(this, cx);
@@ -379,6 +434,8 @@ impl Render for ProtonDb {
         let summary = self.found.as_ref().and_then(|f| f.summary.clone());
         let more = self.found.as_ref().is_some_and(|f| f.more);
         let page = self.found.as_ref().map_or(0, |f| f.page);
+        // the first page: shapes stand for what comes
+        let first = self.loading && self.found.is_none();
 
         let header = div()
             .flex()
@@ -454,6 +511,14 @@ impl Render for ProtonDb {
                             ],
                         )),
                 )
+                .into_any_element()
+        });
+        let summary = crate::shapes::arriving("proton-summary", first, summary, || {
+            fade::bone()
+                .w_full()
+                .h(px(52.))
+                .rounded_xl()
+                .into_any_element()
         });
 
         let filters = div()
@@ -515,17 +580,9 @@ impl Render for ProtonDb {
                     .into_any_element(),
             );
         }
-        if self.loading {
-            list.push(
-                div()
-                    .py_4()
-                    .flex()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(theme::text_dim())
-                    .child(t("proton-loading"))
-                    .into_any_element(),
-            );
+        if self.loading && !first {
+            // the next page, on its way
+            list.push(report_shape());
         } else if more {
             list.push(
                 div()
@@ -541,6 +598,13 @@ impl Render for ProtonDb {
                     .into_any_element(),
             );
         }
+
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(list)
+            .into_any_element();
 
         div()
             .absolute()
@@ -586,7 +650,14 @@ impl Render for ProtonDb {
                             .flex_col()
                             .gap_2()
                             .pr_2()
-                            .children(list),
+                            .child(
+                                fade::swap(
+                                    "proton-reports",
+                                    (!first).then_some(list),
+                                    reports_shape,
+                                )
+                                .flex_none(),
+                            ),
                     ),
             )
     }

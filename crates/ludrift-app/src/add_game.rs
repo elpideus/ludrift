@@ -6,6 +6,7 @@
 
 use crate::controls::{self, Off as _};
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
@@ -14,7 +15,7 @@ use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -99,8 +100,10 @@ pub struct Added(pub i64);
 enum Step {
     /// No file yet.
     Choose,
-    /// Ludrift looks at it.
-    Reading,
+    /// Ludrift looks at it; `programs`: for the programs of a game it has.
+    Reading {
+        programs: bool,
+    },
     /// A program, added as it is.
     Program(Look),
     Installer(Look),
@@ -118,6 +121,9 @@ enum Step {
         picked: Option<PathBuf>,
     },
 }
+
+/// The room beside a setting's name: as wide as a dropdown gets.
+const FIELD: f32 = 406.;
 
 /// The dialog.
 pub struct AddGame {
@@ -198,7 +204,8 @@ impl AddGame {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AddGame {
-        let dialog = AddGame::at(engine, jobs, Step::Reading, window, cx);
+        let step = Step::Reading { programs: true };
+        let dialog = AddGame::at(engine, jobs, step, window, cx);
         dialog.ask(
             "game.programs",
             json!({ "game": format!("#{game}") }),
@@ -344,7 +351,7 @@ impl AddGame {
 
     /// Looks at a file: what it is decides what's asked next.
     fn look(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.step = Step::Reading;
+        self.step = Step::Reading { programs: false };
         self.error = None;
         self.ask(
             "installer.look",
@@ -585,25 +592,26 @@ impl AddGame {
                 .outline()
                 .small()
                 .dropdown_caret(true)
-                .label(label)
+                .max_w(px(FIELD))
+                .accessibility_label(label.clone())
+                .child(controls::line("add-game-proton-name", label))
                 .dropdown_menu(move |mut menu, _, _| {
                     for build in std::iter::once(None).chain(builds.iter().cloned().map(Some)) {
                         let entity = entity.clone();
                         let words = build
                             .clone()
                             .unwrap_or_else(|| t("add-game-proton-default").into());
-                        menu =
-                            menu.item(PopupMenuItem::new(words).checked(build == picked).on_click(
-                                move |_, _, cx| {
-                                    let build = build.clone();
-                                    entity
-                                        .update(cx, |this, cx| {
-                                            this.runtime = build;
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                },
-                            ));
+                        menu = menu.item(controls::menu_choice(words, build == picked).on_click(
+                            move |_, _, cx| {
+                                let build = build.clone();
+                                entity
+                                    .update(cx, |this, cx| {
+                                        this.runtime = build;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            },
+                        ));
                     }
                     menu
                 })
@@ -642,13 +650,14 @@ impl AddGame {
                 .outline()
                 .small()
                 .dropdown_caret(true)
-                .label(label)
+                .max_w(px(FIELD))
+                .accessibility_label(label.clone())
+                .child(controls::line("add-game-library-name", label).path())
                 .dropdown_menu(move |mut menu, _, _| {
                     for (folder, words) in &choices {
                         let (entity, folder) = (entity.clone(), folder.clone());
                         menu = menu.item(
-                            PopupMenuItem::new(words.clone())
-                                .checked(Some(&folder) == picked.as_ref())
+                            controls::menu_choice(words.clone(), Some(&folder) == picked.as_ref())
                                 .on_click(move |_, _, cx| {
                                     let folder = folder.clone();
                                     entity
@@ -691,8 +700,7 @@ impl AddGame {
                     for l in &languages {
                         let (entity, id) = (entity.clone(), l.id.clone());
                         menu = menu.item(
-                            PopupMenuItem::new(l.name.clone())
-                                .checked(Some(&id) == picked.as_ref())
+                            controls::menu_choice(l.name.clone(), Some(&id) == picked.as_ref())
                                 .on_click(move |_, _, cx| {
                                     let id = id.clone();
                                     entity
@@ -909,14 +917,13 @@ impl AddGame {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().truncate().child(p.name.clone()))
+                        .child(controls::line("name", p.name.clone()).text_sm())
                         .child(
-                            div()
+                            controls::line("path", shown)
+                                .path()
                                 .text_xs()
                                 .font_family(theme::mono_font())
-                                .text_color(theme::text_dim())
-                                .truncate()
-                                .child(shown),
+                                .text_color(theme::text_dim()),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -963,7 +970,9 @@ impl AddGame {
         let row = div().flex().items_center().gap_2();
         let gap = || div().flex_1();
         match &self.step {
-            Step::Choose | Step::Reading => row.child(gap()).child(close(t("add-game-cancel"))),
+            Step::Choose | Step::Reading { .. } => {
+                row.child(gap()).child(close(t("add-game-cancel")))
+            }
             Step::Program(look) | Step::Installer(look) => {
                 let installs = matches!(self.step, Step::Installer(_));
                 // Ludrift only guesses about the installers it doesn't know
@@ -1061,19 +1070,9 @@ impl Render for AddGame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.step.clone();
         let mut window_open = false;
-        let (title, mut body) = match &step {
+        let (title, body) = match &step {
             Step::Choose => (t("add-game-title").to_string(), self.choose(cx)),
-            Step::Reading => (
-                t("add-game-title").to_string(),
-                vec![
-                    div()
-                        .flex()
-                        .justify_center()
-                        .py_8()
-                        .child(Spinner::new().color(theme::text_dim().into()))
-                        .into_any_element(),
-                ],
-            ),
+            Step::Reading { .. } => (t("add-game-title").to_string(), Vec::new()),
             Step::Program(look) => {
                 let mut body = vec![dim(file_name(&look.file)), self.name_line()];
                 if look.kind != "linux" {
@@ -1097,9 +1096,49 @@ impl Render for AddGame {
                 self.which(programs, picked.as_ref(), cx),
             ),
         };
+        let content = (!matches!(step, Step::Reading { .. })).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(body)
+                .into_any_element()
+        });
+        let programs = step == Step::Reading { programs: true };
+        let arriving = fade::swap("add-game-body", content, move || reading_shape(programs));
+        let mut body = vec![arriving.into_any_element()];
         body.extend(crate::downloads::error_line(self.error.as_ref()));
         modal(540., title, body, self.buttons(window_open, cx))
     }
+}
+
+/// What stands while Ludrift looks: a line, then the settings of a new game, or the programs of
+/// one it has.
+fn reading_shape(programs: bool) -> AnyElement {
+    let text = |width: f32| fade::bone().w(px(width)).h(px(11.)).rounded_sm();
+    let rows = (0..2).map(|_| match programs {
+        true => fade::bone().w_full().h(px(60.)).into_any_element(),
+        false => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().w(px(84.)).flex_none().child(text(44.)))
+            .child(fade::bone().flex_1().h(px(24.)))
+            .into_any_element(),
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().flex().items_center().h(px(18.)).child(text(260.)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .map(|d| if programs { d.gap_2() } else { d.gap_3() })
+                .children(rows),
+        )
+        .into_any_element()
 }
 
 fn dim(text: impl Into<SharedString>) -> AnyElement {

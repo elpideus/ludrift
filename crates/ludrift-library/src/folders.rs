@@ -75,7 +75,7 @@ fn nearest(folder: &Path) -> &Path {
 }
 
 /// The library offered first: the one the last game went into, else the main one.
-fn preferred(prefs: &Prefs) -> PathBuf {
+pub fn preferred(prefs: &Prefs) -> PathBuf {
     let all = prefs.library_folders();
     prefs
         .install_to

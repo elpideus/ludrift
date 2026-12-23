@@ -2,6 +2,14 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Play asks about a game's license** when you haven't accepted it in Ludrift yet: a game moved in from
+  another Steam, or one whose license is new. Such games didn't start before ("asks to accept a license").
+- **Moving games in uses the library you have on that drive.** It made a second Ludrift folder there
+  before. Games Ludrift already has are left out.
+- **Moves are instant on a drive mounted in two places**, between your libraries too: nothing is copied.
+
 ## 0.2.5 - 2026-12-23
 
 - **Epic games get their info**: description, pictures, trailers, requirements, reviews and news, found

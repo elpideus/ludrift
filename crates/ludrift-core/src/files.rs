@@ -6,6 +6,7 @@ use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The room on the drive a folder is on, in bytes: free for the user, and in all.
@@ -66,10 +67,63 @@ impl Moved {
         let done = if self.copied {
             fs::remove_dir_all(&self.to)
         } else {
-            fs::rename(&self.to, &self.from)
+            rename(&self.to, &self.from)
         };
         done.map_err(|e| format!("{}: {e}", self.to.display()))
     }
+}
+
+/// Renames, also between two places one drive is mounted at: Linux only renames inside one mount.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let e = match fs::rename(from, to) {
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => e,
+        done => return done,
+    };
+    match fs::read_to_string("/proc/self/mountinfo")
+        .ok()
+        .and_then(|mounts| in_mount_of(&mounts, from, to))
+    {
+        Some(to) => fs::rename(from, to),
+        None => Err(e),
+    }
+}
+
+/// `to` as seen through the mount `from` is on, when that mount shows its folder too.
+fn in_mount_of(mounts: &str, from: &Path, to: &Path) -> Option<PathBuf> {
+    let real = |p: &Path| Some(fs::canonicalize(p.parent()?).ok()?.join(p.file_name()?));
+    let seen = same_mount(mounts, &real(from)?, &real(to)?)?;
+    let folder = |p: &Path| fs::metadata(p.parent()?).ok().map(|m| (m.dev(), m.ino()));
+    (folder(&seen)? == folder(to)?).then_some(seen)
+}
+
+/// `to`'s path through `from`'s mount, from `/proc/self/mountinfo`.
+fn same_mount(mounts: &str, from: &Path, to: &Path) -> Option<PathBuf> {
+    // (the file system, the folder of it that's mounted, where)
+    let mounts: Vec<(&str, PathBuf, PathBuf)> = mounts
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ').skip(2);
+            let path = |p: &str| {
+                PathBuf::from(
+                    p.replace("\\040", " ")
+                        .replace("\\011", "\t")
+                        .replace("\\012", "\n")
+                        .replace("\\134", "\\"),
+                )
+            };
+            Some((w.next()?, path(w.next()?), path(w.next()?)))
+        })
+        .collect();
+    // the innermost mount, the last one made there
+    let of = |p: &Path| {
+        mounts
+            .iter()
+            .filter(|(_, _, at)| p.starts_with(at))
+            .max_by_key(|(_, _, at)| at.components().count())
+    };
+    let ((a, a_root, a_at), (b, b_root, b_at)) = (of(from)?, of(to)?);
+    let inside = b_root.join(to.strip_prefix(b_at).ok()?);
+    (a == b).then_some(a_at.join(inside.strip_prefix(a_root).ok()?))
 }
 
 /// Puts the folder `from` at `to` (which mustn't exist): at once on the same drive, else by copying
@@ -86,7 +140,7 @@ pub fn move_folder(from: &Path, to: &Path, progress: &Progress) -> Result<Moved,
         to: to.into(),
         copied,
     };
-    match fs::rename(from, to) {
+    match rename(from, to) {
         Ok(()) => return Ok(moved(false)),
         Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
         Err(e) => return Err(told(from, e)),
@@ -347,6 +401,33 @@ mod tests {
         fs::create_dir_all(&b).unwrap();
         assert!(move_folder(&a, &b, &p).is_err());
         assert!(a.exists());
+    }
+
+    #[test]
+    fn one_drive_mounted_in_two_places() {
+        let mounts = "42 1 0:36 /@ / rw - btrfs /dev/a rw\n\
+            67 42 0:36 /@home /home rw - btrfs /dev/a rw\n\
+            271 42 0:59 / /mnt/Storage rw - btrfs /dev/b rw\n\
+            313 52 0:59 / /run/media/me/Storage\\040Drive rw - btrfs /dev/b rw\n\
+            314 42 0:59 /Documents /home/me/Documents rw - btrfs /dev/b rw\n";
+        let seen = |from: &str, to: &str| same_mount(mounts, Path::new(from), Path::new(to));
+        assert_eq!(
+            seen(
+                "/mnt/Storage/Games/Steam/steamapps/common/Game",
+                "/run/media/me/Storage Drive/Ludrift/PC_Games/Game"
+            ),
+            Some("/mnt/Storage/Ludrift/PC_Games/Game".into())
+        );
+        assert_eq!(
+            seen("/mnt/Storage/Game", "/home/me/Documents/Game"),
+            Some("/mnt/Storage/Documents/Game".into())
+        );
+        // a mount of one folder doesn't show the rest of its drive
+        assert_eq!(
+            seen("/home/me/Documents/Game", "/mnt/Storage/Games/Game"),
+            None
+        );
+        assert_eq!(seen("/mnt/Storage/Game", "/home/me/Games/Game"), None);
     }
 
     #[test]

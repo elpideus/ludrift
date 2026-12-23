@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// A question an install waits on (event `install.question`).
+/// A question an install or a start waits on (event `install.question`).
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct InstallQuestion {
     pub id: u64,

@@ -47,7 +47,7 @@ shell-cancel = Cancel
 shell-license-unread =
     The license text couldn't be loaded. Read it at:
     { $url }
-shell-license-asks = { $game } asks you to accept this before installing.
+shell-license-asks = { $game } asks you to accept this first.
 shell-decline = Decline
 shell-accept = Accept
 shell-ai-request = AI request

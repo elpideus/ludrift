@@ -55,6 +55,14 @@ impl Events {
             .unwrap_or_else(|e| e.into_inner())
             .push((topic.to_string(), listener));
     }
+
+    pub(crate) fn heard(&self, topic: &str) -> bool {
+        self.listeners
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(pattern, _)| pattern == topic)
+    }
 }
 
 /// Something Ludrift tells the user now (a friend's message, an achievement, a finished download):

@@ -226,23 +226,35 @@ pub struct UserApp {
     pub last_played: Option<u64>,
 }
 
+/// The signed-in user's `localconfig.vdf`.
+fn local_config(steam_root: &Path) -> Option<Vdf> {
+    let path = steam_root
+        .join("userdata")
+        .join(active_user(steam_root)?.to_string())
+        .join("config/localconfig.vdf");
+    Some(Vdf::parse(&std::fs::read_to_string(path).ok()?))
+}
+
+/// Where their games are in it.
+const LOCAL_APPS: &[&str] = &["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"];
+
+/// The version of one of a game's licenses (`<app>_eula_<n>`) the signed-in user accepted in this
+/// Steam.
+pub fn accepted_license(steam_root: &Path, app: u64, license: &str) -> Option<u64> {
+    local_config(steam_root)?
+        .path(LOCAL_APPS)?
+        .path(&[&app.to_string(), license])?
+        .str()?
+        .parse()
+        .ok()
+}
+
 /// Playtime and last-played time of every game the signed-in user has played, from their
 /// `localconfig.vdf`.
 pub fn user_apps(steam_root: &Path) -> HashMap<u64, UserApp> {
     let mut out = HashMap::new();
-    let Some(user) = active_user(steam_root) else {
-        return out;
-    };
-    let path = steam_root
-        .join("userdata")
-        .join(user.to_string())
-        .join("config/localconfig.vdf");
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let vdf = Vdf::parse(&text);
-    let Some(apps) = vdf.path(&["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"])
-    else {
+    let vdf = local_config(steam_root);
+    let Some(apps) = vdf.as_ref().and_then(|v| v.path(LOCAL_APPS)) else {
         return out;
     };
     for (id, app) in apps.entries() {
@@ -432,7 +444,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write(
             &root.path().join("userdata/42/config/localconfig.vdf"),
-            "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"46500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"95\"\n\t\t\t\t\t}\n\t\t\t\t\t\"7\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+            "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"46500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"46500_eula_0\"\t\t\"3\"\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"95\"\n\t\t\t\t\t}\n\t\t\t\t\t\"7\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
         );
         // with no registry.vdf for this fake root, the most recently written localconfig wins
         assert_eq!(most_recent_user(root.path()), Some(42));
@@ -456,6 +468,11 @@ mod tests {
             })
         );
         assert!(!apps.contains_key(&7), "apps never played are left out");
+        let license = |app| accepted_license(root.path(), app, &format!("{app}_eula_0"));
+        assert_eq!(
+            (license(46500), license(7), license(1)),
+            (Some(3), None, None)
+        );
     }
 
     #[test]

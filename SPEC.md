@@ -167,7 +167,7 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **Ludrift's own files** (settings, library database, image cache) go in the standard hidden folders:
   `~/.config/ludrift`, `~/.local/share/ludrift`, `~/.cache/ludrift`. Ludrift starts even when a games
   drive isn't mounted.
-- **Moving games in:** by default a game moves into the Ludrift folder **on the same drive**, which is
+- **Moving games in:** by default a game moves into the Ludrift library **on the same drive**, which is
   instant (a rename, no copying). The user can pick another drive instead, for example to move games off
   an external drive. That's a real copy, so Ludrift shows the time and space needed first.
 - **Folder names have no spaces** (`PC_Games`). Some scripts and Wine tools trip on spaces. Game folder

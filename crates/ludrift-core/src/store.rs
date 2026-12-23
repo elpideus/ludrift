@@ -368,6 +368,11 @@ pub trait Store: Send + Sync {
     fn launch_way(&self, id: &str, _way: &str) -> Result<LaunchCommand, String> {
         self.launch(id)
     }
+    /// Before a game starts: what the user has to accept first (a license they haven't seen in
+    /// Ludrift), put to them with `ask` as in [`Store::install`]. An error keeps it from starting.
+    fn before_start(&self, _id: &str, _ask: &dyn Fn(&Question) -> bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Something has to run once in an installed Windows game's folder ("prefix") before it starts
     /// there ([`Store::setup`]): what tells one time from another (the game's build). `None`: nothing.
     /// `prepared`: the prefix has Visual C++ and DirectX already.

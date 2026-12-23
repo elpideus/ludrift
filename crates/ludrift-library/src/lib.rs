@@ -1136,7 +1136,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "install.answer",
-            "Answers a question an install waits on: accepts or declines a game's license.",
+            "Answers a question an install or a start waits on: accepts or declines a game's license.",
             Safety::NeverForAi,
             |_, a: AnswerInput| launch::answer(a.id, a.accept).map_err(failed),
         ));

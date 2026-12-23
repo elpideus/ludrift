@@ -172,17 +172,14 @@ pub fn overlay(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
+                                controls::line("title", w.video.title.clone())
                                     .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(w.video.title.clone()),
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                div()
+                                controls::line("channel", w.video.channel.clone())
                                     .text_xs()
-                                    .text_color(gpui_kit::rgb(0xb0b0b0))
-                                    .child(w.video.channel.clone()),
+                                    .text_color(gpui_kit::rgb(0xb0b0b0)),
                             ),
                     )
                     .child(div().flex_1())

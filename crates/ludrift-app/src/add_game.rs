@@ -64,6 +64,8 @@ pub struct Part {
     /// `component` or `task`.
     pub kind: String,
     pub name: String,
+    /// The installer's languages it shows in; none: all of them.
+    pub languages: Vec<String>,
     pub level: u32,
     pub on: bool,
     pub fixed: bool,
@@ -690,9 +692,11 @@ impl AddGame {
         ))
     }
 
-    /// The parts it lets one choose: what it installs, and what it does besides.
+    /// The parts it lets one choose, in the picked language: what it installs, and what it does
+    /// besides.
     fn parts(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if look.parts.is_empty() {
+        let parts = parts_in(look, self.language.as_ref());
+        if parts.is_empty() {
             return None;
         }
         let mut rows = Vec::new();
@@ -700,15 +704,11 @@ impl AddGame {
             ("component", t("add-game-parts")),
             ("task", t("add-game-tasks")),
         ] {
-            let mut some = look
-                .parts
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.kind == kind);
+            let mut some = parts.iter().enumerate().filter(|(_, p)| p.kind == kind);
             let Some(first) = some.next() else { continue };
             rows.push(dim(heading));
             for (n, p) in std::iter::once(first).chain(some) {
-                let all = look.parts.clone();
+                let all = parts.clone();
                 rows.push(
                     div()
                         .pl(px(16. * p.level as f32))
@@ -1156,6 +1156,13 @@ fn short_paths(paths: &[&Path]) -> Vec<String> {
         .collect()
 }
 
+/// The parts an installer has in a language.
+fn parts_in(look: &Look, language: Option<&String>) -> Vec<Part> {
+    let shows =
+        |p: &&Part| p.languages.is_empty() || language.is_none_or(|l| p.languages.contains(l));
+    look.parts.iter().filter(shows).cloned().collect()
+}
+
 /// Turns a part on or off, with those it takes along: the parts under it go with it, those it's
 /// under come on with it, and of those only one of which can be on, the others go off.
 fn turn(parts: &[Part], on: &mut BTreeSet<String>, n: usize, wanted: bool) {
@@ -1245,6 +1252,29 @@ mod tests {
         // only one of those
         turn(&parts, &mut on, 5, true);
         assert_eq!(ids(&on), "extras game large music");
+    }
+
+    #[test]
+    fn parts_show_in_one_language() {
+        let named = |name: &str, languages: &[&str]| Part {
+            name: name.into(),
+            languages: languages.iter().map(|l| l.to_string()).collect(),
+            ..part("game", 0, false)
+        };
+        let look = Look {
+            parts: vec![
+                named("Игра", &["russian"]),
+                named("Game", &["en"]),
+                named("DirectX", &[]),
+            ],
+            ..Look::default()
+        };
+        let names = |l: &str| {
+            let parts = parts_in(&look, Some(&l.to_string()));
+            parts.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names("en"), ["Game", "DirectX"]);
+        assert_eq!(names("russian"), ["Игра", "DirectX"]);
     }
 
     #[test]

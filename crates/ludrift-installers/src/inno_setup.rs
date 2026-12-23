@@ -53,10 +53,10 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
             .unwrap_or_default(),
     );
     look.language = look.languages.get(first).map(|l| l.id.clone());
-    let text = |t: Option<&str>| {
+    let text_in = |language: usize, t: Option<&str>| {
         fill_in(t?, &|name| {
             // the language's own words, else those of every language
-            [first as i32, -1].into_iter().find_map(|l| {
+            [language as i32, -1].into_iter().find_map(|l| {
                 inno.message_entries()
                     .iter()
                     .find(|m| m.language_index() == l && m.name() == Some(name))
@@ -67,6 +67,7 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
     };
+    let text = |t: Option<&str>| text_in(first, t);
     look.name = text(header.app_name())
         .or_else(|| text(header.app_versioned_name()))
         .map(|n| crate::clean_name(&n))
@@ -81,43 +82,147 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
         .filter(|t| !t.is_empty());
     look.size_bytes = size(&inno);
 
+    // a part once for each name it has, with the languages that call it so
+    let ids: Vec<String> = look.languages.iter().map(|l| l.id.clone()).collect();
+    let every = ids.len();
+    let named = |part: Part, shown: &[usize], description: Option<&str>| {
+        let mut names: Vec<(String, Vec<String>)> = Vec::new();
+        for l in shown {
+            let Some(name) = text_in(*l, description) else {
+                continue;
+            };
+            let id = ids.get(*l).cloned();
+            match names.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, languages)) => languages.extend(id),
+                None => names.push((name, id.into_iter().collect())),
+            }
+        }
+        names.into_iter().map(move |(name, languages)| Part {
+            name,
+            languages: if languages.len() == every {
+                Vec::new()
+            } else {
+                languages
+            },
+            ..part.clone()
+        })
+    };
     let of_type = inno.type_entries().first().and_then(|t| t.name());
-    for c in inno.components() {
-        let (Some(id), Some(name)) = (c.name(), text(c.description())) else {
-            continue;
-        };
+    let shown = shown_in(
+        inno.components().iter().map(|c| (c.name(), c.languages())),
+        &ids,
+    );
+    for (c, shown) in inno.components().iter().zip(shown) {
+        let Some(id) = c.name() else { continue };
         let fixed = c.flags().bits() & component::FIXED != 0;
         let types = c.types().unwrap_or_default();
-        look.parts.push(Part {
+        let part = Part {
             id: format!("component:{id}"),
             kind: PartKind::Component,
-            name,
+            name: String::new(),
+            languages: Vec::new(),
             level: c.level(),
             on: fixed || types.split_whitespace().any(|t| Some(t) == of_type),
             fixed,
             one_of: c.flags().bits() & component::EXCLUSIVE != 0,
             size_bytes: c.size(),
-        });
-    }
-    for t in inno.tasks() {
-        let (Some(id), Some(name)) = (t.name(), text(t.description())) else {
-            continue;
         };
-        look.parts.push(Part {
+        look.parts.extend(named(part, &shown, c.description()));
+    }
+    let shown = shown_in(inno.tasks().iter().map(|t| (t.name(), t.languages())), &ids);
+    for (t, shown) in inno.tasks().iter().zip(shown) {
+        let Some(id) = t.name() else { continue };
+        let part = Part {
             id: format!("task:{id}"),
             kind: PartKind::Task,
-            name,
+            name: String::new(),
+            languages: Vec::new(),
             level: t.level(),
             on: t.flags().bits() & task::UNCHECKED == 0,
             fixed: false,
             one_of: t.flags().bits() & task::EXCLUSIVE != 0,
             size_bytes: 0,
-        });
+        };
+        look.parts.extend(named(part, &shown, t.description()));
     }
     // Ludrift makes the shortcuts: icons in a prefix are seen by nobody
     look.parts
         .retain(|p| !(p.kind == PartKind::Task && is_shortcut(&p.id)));
     Some(look)
+}
+
+/// For each part (its name, and the languages it's for as the installer writes them), the places of
+/// the languages it shows in. One under another (`main\\help`) shows only where that one does.
+fn shown_in<'a>(
+    parts: impl Iterator<Item = (Option<&'a str>, Option<&'a str>)>,
+    languages: &[String],
+) -> Vec<Vec<usize>> {
+    let mut there: Vec<BTreeSet<String>> = vec![BTreeSet::new(); languages.len().max(1)];
+    parts
+        .map(|(name, wanted)| {
+            let name = name.unwrap_or_default().to_lowercase();
+            let mut shown = Vec::new();
+            for (n, there) in there.iter_mut().enumerate() {
+                let under = name
+                    .rsplit_once('\\')
+                    .is_none_or(|(p, _)| there.contains(p));
+                let language = languages.get(n).map_or("", String::as_str);
+                if under && is_for(wanted.unwrap_or_default(), language) {
+                    there.insert(name.clone());
+                    shown.push(n);
+                }
+            }
+            shown
+        })
+        .collect()
+}
+
+/// Whether what an installer says of an entry's languages takes this one in: `en`, `en french`,
+/// `not (en or french)`. What can't be read takes in all of them.
+fn is_for(wanted: &str, language: &str) -> bool {
+    /// Any of the terms: `or` between them may be left out.
+    fn any(words: &mut std::iter::Peekable<std::vec::IntoIter<String>>, l: &str) -> Option<bool> {
+        let mut yes = all(words, l)?;
+        while let Some(w) = words.peek() {
+            match w.as_str() {
+                ")" => break,
+                "or" => drop(words.next()),
+                _ => {}
+            }
+            yes |= all(words, l)?;
+        }
+        Some(yes)
+    }
+    fn all(words: &mut std::iter::Peekable<std::vec::IntoIter<String>>, l: &str) -> Option<bool> {
+        let mut yes = one(words, l)?;
+        while words.next_if(|w| w == "and").is_some() {
+            yes &= one(words, l)?;
+        }
+        Some(yes)
+    }
+    fn one(words: &mut std::iter::Peekable<std::vec::IntoIter<String>>, l: &str) -> Option<bool> {
+        match words.next()?.as_str() {
+            "not" => Some(!one(words, l)?),
+            "(" => {
+                let yes = any(words, l)?;
+                words.next_if(|w| w == ")").map(|_| yes)
+            }
+            ")" | "and" | "or" => None,
+            name => Some(name == l),
+        }
+    }
+    let words: Vec<String> = wanted
+        .to_lowercase()
+        .replace('(', " ( ")
+        .replace(')', " ) ")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let mut words = words.into_iter().peekable();
+    match any(&mut words, &language.to_lowercase()) {
+        Some(yes) if words.peek().is_none() => yes,
+        _ => true,
+    }
 }
 
 fn is_shortcut(id: &str) -> bool {
@@ -259,19 +364,22 @@ fn fill_in(text: &str, message: &dyn Fn(&str) -> Option<String>) -> Option<Strin
 /// what goes with this Windows.
 pub fn choices(look: &Look, choices: &Choices) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(l) = choices
+    let language = choices
         .language
         .as_ref()
         .or(look.language.as_ref())
-        .filter(|l| look.languages.iter().any(|x| x.id == **l))
-    {
+        .filter(|l| look.languages.iter().any(|x| x.id == **l));
+    if let Some(l) = language {
         args.push(format!("/LANG={l}"));
     }
     // no icon on a desktop nobody sees
     let mut tasks = vec!["!desktopicon".to_string()];
     if let Some(on) = &choices.parts {
         let now = |p: &Part| p.fixed || on.contains(&p.id);
-        let of = |kind: PartKind| look.parts.iter().filter(move |p| p.kind == kind);
+        let of = |kind: PartKind| {
+            let shown = look.parts.iter().filter(move |p| p.shows_in(language));
+            shown.filter(move |p| p.kind == kind)
+        };
         let bare = |p: &Part| p.id.split_once(':').map_or("", |(_, i)| i).to_string();
         if of(PartKind::Component).any(|p| now(p) != p.on) {
             let list: Vec<_> = of(PartKind::Component)
@@ -323,12 +431,84 @@ mod tests {
     }
 
     #[test]
+    fn parts_show_in_their_languages() {
+        for (wanted, en, fr, ru) in [
+            ("", true, true, true),
+            ("EN", true, false, false),
+            ("en french", true, true, false),
+            ("en or french", true, true, false),
+            ("not russian", true, true, false),
+            ("not (en or french)", false, false, true),
+            ("not en and not french", false, false, true),
+            // not to be read: it shows
+            ("en or (", true, true, true),
+        ] {
+            let told = ["en", "french", "russian"].map(|l| is_for(wanted, l));
+            assert_eq!(told, [en, fr, ru], "{wanted}");
+        }
+        let ids = ["en".to_string(), "russian".to_string()];
+        let parts = [
+            (Some("Main"), Some("russian")),
+            (Some("main"), Some("en")),
+            (Some("extra"), Some("en")),
+            // under one that's in both, and one that's in English alone
+            (Some("main\\maps"), None),
+            (Some("extra\\art"), None),
+        ];
+        assert_eq!(
+            shown_in(parts.into_iter(), &ids),
+            [vec![1], vec![0], vec![0], vec![0, 1], vec![0]]
+        );
+        // an installer without languages
+        assert_eq!(shown_in([(Some("a"), None)].into_iter(), &[]), [vec![0]]);
+    }
+
+    #[test]
+    fn only_the_languages_parts_are_told() {
+        let mut l = Look::new(Path::new("/x.exe"), Kind::Inno, "X".into());
+        l.languages = ["en", "ru"]
+            .map(|i| Language {
+                id: i.into(),
+                name: i.into(),
+            })
+            .into();
+        l.language = Some("en".into());
+        l.parts = [("a", "ru"), ("a", "en"), ("b", "ru")]
+            .map(|(id, language)| Part {
+                id: format!("component:{id}"),
+                kind: PartKind::Component,
+                name: id.into(),
+                languages: vec![language.into()],
+                level: 0,
+                on: false,
+                fixed: false,
+                one_of: false,
+                size_bytes: 0,
+            })
+            .into();
+        let told = |language: &str| {
+            let parts = Some(vec!["component:a".into(), "component:b".into()]);
+            choices(
+                &l,
+                &Choices {
+                    language: Some(language.into()),
+                    parts,
+                },
+            )[1]
+            .clone()
+        };
+        assert_eq!(told("en"), "/COMPONENTS=a");
+        assert_eq!(told("ru"), "/COMPONENTS=a,b");
+    }
+
+    #[test]
     fn only_changed_choices_are_told() {
         let mut l = Look::new(Path::new("/x.exe"), Kind::Inno, "X".into());
         let part = |id: &str, kind, on, fixed| Part {
             id: id.into(),
             kind,
             name: id.into(),
+            languages: Vec::new(),
             level: 0,
             on,
             fixed,

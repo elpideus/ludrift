@@ -69,6 +69,10 @@ pub struct Part {
     pub id: String,
     pub kind: PartKind,
     pub name: String,
+    /// The languages of the installer it shows in, by their ids; none: in all of them. One part has
+    /// an entry for each name it goes by.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
     /// How deep it is under the ones before it (0: at the top).
     pub level: u32,
     /// The installer turns it on by itself.
@@ -78,6 +82,12 @@ pub struct Part {
     /// Only one of those beside it can be on.
     pub one_of: bool,
     pub size_bytes: u64,
+}
+
+impl Part {
+    fn shows_in(&self, language: Option<&String>) -> bool {
+        self.languages.is_empty() || language.is_none_or(|l| self.languages.contains(l))
+    }
 }
 
 /// What [`look`] sees in a file.

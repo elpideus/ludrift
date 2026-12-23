@@ -2,14 +2,14 @@
 //! computers: `sync.*`) and Pictures (SteamGridDB with your own key, the kinds it comes first for:
 //! `art.*`).
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::{error_note, pick, setting, short};
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Window,
     div, prelude::*, px,
@@ -91,12 +91,12 @@ impl Render for SyncSettings {
             Some(f) => short(f),
             None => t("more-settings-sync-off").into(),
         };
-        let choose = Button::new("sync-choose")
+        let choose = controls::button("sync-choose")
             .ghost()
             .small()
             .label(t("more-settings-choose"))
             .loading(self.busy)
-            .disabled(self.busy)
+            .off(self.busy)
             .on_click(cx.listener(|_, _, _, cx| {
                 pick(
                     false,
@@ -117,11 +117,11 @@ impl Render for SyncSettings {
             .child(choose)
             .when(status.folder.is_some(), |d| {
                 d.child(
-                    Button::new("sync-stop")
+                    controls::button("sync-stop")
                         .ghost()
                         .small()
                         .label(t("more-settings-sync-stop"))
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.set(String::new(), cx))),
                 )
             });
@@ -256,7 +256,7 @@ impl Render for PictureSettings {
                 t("more-settings-key"),
                 t("more-settings-key-kept"),
                 t("more-settings-key-where"),
-                Button::new("art-key-forget")
+                controls::button("art-key-forget")
                     .ghost()
                     .small()
                     .label(t("more-settings-key-forget"))
@@ -278,10 +278,10 @@ impl Render for PictureSettings {
                             .child(Input::new(&key).small().mask_toggle()),
                     )
                     .child(
-                        Button::new("art-key-save")
+                        controls::button("art-key-save")
                             .small()
                             .label(t("more-settings-key-save"))
-                            .disabled(!typed)
+                            .off(!typed)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let value = key.read(cx).value().trim().to_string();
                                 key.update(cx, |k, cx| k.set_value("", window, cx));
@@ -296,9 +296,9 @@ impl Render for PictureSettings {
                 t(label),
                 "",
                 "",
-                Switch::new(SharedString::from(format!("art-first-{kind}")))
+                controls::switch(SharedString::from(format!("art-first-{kind}")))
                     .checked(on && art.steamgriddb_key)
-                    .disabled(!art.steamgriddb_key)
+                    .off(!art.steamgriddb_key)
                     .on_click(
                         cx.listener(move |this, on: &bool, _, cx| this.set_first(kind, *on, cx)),
                     ),
@@ -314,7 +314,7 @@ impl Render for PictureSettings {
                 art.steamgriddb_key && !art.steamgriddb_first.is_empty(),
                 |d| {
                     d.child(crate::help::plain(
-                        Button::new("art-update")
+                        controls::button("art-update")
                             .ghost()
                             .small()
                             .label(t("more-settings-fetch-now"))
@@ -469,19 +469,19 @@ impl Render for ProfileSettings {
             t("more-settings-profiles"),
             state,
             "",
-            Button::new("profiles-update")
+            controls::button("profiles-update")
                 .ghost()
                 .small()
                 .label(t("more-settings-profiles-update"))
                 .loading(self.busy)
-                .disabled(self.busy)
+                .off(self.busy)
                 .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
         ))
         .child(setting(
             t("more-settings-profiles-auto"),
             "",
             t("more-settings-profiles-auto-what"),
-            Switch::new("profiles-auto")
+            controls::switch("profiles-auto")
                 .checked(l.automatic)
                 .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
         ))
@@ -499,7 +499,7 @@ impl Render for ProfileSettings {
             t("more-settings-profiles-share"),
             "",
             t("more-settings-profiles-share-how"),
-            Button::new("profiles-repository")
+            controls::button("profiles-repository")
                 .ghost()
                 .small()
                 .label(t("more-settings-profiles-open"))

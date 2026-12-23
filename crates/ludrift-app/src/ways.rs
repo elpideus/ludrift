@@ -1,14 +1,15 @@
 //! The ways a game can be started (`ways.*`): the arrow beside Play lists them, and this dialog says
 //! which one Play takes and adds one's own: another program, other arguments.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::panels::{modal, radio};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
     IntoElement, ParentElement, Render, SharedString, Window, div, prelude::*, px,
@@ -206,7 +207,7 @@ impl Ways {
             )
             .when(w.own, |d| {
                 d.child(
-                    Button::new(SharedString::from(format!("way-gone-{}", w.id)))
+                    controls::button(SharedString::from(format!("way-gone-{}", w.id)))
                         .ghost()
                         .small()
                         .icon(IconName::Delete)
@@ -258,7 +259,7 @@ impl Ways {
                     Input::new(&self.program).small().into_any_element(),
                 )
                 .child(
-                    Button::new("way-choose")
+                    controls::button("way-choose")
                         .ghost()
                         .small()
                         .label(t("ways-choose"))
@@ -282,11 +283,11 @@ impl Ways {
                             .child(t("ways-runs-with")),
                     )
                     .child(
-                        Button::new("way-add")
+                        controls::button("way-add")
                             .small()
                             .label(t("ways-add"))
                             .loading(self.busy)
-                            .disabled(self.busy || self.new_name.read(cx).value().trim().is_empty())
+                            .off(self.busy || self.new_name.read(cx).value().trim().is_empty())
                             .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                     ),
             )
@@ -329,11 +330,11 @@ impl Render for Ways {
                 .flex()
                 .items_center()
                 .child(
-                    Button::new("way-new")
+                    controls::button("way-new")
                         .ghost()
                         .icon(IconName::Plus)
                         .label(t("ways-add-own"))
-                        .disabled(self.adding)
+                        .off(self.adding)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.adding = true;
                             this.new_name.update(cx, |n, cx| n.focus(window, cx));
@@ -342,7 +343,7 @@ impl Render for Ways {
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("ways-done")
+                    controls::button("ways-done")
                         .primary()
                         .label(t("ways-done"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),

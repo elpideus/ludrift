@@ -2,14 +2,15 @@
 //! SteamGridDB's to pick from (with a key), a picture file of one's own, or the store's again. A
 //! picture picked here stays, whatever the stores or an update bring.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::{error_line, pick};
 use crate::i18n::t;
 use crate::panels::modal;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, EventEmitter, IntoElement, ObjectFit, ParentElement, Render,
     SharedString, Window, div, img, prelude::*, px,
@@ -68,6 +69,16 @@ impl Pictures {
         };
         p.show(KINDS[0].0, cx);
         p
+    }
+
+    /// The same as a tab of the game's settings: no frame, title or Close of its own.
+    pub fn embedded(
+        engine: Arc<Engine>,
+        game: i64,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Pictures {
+        Pictures::new(engine, game, name, cx)
     }
 
     /// Shows a kind's choices, asking for them the first time.
@@ -179,7 +190,7 @@ impl Render for Pictures {
             .flex()
             .gap_1()
             .children(KINDS.iter().map(|&(kind, label, _)| {
-                Button::new(SharedString::from(format!("pictures-{kind}")))
+                controls::button(SharedString::from(format!("pictures-{kind}")))
                     .small()
                     .label(t(label))
                     .when(self.kind == kind, |b| b.primary())
@@ -249,10 +260,10 @@ impl Render for Pictures {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("pictures-file")
+                    controls::button("pictures-file")
                         .ghost()
                         .label(t("pictures-file"))
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|_, _, _, cx| {
                             pick(
                                 true,
@@ -271,17 +282,17 @@ impl Render for Pictures {
                         })),
                 )
                 .child(
-                    Button::new("pictures-store")
+                    controls::button("pictures-store")
                         .ghost()
                         .label(t("pictures-store"))
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.act("art.unchoose", json!({}), "pictures-back", cx)
                         })),
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("pictures-done")
+                    controls::button("pictures-done")
                         .primary()
                         .label(t("pictures-done"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),

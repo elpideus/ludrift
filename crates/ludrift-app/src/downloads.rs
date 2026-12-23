@@ -2,18 +2,17 @@
 //! list ([`crate::downloads_view`] shows it), the dialog that adds one, the installers of a game to keep, and the
 //! settings. The stores' installs are [`crate::jobs`].
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::jobs::Trace;
 use crate::panels::modal;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
     ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
@@ -396,7 +395,7 @@ impl Render for Add {
                 Input::new(&self.link).into_any_element(),
                 folder_line(
                     self.folder.as_deref(),
-                    Button::new("add-folder").on_click(cx.listener(|_, _, _, cx| {
+                    controls::button("add-folder").on_click(cx.listener(|_, _, _, cx| {
                         pick(
                             false,
                             t("downloads-here"),
@@ -418,7 +417,7 @@ impl Render for Add {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("add-torrent")
+                    controls::button("add-torrent")
                         .ghost()
                         .label(t("downloads-torrent-file"))
                         .on_click(cx.listener(|_, _, _, cx| {
@@ -435,17 +434,17 @@ impl Render for Add {
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("add-cancel")
+                    controls::button("add-cancel")
                         .ghost()
                         .label(t("downloads-dialog-cancel"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .child(
-                    Button::new("add-ok")
+                    controls::button("add-ok")
                         .primary()
                         .label(t("downloads-download"))
                         .loading(self.busy)
-                        .disabled(empty || self.busy)
+                        .off(empty || self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
                 )
                 .into_any_element(),
@@ -691,7 +690,7 @@ impl Render for Installers {
                             .gap_2()
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Checkbox::new(("installer", n))
+                                    controls::checkbox(("installer", n))
                                         .label(i.line())
                                         .checked(self.picked.contains(&n))
                                         .on_click(cx.listener(move |this, on: &bool, _, cx| {
@@ -725,17 +724,19 @@ impl Render for Installers {
                 body.push(
                     folder_line(
                         Some(&self.folder),
-                        Button::new("installers-folder").on_click(cx.listener(|_, _, _, cx| {
-                            pick(
-                                false,
-                                t("downloads-here"),
-                                cx,
-                                |this: &mut Installers, r, _| match r {
-                                    Ok(p) => this.folder = p,
-                                    Err(e) => this.error = Some(e),
-                                },
-                            )
-                        })),
+                        controls::button("installers-folder").on_click(cx.listener(
+                            |_, _, _, cx| {
+                                pick(
+                                    false,
+                                    t("downloads-here"),
+                                    cx,
+                                    |this: &mut Installers, r, _| match r {
+                                        Ok(p) => this.folder = p,
+                                        Err(e) => this.error = Some(e),
+                                    },
+                                )
+                            },
+                        )),
                     )
                     .into_any_element(),
                 );
@@ -755,20 +756,20 @@ impl Render for Installers {
                 .justify_end()
                 .gap_2()
                 .child(
-                    Button::new("installers-cancel")
+                    controls::button("installers-cancel")
                         .ghost()
                         .label(t("downloads-dialog-cancel"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .child(
-                    Button::new("installers-ok")
+                    controls::button("installers-ok")
                         .primary()
                         .label(match size {
                             0 => t("downloads-download").to_string(),
                             s => tf("downloads-download-size", &[("size", data::size(s).into())]),
                         })
                         .loading(self.busy)
-                        .disabled(self.picked.is_empty() || self.busy)
+                        .off(self.picked.is_empty() || self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
                 )
                 .into_any_element(),
@@ -873,11 +874,11 @@ impl DownloadSettings {
             .items_center()
             .gap_1()
             .child(
-                Button::new(SharedString::from(format!("{key}-down")))
+                controls::button(SharedString::from(format!("{key}-down")))
                     .ghost()
                     .small()
                     .icon(IconName::Minus)
-                    .disabled(value <= 1)
+                    .off(value <= 1)
                     .on_click(down),
             )
             .child(
@@ -888,11 +889,11 @@ impl DownloadSettings {
                     .child(value.to_string()),
             )
             .child(
-                Button::new(SharedString::from(format!("{key}-up")))
+                controls::button(SharedString::from(format!("{key}-up")))
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .disabled(value >= 16)
+                    .off(value >= 16)
                     .on_click(up),
             )
     }
@@ -947,7 +948,7 @@ impl Render for DownloadSettings {
                 t("downloads-folder"),
                 short(&c.folder),
                 "",
-                Button::new("downloads-folder")
+                controls::button("downloads-folder")
                     .ghost()
                     .small()
                     .label(t("downloads-change"))
@@ -969,7 +970,7 @@ impl Render for DownloadSettings {
                 t("downloads-hours-about"),
                 {
                     let choose = choose.clone();
-                    Button::new("downloads-hours")
+                    controls::button("downloads-hours")
                         .outline()
                         .small()
                         .label(hours_shown)
@@ -991,7 +992,7 @@ impl Render for DownloadSettings {
                 t("downloads-speed-about"),
                 {
                     let (choose, now) = (choose.clone(), c.limit);
-                    Button::new("downloads-limit")
+                    controls::button("downloads-limit")
                         .outline()
                         .small()
                         .label(limit)
@@ -1017,7 +1018,7 @@ impl Render for DownloadSettings {
                 t("downloads-seed"),
                 "",
                 t("downloads-seed-about"),
-                Switch::new("downloads-seed").checked(c.seed).on_click(
+                controls::switch("downloads-seed").checked(c.seed).on_click(
                     cx.listener(|this, on: &bool, _, cx| this.set(json!({ "seed": on }), cx)),
                 ),
             ))

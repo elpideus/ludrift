@@ -19,6 +19,9 @@
 //! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
 //! - [`add_game`]: adding your own game, from its program or its installer.
 //! - [`ways`]: the ways a game can be started.
+//! - [`controls`]: buttons, switches and lines of text, as the whole window has them.
+//! - [`fade`]: how things arrive: shapes while something loads, pictures that fade in.
+//! - [`shapes`]: the shapes of a game page's cards while they load.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
 //! - [`libraries`]: which library a game goes to, when there's a choice.
@@ -39,10 +42,12 @@ pub mod asks;
 pub mod assets;
 pub mod backups;
 pub mod clips;
+pub mod controls;
 pub mod data;
 pub mod downloads;
 pub mod downloads_view;
 pub mod drag;
+pub mod fade;
 pub mod float;
 pub mod game_cards;
 pub mod game_info;
@@ -72,6 +77,7 @@ pub mod proton_picker;
 pub mod remote;
 pub mod rich;
 pub mod setup;
+pub mod shapes;
 pub mod shell;
 pub mod store;
 pub mod store_game;
@@ -79,6 +85,7 @@ pub mod theme;
 pub mod tint;
 pub mod tray;
 pub mod updates;
+pub mod versions;
 pub mod video;
 pub mod watch;
 pub mod ways;

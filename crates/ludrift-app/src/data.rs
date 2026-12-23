@@ -349,13 +349,21 @@ pub struct Library {
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
     pub tints: HashMap<String, Option<u32>>,
-    /// Web pictures fetched into the cache: their file by address.
-    pub fetched: HashMap<String, String>,
+    /// What's being asked for about each game, of what has no place of its own to say so.
+    pub coming: HashSet<(i64, Part)>,
     /// The Store's game whose page is shown (its stand-in id, see [`store_id`], and its name): the
     /// game page's parts draw it as they draw a game of the library.
     pub store_game: Option<(i64, String)>,
     /// What helps decide on buying a game, by game.
     pub buying: Buying,
+}
+
+/// A part of a game's page that loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Details,
+    News,
+    Reviews,
 }
 
 /// Something asked for: `None` while it comes.
@@ -496,7 +504,7 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
-            fetched: HashMap::new(),
+            coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
         };
@@ -641,7 +649,7 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
-            fetched: HashMap::new(),
+            coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
         }
@@ -670,6 +678,7 @@ impl Library {
             self.reviews.insert(id, Vec::new());
             self.review_cursor.remove(&id);
             self.review_open.clear();
+            self.coming.insert((id, Part::Reviews));
         }
         let mut input = serde_json::to_value(&q).unwrap_or_default();
         input["game"] = Value::String(reference(id));
@@ -683,6 +692,7 @@ impl Library {
                 if this.review_query != asked {
                     return;
                 }
+                this.coming.remove(&(id, Part::Reviews));
                 let page = match result {
                     Ok(page) => {
                         this.review_error.remove(&id);
@@ -990,6 +1000,7 @@ impl Library {
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
             e.insert(Vec::new());
+            self.coming.insert((id, Part::News));
             // whole posts: read in the window
             let mut input = game.clone();
             input["body"] = serde_json::json!(true);
@@ -998,6 +1009,7 @@ impl Library {
                 input,
                 cx,
                 move |this, result: Result<Vec<News>, String>, _| {
+                    this.coming.remove(&(id, Part::News));
                     this.news.insert(id, result.unwrap_or_default());
                 },
             );
@@ -1029,11 +1041,13 @@ impl Library {
             );
         }
         if !self.details.contains_key(&id) {
+            self.coming.insert((id, Part::Details));
             self.call(
                 "game.details",
                 game.clone(),
                 cx,
                 move |this, result: Result<Option<GameDetails>, String>, cx| {
+                    this.coming.remove(&(id, Part::Details));
                     this.details.insert(id, result.ok().flatten());
                     this.want_trailers(id, cx);
                 },
@@ -1334,8 +1348,6 @@ impl Library {
         );
     }
 
-    /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
-    /// shows the local copies. Each address is asked once.
     /// How many media items the selected game has (trailers, then screenshots).
     pub fn media_count(&self) -> usize {
         self.current()
@@ -1426,6 +1438,8 @@ impl Library {
         .detach();
     }
 
+    /// Fetches the web pictures of games on screen (Epic's and GOG's art) into Ludrift's cache, then
+    /// shows the local copies. Each address is asked once.
     pub fn want_art(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         #[derive(Deserialize)]
         struct Fetched {
@@ -1442,7 +1456,6 @@ impl Library {
                 cx,
                 move |this, result: Result<Fetched, String>, _| {
                     let Ok(f) = result else { return };
-                    this.fetched.insert(url.clone(), f.path.clone());
                     let swap = |a: &mut Option<String>| {
                         if a.as_deref() == Some(url.as_str()) {
                             *a = Some(f.path.clone());
@@ -1457,16 +1470,6 @@ impl Library {
                         swap(&mut g.art.hero);
                         swap(&mut g.art.logo);
                         swap(&mut g.art.icon);
-                    }
-                    for d in this.details.values_mut().flatten() {
-                        for shot in &mut d.screenshots {
-                            if shot == &url {
-                                *shot = f.path.clone();
-                            }
-                        }
-                        for trailer in &mut d.trailers {
-                            swap(&mut trailer.thumbnail);
-                        }
                     }
                 },
             );
@@ -1908,6 +1911,16 @@ pub struct VerdictHardware {
     pub memory_gib: Option<f64>,
     pub gpu: Option<String>,
     pub vram_gib: Option<f64>,
+    /// Each library's free space.
+    pub libraries: Vec<Room>,
+}
+
+/// One library, and how much fits in it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    pub folder: String,
+    pub free_gib: f64,
 }
 
 /// One level of a game's requirements, as read from the store's text.

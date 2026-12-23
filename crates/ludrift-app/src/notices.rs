@@ -4,9 +4,10 @@
 //! and stays in the Notifications panel of the window. Nothing goes through the desktop's
 //! notification service: its Do Not Disturb doesn't hide them, and they look like Ludrift.
 
+use crate::controls;
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FontWeight, IntoElement,
@@ -529,7 +530,7 @@ impl Render for Toast {
                             ),
                     )
                     .child(
-                        Button::new("toast-close")
+                        controls::button("toast-close")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Close)

@@ -10,11 +10,10 @@ use gpui_kit::component::Icon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, FontStyle, FontWeight, HighlightStyle,
     InteractiveText, IntoElement, ObjectFit, ParentElement, SharedString, Styled, StyledText,
-    UnderlineStyle, div, img, prelude::*, px, relative,
+    UnderlineStyle, div, prelude::*, px, relative,
 };
 use ludrift_core::{Block, Span};
 use std::ops::Range;
-use std::path::PathBuf;
 
 /// The video of a clip block: its address (mp4 first: it starts sooner), whether it loops, its
 /// still.
@@ -94,14 +93,11 @@ pub fn render(key: &str, blocks: &[Block], videos: Videos, cx: &mut App) -> Vec<
                     .child(words(id, spans))
                     .into_any_element(),
                 Block::Image { url, link } => {
-                    let pic = remote::picture(url, cx);
                     let link = link.as_deref().and_then(ludrift_core::rich::web_address);
-                    picture(id, pic, link, false)
+                    picture(id, Some(url), link, false, cx)
                 }
-                Block::Video { poster, .. } => videos(i, block, cx).unwrap_or_else(|| {
-                    let pic = poster.as_ref().and_then(|p| remote::picture(p, cx));
-                    picture(id, pic, None, true)
-                }),
+                Block::Video { poster, .. } => videos(i, block, cx)
+                    .unwrap_or_else(|| picture(id, poster.as_ref(), None, true, cx)),
                 Block::Rule => div().h(px(1.)).bg(theme::edge()).into_any_element(),
             }
         })
@@ -215,9 +211,16 @@ fn layout(spans: &[Span]) -> Laid {
     (text, styles, links)
 }
 
-/// A picture in its own shape, never wider than it is (16:9 until it's here). A clip's still has
-/// the film mark.
-fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool) -> AnyElement {
+/// A picture in its own shape, never wider than it is (16:9 until it's here; it's fetched once it's
+/// near the view). A clip's still has the film mark.
+fn picture(
+    id: ElementId,
+    url: Option<&String>,
+    link: Option<String>,
+    clip: bool,
+    cx: &mut App,
+) -> AnyElement {
+    let pic = url.and_then(|u| remote::known(u, cx));
     let ratio = pic.as_ref().and_then(Picture::ratio).unwrap_or(16. / 9.);
     let width = pic.as_ref().and_then(|p| p.size).map(|(w, _)| w as f32);
     let shape = div()
@@ -226,13 +229,11 @@ fn picture(id: ElementId, pic: Option<Picture>, link: Option<String>, clip: bool
         .w_full()
         .aspect_ratio(ratio)
         .rounded_md()
-        .bg(theme::control())
-        .children(pic.map(|p| {
-            img(PathBuf::from(p.path))
-                .size_full()
-                .rounded_md()
-                .object_fit(ObjectFit::Contain)
-        }))
+        .child(
+            crate::fade::picture("picture", url.cloned())
+                .fit(ObjectFit::Contain)
+                .rounded_md(),
+        )
         .when(clip, |d| {
             d.child(
                 div()

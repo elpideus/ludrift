@@ -16,6 +16,7 @@
 //! SHOT_DIALOG=pictures|backups|info opens that dialog of the selected game; add-game[:/a/file] the one
 //! that adds a game.
 //! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
+//! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
 //!
 //! Settings, a game's settings, Downloads, Alerts and Stats open where `window.toml` in

@@ -1,11 +1,12 @@
 //! Ludrift's libraries in the window: the question which one a game goes to. It's asked when a game
 //! is moved, and when one is installed while there's more than one library to choose from.
 
+use crate::controls;
 use crate::data::{self, Library};
 use crate::i18n::{t, tf};
 use crate::shell::Shell;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, SharedString, div, prelude::*, px,
 };
@@ -30,14 +31,19 @@ pub struct Place {
 impl Place {
     /// Its folder as people write it: `~/Games/Ludrift`.
     pub fn name(&self) -> String {
-        match std::env::var("HOME") {
-            Ok(home) => short(&self.folder, &home),
-            Err(_) => self.folder.clone(),
-        }
+        shown(&self.folder)
     }
 
     fn holds(&self, folder: &str) -> bool {
         Path::new(folder).starts_with(&self.folder)
+    }
+}
+
+/// A folder as people write it: `~/Games/Ludrift`.
+pub fn shown(folder: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) => short(folder, &home),
+        Err(_) => folder.to_string(),
     }
 }
 
@@ -251,13 +257,13 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Button::new("choice-cancel")
+                                controls::button("choice-cancel")
                                     .ghost()
                                     .label(t("libraries-cancel"))
                                     .on_click(answer(false)),
                             )
                             .child(
-                                Button::new("choice-ok")
+                                controls::button("choice-ok")
                                     .primary()
                                     .label(verb)
                                     .on_click(answer(true)),

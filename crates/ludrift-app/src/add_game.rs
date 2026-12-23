@@ -4,6 +4,7 @@
 //!
 //! The dialog can be closed while it installs: Downloads and the game's page follow it.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
@@ -11,14 +12,12 @@ use crate::libraries::Place;
 use crate::panels::{modal, radio};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
     ExternalPaths, IntoElement, ParentElement, Render, SharedString, Subscription, Window, div,
@@ -549,7 +548,7 @@ impl AddGame {
                 )
                 .child(div().text_sm().child(t("add-game-drop")))
                 .child(
-                    Button::new("add-game-choose")
+                    controls::button("add-game-choose")
                         .primary()
                         .label(t("add-game-choose"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -582,7 +581,7 @@ impl AddGame {
             .unwrap_or_else(|| t("add-game-proton-default").into());
         Some(line(
             t("add-game-proton"),
-            Button::new("add-game-proton")
+            controls::button("add-game-proton")
                 .outline()
                 .small()
                 .dropdown_caret(true)
@@ -639,7 +638,7 @@ impl AddGame {
         let entity = cx.entity().downgrade();
         Some(line(
             t("add-game-library"),
-            Button::new("add-game-library")
+            controls::button("add-game-library")
                 .outline()
                 .small()
                 .dropdown_caret(true)
@@ -682,7 +681,7 @@ impl AddGame {
         let entity = cx.entity().downgrade();
         Some(line(
             t("add-game-language"),
-            Button::new("add-game-language")
+            controls::button("add-game-language")
                 .outline()
                 .small()
                 .dropdown_caret(true)
@@ -736,10 +735,10 @@ impl AddGame {
                         .gap_2()
                         .child(
                             div().flex_1().min_w_0().child(
-                                Checkbox::new(("add-game-part", n))
+                                controls::checkbox(("add-game-part", n))
                                     .label(p.name.clone())
                                     .checked(self.on.contains(&p.id))
-                                    .disabled(p.fixed)
+                                    .off(p.fixed)
                                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                         turn(&all, &mut this.on, n, *on);
                                         cx.notify();
@@ -794,7 +793,7 @@ impl AddGame {
                             .child(dim(t("add-game-own-window-about"))),
                     )
                     .child(
-                        Switch::new("add-game-own-window")
+                        controls::switch("add-game-own-window")
                             .checked(self.own_window)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                 this.own_window = *on;
@@ -943,21 +942,21 @@ impl AddGame {
     fn buttons(&self, window_open: bool, cx: &mut Context<Self>) -> AnyElement {
         let unnamed = self.name.read(cx).value().trim().is_empty();
         let close = |label: &'static str| {
-            Button::new("add-game-close")
+            controls::button("add-game-close")
                 .ghost()
                 .label(label)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
         };
         let go = |label: &'static str, off: bool| {
-            Button::new("add-game-go")
+            controls::button("add-game-go")
                 .primary()
                 .label(label)
                 .loading(self.busy)
-                .disabled(off || self.busy)
+                .off(off || self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.go(window, cx)))
         };
         let another = || {
-            Button::new("add-game-another")
+            controls::button("add-game-another")
                 .ghost()
                 .label(t("add-game-another"))
         };
@@ -980,7 +979,7 @@ impl AddGame {
                 })))
                 .children(other.map(|label| {
                     let look = look.clone();
-                    Button::new("add-game-other")
+                    controls::button("add-game-other")
                         .ghost()
                         .label(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1002,11 +1001,11 @@ impl AddGame {
             Step::Working { name, stopping, .. } => {
                 let (stop, on) = (name.clone(), name.clone());
                 row.child(
-                    Button::new("add-game-stop")
+                    controls::button("add-game-stop")
                         .ghost()
                         .label(t("add-game-stop"))
                         .loading(*stopping)
-                        .disabled(*stopping)
+                        .off(*stopping)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Step::Working { stopping, .. } = &mut this.step {
                                 *stopping = true;
@@ -1019,7 +1018,7 @@ impl AddGame {
                 .child(close(t("add-game-close")))
                 .when(window_open, |d| {
                     d.child(
-                        Button::new("add-game-continue")
+                        controls::button("add-game-continue")
                             .primary()
                             .label(t("add-game-continue"))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1043,7 +1042,7 @@ impl AddGame {
                 .child(gap())
                 // the game is there whatever starts it: it's shown
                 .child(
-                    Button::new("add-game-close")
+                    controls::button("add-game-close")
                         .ghost()
                         .label(t("add-game-close"))
                         .on_click(cx.listener(|this, _, _, cx| {

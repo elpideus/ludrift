@@ -1,15 +1,18 @@
 //! What each page shows. Pages read everything through the library model ([`crate::data`]), which
 //! talks to the engine's actions like every front end.
 
+use crate::controls;
 use crate::data::{self, Game, Group, Layout, Library, Sort};
 use crate::drag;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::play::State;
+use crate::shapes;
 use crate::shell::Shell;
 use crate::theme;
 use crate::watch;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -28,7 +31,7 @@ use std::path::PathBuf;
 /// (the layout of the drawing in SPEC.md section 7).
 pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let viewport = f32::from(window.viewport_size().width);
-    let shared = viewport - theme::RAIL_WIDTH - 16.;
+    let shared = crate::layout::beside_rail(viewport);
     let (layout, folded, width) = {
         let l = shell.library.read(cx);
         (
@@ -69,17 +72,64 @@ pub fn library(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         return page.child(library_column(shell, None, (per_row, keyed), cx));
     }
     let page = if folded {
-        page
+        page.gap_2().child(folded_column(shell, cx))
     } else {
         page.child(library_column(shell, Some(width), (per_row, keyed), cx))
             .child(drag::column_handle("library-edge", cx))
     };
     // the game page's width
-    let area = viewport - theme::RAIL_WIDTH - if folded { 0. } else { width + 8. } - 16.;
+    let column = if folded { FOLDED_WIDTH } else { width };
+    let area = shared - column - 8.;
     page.child(details(shell, area, cx))
 }
 
 // ---- the library column ----
+
+/// How wide the library column is while it's folded away.
+const FOLDED_WIDTH: f32 = 44.;
+
+/// The library column, folded away: a strip with what brings it back.
+fn folded_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    let filtered = {
+        let l = shell.library.read(cx);
+        l.installed_only || l.favorites_only
+    };
+    div()
+        .id("library-folded")
+        .w(px(FOLDED_WIDTH))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .py_3()
+        .rounded_2xl()
+        .bg(theme::island())
+        .child(
+            controls::button("unfold")
+                .ghost()
+                .icon(IconName::PanelLeftOpen)
+                .tooltip(t("pages-show-library"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.library.update(cx, |l, cx| {
+                        l.folded = false;
+                        cx.notify();
+                    })
+                })),
+        )
+        .child(
+            controls::button("unfold-search")
+                .ghost()
+                .icon(IconName::Search)
+                .tooltip(t("pages-search-library"))
+                // a filter that's on hides games: say so here too
+                .selected(filtered)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.find_game(&crate::keys::FindGame, window, cx)
+                })),
+        )
+}
 
 /// The library column: `width` in logical pixels, or `None` to fill the page (Grid).
 fn library_column(
@@ -95,7 +145,14 @@ fn library_column(
     let filtered = library.installed_only || library.favorites_only;
     let checking = library.checking > 0;
     let body: AnyElement = if library.loading {
-        message(t("pages-reading-library"), "")
+        div()
+            .flex_1()
+            .min_h_0()
+            .child(match library.layout {
+                Layout::List => shapes::games(),
+                Layout::Covers | Layout::Grid => shapes::covers(per_row, shell.cover_width.get()),
+            })
+            .into_any_element()
     } else if let Some(error) = &library.error {
         message(t("pages-library-unreadable"), error)
     } else if total == 0 && checking {
@@ -110,7 +167,7 @@ fn library_column(
             .justify_center()
             .child(message(t("pages-no-games"), t("pages-no-games-hint")).into_any_element())
             .child(
-                Button::new("add-first-game")
+                controls::button("add-first-game")
                     .primary()
                     .label(t("pages-add-game"))
                     .on_click(cx.listener(|this, _, window, cx| this.add_game(None, window, cx))),
@@ -225,7 +282,7 @@ fn library_column(
                 .child(filters_menu(shell.library.downgrade(), filtered))
                 .child(view_menu(shell.library.downgrade()))
                 .child(
-                    Button::new("add-game")
+                    controls::button("add-game")
                         .ghost()
                         .icon(IconName::Plus)
                         .tooltip(t("pages-add-game"))
@@ -235,7 +292,7 @@ fn library_column(
                 )
                 .when(!grid, |d| {
                     d.child(
-                        Button::new("fold")
+                        controls::button("fold")
                             .ghost()
                             .icon(IconName::PanelLeftClose)
                             .tooltip(t("pages-hide-library"))
@@ -283,7 +340,7 @@ fn checking_mark() -> impl IntoElement {
 
 /// Filters: what the column lets through.
 fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement {
-    Button::new("filters")
+    controls::button("filters")
         .ghost()
         .icon(Icon::new(Lucide::Funnel))
         .tooltip(t("pages-filters"))
@@ -313,7 +370,7 @@ fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement 
 
 /// View: how the column sorts and shows games.
 fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
-    Button::new("view")
+    controls::button("view")
         .ghost()
         .icon(Icon::new(Lucide::LayoutGrid))
         .tooltip(t("pages-view"))
@@ -510,25 +567,15 @@ fn heading(
 fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let id = game.id;
     // the square icon, else (missing, or it won't load) the cover
-    let picture = |path: &String| {
-        img(PathBuf::from(path))
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-    };
-    let cover = game.art.cover.clone();
+    let whole = |path: Option<String>| fade::picture("cover", path).given().rounded_md();
     let art = match (&game.art.icon, &game.art.cover) {
-        (Some(icon), _) => Some(
-            picture(icon)
-                .with_fallback(move || match &cover {
-                    Some(c) => img(PathBuf::from(c))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element(),
-                    None => div().into_any_element(),
-                })
-                .into_any_element(),
+        (Some(icon), cover) => Some(
+            fade::picture("icon", Some(icon.clone()))
+                .given()
+                .rounded_md()
+                .when_some(cover.clone(), |p, c| p.or(whole(Some(c)))),
         ),
-        (None, Some(c)) => Some(picture(c).into_any_element()),
+        (None, Some(c)) => Some(whole(Some(c.clone()))),
         (None, None) => None,
     };
     div()
@@ -549,7 +596,7 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
-                .bg(theme::control())
+                .when(art.is_none(), |d| d.bg(theme::control()))
                 .when(!game.installed, |d| d.opacity(0.55))
                 .children(art),
         )
@@ -601,14 +648,12 @@ fn cover(
     let id = game.id;
     let name = game.name.clone();
     let art = match &game.art.cover {
-        Some(path) => {
-            let fallback = name.clone();
-            img(PathBuf::from(path))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .with_fallback(move || cover_placeholder(&fallback))
-                .into_any_element()
-        }
+        Some(path) => fade::picture("art", Some(path.clone()))
+            .given()
+            .or(cover_placeholder(&name))
+            // inside the frame's own corners
+            .rounded(px(6.))
+            .into_any_element(),
         None => cover_placeholder(&name),
     };
     let group = SharedString::from(format!("cover-{id}"));
@@ -647,8 +692,8 @@ fn cover(
         .child(
             div()
                 .h(px(16.))
+                .line_height(px(16.))
                 .text_xs()
-                .truncate()
                 .text_color(if selected {
                     theme::text()
                 } else if show_name {
@@ -660,7 +705,7 @@ fn cover(
                     }
                 })
                 .group_hover(group, |s| s.text_color(theme::text_dim()))
-                .child(name),
+                .child(controls::line("name", name)),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
             window.focus(&this.games_focus, cx);
@@ -722,7 +767,6 @@ fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Any
 
 fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElement {
     let columns = crate::layout::columns(wide);
-    let folded = shell.library.read(cx).folded;
     let area = div()
         .relative()
         .flex_1()
@@ -732,31 +776,14 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         .flex_col()
         .rounded_2xl()
         .overflow_hidden()
-        .bg(theme::island())
-        // the library column, folded away: this brings it back
-        .when(folded, |d| {
-            d.child(
-                div().absolute().top(px(12.)).left(px(12.)).child(
-                    Button::new("unfold")
-                        .icon(IconName::PanelLeftOpen)
-                        .tooltip(t("pages-show-library"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.library.update(cx, |l, cx| {
-                                l.folded = false;
-                                cx.notify();
-                            })
-                        })),
-                ),
-            )
-        });
+        .bg(theme::island());
     let library = shell.library.read(cx);
     let Some(game) = library.selected_game().cloned() else {
-        let text = if library.loading {
-            t("pages-loading")
+        return area.child(if library.loading {
+            shapes::page(wide)
         } else {
-            ""
-        };
-        return area.child(message(t("pages-no-game-selected"), text));
+            message(t("pages-no-game-selected"), "")
+        });
     };
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
@@ -784,51 +811,29 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     let recent_players = library.buying.recent_players;
     let video_kind = library.buying.video_kind.clone();
     let shot = library.screenshot;
+    let coming = |part: data::Part| library.coming.contains(&(game.id, part));
+    let (details_come, news_come) = (coming(data::Part::Details), coming(data::Part::News));
+    let dlc_come = library
+        .buying
+        .dlc
+        .get(&game.id)
+        .is_some_and(Option::is_none);
     let items = store
         .as_ref()
         .and_then(|d| d.as_ref())
         .map(media_items)
         .unwrap_or_default();
-    let pictures: Vec<String> = items.iter().filter_map(|i| i.picture().cloned()).collect();
-    let video_thumbs: Vec<String> = videos
-        .as_ref()
-        .and_then(|v| v.as_ref())
-        .and_then(|v| v.as_ref().ok())
-        .map(|v| v.iter().map(|v| v.thumbnail.clone()).collect())
-        .unwrap_or_default();
+    // the banner's; the page's others are fetched as they come near the view
     let wanted: Vec<String> = [&game.art.hero, &game.art.logo]
         .into_iter()
         .flatten()
-        .chain(pictures.iter())
         .filter(|u| u.starts_with("https://"))
         .cloned()
-        .chain(
-            video_thumbs
-                .into_iter()
-                .chain(
-                    crate::game_cards::dlc_shown(library, game.id)
-                        .0
-                        .into_iter()
-                        .filter_map(|d| d.picture),
-                )
-                .filter(|u| !library.fetched.contains_key(u)),
-        )
         .collect();
     if !wanted.is_empty() {
         shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
     }
-    let shape = items
-        .get(shot.min(items.len().saturating_sub(1)))
-        .and_then(|i| i.picture())
-        .filter(|p| !p.starts_with("https://"))
-        .cloned();
-    let ratio = shape.as_ref().and_then(|p| {
-        if !shell.library.read(cx).sizes.contains_key(p) {
-            let p = p.clone();
-            shell.library.update(cx, |l, cx| l.want_size(p, cx));
-        }
-        shell.library.read(cx).sizes.get(p).copied().flatten()
-    });
+    let ratio = shown_size(&shell.library, &items, shot, cx);
 
     // the page takes the colour at the bottom of its background picture
     let tint = game.art.hero.as_ref().and_then(|p| {
@@ -862,7 +867,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     let about_card = about(
         shell,
         game.id,
-        store.as_ref(),
+        store.as_ref().and_then(|d| d.as_ref()),
         shell.library.downgrade(),
         cx,
     );
@@ -884,62 +889,105 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         (game.id, shell.trailer.as_ref(), cx.entity().downgrade()),
         columns.lead,
     );
+    let videos_come = matches!(videos, Some(None));
     let videos = crate::game_cards::videos_card(
         videos.as_ref(),
         (video_kind.as_deref(), "trailer"),
-        &shell.library.read(cx).fetched,
         columns.second,
         lib.clone(),
     );
     use crate::layout::Place::{First, Second};
+    let details = store.as_ref().and_then(|d| d.as_ref());
+    let second = columns.second;
     let cards: Vec<(crate::layout::Place, AnyElement)> = [
-        about_card.map(|c| (First, c.into_any_element())),
-        requirements(store.as_ref().and_then(|d| d.as_ref()))
-            .map(|c| (First, c.into_any_element())),
-        videos.map(|c| (Second, c)),
-        news_cards.map(|c| (Second, c.into_any_element())),
-        reviews_card(reviews, columns.second, lib.clone()).map(|c| (Second, c.into_any_element())),
+        shapes::arriving(
+            "card-about",
+            details_come,
+            about_card.map(|c| c.into_any_element()),
+            shapes::about,
+        )
+        .map(|c| (First, c)),
+        shapes::arriving(
+            "card-requirements",
+            details_come,
+            requirements(details).map(|c| c.into_any_element()),
+            shapes::requirements,
+        )
+        .map(|c| (First, c)),
+        shapes::arriving("card-videos", videos_come, videos, move || {
+            shapes::videos(second)
+        })
+        .map(|c| (Second, c)),
+        shapes::arriving(
+            "card-news",
+            news_come,
+            news_cards.map(|c| c.into_any_element()),
+            move || shapes::news(second),
+        )
+        .map(|c| (Second, c)),
+        shapes::arriving(
+            "card-reviews",
+            reviews.first_come(),
+            reviews_card(reviews, second, lib.clone()).map(|c| c.into_any_element()),
+            shapes::reviews,
+        )
+        .map(|c| (Second, c)),
     ]
     .into_iter()
     .flatten()
     .collect();
     let side: Vec<AnyElement> = [
-        verdict_card(
-            verdict.as_ref(),
-            (format!("#{}", game.id), game.name.clone()),
-        )
-        .map(|c| c.into_any_element()),
-        Some(
-            info_card(
-                shell,
-                &game,
-                info.as_ref(),
-                store.as_ref().and_then(|d| d.as_ref()),
-                links,
+        shapes::arriving(
+            "card-verdict",
+            matches!(verdict, Some(None)),
+            verdict_card(
+                verdict.as_ref(),
+                (format!("#{}", game.id), game.name.clone()),
             )
-            .into_any_element(),
+            .map(|c| c.into_any_element()),
+            shapes::verdict,
         ),
-        crate::game_cards::scores_card(
-            critics.as_ref(),
-            store.as_ref().and_then(|d| d.as_ref()),
-            cx,
+        Some(info_card(shell, &game, info.as_ref(), details, links).into_any_element()),
+        shapes::arriving(
+            "card-scores",
+            matches!(critics, Some(None)),
+            crate::game_cards::scores_card(critics.as_ref(), details, cx),
+            shapes::scores,
         ),
-        crate::game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
-        prices_card.map(|c| c.into_any_element()),
-        crate::game_cards::dlc_card(
-            shell.library.read(cx),
-            game.id,
-            &shell.library.read(cx).fetched,
-            lib.clone(),
+        shapes::arriving(
+            "card-players",
+            matches!(players, Some(None)),
+            crate::game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
+            shapes::players,
+        ),
+        shapes::arriving(
+            "card-prices",
+            matches!(prices, Some(None)),
+            prices_card.map(|c| c.into_any_element()),
+            shapes::prices,
+        ),
+        shapes::arriving(
+            "card-dlc",
+            dlc_come,
+            crate::game_cards::dlc_card(shell.library.read(cx), game.id, lib.clone()),
+            shapes::dlc,
         ),
     ]
     .into_iter()
     .flatten()
     .collect();
+    let lead = columns.lead;
+    let media_card = shapes::arriving(
+        "card-media",
+        details_come,
+        media_card.map(|c| c.into_any_element()),
+        move || shapes::media(lead),
+    );
     area.bg(ground)
         .child(
             div()
-                .id("details-body")
+                // its own for each game: nothing of the last one's stays behind
+                .id(("details-body", game.id as u64))
                 .flex_1()
                 .min_h_0()
                 .track_scroll(&shell.details_scroll)
@@ -958,12 +1006,12 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
                 .children(leftover.map(|l| left_over(game.id, l, shell.library.downgrade())))
-                .child(div().px_4().pb_4().child(crate::layout::arrange(
-                    &columns,
-                    media_card.map(|c| c.into_any_element()),
-                    cards,
-                    side,
-                ))),
+                .child(
+                    div()
+                        .px_4()
+                        .pb_4()
+                        .child(crate::layout::arrange(&columns, media_card, cards, side)),
+                ),
         )
         .children(top_bar.map(|b| {
             div()
@@ -1008,15 +1056,15 @@ pub(crate) fn hero_of(
     spot: Option<&ludrift_core::LogoSpot>,
 ) -> gpui_kit::Div {
     let background = match art {
-        Some(path) => img(PathBuf::from(path))
+        Some(path) => fade::picture("hero", Some(path.to_string()))
             .absolute()
             .inset_0()
-            .size_full()
-            .object_fit(ObjectFit::Cover)
+            .rounded_t_2xl()
             .into_any_element(),
         None => div()
             .absolute()
             .inset_0()
+            .rounded_t_2xl()
             .bg(linear_gradient(
                 180.,
                 linear_color_stop(theme::card(), 0.),
@@ -1038,18 +1086,17 @@ pub(crate) fn hero_of(
         }
         None => (110., 360.),
     };
+    let words = div()
+        .text_3xl()
+        .font_weight(FontWeight::BOLD)
+        .child(name.to_string());
     let title = match logo {
         // as wide as its shape asks at this height, a very wide one smaller
-        Some(path) => img(PathBuf::from(path))
-            .h(px(high))
-            .max_w(px(wide))
-            .object_fit(ObjectFit::Contain)
-            .into_any_element(),
-        None => div()
-            .text_3xl()
-            .font_weight(FontWeight::BOLD)
-            .child(name.to_string())
-            .into_any_element(),
+        Some(path) => fade::loose("logo", path.to_string(), words, move |i| {
+            i.h(px(high)).max_w(px(wide)).object_fit(ObjectFit::Contain)
+        })
+        .into_any_element(),
+        None => words.into_any_element(),
     };
     let place = div().absolute().inset_0().flex().px(px(24.)).child(title);
     let place = match spot.map(|s| s.pinned.as_str()) {
@@ -1066,11 +1113,17 @@ pub(crate) fn hero_of(
         .overflow_hidden()
         .child(background)
         // into the page, its colour
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
-            linear_color_stop(ground, 1.),
-        )))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_t_2xl()
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
+                    linear_color_stop(ground, 1.),
+                )),
+        )
         .child(place)
 }
 
@@ -1130,6 +1183,115 @@ fn play_bar(
         ),
         (_, None) => data::playtime(game.playtime_minutes),
     };
+    let split_ways = installed && *state == State::Idle && ways.len() > 1;
+    let play = controls::button("play")
+        // where Enter in the games leads
+        .when_some(play_focus, |b, f| b.track_focus(f))
+        // Play invites; Stop doesn't
+        .map(|b| match state {
+            State::Running(..) => b.outline(),
+            _ => b.primary(),
+        })
+        .large()
+        .map(|b| match state {
+            State::Idle if no_program => b.label(t("pages-choose-program")),
+            State::Idle if installed => b.icon(IconName::Play).label(t("pages-play")),
+            State::Idle => b
+                .icon(Icon::new(Lucide::Download))
+                .label(t("pages-install")),
+            State::Running(..) => b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop")),
+            State::Working("installer", _) => b
+                .label(t("pages-continue"))
+                .tooltip(t("pages-continue-hint")),
+            State::Working("paused", _) => b.icon(IconName::Play).label(t("downloads-resume")),
+            State::Working(what, Some(f)) => b
+                .label(format!(
+                    "{} {}%",
+                    crate::jobs::label(what),
+                    (f * 100.).floor()
+                ))
+                .loading(true),
+            State::Working(what, None) => b
+                .label(format!("{}…", crate::jobs::label(what)))
+                .loading(true),
+            State::Starting => b.label(t("pages-starting")).loading(true),
+            State::Stopping => b.label(t("pages-stopping")).loading(true),
+            State::Closing => b.label(t("pages-closing")).loading(true),
+        })
+        .on_click(cx.listener({
+            let state = state.clone();
+            move |this, _, window, cx| {
+                if state == State::Idle && no_program {
+                    let now = own.as_ref().and_then(|o| o.program.clone());
+                    return this.program_of((id, name.clone()), now, window, cx);
+                }
+                this.library.update(cx, |l, cx| match state {
+                    State::Working("installer", _) => l.installer_done(id, cx),
+                    State::Working("paused", _) => l.in_line(id, "downloads.resume", cx),
+                    State::Idle if installed => l.launch(id, cx),
+                    State::Idle => l.install(id, cx),
+                    State::Running(..) => {
+                        // Ludrift asks first: unsaved progress goes
+                        l.confirm_stop = Some(id);
+                        cx.notify();
+                    }
+                    _ => {}
+                });
+            }
+        }));
+    // the other ways to start it: the same button's other half
+    let split = div()
+        .flex()
+        .flex_none()
+        .child(play.when(split_ways, |b| b.rounded_r_none()))
+        .when(split_ways, |d| {
+            let (library, shell) = (library.clone(), cx.entity().downgrade());
+            d.child(
+                div()
+                    .w(px(1.))
+                    .h_8()
+                    .bg(theme::accent())
+                    .child(div().size_full().bg(Rgba {
+                        a: 0.3,
+                        ..theme::on_accent()
+                    })),
+            )
+            .child(
+                controls::button("ways")
+                    .primary()
+                    .large()
+                    .w(px(28.))
+                    .rounded_l_none()
+                    .icon(IconName::ChevronDown)
+                    .tooltip(t("pages-other-ways"))
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for w in &ways {
+                            let (library, way) = (library.clone(), w.id.clone());
+                            menu = menu.item(
+                                controls::menu_choice(w.name.clone(), w.default).on_click(
+                                    move |_, _, cx| {
+                                        let way = Some(way.clone());
+                                        library.update(cx, |l, cx| l.launch_way(id, way, cx)).ok();
+                                    },
+                                ),
+                            );
+                        }
+                        let shell = shell.clone();
+                        menu.item(PopupMenuItem::separator()).item(
+                            controls::menu_item(
+                                Icon::new(Lucide::ListPlus),
+                                t("pages-ways-to-start"),
+                                false,
+                            )
+                            .on_click(move |_, _, cx| {
+                                shell
+                                    .update(cx, |s, cx| s.game_settings_at("general", cx))
+                                    .ok();
+                            }),
+                        )
+                    }),
+            )
+        });
     div()
         .mx_4()
         .mb_4()
@@ -1142,98 +1304,14 @@ fn play_bar(
         .bg(theme::card())
         .border_1()
         .border_color(theme::edge())
-        .child(
-            Button::new("play")
-                // where Enter in the games leads
-                .when_some(play_focus, |b, f| b.track_focus(f))
-                // Play invites; Stop doesn't
-                .map(|b| match state {
-                    State::Running(..) => b.outline(),
-                    _ => b.primary(),
-                })
-                .large()
-                .map(|b| match state {
-                    State::Idle if no_program => b.label(t("pages-choose-program")),
-                    State::Idle if installed => b.icon(IconName::Play).label(t("pages-play")),
-                    State::Idle => b
-                        .icon(Icon::new(Lucide::Download))
-                        .label(t("pages-install")),
-                    State::Running(..) => {
-                        b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop"))
-                    }
-                    State::Working("installer", _) => b
-                        .label(t("pages-continue"))
-                        .tooltip(t("pages-continue-hint")),
-                    State::Working("paused", _) => {
-                        b.icon(IconName::Play).label(t("downloads-resume"))
-                    }
-                    State::Working(what, Some(f)) => b
-                        .label(format!(
-                            "{} {}%",
-                            crate::jobs::label(what),
-                            (f * 100.).floor()
-                        ))
-                        .loading(true),
-                    State::Working(what, None) => b
-                        .label(format!("{}…", crate::jobs::label(what)))
-                        .loading(true),
-                    State::Starting => b.label(t("pages-starting")).loading(true),
-                    State::Stopping => b.label(t("pages-stopping")).loading(true),
-                    State::Closing => b.label(t("pages-closing")).loading(true),
-                })
-                .on_click(cx.listener({
-                    let state = state.clone();
-                    move |this, _, window, cx| {
-                        if state == State::Idle && no_program {
-                            let now = own.as_ref().and_then(|o| o.program.clone());
-                            return this.program_of((id, name.clone()), now, window, cx);
-                        }
-                        this.library.update(cx, |l, cx| match state {
-                            State::Working("installer", _) => l.installer_done(id, cx),
-                            State::Working("paused", _) => l.in_line(id, "downloads.resume", cx),
-                            State::Idle if installed => l.launch(id, cx),
-                            State::Idle => l.install(id, cx),
-                            State::Running(..) => {
-                                // Ludrift asks first: unsaved progress goes
-                                l.confirm_stop = Some(id);
-                                cx.notify();
-                            }
-                            _ => {}
-                        });
-                    }
-                })),
-        )
-        // the other ways to start it
-        .when(installed && *state == State::Idle && ways.len() > 1, |d| {
-            let library = library.clone();
-            d.child(
-                Button::new("ways")
-                    .ghost()
-                    .icon(IconName::ChevronDown)
-                    .tooltip(t("pages-other-ways"))
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for w in &ways {
-                            let (library, way) = (library.clone(), w.id.clone());
-                            menu = menu.item(
-                                PopupMenuItem::new(w.name.clone())
-                                    .checked(w.default)
-                                    .on_click(move |_, _, cx| {
-                                        let way = Some(way.clone());
-                                        library.update(cx, |l, cx| l.launch_way(id, way, cx)).ok();
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-            )
-        })
+        .child(split)
         .when_some(
             game.update
                 .clone()
                 .filter(|_| installed && *state == State::Idle),
             |d, version| {
                 d.child(
-                    Button::new("update")
+                    controls::button("update")
                         .outline()
                         .large()
                         .label(t("pages-update"))
@@ -1248,7 +1326,7 @@ fn play_bar(
             matches!(state, State::Working(what, _) if crate::jobs::Job::pausable(what)),
             |d| {
                 d.child(
-                    Button::new("pause")
+                    controls::button("pause")
                         .ghost()
                         .icon(IconName::Pause)
                         .tooltip(t("downloads-pause"))
@@ -1266,7 +1344,7 @@ fn play_bar(
                 && !matches!(state, State::Working("uninstall", _)),
             |d| {
                 d.child(
-                    Button::new("cancel")
+                    controls::button("cancel")
                         .ghost()
                         .icon(IconName::Close)
                         .tooltip(match state {
@@ -1281,7 +1359,7 @@ fn play_bar(
             },
         )
         .child(
-            Button::new("favorite")
+            controls::button("favorite")
                 .ghost()
                 .icon(if favorite {
                     IconName::StarFill
@@ -1299,7 +1377,7 @@ fn play_bar(
                 })),
         )
         .child(
-            Button::new("game-settings")
+            controls::button("game-settings")
                 .ghost()
                 .icon(IconName::Settings)
                 .tooltip(t("pages-game-settings"))
@@ -1369,7 +1447,7 @@ fn left_over(id: i64, left: data::Leftover, library: WeakEntity<Library>) -> imp
             &[("size", data::size(left.bytes).into())],
         )))
         .child(
-            Button::new("open-left-over")
+            controls::button("open-left-over")
                 .ghost()
                 .small()
                 .label(t("pages-left-over-open"))
@@ -1377,7 +1455,7 @@ fn left_over(id: i64, left: data::Leftover, library: WeakEntity<Library>) -> imp
                 .on_click(move |_, _, _| open(&folder)),
         )
         .child(
-            Button::new("discard")
+            controls::button("discard")
                 .ghost()
                 .small()
                 .label(t("pages-left-over-delete"))
@@ -1418,7 +1496,7 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
         )
         .children(fix)
         .child(
-            Button::new("copy-report")
+            controls::button("copy-report")
                 .ghost()
                 .small()
                 .label(t("pages-copy-report"))
@@ -1428,7 +1506,7 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
                 }),
         )
         .child(
-            Button::new("close-failure")
+            controls::button("close-failure")
                 .ghost()
                 .small()
                 .icon(IconName::Close)
@@ -1481,7 +1559,7 @@ fn more_menu(
             .find(|c| c.store == "steam")
             .map(|c| c.store_id.clone())
     });
-    Button::new("more")
+    controls::button("more")
         .ghost()
         .icon(IconName::Ellipsis)
         .tooltip(t("pages-more"))
@@ -1736,18 +1814,6 @@ pub fn media_items(d: &GameDetails) -> Vec<MediaItem> {
         .collect()
 }
 
-/// A picture that may still be on its way (a web address): a plain area until it's here.
-fn picture(path: &str, fit: ObjectFit) -> AnyElement {
-    if path.starts_with("https://") {
-        div().size_full().bg(theme::control()).into_any_element()
-    } else {
-        img(PathBuf::from(path))
-            .size_full()
-            .object_fit(fit)
-            .into_any_element()
-    }
-}
-
 /// The round play mark on a trailer's picture.
 fn play_mark(size: f32) -> impl IntoElement {
     div()
@@ -1795,7 +1861,7 @@ fn over_picture(text: impl Into<SharedString>, page: Option<String>) -> impl Int
         .text_color(gpui_kit::rgb(0xffffff))
         .child(text.into())
         .children(page.map(|page| {
-            Button::new("media-youtube")
+            controls::button("media-youtube")
                 .small()
                 .icon(Icon::new(Lucide::ExternalLink))
                 .label(t("watch-on-youtube"))
@@ -1810,7 +1876,7 @@ fn over_picture(text: impl Into<SharedString>, page: Option<String>) -> impl Int
 /// `high` tall (16:9), and beside it `columns` columns of two thumbnails, as many as the width
 /// takes at a height that stays modest. `None`: too narrow; the shown one goes over a row of
 /// thumbnails.
-fn mosaic(room: f32, count: usize) -> Option<(f32, usize)> {
+pub(crate) fn mosaic(room: f32, count: usize) -> Option<(f32, usize)> {
     const GAP: f32 = 8.;
     // never taller than this, whatever the width
     const MOST: f32 = 400.;
@@ -1846,6 +1912,26 @@ fn media_page(shown: usize, count: usize, slots: usize) -> (std::ops::Range<usiz
         return (count - slots..count, None);
     }
     (start..start + per, Some(start + per))
+}
+
+/// The size of the media item that's shown, once it's known.
+pub(crate) fn shown_size(
+    library: &gpui_kit::Entity<Library>,
+    items: &[MediaItem],
+    shown: usize,
+    cx: &mut App,
+) -> Option<(u32, u32)> {
+    let path = items
+        .get(shown.min(items.len().saturating_sub(1)))?
+        .picture()?
+        .clone();
+    if path.starts_with("https://") {
+        return crate::remote::picture(&path, cx)?.size;
+    }
+    if !library.read(cx).sizes.contains_key(&path) {
+        library.update(cx, |l, cx| l.want_size(path.clone(), cx));
+    }
+    library.read(cx).sizes.get(&path).copied().flatten()
 }
 
 /// Media: trailers and screenshots. On most widths, the shown one beside a grid of thumbnails, no
@@ -1889,13 +1975,19 @@ pub(crate) fn media(
                     ..theme::accent()
                 }
             })
-            .bg(theme::control())
             .cursor_pointer()
             .when(i != shown, |d| d.opacity(0.75).hover(|s| s.opacity(1.)))
-            .children(item.picture().map(|p| picture(p, ObjectFit::Cover)))
-            .when(matches!(item, MediaItem::Video { .. }), |d| {
-                d.child(play_mark(if h > 90. { 32. } else { 24. }))
+            .child(match item.picture() {
+                Some(p) => fade::picture("thumb", Some(p.clone()))
+                    .rounded(px(4.))
+                    .into_any_element(),
+                None => div().size_full().bg(theme::control()).into_any_element(),
             })
+            // (not under how many more there are)
+            .when(
+                matches!(item, MediaItem::Video { .. }) && more.is_none(),
+                |d| d.child(play_mark(if h > 90. { 32. } else { 24. })),
+            )
             // more after this page: how many, and a click goes on to them
             .children(more.map(|n| {
                 div()
@@ -1935,7 +2027,7 @@ pub(crate) fn media(
             .items_center()
             .invisible()
             .group_hover("media-main", |s| s.visible())
-            .child(Button::new(id).icon(icon).on_click(move |_, _, cx| {
+            .child(controls::button(id).icon(icon).on_click(move |_, _, cx| {
                 // the arrow's alone: the picture under it would open it or play it
                 cx.stop_propagation();
                 lib.update(cx, |l, cx| {
@@ -1948,6 +2040,14 @@ pub(crate) fn media(
                 })
                 .ok();
             }))
+    };
+    // one place for all of them: each fades into the next
+    let still = |item: &MediaItem| {
+        item.picture().map(|p| {
+            fade::picture("media-shown", Some(p.clone()))
+                .fit(ObjectFit::Contain)
+                .rounded_lg()
+        })
     };
     let main = div()
         .id("media-main")
@@ -1967,11 +2067,11 @@ pub(crate) fn media(
                 watch::State::Playing { view, .. } => d.child(view.clone()),
                 // YouTube's: what to play for it is asked first
                 watch::State::Asking => d
-                    .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                    .children(still(item))
                     .child(over_picture(t("watch-asking"), None)),
                 // (a click tries again)
                 watch::State::Failed(why) => d
-                    .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                    .children(still(item))
                     .child(over_picture(why.clone(), playing.youtube.clone()))
                     .when_some(item.trailer(), |d, index| {
                         d.on_click(move |_, _, cx| {
@@ -1984,7 +2084,7 @@ pub(crate) fn media(
             // a trailer's picture: a click plays it here
             (MediaItem::Video { index, .. }, None) => {
                 let index = *index;
-                d.children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                d.children(still(item))
                     .child(play_mark(64.))
                     .on_click(move |_, _, cx| {
                         shell
@@ -1993,16 +2093,13 @@ pub(crate) fn media(
                     })
             }
             // a picture: a click shows it over the window
-            (MediaItem::Picture(p), None) => {
-                d.child(picture(p, ObjectFit::Contain))
-                    .on_click(move |_, _, cx| {
-                        open.update(cx, |l, cx| {
-                            l.lightbox = Some(shown);
-                            cx.notify();
-                        })
-                        .ok();
-                    })
-            }
+            (MediaItem::Picture(_), None) => d.children(still(item)).on_click(move |_, _, cx| {
+                open.update(cx, |l, cx| {
+                    l.lightbox = Some(shown);
+                    cx.notify();
+                })
+                .ok();
+            }),
         })
         .when(count > 1, |d| {
             d.child(arrow("media-prev", IconName::ChevronLeft, true, prev))
@@ -2184,7 +2281,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("lightbox-close")
+                        controls::button("lightbox-close")
                             .ghost()
                             .icon(Icon::new(Lucide::X))
                             .tooltip(t("pages-close"))
@@ -2205,7 +2302,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .justify_center()
                             .when(count > 1, |d| {
                                 d.child(
-                                    Button::new("lightbox-prev")
+                                    controls::button("lightbox-prev")
                                         .ghost()
                                         .large()
                                         .icon(IconName::ChevronLeft)
@@ -2229,7 +2326,11 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                                     this.play_trailer(id, shown, index, cx);
                                 }
                             }))
-                            .children(item.picture().map(|p| picture(p, ObjectFit::Contain)))
+                            .children(item.picture().map(|p| {
+                                fade::picture("lightbox-shown", Some(p.clone()))
+                                    .fit(ObjectFit::Contain)
+                                    .plain()
+                            }))
                             .when(matches!(item, MediaItem::Video { .. }), |d| {
                                 d.child(play_mark(80.))
                             }),
@@ -2241,7 +2342,7 @@ pub fn lightbox(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .justify_center()
                             .when(count > 1, |d| {
                                 d.child(
-                                    Button::new("lightbox-next")
+                                    controls::button("lightbox-next")
                                         .ghost()
                                         .large()
                                         .icon(IconName::ChevronRight)
@@ -2275,6 +2376,8 @@ pub fn news_first(news: &[ludrift_core::News]) -> &'static str {
 
 /// How many news cards show before "More".
 const NEWS_FIRST: usize = 6;
+/// The shape of a news card's picture. The same for all: the cards don't move once theirs is here.
+const NEWS_PICTURE: f32 = 16. / 9.;
 /// A news card's narrowest width; the cards stand in as many columns as fit.
 const NEWS_CARD_MIN: f32 = 220.;
 
@@ -2379,17 +2482,8 @@ pub(crate) fn news_section(
     let column_width = (width - gap * (columns as f32 - 1.)) / columns as f32;
     let mut stacks: Vec<(f32, Vec<AnyElement>)> = (0..columns).map(|_| (0., Vec::new())).collect();
     for (index, n) in kept.into_iter().take(shown) {
-        let pic = n
-            .image
-            .as_deref()
-            .and_then(|u| crate::remote::picture(u, cx));
-        let ratio = pic
-            .as_ref()
-            .and_then(crate::remote::Picture::ratio)
-            .unwrap_or(16. / 9.)
-            .clamp(1.0, 2.4);
-        let height = news_height(n, column_width, ratio);
-        let card = news_tile(index, n, pic, ratio, library.clone());
+        let height = news_height(n, column_width);
+        let card = news_tile(index, n, library.clone());
         let shortest = stacks
             .iter_mut()
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -2399,7 +2493,7 @@ pub(crate) fn news_section(
     }
     let more = (count > shown || (all && count > NEWS_FIRST)).then(|| {
         let library = library.clone();
-        Button::new("news-more")
+        controls::button("news-more")
             .ghost()
             .small()
             .label(if all {
@@ -2468,13 +2562,17 @@ pub(crate) fn news_section(
 }
 
 /// About how tall a news card stands in a column (to put the next card under the shortest).
-fn news_height(n: &ludrift_core::News, width: f32, ratio: f32) -> f32 {
+fn news_height(n: &ludrift_core::News, width: f32) -> f32 {
     let lines = |chars: usize, px_per_char: f32, most: f32| {
         ((chars as f32 * px_per_char) / (width - 28.).max(40.))
             .ceil()
             .min(most)
     };
-    let picture = if n.image.is_some() { width / ratio } else { 0. };
+    let picture = if n.image.is_some() {
+        width / NEWS_PICTURE
+    } else {
+        0.
+    };
     let title = lines(n.title.chars().count(), 8.5, 3.) * 22.;
     let summary = if n.summary.is_empty() {
         0.
@@ -2485,13 +2583,7 @@ fn news_height(n: &ludrift_core::News, width: f32, ratio: f32) -> f32 {
 }
 
 /// One news card: its picture, who posted it and when, its title, the start of it, Read more.
-fn news_tile(
-    index: usize,
-    n: &ludrift_core::News,
-    pic: Option<crate::remote::Picture>,
-    ratio: f32,
-    library: WeakEntity<Library>,
-) -> AnyElement {
+fn news_tile(index: usize, n: &ludrift_core::News, library: WeakEntity<Library>) -> AnyElement {
     let date = n.date.map(data::date);
     let has_body = !n.body.is_empty();
     let url = n.url.clone();
@@ -2519,19 +2611,12 @@ fn news_tile(
         .cursor_pointer()
         .hover(|s| s.border_color(theme::accent()))
         .on_click(read)
-        .when(n.image.is_some(), |d| {
+        .when_some(n.image.clone(), |d, image| {
             d.child(
                 div()
                     .w_full()
-                    .aspect_ratio(ratio)
-                    .rounded_t_xl()
-                    .bg(theme::control())
-                    .children(pic.map(|p| {
-                        img(PathBuf::from(p.path))
-                            .size_full()
-                            .rounded_t_xl()
-                            .object_fit(ObjectFit::Cover)
-                    })),
+                    .aspect_ratio(NEWS_PICTURE)
+                    .child(fade::picture("picture", Some(image)).rounded_t_xl()),
             )
         })
         .child(
@@ -2629,14 +2714,11 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         .image
         .as_ref()
         .is_some_and(|i| crate::rich::pictures(&n.body).any(|p| p == i));
-    let pic = n
-        .image
+    let top = n.image.clone().filter(|_| !shown_below);
+    let ratio = top
         .as_deref()
-        .filter(|_| !shown_below)
-        .and_then(|u| crate::remote::picture(u, cx));
-    let ratio = pic
-        .as_ref()
-        .and_then(crate::remote::Picture::ratio)
+        .and_then(|u| crate::remote::known(u, cx))
+        .and_then(|p| p.ratio())
         .unwrap_or(16. / 9.);
     let body = crate::rich::render(
         "news-body",
@@ -2697,7 +2779,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                             .children(date.map(|d| div().child(format!("· {d}"))))
                             .child(div().flex_1())
                             .child(
-                                Button::new("news-reader-site")
+                                controls::button("news-reader-site")
                                     .ghost()
                                     .small()
                                     .icon(IconName::ExternalLink)
@@ -2705,7 +2787,7 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                                     .on_click(move |_, _, _| open(&url)),
                             )
                             .child(
-                                Button::new("news-reader-close")
+                                controls::button("news-reader-close")
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(Lucide::X))
@@ -2727,13 +2809,11 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                                     .px_6()
                                     .pt_5()
                                     .pb_8()
-                                    .children(pic.map(|p| {
-                                        div().w_full().aspect_ratio(ratio).rounded_lg().child(
-                                            img(PathBuf::from(p.path))
-                                                .size_full()
-                                                .rounded_lg()
-                                                .object_fit(ObjectFit::Cover),
-                                        )
+                                    .children(top.map(|url| {
+                                        div()
+                                            .w_full()
+                                            .aspect_ratio(ratio)
+                                            .child(fade::picture("picture", Some(url)).rounded_lg())
                                     }))
                                     .child(
                                         div()
@@ -2847,6 +2927,8 @@ pub(crate) struct ReviewsShown {
     /// Another page can be asked for.
     pub more: bool,
     pub error: Option<String>,
+    /// They're being asked for.
+    pub coming: bool,
     /// What players say overall: Steam's players, all time and the last 30 days (else the store's
     /// own rating).
     pub scores: Vec<ludrift_core::Score>,
@@ -2887,9 +2969,15 @@ impl ReviewsShown {
             has_reviews: l.has_reviews.contains(&game),
             more: l.review_cursor.contains_key(&game),
             error: l.review_error.get(&game).cloned(),
+            coming: l.coming.contains(&(game, data::Part::Reviews)),
             scores,
             open: l.review_open.clone(),
         }
+    }
+
+    /// The first of them are on their way: the whole card is.
+    pub fn first_come(&self) -> bool {
+        self.coming && self.reviews.is_empty() && !self.has_reviews
     }
 }
 
@@ -3061,7 +3149,27 @@ pub(crate) fn reviews_card(
     } else {
         div().flex().flex_col().gap_3().children(items)
     };
-    let empty = r.reviews.is_empty().then(|| {
+    // other filters: the list alone loads again
+    let list = fade::swap(
+        "rv-list",
+        (!(r.coming && r.reviews.is_empty())).then(|| list.into_any_element()),
+        || {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children((0..3).map(|_| {
+                    div()
+                        .p_3()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme::edge())
+                        .child(fade::lines(&[0.25, 1., 0.95, 0.7]))
+                }))
+                .into_any_element()
+        },
+    );
+    let empty = (r.reviews.is_empty() && !r.coming).then(|| {
         div().text_xs().text_color(theme::text_dim()).child(
             r.error
                 .unwrap_or_else(|| t("pages-no-reviews-match").into()),
@@ -3077,7 +3185,7 @@ pub(crate) fn reviews_card(
             .when(r.more, |d| {
                 d.child(
                     div().flex().justify_center().child(
-                        Button::new(("rv-more", game as usize))
+                        controls::button(("rv-more", game as usize))
                             .small()
                             .icon(IconName::ChevronDown)
                             .label(t("pages-more-reviews"))
@@ -3235,25 +3343,11 @@ fn review_block(
 pub(crate) fn about(
     shell: &Shell,
     game: i64,
-    store: Option<&Option<GameDetails>>,
+    store: Option<&GameDetails>,
     library: WeakEntity<Library>,
     cx: &mut App,
 ) -> Option<gpui_kit::Div> {
-    let d = match store {
-        // still asking the store
-        None => {
-            return Some(
-                card(t("pages-about")).child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child(t("pages-loading-description")),
-                ),
-            );
-        }
-        Some(None) => return None,
-        Some(Some(d)) => d,
-    };
+    let d = store?;
     // looked up: whose words these are
     let from = d.pages.first().map(|p| {
         div()
@@ -3345,7 +3439,7 @@ pub fn read_more(id: &'static str, open: impl Fn(&mut App) + 'static) -> AnyElem
             linear_color_stop(theme::card(), 0.55),
         ))
         .child(
-            Button::new(id)
+            controls::button(id)
                 .small()
                 .icon(IconName::ChevronDown)
                 .label(t("pages-read-more"))
@@ -3405,13 +3499,12 @@ fn info_card(
             .collect::<Vec<_>>()
             .join(", "),
     ));
+    let mut folder = None;
     if let Some(info) = info {
         if let Some(size) = info.copies.iter().find_map(|c| c.size_bytes) {
             rows.push((t("pages-size"), data::size(size)));
         }
-        if let Some(dir) = info.copies.iter().find_map(|c| c.install_dir.clone()) {
-            rows.push((t("pages-folder"), dir));
-        }
+        folder = info.copies.iter().find_map(|c| c.install_dir.clone());
         if !info.collections.is_empty() {
             rows.push((t("pages-collections"), info.collections.join(", ")));
         }
@@ -3430,11 +3523,7 @@ fn info_card(
             rows.push((t("pages-genres"), d.genres.join(", ")));
         }
         if let Some(t) = &d.protondb_tier {
-            let mut tier = t.clone();
-            if let Some(first) = tier.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            rows.push(("ProtonDB", tier));
+            rows.push(("ProtonDB", capitalised(t)));
         }
     }
     rows.retain(|(_, v)| !v.is_empty());
@@ -3445,13 +3534,7 @@ fn info_card(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(96.))
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("pages-status")),
-                )
+                .child(fact_name(t("pages-status")))
                 .child(
                     div().flex_1().min_w_0().child(
                         Select::new(&shell.status)
@@ -3464,17 +3547,55 @@ fn info_card(
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(96.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(label),
-                )
-                .child(div().flex_1().min_w_0().text_xs().child(value))
+                .child(fact_name(label))
+                .child(controls::line(label, value).flex_1().text_xs())
+        }))
+        .children(folder.map(|dir| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(fact_name(t("pages-folder")))
+                .child(folder_link("info-folder", &dir).flex_1())
         }))
         .children(links)
+}
+
+/// What a fact is, before what it says.
+pub(crate) fn fact_name(label: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .w(px(96.))
+        .flex_none()
+        .text_xs()
+        .text_color(theme::text_dim())
+        .child(label.into())
+}
+
+/// A folder, cut in its middle where it's long, that opens on a click.
+pub(crate) fn folder_link(id: &'static str, folder: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let dir = folder.to_string();
+    div()
+        .id(id)
+        .group("folder-link")
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .cursor_pointer()
+        .hover(|s| s.text_color(theme::accent()))
+        .on_click(move |_, _, _| open(&dir))
+        .child(
+            controls::line("path", crate::libraries::shown(folder))
+                .path()
+                .tip(tf("pages-open-this", &[("folder", folder.into())])),
+        )
+        .child(
+            Icon::new(IconName::FolderOpen)
+                .size(px(12.))
+                .flex_none()
+                .text_color(theme::text_dim()),
+        )
 }
 
 /// The game elsewhere: its store page, PCGamingWiki, ProtonDB, its website.
@@ -3610,16 +3731,7 @@ pub(crate) fn verdict_card(
     game: (String, String),
 ) -> Option<gpui_kit::Div> {
     let v = match verdict? {
-        None => {
-            return Some(
-                card(t("pages-will-it-run")).child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("pages-checking")),
-                ),
-            );
-        }
+        None => return None,
         Some(v) if v.level.is_none() => return None,
         Some(v) => v,
     };
@@ -3701,7 +3813,7 @@ pub(crate) fn verdict_card(
                 "short" => t("pages-below-minimum"),
                 _ => t("pages-cant-tell"),
             };
-            let tip = if need.is_empty() {
+            let mut tip = if need.is_empty() {
                 how.to_string()
             } else {
                 tf(
@@ -3709,6 +3821,22 @@ pub(crate) fn verdict_card(
                     &[("how", how.into()), ("need", need.into())],
                 )
             };
+            // a game goes to any library: each, with its room
+            if c.part == "storage" && v.hardware.libraries.len() > 1 {
+                for r in &v.hardware.libraries {
+                    tip.push('\n');
+                    tip.push_str(&tf(
+                        "pages-library-free",
+                        &[
+                            ("folder", crate::libraries::shown(&r.folder).into()),
+                            (
+                                "free",
+                                data::size((r.free_gib * 1_073_741_824.) as u64).into(),
+                            ),
+                        ],
+                    ));
+                }
+            }
             div()
                 .id(SharedString::from(format!("check-{}", c.part)))
                 .flex()
@@ -4013,9 +4141,7 @@ pub(crate) fn prices_card(
 ) -> Option<gpui_kit::Div> {
     let note = |text: String| div().text_xs().text_color(theme::text_dim()).child(text);
     let p = match prices? {
-        None => {
-            return Some(card(t("pages-prices")).child(note(t("pages-loading-prices").into())));
-        }
+        None => return None,
         Some(Err(e)) => return Some(card(t("pages-prices")).child(note(e.clone()))),
         Some(Ok(p)) => p,
     };

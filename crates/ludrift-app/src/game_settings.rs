@@ -1,6 +1,7 @@
 //! A game's settings, in a window over its page (never a page of its own: your round 1 answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
 //! and every change goes through `settings set` and `settings reset` like theirs.
 
+use crate::controls;
 use crate::data::{self, GameInfo};
 use crate::float;
 use crate::help::{self, Label, Maker};
@@ -8,10 +9,9 @@ use crate::i18n::{t, tf};
 use crate::proton_picker::{Offer, Picked, ProtonPicker};
 use crate::shell::Panel;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     Anchor, AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _,
@@ -757,7 +757,7 @@ impl GameSettings {
         let entity = cx.entity().downgrade();
         let presets = page.presets.clone();
         let picked = page.preset.clone();
-        let picker = Button::new("game-settings-preset")
+        let picker = controls::button("game-settings-preset")
             .outline()
             .small()
             .label(tf(
@@ -835,7 +835,7 @@ impl GameSettings {
         let picker = Some(picker);
         let entity = cx.entity().downgrade();
         let share = page.key.is_some().then(|| {
-            Button::new("game-settings-share")
+            controls::button("game-settings-share")
                 .ghost()
                 .small()
                 .label(t("game-settings-share"))
@@ -900,7 +900,7 @@ impl GameSettings {
                                     )),
                             )
                             .child(
-                                Button::new("game-settings-update-take")
+                                controls::button("game-settings-update-take")
                                     .small()
                                     .label(t("game-settings-update-take"))
                                     .on_click(
@@ -926,7 +926,7 @@ impl GameSettings {
                 .text_color(theme::text_dim())
                 .child(div().flex_1().child(t("game-settings-updated")))
                 .child(
-                    Button::new("game-settings-update-undo")
+                    controls::button("game-settings-update-undo")
                         .ghost()
                         .small()
                         .label(t("game-settings-update-undo"))
@@ -1036,7 +1036,7 @@ impl GameSettings {
         match s.kind.as_str() {
             "toggle" => {
                 let on = s.value.as_bool().unwrap_or(false);
-                Switch::new(id("switch"))
+                controls::switch(id("switch"))
                     .checked(on)
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                         this.set(&key, Value::Bool(*checked), cx);
@@ -1048,7 +1048,7 @@ impl GameSettings {
                 let typed = s.typed() || self.typing.contains(&s.key);
                 let setting = s.clone();
                 let cards = s.key == "gpu";
-                let picker = Button::new(id("choice"))
+                let picker = controls::button(id("choice"))
                     .outline()
                     .small()
                     .map(|b| match maker_of_card(&s.value).filter(|_| cards) {
@@ -1143,7 +1143,7 @@ impl GameSettings {
                     .items_center()
                     .gap_1()
                     .child(
-                        Button::new(id("less"))
+                        controls::button(id("less"))
                             .ghost()
                             .small()
                             .label("−")
@@ -1157,7 +1157,7 @@ impl GameSettings {
                             .child(s.show(&s.value)),
                     )
                     .child(
-                        Button::new(id("more"))
+                        controls::button(id("more"))
                             .ghost()
                             .small()
                             .label("+")
@@ -1226,7 +1226,7 @@ impl GameSettings {
                         )),
                 )
                 .child(
-                    Button::new(ElementId::from(SharedString::from(format!(
+                    controls::button(ElementId::from(SharedString::from(format!(
                         "use-{}",
                         s.key
                     ))))
@@ -1314,7 +1314,7 @@ impl GameSettings {
                             .child(control)
                             .when(own, |d| {
                                 d.child(
-                                    Button::new(ElementId::from(SharedString::from(format!(
+                                    controls::button(ElementId::from(SharedString::from(format!(
                                         "reset-{}",
                                         s.key
                                     ))))
@@ -1370,6 +1370,13 @@ impl GameSettings {
         self._subscriptions.push(sub);
         self.search = Some(state.clone());
         state
+    }
+
+    /// Opens at a tab, by its id (a new panel: nothing is searched for yet).
+    pub fn open_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
+        self.changed_only = false;
+        self.tab = Some(tab.to_string());
+        cx.notify();
     }
 
     /// Shows a group's tab (None: the Changed view), leaving the search.
@@ -1504,7 +1511,7 @@ impl Render for GameSettings {
             .as_ref()
             .is_some_and(|p| p.key.is_some())
             .then(|| {
-                Button::new("game-settings-undo")
+                controls::button("game-settings-undo")
                     .ghost()
                     .small()
                     .icon(IconName::Undo2)
@@ -1530,7 +1537,7 @@ impl Render for GameSettings {
         let tools = self.tools(cx);
         // a preset's name, or whether to delete it, asked under the Preset button
         let asking = self.asking.as_ref().map(|ask| {
-            let cancel = Button::new("game-settings-preset-cancel")
+            let cancel = controls::button("game-settings-preset-cancel")
                 .ghost()
                 .small()
                 .label(t("game-settings-preset-cancel"))
@@ -1543,7 +1550,7 @@ impl Render for GameSettings {
                 PresetAsk::Name { input, rename } => row
                     .child(div().flex_1().child(Input::new(input).small()))
                     .child(
-                        Button::new("game-settings-preset-name-save")
+                        controls::button("game-settings-preset-name-save")
                             .primary()
                             .small()
                             .label(if rename.is_some() {
@@ -1564,7 +1571,7 @@ impl Render for GameSettings {
                         ],
                     )))
                     .child(
-                        Button::new("game-settings-preset-delete-yes")
+                        controls::button("game-settings-preset-delete-yes")
                             .danger()
                             .small()
                             .label(t("game-settings-preset-delete-button"))
@@ -1620,7 +1627,7 @@ impl Render for GameSettings {
                             )),
                     )
                     .child(
-                        Button::new("game-settings-build-get")
+                        controls::button("game-settings-build-get")
                             .small()
                             .label(t("game-settings-build-get"))
                             .on_click(cx.listener(move |this, _, _, cx| {

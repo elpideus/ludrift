@@ -2,14 +2,15 @@
 //! own games, Twintail's and Epic's by their names. This dialog says what was found, and takes another name,
 //! or a link to the game's page, when that's the wrong game or none.
 
+use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
 use crate::downloads::error_line;
 use crate::i18n::{t, tf};
 use crate::panels::modal;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement, ParentElement,
     Render, Subscription, Window, div, prelude::*, px,
@@ -163,11 +164,11 @@ impl Render for Which {
                         .child(Input::new(&self.known_as).small()),
                 )
                 .child(
-                    Button::new("game-info-find")
+                    controls::button("game-info-find")
                         .small()
                         .label(t("game-info-find"))
                         .loading(self.busy)
-                        .disabled(self.busy || empty)
+                        .off(self.busy || empty)
                         .on_click(cx.listener(|this, _, _, cx| this.look_up(cx))),
                 )
                 .into_any_element(),
@@ -182,10 +183,10 @@ impl Render for Which {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("game-info-own-name")
+                    controls::button("game-info-own-name")
                         .ghost()
                         .label(t("game-info-own-name"))
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             let name = this.name.clone();
                             this.known_as
@@ -194,15 +195,15 @@ impl Render for Which {
                         })),
                 )
                 .child(
-                    Button::new("game-info-stop")
+                    controls::button("game-info-stop")
                         .ghost()
                         .label(t("game-info-stop"))
-                        .disabled(self.busy || self.off)
+                        .off(self.busy || self.off)
                         .on_click(cx.listener(|this, _, _, cx| this.say(Some(String::new()), cx))),
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("game-info-done")
+                    controls::button("game-info-done")
                         .primary()
                         .label(t("game-info-done"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),

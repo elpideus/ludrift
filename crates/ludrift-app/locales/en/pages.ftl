@@ -24,6 +24,7 @@ pages-games-shown = { $total ->
     }
 pages-hide-library = Hide library
 pages-show-library = Show library
+pages-search-library = Search library
 pages-filters = Filters
 pages-installed-only = Installed only
 pages-favourites-only = Favourites only
@@ -62,6 +63,7 @@ pages-copy-report = Copy report
 pages-copy-report-hint = What to share when asking for help
 pages-more = More
 pages-open-folder = Open folder
+pages-open-this = Open { $folder }
 pages-ways-to-start = Ways to start…
 pages-open-prefix = Open prefix folder
 pages-steam-store-page = Steam store page
@@ -136,6 +138,8 @@ pages-meets-minimum = Meets the minimum only.
 pages-below-minimum = Below the minimum.
 pages-cant-tell = Can't tell.
 pages-check-tip = { $how } Needs: { $need }.
+# one library and its free space, in a list under the line above
+pages-library-free = { $folder }: { $free } free
 pages-native-linux = Native Linux
 pages-native-tip = A native Linux version: no Proton needed.
 pages-protondb-tip = ProtonDB: { $tier }. How well it runs through Proton, by players' reports.

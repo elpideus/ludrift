@@ -62,8 +62,17 @@ pub struct Hardware {
     pub gpu_score: Option<u32>,
     /// Its own video memory.
     pub vram_gib: Option<f64>,
-    /// Free space on the main folder's drive.
+    /// Free space in the library that has the most.
     pub free_gib: Option<f64>,
+    /// Each library whose drive is there, and its free space: a game goes to any of them.
+    pub libraries: Vec<Room>,
+}
+
+/// One of Ludrift's libraries, and how much fits in it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Room {
+    pub folder: PathBuf,
+    pub free_gib: f64,
 }
 
 /// A game's anti-cheat, from AreWeAntiCheatYet.
@@ -383,11 +392,14 @@ pub fn judge(
         minimum.as_ref().and_then(|n| n.storage_gib),
     ) && free < need
     {
-        reasons.push(format!(
-            "Storage: needs {} GB, the main folder's drive has {} GB free.",
-            gib(need),
-            gib(free)
-        ));
+        let (need, free) = (gib(need), gib(free));
+        reasons.push(match roomiest(&hardware.libraries) {
+            Some(r) if hardware.libraries.len() > 1 => format!(
+                "Storage: needs {need} GB. The most free is {free} GB, in {}.",
+                r.folder.display()
+            ),
+            _ => format!("Storage: needs {need} GB, the library's drive has {free} GB free."),
+        });
     }
     Verdict {
         checks: checks(&hardware, minimum.as_ref(), recommended.as_ref()),
@@ -404,8 +416,34 @@ pub fn judge(
     }
 }
 
-/// This PC: memory, the best graphics card, its video memory, free space in the main folder.
-pub fn hardware(main_folder: &Path) -> Hardware {
+/// The library with the most free space.
+fn roomiest(libraries: &[Room]) -> Option<&Room> {
+    // the first of equals: two libraries on one drive
+    libraries
+        .iter()
+        .rev()
+        .max_by(|a, b| a.free_gib.total_cmp(&b.free_gib))
+}
+
+/// The free space of each library. The main folder is made when it's first needed; another one
+/// that isn't there is on a drive that's unplugged.
+fn rooms(folders: &[PathBuf]) -> Vec<Room> {
+    folders
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| *i == 0 || f.is_dir())
+        .filter_map(|(_, f)| {
+            Some(Room {
+                free_gib: free_gib(f)?,
+                folder: f.clone(),
+            })
+        })
+        .collect()
+}
+
+/// This PC: memory, the best graphics card, its video memory, free space in the libraries
+/// (`folders`, the main one first).
+pub fn hardware(folders: &[PathBuf]) -> Hardware {
     let info = ludrift_detect::system_info();
     let best = info
         .gpus
@@ -423,12 +461,14 @@ pub fn hardware(main_folder: &Path) -> Hardware {
             info.gpus.iter().filter_map(|g| g.vram_mib).max(),
         ),
     };
+    let libraries = rooms(folders);
     Hardware {
         memory_gib: info.memory_gib,
         gpu,
         gpu_score,
         vram_gib: vram.map(|m| m as f64 / 1024.0),
-        free_gib: free_gib(main_folder),
+        free_gib: roomiest(&libraries).map(|r| r.free_gib),
+        libraries,
     }
 }
 
@@ -594,12 +634,12 @@ impl Module for VerdictModule {
                     )
                     .and_then(|r| deck_in(&r))
                 });
-                let main = ludrift_core::prefs::Prefs::load().folder();
+                let folders = ludrift_core::prefs::Prefs::load().library_folders();
                 let parse = |t: &Option<String>| {
                     t.as_deref().map(needs::parse).filter(|n| !n.is_empty())
                 };
                 Ok::<_, ActionError>(judge(
-                    hardware(&main),
+                    hardware(&folders),
                     parse(&details.requirements_minimum),
                     parse(&details.requirements_recommended),
                     details.protondb_tier.clone(),
@@ -643,6 +683,7 @@ mod tests {
             gpu_score: found.map(|f| f.score),
             vram_gib: Some(vram),
             free_gib: Some(500.0),
+            libraries: Vec::new(),
         }
     }
 
@@ -829,6 +870,36 @@ mod tests {
                 .iter()
                 .any(|r| r.starts_with("Storage: needs 70 GB"))
         );
+    }
+
+    #[test]
+    fn storage_is_the_library_with_the_most_room() {
+        let room = |folder: &str, free_gib: f64| Room {
+            folder: folder.into(),
+            free_gib,
+        };
+        let libraries = vec![room("/a", 20.0), room("/b", 900.0), room("/c", 900.0)];
+        assert_eq!(roomiest(&libraries).unwrap().folder, Path::new("/b"));
+        let mut hw = pc("GeForce RTX 3060", 32.0, 12.0);
+        hw.free_gib = Some(60.0);
+        hw.libraries = vec![room("/a", 20.0), room("/b", 60.0)];
+        let v = judge(
+            hw,
+            needs("Storage: 70 GB available space"),
+            None,
+            None,
+            false,
+            None,
+            None,
+        );
+        assert!(
+            v.reasons
+                .contains(&"Storage: needs 70 GB. The most free is 60 GB, in /b.".to_string())
+        );
+        // an unplugged drive has no room, and isn't mistaken for the drive its folder would be on
+        let here = tempfile::tempdir().unwrap();
+        let folders = [here.path().to_path_buf(), here.path().join("unplugged")];
+        assert_eq!(rooms(&folders).len(), 1);
     }
 
     #[test]

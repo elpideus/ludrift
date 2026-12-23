@@ -212,6 +212,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             )
         });
     }
+    // nothing is caught halfway through a fade
+    cx.update(|cx| cx.set_reduce_motion(true));
     // let the library load, then the images it names (both happen off the UI thread); the
     // window's own timers (AI requests, library changes) run on the test clock
     let quick =
@@ -304,6 +306,19 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
                     }
                     l.games.extend(serde_json::from_value(game));
+                }
+                // everything about the game still on its way, for the shapes that stand for it
+                if std::env::var_os("SHOT_LOADING").is_some() {
+                    use ludrift_app::data::Part;
+                    let id = view.select.unwrap_or(1);
+                    l.coming
+                        .extend([Part::Details, Part::News, Part::Reviews].map(|p| (id, p)));
+                    l.verdicts.insert(id, None);
+                    l.prices.insert(id, None);
+                    l.buying.players.insert(id, None);
+                    l.buying.videos.insert(id, None);
+                    l.buying.critics.insert(id, None);
+                    l.buying.dlc.insert(id, None);
                 }
                 if view.media {
                     let shots = ["one", "two", "three"].map(|n| format!("/nonexistent/{n}.jpg"));

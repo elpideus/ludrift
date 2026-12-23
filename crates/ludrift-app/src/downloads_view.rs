@@ -5,6 +5,7 @@
 //! the stores' and Ludrift's own work on games ([`crate::jobs`]), and links and torrents
 //! ([`crate::downloads`]).
 
+use crate::controls;
 use crate::data::{self, Library};
 use crate::downloads::{self, Link, act, left};
 use crate::float;
@@ -559,7 +560,7 @@ impl Hands {
         let mut out = Vec::new();
         if i.game.is_some() && doing == "installer" {
             out.push(
-                Button::new(i.id("continue"))
+                controls::button(i.id("continue"))
                     .outline()
                     .label(t("panels-continue"))
                     .tooltip(t("panels-continue-hint"))
@@ -578,7 +579,7 @@ impl Hands {
     /// Stops it for good: what becomes of what there is, its hint says.
     fn stop(&self, i: &Item) -> Option<AnyElement> {
         let button = |tip: &'static str| {
-            Button::new(i.id("stop"))
+            controls::button(i.id("stop"))
                 .ghost()
                 .icon(IconName::Close)
                 .tooltip(tip)
@@ -608,13 +609,13 @@ impl Hands {
         };
         if i.place.is_some() {
             out.push(match i.state {
-                State::Paused => Button::new(i.id("resume"))
+                State::Paused => controls::button(i.id("resume"))
                     .primary()
                     .icon(IconName::Play)
                     .label(t("downloads-resume"))
                     .on_click(self.line_action("downloads.resume", i))
                     .into_any_element(),
-                _ => Button::new(i.id("pause"))
+                _ => controls::button(i.id("pause"))
                     .outline()
                     .icon(IconName::Pause)
                     .label(t("downloads-pause"))
@@ -631,7 +632,7 @@ impl Hands {
     fn row_buttons(&self, i: &Item) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         let button = |part: &str, icon: Icon, tip: &'static str| {
-            Button::new(i.id(part)).ghost().icon(icon).tooltip(tip)
+            controls::button(i.id(part)).ghost().icon(icon).tooltip(tip)
         };
         if let From::Job(doing) = i.from {
             out.extend(self.installer(i, doing));
@@ -1171,7 +1172,7 @@ impl Shell {
         if !finished.is_empty() {
             let clear = hands.clone();
             let jobs = self.jobs.clone();
-            let button = Button::new("links-clear")
+            let button = controls::button("links-clear")
                 .ghost()
                 .small()
                 .label(t("downloads-clear"))
@@ -1202,14 +1203,14 @@ impl Shell {
             popped,
         )
         .extra([
-            Button::new("add-download")
+            controls::button("add-download")
                 .ghost()
                 .small()
                 .icon(IconName::Plus)
                 .tooltip(t("shell-add-download"))
                 .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
                 .into_any_element(),
-            Button::new("downloads-settings")
+            controls::button("downloads-settings")
                 .ghost()
                 .small()
                 .icon(Icon::new(Lucide::SlidersHorizontal))
@@ -1269,7 +1270,7 @@ impl Shell {
                     under: (t("downloads-update-there").into(), theme::text_dim()),
                     bar: None,
                     buttons: vec![
-                        Button::new(("update", g.id as usize))
+                        controls::button(("update", g.id as usize))
                             .outline()
                             .small()
                             .label(t("shell-update"))
@@ -1281,7 +1282,7 @@ impl Shell {
             })
             .collect();
         let button = (all.len() > 1).then(|| {
-            Button::new("update-all")
+            controls::button("update-all")
                 .outline()
                 .small()
                 .label(t("shell-update-all"))
@@ -1313,7 +1314,7 @@ fn finished_job(f: &Finished, library: &Library, hands: &Hands) -> Row {
         })
         .map(|g| {
             let (library, id) = (hands.library.clone(), g.id);
-            Button::new(("finished-play", g.id as usize))
+            controls::button(("finished-play", g.id as usize))
                 .outline()
                 .small()
                 .icon(IconName::Play)

@@ -3,12 +3,13 @@
 //! user presses the button; then each moved game to check, and "Ludrift will take it from here"),
 //! the main Ludrift folder, and a system check of what needs root.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, Entity, EventEmitter, FontWeight, IntoElement,
     ParentElement, Render, SharedString, Window, div, prelude::*, px,
@@ -339,7 +340,7 @@ impl Setup {
                         )
                         .when(m.moved, |d| {
                             d.child(
-                                Button::new(("setup-play", i))
+                                controls::button(("setup-play", i))
                                     .small()
                                     .ghost()
                                     .icon(IconName::Play)
@@ -391,14 +392,14 @@ impl Setup {
                 .flex()
                 .justify_end()
                 .child(
-                    Button::new("setup-move-in")
+                    controls::button("setup-move-in")
                         .small()
                         .label(if busy {
                             t("setup-moving")
                         } else {
                             t("setup-move-in")
                         })
-                        .disabled(busy)
+                        .off(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.move_in(cx))),
                 )
                 .into_any_element(),
@@ -483,10 +484,10 @@ impl Setup {
             };
         let controls = button
             .map(|(label, action, done)| {
-                Button::new("setup-steam")
+                controls::button("setup-steam")
                     .small()
                     .label(if busy { t("setup-working") } else { label })
-                    .disabled(busy)
+                    .off(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act("steam", action, Value::Null, done, cx)
                     }))
@@ -514,7 +515,7 @@ impl Setup {
             tf("setup-twintail-games", &[("count", tw.games.into())])
         };
         let button = if tw.installed {
-            Button::new("setup-twintail")
+            controls::button("setup-twintail")
                 .small()
                 .ghost()
                 .label(t("setup-open"))
@@ -528,14 +529,14 @@ impl Setup {
                     )
                 }))
         } else {
-            Button::new("setup-twintail")
+            controls::button("setup-twintail")
                 .small()
                 .label(if busy {
                     t("setup-installing")
                 } else {
                     t("setup-install")
                 })
-                .disabled(busy)
+                .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.act(
                         "twintail",
@@ -574,14 +575,14 @@ impl Setup {
         } else {
             "gog.sign-in"
         };
-        let sign_in = Button::new(SharedString::from(format!("setup-{which}-window")))
+        let sign_in = controls::button(SharedString::from(format!("setup-{which}-window")))
             .small()
             .label(if busy {
                 t("setup-signing-in")
             } else {
                 t("setup-sign-in")
             })
-            .disabled(busy)
+            .off(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.act(which, action, json!({}), t("setup-signed-in"), cx)
             }))
@@ -616,7 +617,7 @@ impl Setup {
                 .into_any_element();
         }
         let code_entity = code.clone();
-        let open = Button::new(SharedString::from(format!("setup-{which}-page")))
+        let open = controls::button(SharedString::from(format!("setup-{which}-page")))
             .small()
             .ghost()
             .icon(IconName::ExternalLink)
@@ -635,14 +636,14 @@ impl Setup {
                     .child(open)
                     .child(div().flex_1().min_w_0().child(Input::new(code).small()))
                     .child(
-                        Button::new(SharedString::from(format!("setup-{which}-sign-in")))
+                        controls::button(SharedString::from(format!("setup-{which}-sign-in")))
                             .small()
                             .label(if busy {
                                 t("setup-working")
                             } else {
                                 t("setup-use-code")
                             })
-                            .disabled(busy)
+                            .off(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let text = code_entity.read(cx).value().to_string();
                                 this.act(
@@ -788,7 +789,7 @@ impl Render for Setup {
                     .children(self.error.clone().map(|e| div().text_sm().child(e)))
                     .child(
                         div().pt_3().flex().justify_end().child(
-                            Button::new("setup-done")
+                            controls::button("setup-done")
                                 .primary()
                                 .label(t("setup-done"))
                                 .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),

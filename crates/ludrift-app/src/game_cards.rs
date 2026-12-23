@@ -2,6 +2,7 @@
 //! how many play it, and videos about it.
 
 use crate::data::{self, Library};
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::pages;
 use crate::theme;
@@ -9,8 +10,8 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba, SharedString,
-    WeakEntity, div, img, prelude::*, px,
+    AnyElement, App, FontWeight, IntoElement, ParentElement, Rgba, SharedString, WeakEntity, div,
+    img, prelude::*, px,
 };
 use ludrift_core::{Critics, Dlc, GameDetails, Players, Score, Video};
 use std::path::PathBuf;
@@ -91,19 +92,11 @@ fn length(secs: u32) -> String {
 pub(crate) fn videos_card(
     videos: Option<&data::Asked<Vec<Video>>>,
     (kind, default): (Option<&str>, &str),
-    fetched: &std::collections::HashMap<String, String>,
     width: f32,
     library: WeakEntity<Library>,
 ) -> Option<AnyElement> {
     let all = match videos? {
-        None => {
-            return Some(
-                card(t("store-game-videos"), Lucide::MonitorPlay)
-                    .child(note(t("store-game-videos-loading")))
-                    .into_any_element(),
-            );
-        }
-        Some(Err(_)) => return None,
+        None | Some(Err(_)) => return None,
         Some(Ok(v)) if v.is_empty() => return None,
         Some(Ok(v)) => v,
     };
@@ -154,7 +147,6 @@ pub(crate) fn videos_card(
         .filter(|v| v.kind == shown)
         .enumerate()
         .map(|(i, v)| {
-            let thumb = fetched.get(&v.thumbnail).cloned();
             let meta: Vec<String> = [
                 v.views.map(|n| {
                     tf("store-game-views", &[("count", data::count(n).into())]).to_string()
@@ -181,12 +173,11 @@ pub(crate) fn videos_card(
                         .h(px(tile * 9. / 16.))
                         .rounded_lg()
                         .overflow_hidden()
-                        .bg(theme::control())
-                        .children(thumb.map(|p| {
-                            img(PathBuf::from(p))
-                                .size_full()
-                                .object_fit(ObjectFit::Cover)
-                        }))
+                        // (keyed by its video: another kind puts others in its place)
+                        .child(fade::picture(
+                            SharedString::from(v.url.clone()),
+                            Some(v.thumbnail.clone()),
+                        ))
                         .child(
                             div()
                                 .absolute()
@@ -326,14 +317,7 @@ pub(crate) fn scores_card(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let c = match critics? {
-        None => {
-            return Some(
-                card(t("store-game-scores"), Lucide::ThumbsUp)
-                    .child(note(t("store-game-scores-loading")))
-                    .into_any_element(),
-            );
-        }
-        Some(Err(_)) => return None,
+        None | Some(Err(_)) => return None,
         Some(Ok(c)) => c,
     };
     // none from the scores' sources: the store's own rating, if it has one
@@ -455,14 +439,7 @@ pub(crate) fn players_card(
     library: WeakEntity<Library>,
 ) -> Option<AnyElement> {
     let p = match players? {
-        None => {
-            return Some(
-                card(t("store-game-players"), Lucide::UsersRound)
-                    .child(note(t("store-game-players-loading")))
-                    .into_any_element(),
-            );
-        }
-        Some(Err(_)) => return None,
+        None | Some(Err(_)) => return None,
         Some(Ok(p)) if p.now.is_none() && p.history.is_empty() => return None,
         Some(Ok(p)) => p,
     };
@@ -611,21 +588,9 @@ pub(crate) fn dlc_shown(l: &Library, game: i64) -> (Vec<Dlc>, usize) {
 
 /// A game's DLC: owned first, then what's still to get (its price, a discount, when it comes),
 /// soundtracks among them. The first few, then "Show all". A click opens its store page.
-pub(crate) fn dlc_card(
-    l: &Library,
-    game: i64,
-    fetched: &std::collections::HashMap<String, String>,
-    library: WeakEntity<Library>,
-) -> Option<AnyElement> {
+pub(crate) fn dlc_card(l: &Library, game: i64, library: WeakEntity<Library>) -> Option<AnyElement> {
     let all = match l.buying.dlc.get(&game)? {
-        None => {
-            return Some(
-                card(t("game-cards-dlc"), Lucide::Puzzle)
-                    .child(note(t("game-cards-dlc-loading")))
-                    .into_any_element(),
-            );
-        }
-        Some(Err(_)) => return None,
+        None | Some(Err(_)) => return None,
         Some(Ok(v)) if v.is_empty() => return None,
         Some(Ok(v)) => v,
     };
@@ -691,10 +656,7 @@ pub(crate) fn dlc_card(
             }),
         )
     });
-    let rows = shown
-        .iter()
-        .enumerate()
-        .map(|(i, d)| dlc_row(i, d, fetched));
+    let rows = shown.iter().enumerate().map(|(i, d)| dlc_row(i, d));
     let rest = total.saturating_sub(shown.len());
     let more = (rest > 0).then(|| {
         let library = library.clone();
@@ -729,12 +691,7 @@ pub(crate) fn dlc_card(
 }
 
 /// One DLC: its picture, its name, and whether it's owned (installed), else what it costs.
-fn dlc_row(
-    i: usize,
-    d: &Dlc,
-    fetched: &std::collections::HashMap<String, String>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let picture = d.picture.as_ref().and_then(|u| fetched.get(u)).cloned();
+fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
     let url = d.url.clone();
     let money = |p: f64| match &d.currency {
         Some(c) => data::money(p, c),
@@ -817,13 +774,14 @@ fn dlc_row(
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
-                .bg(theme::control())
                 .when(d.owned == Some(false), |d| d.opacity(0.8))
-                .children(picture.map(|p| {
-                    img(PathBuf::from(p))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                })),
+                .map(|place| match &d.picture {
+                    Some(p) => place.child(fade::picture(
+                        SharedString::from(d.name.clone()),
+                        Some(p.clone()),
+                    )),
+                    None => place.bg(theme::control()),
+                }),
         )
         .child(
             div()

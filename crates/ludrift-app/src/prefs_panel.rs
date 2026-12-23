@@ -6,6 +6,7 @@
 //! assistants may do; and what this Ludrift is. Reads and changes them through actions, like every
 //! front end.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::float;
 use crate::help::{self, Label};
@@ -16,8 +17,7 @@ use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, IntoElement, ParentElement,
     Render, SharedString, Subscription, Window, div, prelude::*, px,
@@ -607,11 +607,11 @@ impl PrefsPanel {
             names.push(p.name());
             let remove = (!p.main).then(|| {
                 let kept = p.there && p.games > 0;
-                Button::new(SharedString::from(format!("rm-library-{folder}")))
+                controls::button(SharedString::from(format!("rm-library-{folder}")))
                     .ghost()
                     .small()
                     .icon(IconName::Delete)
-                    .disabled(kept || self.places_busy)
+                    .off(kept || self.places_busy)
                     .tooltip(if kept {
                         t("prefs-panel-library-kept")
                     } else {
@@ -627,12 +627,12 @@ impl PrefsPanel {
             ));
         }
         rows.push(help::plain(
-            Button::new("add-library")
+            controls::button("add-library")
                 .small()
                 .icon(IconName::Plus)
                 .label(t("prefs-panel-add-library"))
                 .tooltip(t("prefs-panel-add-library-tip"))
-                .disabled(self.places_busy)
+                .off(self.places_busy)
                 .on_click(cx.listener(|this, _, _, cx| this.pick_library(cx))),
         ));
         let words: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -657,7 +657,7 @@ impl PrefsPanel {
             Label::new("menu-every", t("prefs-panel-menu-every"))
                 .detail(detail)
                 .help(t("prefs-panel-menu-every-help")),
-            Switch::new("menu-every")
+            controls::switch("menu-every")
                 .checked(menu.every)
                 .on_click(cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx))),
         );
@@ -719,7 +719,7 @@ impl PrefsPanel {
                         .detail(if has { "" } else { why_not })
                         .help(what)
                         .dim(!has),
-                    Switch::new(key).checked(on && has).disabled(!has).on_click(
+                    controls::switch(key).checked(on && has).off(!has).on_click(
                         cx.listener(move |this, on: &bool, _, cx| this.set_gaming(key, *on, cx)),
                     ),
                 )
@@ -796,11 +796,11 @@ impl PrefsPanel {
                     (false, true) => (t("prefs-panel-signing-in"), sign_in),
                     (false, false) => (t("prefs-panel-sign-in"), sign_in),
                 };
-                Button::new(SharedString::from(format!("account-{which}")))
+                controls::button(SharedString::from(format!("account-{which}")))
                     .ghost()
                     .small()
                     .label(label)
-                    .disabled(busy)
+                    .off(busy)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
                     )
@@ -810,7 +810,7 @@ impl PrefsPanel {
                     .detail(text)
                     .help(t(help)),
                 div().flex().gap_1().children(account).child(
-                    Button::new(SharedString::from(format!("site-{which}")))
+                    controls::button(SharedString::from(format!("site-{which}")))
                         .ghost()
                         .small()
                         .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
@@ -861,7 +861,7 @@ impl PrefsPanel {
                 // nothing to update when it's the newest
                 .when(twintail_installed && !twintail_current, |d| {
                     d.child(
-                        Button::new("update-twintail")
+                        controls::button("update-twintail")
                             .ghost()
                             .small()
                             .label(match (twintail_busy, &twintail_newer) {
@@ -872,7 +872,7 @@ impl PrefsPanel {
                                 ),
                                 (false, None) => t("prefs-panel-update").to_string(),
                             })
-                            .disabled(twintail_busy)
+                            .off(twintail_busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.launcher_action("twintail", "twintail.install", cx)
                             })),
@@ -890,7 +890,7 @@ impl PrefsPanel {
                 ),
         ));
         rows.push(help::plain(
-            Button::new("open-setup")
+            controls::button("open-setup")
                 .small()
                 .label(t("prefs-panel-set-up-launchers"))
                 .tooltip(t("prefs-panel-set-up-launchers-tip"))
@@ -942,7 +942,7 @@ impl PrefsPanel {
         let now = crate::looks::motion();
         // the element ids stay the English words, whatever the language
         let motion = |motion: Motion, id: &'static str, label: &'static str| {
-            Button::new(SharedString::from(format!("motion-{id}")))
+            controls::button(SharedString::from(format!("motion-{id}")))
                 .small()
                 .label(label)
                 .when(now == motion, |b| b.primary())
@@ -959,7 +959,7 @@ impl PrefsPanel {
         };
         let compact = theme::is_dense();
         let density = |dense: bool, id: &'static str, label: &'static str| {
-            Button::new(id)
+            controls::button(id)
                 .small()
                 .label(label)
                 .when(compact == dense, |b| b.primary())
@@ -1096,7 +1096,7 @@ impl PrefsPanel {
         let button = match (&u.ready, &u.restart) {
             (Some(_), Some(program)) => {
                 let program = program.clone();
-                Button::new("update-restart")
+                controls::button("update-restart")
                     .primary()
                     .small()
                     .label(t("prefs-panel-updates-restart"))
@@ -1104,17 +1104,17 @@ impl PrefsPanel {
                         crate::app::restart(&program, false, cx);
                     }))
             }
-            _ if u.installed && u.newer => Button::new("update-install")
+            _ if u.installed && u.newer => controls::button("update-install")
                 .primary()
                 .small()
                 .label(t("prefs-panel-updates-install"))
-                .disabled(busy)
+                .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.update_action("update.install", cx))),
-            _ => Button::new("update-check")
+            _ => controls::button("update-check")
                 .ghost()
                 .small()
                 .label(t("prefs-panel-updates-check"))
-                .disabled(busy)
+                .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.update_action("update.check", cx))),
         };
         // what's new in the newest release, on GitHub
@@ -1123,7 +1123,7 @@ impl PrefsPanel {
                 "https://github.com/elpideus/ludrift/releases/tag/v{}",
                 u.ready.clone().unwrap_or(latest.clone())
             );
-            Button::new("update-notes")
+            controls::button("update-notes")
                 .ghost()
                 .small()
                 .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
@@ -1179,7 +1179,7 @@ impl PrefsPanel {
             ))
             .child(help::row(
                 Label::new("about-prefs", t("prefs-panel-preferences")).detail(prefs.clone()),
-                Button::new("about-prefs-copy")
+                controls::button("about-prefs-copy")
                     .ghost()
                     .small()
                     .icon(IconName::Copy)
@@ -1299,13 +1299,13 @@ impl PrefsPanel {
 
 /// A button that opens a store's own window.
 fn open_button(id: &'static str, tip: &'static str, disabled: bool) -> Button {
-    Button::new(id)
+    controls::button(id)
         .ghost()
         .small()
         .icon(Icon::new(gpui_kit::assets::IconName::AppWindow))
         .label(t("prefs-panel-open"))
         .tooltip(tip)
-        .disabled(disabled)
+        .off(disabled)
 }
 
 impl Render for PrefsPanel {

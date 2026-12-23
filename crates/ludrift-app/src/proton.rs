@@ -3,11 +3,12 @@
 //! was changed, what went wrong, the player's own words, their hardware. Opened from the Proton
 //! chip and from a game's Compatibility settings.
 
+use crate::controls;
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
@@ -245,7 +246,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                     .child(o),
             )
             .child(
-                Button::new(SharedString::from(format!("proton-copy-{i}")))
+                controls::button(SharedString::from(format!("proton-copy-{i}")))
                     .ghost()
                     .xsmall()
                     .icon(IconName::Copy)
@@ -404,7 +405,7 @@ impl Render for ProtonDb {
                     ),
             )
             .children(url.map(|u| {
-                Button::new("proton-site")
+                controls::button("proton-site")
                     .ghost()
                     .small()
                     .icon(IconName::ExternalLink)
@@ -412,7 +413,7 @@ impl Render for ProtonDb {
                     .on_click(move |_, _, _| crate::pages::open(&u))
             }))
             .child(
-                Button::new("proton-close")
+                controls::button("proton-close")
                     .ghost()
                     .small()
                     .icon(IconName::Close)
@@ -531,7 +532,7 @@ impl Render for ProtonDb {
                     .flex()
                     .justify_center()
                     .child(
-                        Button::new("proton-more")
+                        controls::button("proton-more")
                             .small()
                             .icon(IconName::ChevronDown)
                             .label(t("proton-more"))

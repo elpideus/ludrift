@@ -2,6 +2,7 @@
 //! whose topic ends in `.progress`, with `name`, `done` and `total`, becomes a running job here
 //! until it's done. Views observe the model to draw progress bars.
 
+use crate::controls;
 use crate::i18n::t;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -408,7 +409,7 @@ pub fn mute_button(
     engine: &Arc<Engine>,
 ) -> Button {
     let (jobs, engine) = (jobs.clone(), engine.clone());
-    Button::new(id)
+    controls::button(id)
         .ghost()
         .small()
         .icon(Icon::new(if muted {

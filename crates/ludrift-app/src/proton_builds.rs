@@ -4,6 +4,7 @@
 //! source (GE-Proton, UMU-Proton, DW-Proton…) to its releases, each with a Get button. The engine's
 //! `runtimes` actions do the work; progress comes from the jobs model.
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::error_note;
 use crate::help::{self, Label};
@@ -11,8 +12,8 @@ use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::proton_picker::{Offer, Picked, ProtonPicker};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit, ParentElement,
     Render, SharedString, Window, div, img, prelude::*, px, rgb,
@@ -467,7 +468,7 @@ impl ProtonBuilds {
         }
         let button = |id: String, label: String, to: Option<String>, cx: &mut Context<Self>| {
             let key = a.key.clone();
-            Button::new(ElementId::from(SharedString::from(id)))
+            controls::button(ElementId::from(SharedString::from(id)))
                 .outline()
                 .small()
                 .label(label)
@@ -529,7 +530,7 @@ impl ProtonBuilds {
             .into_any_element(),
         );
         choices.push(
-            Button::new("give-cancel")
+            controls::button("give-cancel")
                 .ghost()
                 .small()
                 .label(t("proton-builds-cancel"))
@@ -756,7 +757,7 @@ impl ProtonBuilds {
                         .child(t("proton-builds-here")),
                 )
                 .child(
-                    Button::new(ElementId::from(SharedString::from(format!(
+                    controls::button(ElementId::from(SharedString::from(format!(
                         "rm-release-{}",
                         r.name
                     ))))
@@ -764,7 +765,7 @@ impl ProtonBuilds {
                     .small()
                     .icon(Icon::new(gpui_kit::assets::IconName::Trash))
                     .tooltip(t("prefs-panel-remove"))
-                    .disabled(self.busy.is_some())
+                    .off(self.busy.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ask_remove(folder.clone(), Place::Source, cx)
                     })),
@@ -778,14 +779,14 @@ impl ProtonBuilds {
                 .into_any_element()
         } else {
             let (source, name) = (source.to_string(), r.name.clone());
-            Button::new(ElementId::from(SharedString::from(format!(
+            controls::button(ElementId::from(SharedString::from(format!(
                 "get-{}",
                 r.name
             ))))
             .small()
             .icon(IconName::Plus)
             .label(t("proton-builds-get"))
-            .disabled(self.busy.is_some())
+            .off(self.busy.is_some())
             .on_click(cx.listener(move |this, _, _, cx| this.get(source.clone(), name.clone(), cx)))
             .into_any_element()
         };
@@ -1031,7 +1032,7 @@ impl Render for ProtonBuilds {
             rows.push(marked_row(
                 self.logo(&u.source),
                 Label::new(format!("update-{}", u.source), u.newest.name.clone()).detail(detail),
-                Button::new(ElementId::from(SharedString::from(format!(
+                controls::button(ElementId::from(SharedString::from(format!(
                     "update-{}",
                     u.source
                 ))))
@@ -1039,7 +1040,7 @@ impl Render for ProtonBuilds {
                 .small()
                 .label(t("proton-builds-update"))
                 .tooltip(tip)
-                .disabled(self.busy.is_some())
+                .off(self.busy.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.update(&u, cx))),
             ));
         }
@@ -1081,7 +1082,7 @@ impl Render for ProtonBuilds {
             }
             let remove = b.removable.then(|| {
                 let folder = b.folder();
-                Button::new(ElementId::from(SharedString::from(format!(
+                controls::button(ElementId::from(SharedString::from(format!(
                     "rm-{}",
                     b.name
                 ))))
@@ -1089,7 +1090,7 @@ impl Render for ProtonBuilds {
                 .small()
                 .icon(Icon::new(gpui_kit::assets::IconName::Trash))
                 .tooltip(t("prefs-panel-remove"))
-                .disabled(self.busy.is_some())
+                .off(self.busy.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ask_remove(folder.clone(), Place::Here, cx)
                 }))

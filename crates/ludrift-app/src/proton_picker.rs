@@ -3,6 +3,7 @@
 //! build out says so. At the bottom, a way to Settings → Proton and Wine, where builds are fetched and
 //! updated. A game's settings and the default build are both picked with it.
 
+use crate::controls;
 use crate::data;
 use crate::goto::{self, Goto};
 use crate::help;
@@ -10,7 +11,6 @@ use crate::i18n::{t, tf};
 use crate::proton_builds::{Build, Update, build_source, picture};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -628,7 +628,7 @@ impl Render for ProtonPicker {
         Popover::new("proton-picker")
             .anchor(Anchor::TopRight)
             .trigger(
-                Button::new("proton-picker-button")
+                controls::button("proton-picker-button")
                     .outline()
                     .small()
                     .max_w(px(320.))

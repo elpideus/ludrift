@@ -1,11 +1,12 @@
 //! The Clips page: screenshots and recordings per game (`clips list`). A screenshot opens big in the
 //! page (← and → move, Esc closes); a recording opens in the desktop's video player.
 
+use crate::controls;
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::pages::open;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
@@ -299,7 +300,7 @@ impl ClipsPage {
                             .child(g.clips.len().to_string()),
                     )
                     .children(folder.map(|f| {
-                        Button::new(("clips-folder", gi))
+                        controls::button(("clips-folder", gi))
                             .xsmall()
                             .ghost()
                             .icon(IconName::FolderOpen)
@@ -311,7 +312,7 @@ impl ClipsPage {
             .when(more > 0, |d| {
                 d.child(
                     div().child(
-                        Button::new(("clips-more", gi))
+                        controls::button(("clips-more", gi))
                             .small()
                             .ghost()
                             .label(tf("clips-show-all", &[("count", g.clips.len().into())]))
@@ -346,7 +347,7 @@ impl ClipsPage {
                 .justify_center()
                 .when(enabled, |d| {
                     d.child(
-                        Button::new(id)
+                        controls::button(id)
                             .ghost()
                             .icon(icon)
                             .on_click(cx.listener(move |this, _, _, cx| this.step(forward, cx))),
@@ -379,7 +380,7 @@ impl ClipsPage {
                         .child(div().text_xs().text_color(theme::text_dim()).child(meta))
                         .child(div().flex_1())
                         .child(
-                            Button::new("clip-open")
+                            controls::button("clip-open")
                                 .small()
                                 .ghost()
                                 .icon(IconName::ExternalLink)
@@ -387,7 +388,7 @@ impl ClipsPage {
                                 .on_click(move |_, _, _| open(&path.to_string_lossy())),
                         )
                         .child(
-                            Button::new("clip-folder")
+                            controls::button("clip-folder")
                                 .small()
                                 .ghost()
                                 .icon(IconName::FolderOpen)
@@ -395,7 +396,7 @@ impl ClipsPage {
                                 .on_click(move |_, _, _| open(&folder.to_string_lossy())),
                         )
                         .child(
-                            Button::new("clip-close")
+                            controls::button("clip-close")
                                 .small()
                                 .ghost()
                                 .icon(Icon::new(gpui_kit::assets::IconName::X))
@@ -454,7 +455,7 @@ impl Render for ClipsPage {
             })
             .child(div().flex_1())
             .child(
-                Button::new("clips-open-folder")
+                controls::button("clips-open-folder")
                     .small()
                     .ghost()
                     .icon(IconName::FolderOpen)

@@ -1,14 +1,15 @@
 //! A game's Windows folder ("prefix"): its backups, putting one back, and making it new with its saves
 //! kept (`prefix.backup`, `prefix.backups`, `prefix.restore`, `prefix.reset`).
 
+use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::error_line;
 use crate::i18n::{t, tf};
 use crate::panels::modal;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, EventEmitter, IntoElement, ParentElement, Render,
     SharedString, Window, div, prelude::*, px,
@@ -134,12 +135,12 @@ impl Backups {
                     .child(data::size(b.size_bytes)),
             )
             .child(
-                Button::new(SharedString::from(format!("restore-{}", b.file)))
+                controls::button(SharedString::from(format!("restore-{}", b.file)))
                     .ghost()
                     .small()
                     .label(t("backups-restore"))
                     .tooltip(t("backups-restore-hint"))
-                    .disabled(self.busy)
+                    .off(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act(
                             "prefix.restore",
@@ -197,7 +198,7 @@ impl Render for Backups {
                     .bg(theme::card())
                     .child(div().flex_1().text_sm().child(t("backups-reset-ask")))
                     .child(
-                        Button::new("backups-reset-no")
+                        controls::button("backups-reset-no")
                             .ghost()
                             .small()
                             .label(t("backups-cancel"))
@@ -207,7 +208,7 @@ impl Render for Backups {
                             })),
                     )
                     .child(
-                        Button::new("backups-reset-yes")
+                        controls::button("backups-reset-yes")
                             .danger()
                             .small()
                             .label(t("backups-reset"))
@@ -235,20 +236,20 @@ impl Render for Backups {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("backups-now")
+                    controls::button("backups-now")
                         .ghost()
                         .label(t("backups-now"))
                         .loading(self.busy)
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.act("prefix.backup", json!({}), "backups-made", cx)
                         })),
                 )
                 .child(
-                    Button::new("backups-reset")
+                    controls::button("backups-reset")
                         .ghost()
                         .label(t("backups-reset-dots"))
-                        .disabled(self.busy || self.resetting)
+                        .off(self.busy || self.resetting)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.resetting = true;
                             cx.notify();
@@ -256,7 +257,7 @@ impl Render for Backups {
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("backups-done")
+                    controls::button("backups-done")
                         .primary()
                         .label(t("backups-done"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),

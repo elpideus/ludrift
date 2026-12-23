@@ -2,6 +2,22 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Settings, a game's settings, Downloads, Alerts and Stats open in a window in the middle of Ludrift.**
+  Move it by its title, resize it by any edge, make it large with its button: it comes back where it was
+  and as big as it was. It never covers all of Ludrift.
+- **Downloads shows what's happening**: the speed now and the fastest, a graph of the last minute, the
+  time left, what waits, what has an update and what's finished. The rail shows the speed too.
+- **A new Proton picker**: builds grouped by where they come from, with their logos and a search. A mark
+  shows where a newer build is out, and a button goes to Settings, where builds are fetched and updated.
+- **A game's settings are three tabs**: Compatibility, Graphics, Display and input. Every setting is
+  explained. One that needs another shows once that one is on.
+- **Descriptor heap is a switch of its own**, on. vkd3d-proton's other options are in a list, and any
+  other can be typed; a frame cap, render scale and refresh rate too.
+- **FSR 4 upgrade** for AMD cards. A setting for one maker's cards has its logo: NVIDIA's green, AMD's
+  red. The check before a game starts works with any card.
+
 ## 0.2.6 - 2026-12-23
 
 - **Play asks about a game's license** when you haven't accepted it in Ludrift yet: a game moved in from

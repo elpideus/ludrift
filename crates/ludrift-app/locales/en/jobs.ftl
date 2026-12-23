@@ -9,7 +9,6 @@ jobs-preparing = Preparing
 jobs-waiting = Waiting
 jobs-paused-plain = Paused
 jobs-downloading = Downloading
-jobs-paused = Paused { $percent }%
 jobs-stop = Stop (what was downloaded stays)
 jobs-stop-ask = Stop (asks whether what was downloaded stays)
 jobs-stop-setup = Stop (what it installed is deleted)

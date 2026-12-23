@@ -871,7 +871,7 @@ render_scale = { value = 67, why = "Keeps 60 FPS in the open world." }
 [options]
 dlss_preset = [{ value = "L", label = "L · newest" }]
 
-[settings.descriptor_heap]
+[settings.heap_fix]
 label = "Descriptor heap fix"
 when = "graphics_api=d3d12"
 env = { VKD3D_CONFIG = "descriptor_heap" }
@@ -979,7 +979,7 @@ fix = "nte-launcher-windows"
         let d = diff(&old, &new);
         assert!(
             d.iter()
-                .any(|c| matches!(c, Change::NewSetting { key, .. } if key == "descriptor_heap"))
+                .any(|c| matches!(c, Change::NewSetting { key, .. } if key == "heap_fix"))
         );
         assert!(d.iter().any(|c| matches!(c, Change::RemovedSetting { key, why, .. } if key == "low_latency" && why.contains("1.4"))));
         assert!(d.iter().any(
@@ -1009,7 +1009,7 @@ fix = "nte-launcher-windows"
                 .iter()
                 .any(|c| c.label.starts_with('L'))
         );
-        assert!(s.get("descriptor_heap").unwrap().from_profile);
+        assert!(s.get("heap_fix").unwrap().from_profile);
     }
 
     #[test]

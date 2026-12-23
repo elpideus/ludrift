@@ -98,12 +98,11 @@ fn the_light_colours_apply() {
     assert_eq!(hex(&image, 40 * scale, 400 * scale), 0xf6f6f6);
 }
 
-#[test]
-fn a_panel_moves_by_its_header() {
-    // the settings panel opens at the top right; drag its title to the left
-    let width = WINDOW_SIZE.0;
-    let from = (width - ludrift_app::prefs_panel::WIDTH - 16. + 60., 36.);
-    let to = (160., 200.);
+/// Where Settings first opens in a window of the first size, in the middle: left, top, right, bottom.
+const SETTINGS: (f32, f32, f32, f32) = (170., 70., 1150., 770.);
+
+/// Settings after a drag, as a way to look at a spot of it.
+fn settings_dragged(from: (f32, f32), to: (f32, f32)) -> Option<impl Fn(f32, f32) -> u32> {
     let Ok(image) = draw(View {
         empty: true,
         panel: Some(Panel::Settings),
@@ -111,16 +110,45 @@ fn a_panel_moves_by_its_header() {
         ..View::default()
     }) else {
         eprintln!("skipped: no headless renderer here");
-        return;
+        return None;
     };
     let scale = image.width() / WINDOW_SIZE.0 as u32;
-    let px = |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale);
-    // in the panel's empty margin, right of what it holds: where it was is the page again; left
-    // of what it holds, where it went, is the panel
-    let there = width - 16. - 8.;
-    assert_ne!(px(there, 156.), DARK_FLYOUT);
-    // the panel's margin, left of its tabs (it lands 10 px left of the pointer)
-    assert_eq!(px(to.0 - 4., to.1 + 120.), DARK_FLYOUT);
+    Some(move |x: f32, y: f32| hex(&image, (x as u32) * scale, (y as u32) * scale))
+}
+
+#[test]
+fn a_window_over_the_page_moves_by_its_title() {
+    let (left, top, right, _) = SETTINGS;
+    let from = (left + 300., top + 26.);
+    let Some(px) = settings_dragged(from, (from.0 + 100., from.1 + 40.)) else {
+        return;
+    };
+    // its empty margins: where the left one was is the page again, the right one is further right
+    assert_ne!(px(left + 5., 400.), DARK_FLYOUT);
+    // (a drag starts a few pixels after the press)
+    assert_eq!(px(right + 75., 500.), DARK_FLYOUT);
+}
+
+#[test]
+fn a_window_over_the_page_never_covers_all_of_it() {
+    let (left, top, right, bottom) = SETTINGS;
+    let (width, height) = ludrift_app::float::largest(WINDOW_SIZE);
+    // its corner pulled as far as the pointer goes
+    let corner = (right - 1., bottom - 1.);
+    let Some(px) = settings_dragged(corner, (WINDOW_SIZE.0 - 1., WINDOW_SIZE.1 - 1.)) else {
+        return;
+    };
+    assert_eq!(px(left + width - 8., 500.), DARK_FLYOUT);
+    assert_ne!(px(left + width + 4., 500.), DARK_FLYOUT);
+    // and made as large as it gets, by its button
+    let button = (1096., top + 26.);
+    let px = settings_dragged(button, button).unwrap();
+    let edge = ((WINDOW_SIZE.0 - width) / 2., (WINDOW_SIZE.1 - height) / 2.);
+    assert_eq!(px(edge.0 + 5., 700.), DARK_FLYOUT);
+    assert_eq!(px(edge.0 + width - 8., 700.), DARK_FLYOUT);
+    assert_ne!(px(edge.0 - 5., 700.), DARK_FLYOUT);
+    // the rail stays free
+    assert_eq!(px(RAIL_BLANK.0, RAIL_BLANK.1), DARK_ISLAND);
 }
 
 #[test]
@@ -285,9 +313,9 @@ fn stopping_an_install_asks_and_dont_stop_only_closes() {
 
 /// The Preset button in a game's settings, its "Save these settings as a preset…", and a spot of
 /// the name box that item opens (right of where the menu was).
-const PRESET_BUTTON: (f32, f32) = (573., 105.);
-const PRESET_SAVE: (f32, f32) = (650., 175.);
-const PRESET_NAME: (f32, f32) = (900., 142.);
+const PRESET_BUTTON: (f32, f32) = (240., 147.);
+const PRESET_SAVE: (f32, f32) = (300., 215.);
+const PRESET_NAME: (f32, f32) = (800., 179.);
 
 #[test]
 fn every_game_has_presets_and_a_new_one_is_named_first() {
@@ -318,7 +346,7 @@ fn every_game_has_presets_and_a_new_one_is_named_first() {
 }
 
 // "Get it now", on the line saying the game's Proton build isn't on this PC
-const GET_BUILD: (f32, f32) = (1247., 142.);
+const GET_BUILD: (f32, f32) = (1053., 179.);
 
 #[test]
 fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
@@ -347,7 +375,7 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
 
 /// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room, under the
 /// line saying the build isn't on this PC (logical pixels: left, top, right, bottom).
-const RUNTIME_NAME_END: (u32, u32, u32, u32) = (806, 226, 838, 242);
+const RUNTIME_NAME_END: (u32, u32, u32, u32) = (470, 297, 501, 312);
 
 #[test]
 fn a_long_proton_name_leaves_its_setting_readable() {
@@ -379,11 +407,111 @@ fn a_long_proton_name_leaves_its_setting_readable() {
     assert!(written, "the setting's name is squeezed");
 }
 
+/// The Display and input tab of a game's settings, and a spot right under Gamescope's row there.
+const DISPLAY_TAB: (f32, f32) = (284., 294.);
+const UNDER_GAMESCOPE: (f32, f32) = (800., 308.);
+
+/// A game of its own with these settings, its settings open; `click` first.
+fn game_with(id: &'static str, settings: &str, click: (f32, f32)) -> Option<RgbaImage> {
+    let games = scratch().join("CONFIG/games");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(
+        games.join(format!("{id}.toml")),
+        format!(
+            "[game]\nname = \"Cuphead\"\nstore = \"epic\"\nstore_id = \"{id}\"\n\
+             [settings]\n{settings}\n"
+        ),
+    )
+    .unwrap();
+    draw(View {
+        pretend: true,
+        empty: true,
+        panel: Some(Panel::Game),
+        store_id: Some(id),
+        drag: Some((click, click)),
+        ..View::default()
+    })
+    .map_err(|_| eprintln!("skipped: no headless renderer here"))
+    .ok()
+}
+
+#[test]
+fn settings_show_once_what_they_need_is_on() {
+    let Some(off) = game_with("no-gamescope", "mangohud = true", DISPLAY_TAB) else {
+        return;
+    };
+    let on = game_with("with-gamescope", "gamescope = true", DISPLAY_TAB).unwrap();
+    let scale = on.width() / WINDOW_SIZE.0 as u32;
+    let at = |i: &RgbaImage| {
+        let (x, y) = UNDER_GAMESCOPE;
+        hex(i, x as u32 * scale, y as u32 * scale)
+    };
+    // its card ends there, or goes on with what Gamescope can do
+    assert_eq!(at(&off), DARK_FLYOUT);
+    assert_ne!(at(&on), DARK_FLYOUT);
+}
+
+/// The Graphics tab, the menu of vkd3d-proton's options there, its "Custom…", and where its box is.
+const GRAPHICS_TAB: (f32, f32) = (259., 258.);
+const VKD3D_MENU: (f32, f32) = (1072., 509.);
+const VKD3D_CUSTOM: (f32, f32) = (1000., 662.);
+const VKD3D_BOX: (f32, f32) = (900., 509.);
+
+#[test]
+fn an_option_ludrift_doesnt_list_can_be_typed() {
+    let view = View {
+        pretend: true,
+        empty: true,
+        panel: Some(Panel::Game),
+        store_id: Some("types-its-own"),
+        drag: Some((GRAPHICS_TAB, GRAPHICS_TAB)),
+        ..View::default()
+    };
+    let Ok(listed) = draw(view) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let typed = draw(View {
+        then_click: Some(VKD3D_MENU),
+        last_click: Some(VKD3D_CUSTOM),
+        ..view
+    })
+    .unwrap();
+    let scale = typed.width() / WINDOW_SIZE.0 as u32;
+    let at = |i: &RgbaImage, (x, y): (f32, f32)| hex(i, x as u32 * scale, y as u32 * scale);
+    // the menu is gone, and a box is there to type in
+    assert_eq!(at(&listed, UNDER_VKD3D), at(&typed, UNDER_VKD3D));
+    assert_ne!(at(&listed, VKD3D_BOX), at(&typed, VKD3D_BOX));
+}
+
+/// Between the cards under it, where its menu was.
+const UNDER_VKD3D: (f32, f32) = (1000., 540.);
+
+/// The Proton picker in a game's settings, and a spot of the window its list opens over.
+const PROTON_PICKER: (f32, f32) = (1073., 272.);
+const UNDER_PICKER: (f32, f32, f32, f32) = (900., 320., 1100., 460.);
+
+#[test]
+fn the_proton_picker_opens_its_list() {
+    let Some(closed) = game_with("picks-proton", "", (700., 730.)) else {
+        return;
+    };
+    let open = game_with("picks-proton", "", PROTON_PICKER).unwrap();
+    let scale = open.width() / WINDOW_SIZE.0 as u32;
+    let (left, top, right, bottom) = UNDER_PICKER;
+    let changed = (left as u32 * scale..right as u32 * scale)
+        .flat_map(|x| (top as u32 * scale..bottom as u32 * scale).map(move |y| (x, y)))
+        .filter(|&(x, y)| hex(&closed, x, y) != hex(&open, x, y))
+        .count();
+    let all = ((right - left) * (bottom - top)) as usize * (scale * scale) as usize;
+    assert!(changed > all / 2, "{changed} of {all} pixels changed");
+}
+
 // Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
-const SETTINGS_FIND: (f32, f32) = (600., 85.);
-const RTSP_SOURCE: (f32, f32) = (784., 600.);
+const SETTINGS_FIND: (f32, f32) = (300., 147.);
+const RTSP_SOURCE: (f32, f32) = (525., 656.);
 // under that card: the panel's colour, or the source's releases once it folds out
-const UNDER_SOURCES: (f32, f32) = (1000., 680.);
+const UNDER_SOURCES: (f32, f32) = (800., 710.);
 
 #[test]
 fn a_source_folds_out_to_its_releases() {
@@ -430,8 +558,8 @@ fn a_source_folds_out_to_its_releases() {
 
 // searching settings for a build leaves the Compatibility card: the default, an update, then the
 // builds here, Ludrift's first; its Remove, and the next row's title under it
-const FIRST_BUILD_REMOVE: (f32, f32) = (1249., 282.);
-const UNDER_FIRST_BUILD: ((f32, f32), (f32, f32)) = ((700., 300.), (1000., 340.));
+const FIRST_BUILD_REMOVE: (f32, f32) = (1105., 338.);
+const UNDER_FIRST_BUILD: ((f32, f32), (f32, f32)) = ((500., 370.), (900., 410.));
 
 #[test]
 fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
@@ -629,12 +757,11 @@ fn downloads_show_and_can_be_added() {
         eprintln!("skipped: no headless renderer here");
         return;
     };
-    // the list makes the panel longer: its margin reaches further down
+    // what downloads now has a card at the top, where an empty window has nothing
     let scale = none.width() / WINDOW_SIZE.0 as u32;
-    let margin = WINDOW_SIZE.0 - theme::PANEL_WIDTH - 16. + 8.;
-    let at = |i: &RgbaImage| hex(i, margin as u32 * scale, 250 * scale);
-    assert_ne!(at(&none), DARK_FLYOUT);
-    assert_eq!(at(&list), DARK_FLYOUT);
+    let at = |i: &RgbaImage| hex(i, 255 * scale, 300 * scale);
+    assert_eq!(at(&none), DARK_FLYOUT);
+    assert_ne!(at(&list), DARK_FLYOUT);
     // the dialog darkens the window around it
     assert_ne!(hex(&add, 4, 4), DARK_GROUND);
 }
@@ -725,8 +852,8 @@ fn the_window_answers_the_keyboard() {
             s.save(format!("{dir}/keys-{i}.png")).unwrap();
         }
     }
-    // only what the keys change: the games, and the top of the panels' place (the game's
-    // details below load from the network, at their own pace)
+    // only what the keys change: the games, and the top of Downloads (the game's details
+    // below load from the network, at their own pace)
     let scale = shots[0].width() / WINDOW_SIZE.0 as u32;
     let part = |i: usize, (x0, y0, x1, y1): (f32, f32, f32, f32)| {
         let img = &shots[i];
@@ -744,12 +871,8 @@ fn the_window_answers_the_keyboard() {
         theme::RAIL_WIDTH + 16. + library_width(),
         500.,
     );
-    let panel = (
-        WINDOW_SIZE.0 - theme::PANEL_WIDTH,
-        16.,
-        WINDOW_SIZE.0 - 24.,
-        120.,
-    );
+    // Downloads' title bar, right of its title
+    let panel = (600., 94., 1080., 138.);
     assert!(
         part(0, games) == part(1, games),
         "Right and Left chose the second game"

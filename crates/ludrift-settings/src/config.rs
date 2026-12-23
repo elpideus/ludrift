@@ -478,12 +478,20 @@ fn values_of(item: Option<&Item>) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     if let Some(t) = item.and_then(Item::as_table_like) {
         for (k, v) in t.iter() {
-            if let Some(v) = Value::from_toml(v) {
+            if let Some(v) = Value::from_toml(v)
+                && !replaced(k, &v)
+            {
                 out.insert(k.to_string(), v);
             }
         }
     }
     out
+}
+
+/// A value another setting stands for now: the descriptor heap was one of the vkd3d-proton options
+/// before it had a switch of its own, on by default.
+fn replaced(key: &str, value: &Value) -> bool {
+    key == "vkd3d_config" && value.as_str() == "descriptor_heap"
 }
 
 /// The table at this path, made if missing.

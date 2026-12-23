@@ -24,7 +24,11 @@ too), `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
 `SHOT_WAIT=seconds` lets the network answer longer before the picture (the Store, a game's news and
 prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click,
 `SHOT_THEN_SCROLL` after it, and `SHOT_THEN_CLICK=x,y` clicks again once the first click has had its
-answer. `SHOT_GAME="a game"` opens that game, `SHOT_COMPARE="a game"` its Store page, and
+answer (`SHOT_LAST_CLICK=x,y` once more: on an item of the menu that opened). `speeds` pretends a
+minute of a game's download, for the graph in Downloads. The windows over the page (Settings, a game's
+settings, Downloads, Alerts, Stats) open where `window.toml` in `LUDRIFT_CONFIG_DIR` keeps them, so a
+picture of a small or maximized one starts with writing that:
+`[windows.game]`, `width`, `height`, `x`, `y` (-1 to 1 from the middle), `maximized`. `SHOT_GAME="a game"` opens that game, `SHOT_COMPARE="a game"` its Store page, and
 `SHOT_SIZE=WxH` draws a window of that size. `SHOT_HOVER=x,y` rests the pointer there before the
 click (for what shows on hover, as the media's arrows); `media` (with `pretend`) gives the selected
 pretend game three pictures, and `leftover` makes it a game that isn't installed, with 21 GB a

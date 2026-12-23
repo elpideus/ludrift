@@ -354,8 +354,6 @@ pub const RAIL_WIDTH: f32 = 84.;
 pub const LIBRARY_SHARE: f32 = 0.26;
 /// The narrowest it can be, in logical pixels.
 pub const LIBRARY_MIN: f32 = 240.;
-/// A floating panel's width.
-pub const PANEL_WIDTH: f32 = 420.;
 /// Covers and lines closer together, smaller (the Compact density).
 static DENSE: AtomicBool = AtomicBool::new(false);
 

@@ -1,35 +1,34 @@
-//! A game's settings, in a floating panel over its page (never a page of its own: your round 1
-//! answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
+//! A game's settings, in a window over its page (never a page of its own: your round 1 answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
 //! and every change goes through `settings set` and `settings reset` like theirs.
 
 use crate::data::{self, GameInfo};
-use crate::drag;
-use crate::help::{self, Label};
+use crate::float;
+use crate::help::{self, Label, Maker};
 use crate::i18n::{t, tf};
+use crate::proton_picker::{Offer, Picked, ProtonPicker};
+use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, FontWeight,
-    IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div,
-    prelude::*, px,
+    Anchor, AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _,
+    FontWeight, IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window,
+    div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-/// The width of the settings panel, floating (less when the window is narrower).
-const WIDTH: f32 = 800.;
-/// The tabs' column.
-const SIDEBAR: f32 = 196.;
+/// A text box's width where there's little room; it grows with the window.
+const TEXT_WIDTH: f32 = 180.;
 /// The least room a setting's name gets beside its value; a value that leaves less goes under it.
 const LABEL_MIN: f32 = 240.;
+const LABEL_MIN_NARROW: f32 = 140.;
 
 // What `settings view` returns: the fields the panel needs.
 
@@ -142,6 +141,12 @@ pub struct Setting {
     #[serde(default)]
     pub help: String,
     pub group: String,
+    /// The heading it's under in its group.
+    #[serde(default)]
+    pub section: String,
+    /// It only does something on this maker's graphics cards (nvidia, amd).
+    #[serde(default)]
+    pub maker: Option<String>,
     /// toggle, choice, number, text or resolution
     pub kind: String,
     pub value: Value,
@@ -154,6 +159,12 @@ pub struct Setting {
     pub suggested_why: Option<String>,
     #[serde(default)]
     pub choices: Vec<Choice>,
+    /// A value that isn't one of the choices can be typed.
+    #[serde(default)]
+    pub editable: bool,
+    /// What it needs to do anything (`gamescope`, `mouse=dpi`).
+    #[serde(default)]
+    pub when: Option<String>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub step: Option<f64>,
@@ -161,7 +172,6 @@ pub struct Setting {
     pub placeholder: Option<String>,
     #[serde(default)]
     pub mono: bool,
-    pub off: Option<String>,
 }
 
 impl Setting {
@@ -181,6 +191,39 @@ impl Setting {
             },
             other => other.to_string(),
         }
+    }
+
+    /// Whether its value is one that was typed, not one of its choices.
+    fn typed(&self) -> bool {
+        self.editable && !self.choices.iter().any(|c| same(&c.value, &self.value))
+    }
+
+    /// The settings and facts it needs.
+    fn needs(&self) -> impl Iterator<Item = &str> {
+        self.when
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .map(|c| {
+                let c = c.trim().trim_start_matches('!');
+                c.split(['=', '!', '<', '>']).next().unwrap_or_default()
+            })
+    }
+
+    /// A typed text as its value: a number where its choices are numbers.
+    fn value_of(&self, text: &str) -> Option<Value> {
+        if !self.choices.iter().any(|c| c.value.is_number()) {
+            return Some(Value::String(text.to_string()));
+        }
+        let n: f64 = text.trim().replace(',', ".").parse().ok()?;
+        if !n.is_finite() || n < 0. {
+            return None;
+        }
+        Some(if n.fract() == 0. {
+            json!(n as i64)
+        } else {
+            json!(n)
+        })
     }
 }
 
@@ -212,7 +255,8 @@ pub struct GameSettings {
     saving: bool,
     /// The text boxes, by setting, with the value last put in each.
     texts: HashMap<String, (Entity<InputState>, String)>,
-    position: drag::Position,
+    /// The settings whose value is being typed though they have choices ("Custom…" was picked).
+    typing: BTreeSet<String>,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
     /// Only what differs from Ludrift's defaults (the Changed tab).
@@ -222,23 +266,25 @@ pub struct GameSettings {
     /// The search box (made on the first draw: an input needs the window), and what's in it.
     search: Option<Entity<InputState>>,
     query: String,
+    /// Scrolls the tab's settings.
+    body: gpui_kit::ScrollHandle,
+    /// How wide a text box is, by the room the window gives.
+    text_width: f32,
+    /// The least room a setting's name gets now.
+    label_width: f32,
     /// What the last Share, preset or update did.
     note: Option<SharedString>,
     /// A preset's name, or whether to delete it, while it's asked.
     asking: Option<PresetAsk>,
     /// The Proton build being fetched for the game.
     fetching: Option<String>,
+    /// Picks its Proton build.
+    proton: Entity<ProtonPicker>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for GameSettings {}
 impl EventEmitter<crate::prefs_panel::PopOut> for GameSettings {}
-
-impl drag::Movable for GameSettings {
-    fn position(&mut self) -> &mut drag::Position {
-        &mut self.position
-    }
-}
 
 impl GameSettings {
     /// Under Compatibility: what players change to make the game run, on ProtonDB (a Steam game).
@@ -328,7 +374,13 @@ impl GameSettings {
             }),
             (None, None) => json!({ "game": name }),
         };
+        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), false, cx));
+        cx.subscribe(&proton, |this, _, Picked(name), cx| {
+            this.set("runtime", json!(name), cx)
+        })
+        .detach();
         let panel = GameSettings {
+            proton,
             engine,
             which,
             name,
@@ -336,12 +388,15 @@ impl GameSettings {
             error: None,
             saving: false,
             texts: HashMap::new(),
-            position: drag::Position::default(),
+            typing: BTreeSet::new(),
             popped: false,
             changed_only: false,
             tab: None,
             search: None,
             query: String::new(),
+            body: gpui_kit::ScrollHandle::new(),
+            text_width: TEXT_WIDTH,
+            label_width: LABEL_MIN,
             note: None,
             asking: None,
             fetching: None,
@@ -892,6 +947,7 @@ impl GameSettings {
     /// Takes away the game's own value: the setting goes back to the default.
     fn reset(&mut self, key: &str, cx: &mut Context<Self>) {
         self.saving = true;
+        self.typing.remove(key);
         let input = self.which_only(json!({ "keys": [key] }));
         self.load("settings.reset", input, cx);
         cx.notify();
@@ -920,6 +976,7 @@ impl GameSettings {
                 .default_value(value.clone())
         });
         let key = setting.key.clone();
+        let of = setting.clone();
         let sub = cx.subscribe_in(
             &state,
             window,
@@ -932,7 +989,16 @@ impl GameSettings {
                     if *shown != text {
                         *shown = text.clone();
                         let key = key.clone();
-                        this.set(&key, Value::String(text), cx);
+                        match of.value_of(&text) {
+                            Some(value) => this.set(&key, value, cx),
+                            None => {
+                                this.error = Some(tf(
+                                    "game-settings-not-a-number",
+                                    &[("label", of.label.as_str().into()), ("value", text.into())],
+                                ));
+                                cx.notify();
+                            }
+                        }
                     }
                 }
             },
@@ -943,9 +1009,30 @@ impl GameSettings {
         state
     }
 
+    /// Lets a value be typed in place of the setting's choices.
+    fn type_own(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing.insert(s.key.clone());
+        let state = self.text_box(s, window, cx);
+        state.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
     fn control(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = |part: &str| ElementId::from(SharedString::from(format!("{part}-{}", s.key)));
         let key = s.key.clone();
+        if s.key == "runtime" {
+            let offers = s
+                .choices
+                .iter()
+                .map(|c| Offer {
+                    value: text_of(&c.value),
+                    label: c.label.clone(),
+                })
+                .collect();
+            self.proton
+                .update(cx, |p, cx| p.offer(offers, text_of(&s.value), cx));
+            return self.proton.clone().into_any_element();
+        }
         match s.kind.as_str() {
             "toggle" => {
                 let on = s.value.as_bool().unwrap_or(false);
@@ -958,19 +1045,70 @@ impl GameSettings {
             }
             "choice" => {
                 let entity = cx.entity().downgrade();
-                let choices = s.choices.clone();
-                let current = s.value.clone();
-                Button::new(id("choice"))
+                let typed = s.typed() || self.typing.contains(&s.key);
+                let setting = s.clone();
+                let cards = s.key == "gpu";
+                let picker = Button::new(id("choice"))
                     .outline()
                     .small()
-                    .label(s.show(&s.value))
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for c in &choices {
-                            menu =
-                                menu.item(choice_item(&entity, &key, c, same(&c.value, &current)));
+                    .map(|b| match maker_of_card(&s.value).filter(|_| cards) {
+                        Some(m) => b.child(m.logo()),
+                        None => b,
+                    })
+                    .label(if typed {
+                        t("game-settings-custom").to_string()
+                    } else {
+                        s.show(&s.value)
+                    })
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                        for c in &setting.choices {
+                            let on = !typed && same(&c.value, &setting.value);
+                            menu = menu.item(choice_item(&entity, &key, c, on, cards));
+                        }
+                        if setting.editable {
+                            let (entity, setting) = (entity.clone(), setting.clone());
+                            menu = menu.separator().item(
+                                PopupMenuItem::new(t("game-settings-custom-type"))
+                                    .checked(typed)
+                                    .on_click(move |_, window, cx| {
+                                        // once the menu has closed, which takes the focus back
+                                        let (entity, setting) = (entity.clone(), setting.clone());
+                                        window.defer(cx, move |window, cx| {
+                                            entity
+                                                .update(cx, |p, cx| {
+                                                    p.type_own(&setting, window, cx)
+                                                })
+                                                .ok();
+                                        });
+                                    }),
+                            );
                         }
                         menu
-                    })
+                    });
+                if !typed {
+                    return picker.into_any_element();
+                }
+                let state = self.text_box(s, window, cx);
+                let number = s.choices.iter().any(|c| c.value.is_number());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(if number { 96. } else { self.text_width }))
+                            .when(s.mono, |d| d.font_family(theme::mono_font()))
+                            .child(Input::new(&state).small().when_some(
+                                s.unit.clone(),
+                                |i, unit| {
+                                    i.suffix(
+                                        div().text_xs().text_color(theme::text_dim()).child(unit),
+                                    )
+                                },
+                            )),
+                    )
+                    .child(picker)
                     .into_any_element()
             }
             "number" => {
@@ -1031,7 +1169,7 @@ impl GameSettings {
             _ => {
                 let state = self.text_box(s, window, cx);
                 div()
-                    .w(px(200.))
+                    .w(px(self.text_width))
                     .when(s.mono, |d| d.font_family(theme::mono_font()))
                     .child(Input::new(&state).small())
                     .into_any_element()
@@ -1039,7 +1177,14 @@ impl GameSettings {
         }
     }
 
-    fn row(&mut self, s: &Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A setting's row; `under`: it belongs to the one above it.
+    fn row(
+        &mut self,
+        s: &Setting,
+        under: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let badge = match s.source.kind.as_str() {
             "game" => Some(t("game-settings-this-game").to_string()),
             "all_games" => Some(t("game-settings-all-games").to_string()),
@@ -1117,14 +1262,10 @@ impl GameSettings {
         let control = self.control(s, window, cx);
         let label = Label::new(format!("gs-{}", s.key), s.label.clone())
             .help(s.help.clone())
-            .detail(if s.applies {
-                String::new()
-            } else {
-                s.off.clone().unwrap_or_default()
-            })
-            .dim(!s.applies)
+            .maker(s.maker.as_deref().and_then(Maker::of))
             .badge(badge, own);
         div()
+            .relative()
             .flex()
             .flex_col()
             .justify_center()
@@ -1132,6 +1273,18 @@ impl GameSettings {
             .min_h(px(48.))
             .px_3()
             .py_2()
+            // one that's only there while another is on: a step in, along a line
+            .when(under, |d| {
+                d.pl(px(32.)).child(
+                    div()
+                        .absolute()
+                        .left(px(18.))
+                        .top(px(0.))
+                        .bottom(px(0.))
+                        .w(px(2.))
+                        .bg(theme::edge()),
+                )
+            })
             .border_t_1()
             .border_color(theme::edge())
             // a value too long to fit beside the name (a Proton build's) goes under it, at the right:
@@ -1143,7 +1296,13 @@ impl GameSettings {
                     .items_center()
                     .gap_x_3()
                     .gap_y_2()
-                    .child(div().flex_1().min_w(px(LABEL_MIN)).flex().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(self.label_width))
+                            .flex()
+                            .child(label),
+                    )
                     .child(
                         div()
                             .ml_auto()
@@ -1173,6 +1332,27 @@ impl GameSettings {
             .children(suggestion)
             .children(followed)
             .into_any_element()
+    }
+
+    /// The rows of a card. One that needs another on the card (Gamescope's, under Gamescope) stands a
+    /// step in.
+    fn rows(
+        &mut self,
+        settings: &[Setting],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let rows: Vec<AnyElement> = settings
+            .iter()
+            .enumerate()
+            .map(|(n, s)| {
+                let under = settings[..n]
+                    .iter()
+                    .any(|above| s.needs().any(|k| k == above.key));
+                self.row(s, under, window, cx)
+            })
+            .collect();
+        help::rows().children(rows)
     }
 
     /// The search box, made the first time it's drawn.
@@ -1212,138 +1392,140 @@ impl GameSettings {
 fn group_icon(id: &str) -> gpui_kit::assets::IconName {
     use gpui_kit::assets::IconName as I;
     match id {
-        "runner" => I::Rocket,
         "compat" => I::Layers,
-        "screen" => I::Monitor,
-        "pacing" => I::Gauge,
-        "overlay" => I::MonitorPlay,
-        "graphics" => I::Sparkles,
-        "mouse" => I::Crosshair,
-        "game" => I::Gamepad2,
+        "graphics" => I::Gpu,
+        "display" => I::Monitor,
         _ => I::SlidersHorizontal,
     }
 }
 
-/// The words a search finds a setting by: its name, what it is, its choices, its group.
-fn setting_words(s: &Setting, group: &str) -> String {
-    let mut words = format!("{} {} {} {group}", s.label, s.help, s.key);
+/// The words a search finds a setting by: its name, what it is, its choices, where it is, and the
+/// settings that only show once it's on.
+fn setting_words(s: &Setting, group: &str, all: &[Setting]) -> String {
+    let mut words = format!("{} {} {} {} {group}", s.label, s.help, s.key, s.section);
     for c in &s.choices {
         words.push(' ');
         words.push_str(&c.label);
     }
+    for under in all
+        .iter()
+        .filter(|o| !o.applies && o.needs().any(|k| k == s.key))
+    {
+        words.push(' ');
+        words.push_str(&under.label);
+    }
     words
 }
 
-/// A choice in a setting's menu.
+/// The settings under their headings, in order: a section's follow each other.
+fn sections(settings: Vec<Setting>) -> Vec<(String, Vec<Setting>)> {
+    let mut out: Vec<(String, Vec<Setting>)> = Vec::new();
+    for s in settings {
+        match out.last_mut() {
+            Some((title, list)) if *title == s.section => list.push(s),
+            _ => out.push((s.section.clone(), vec![s])),
+        }
+    }
+    out
+}
+
+/// Whose card a value of "Graphics card" names.
+fn maker_of_card(value: &Value) -> Option<Maker> {
+    Maker::of(value.as_str()?.split(':').next()?)
+}
+
+/// A choice in a setting's menu; a graphics card's, with its maker's logo.
 fn choice_item(
     panel: &WeakEntity<GameSettings>,
     key: &str,
     choice: &Choice,
     checked: bool,
+    card: bool,
 ) -> PopupMenuItem {
     let panel = panel.clone();
     let key = key.to_string();
     let value = choice.value.clone();
-    PopupMenuItem::new(choice.label.clone())
-        .checked(checked)
-        .on_click(move |_, _, cx| {
-            panel
-                .update(cx, |p, cx| p.set(&key, value.clone(), cx))
-                .ok();
-        })
+    let label = choice.label.clone();
+    let item = match maker_of_card(&choice.value).filter(|_| card) {
+        Some(maker) => PopupMenuItem::element(move |_, _| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(maker.logo())
+                .child(label.clone())
+        }),
+        None => PopupMenuItem::new(label),
+    };
+    item.checked(checked).on_click(move |_, _, cx| {
+        panel
+            .update(cx, |p, cx| {
+                p.typing.remove(&key);
+                p.set(&key, value.clone(), cx)
+            })
+            .ok();
+    })
 }
 
 impl Render for GameSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let width = px(WIDTH).min(viewport.width - px(32.));
-        let at = drag::place(&self.position, f32::from(width), window);
-        let header = div()
-            .id("game-settings-header")
-            .cursor_grab()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(self.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(match &self.page {
-                                Some(p) if p.key.is_none() => {
-                                    t("game-settings-defaults").to_string()
-                                }
-                                Some(p) => match (&p.profile_name, p.profile_version) {
-                                    (Some(profile), Some(version)) => tf(
-                                        "game-settings-profile",
-                                        &[
-                                            ("profile", profile.as_str().into()),
-                                            ("version", version.into()),
-                                        ],
-                                    ),
-                                    _ => t("game-settings-no-profile").into(),
-                                },
-                                None => t("game-settings-loading").into(),
-                            }),
-                    ),
-            )
-            .when(self.saving, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("game-settings-saving")),
-                )
-            })
-            // undo the last change (a settings file exists once something was changed)
-            .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
-                d.child(
-                    Button::new("game-settings-undo")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Undo2)
-                        .tooltip(t("game-settings-undo"))
-                        .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-                )
-            })
-            .when(!self.popped, |d| {
-                d.child(
-                    Button::new("game-settings-pop-out")
-                        .ghost()
-                        .small()
-                        .icon(gpui_kit::component::Icon::new(
-                            gpui_kit::assets::IconName::ExternalLink,
-                        ))
-                        .tooltip(t("prefs-panel-pop-out"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut))),
-                )
-            })
-            .child(
-                Button::new("game-settings-close")
+        let shape = help::shape(float::room(Panel::Game, self.popped, window, cx).0);
+        self.text_width = (help::column(shape.body) * 0.42).clamp(TEXT_WIDTH, 360.);
+        self.label_width = if shape.narrow {
+            LABEL_MIN_NARROW
+        } else {
+            LABEL_MIN
+        };
+        let under = match &self.page {
+            Some(p) if p.key.is_none() => t("game-settings-defaults").to_string(),
+            Some(p) => match (&p.profile_name, p.profile_version) {
+                (Some(profile), Some(version)) => tf(
+                    "game-settings-profile",
+                    &[
+                        ("profile", profile.as_str().into()),
+                        ("version", version.into()),
+                    ],
+                ),
+                _ => t("game-settings-no-profile").into(),
+            },
+            None => t("game-settings-loading").into(),
+        };
+        let saving = self.saving.then(|| {
+            div()
+                .pr_2()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(t("game-settings-saving"))
+                .into_any_element()
+        });
+        // undo the last change (a settings file exists once something was changed)
+        let undo = self
+            .page
+            .as_ref()
+            .is_some_and(|p| p.key.is_some())
+            .then(|| {
+                Button::new("game-settings-undo")
                     .ghost()
                     .small()
-                    .icon(IconName::Close)
-                    .tooltip(t("game-settings-close"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.popped {
-                            window.remove_window();
-                        } else {
-                            cx.emit(DismissEvent)
-                        }
-                    })),
-            );
+                    .icon(IconName::Undo2)
+                    .tooltip(t("game-settings-undo"))
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
+                    .into_any_element()
+            });
+        let bar = float::Bar::new(
+            Panel::Game,
+            gpui_kit::assets::IconName::SlidersHorizontal,
+            self.name.clone(),
+            self.popped,
+        )
+        .under(under)
+        .extra(saving)
+        .extra(undo)
+        .draw(
+            cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut)),
+            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
+        );
 
         let tools = self.tools(cx);
         // a preset's name, or whether to delete it, asked under the Preset button
@@ -1461,7 +1643,15 @@ impl Render for GameSettings {
                     .into_any_element(),
             );
         }
-        let page = self.page.clone();
+        // only what does something now: a setting shows once what it needs is on
+        let mut page = self.page.clone();
+        let all = page
+            .as_ref()
+            .map(|p| p.settings.clone())
+            .unwrap_or_default();
+        if let Some(p) = &mut page {
+            p.settings.retain(|s| s.applies);
+        }
         if let Some(page) = &page {
             // the profile's notes, and the Proton its suggestions were tried with
             let lines: Vec<String> = page
@@ -1522,7 +1712,7 @@ impl Render for GameSettings {
                             .filter(|s| s.group == g.id)
                             .filter(|s| {
                                 if searching {
-                                    help::matches(&self.query, &setting_words(s, &g.title))
+                                    help::matches(&self.query, &setting_words(s, &g.title, &all))
                                 } else if self.changed_only {
                                     changed(s)
                                 } else {
@@ -1541,13 +1731,7 @@ impl Render for GameSettings {
             .as_ref()
             .map_or(0, |p| p.settings.iter().filter(|s| changed(s)).count());
 
-        let mut sidebar = div()
-            .w(px(SIDEBAR))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(help::search_box(&search));
+        let mut tabs: Vec<AnyElement> = Vec::new();
         for g in &groups {
             let n = page.as_ref().map_or(0, |p| {
                 p.settings
@@ -1557,48 +1741,58 @@ impl Render for GameSettings {
             });
             let found = !searching || shown.iter().any(|(s, _)| s.id == g.id);
             let id = g.id.clone();
-            sidebar = sidebar.child(
+            tabs.push(
                 help::tab(
                     format!("gs-tab-{}", g.id),
                     group_icon(&g.id),
                     g.title.clone(),
                     !searching && !self.changed_only && tab.as_deref() == Some(g.id.as_str()),
                     found,
-                    (n > 0).then(|| help::count(n)),
+                    n,
+                    shape.narrow,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_tab(Some(id.clone()), window, cx)
-                })),
+                }))
+                .into_any_element(),
             );
         }
         if !groups.is_empty() {
-            sidebar = sidebar
-                .child(div().my_1().h(px(1.)).bg(theme::edge()))
-                .child(
-                    help::tab(
-                        "gs-tab-changed",
-                        gpui_kit::assets::IconName::Undo2,
-                        t("game-settings-changed-tab"),
-                        !searching && self.changed_only,
-                        !searching || changed_count > 0,
-                        (changed_count > 0).then(|| help::count(changed_count)),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx))),
-                );
+            tabs.push(
+                div()
+                    .flex_none()
+                    .my_1()
+                    .h(px(1.))
+                    .bg(theme::edge())
+                    .into_any_element(),
+            );
+            tabs.push(
+                help::tab(
+                    "gs-tab-changed",
+                    gpui_kit::assets::IconName::Undo2,
+                    t("game-settings-changed-tab"),
+                    !searching && self.changed_only,
+                    !searching || changed_count > 0,
+                    changed_count,
+                    shape.narrow,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx)))
+                .into_any_element(),
+            );
         }
 
         let mut body: Vec<AnyElement> = Vec::new();
+        let nothing = shown.is_empty();
         if searching || self.changed_only {
             // several groups: each under its heading
             if !searching {
-                body.push(title(t("game-settings-changed-tab")));
+                body.push(help::title(t("game-settings-changed-tab")));
             }
-            for (g, settings) in &shown {
-                let rows: Vec<AnyElement> =
-                    settings.iter().map(|s| self.row(s, window, cx)).collect();
-                body.push(help::group(g.title.clone(), help::rows().children(rows)));
+            for (g, settings) in shown {
+                let card = self.rows(&settings, window, cx);
+                body.push(help::group(g.title.clone(), card));
             }
-            if shown.is_empty() {
+            if nothing {
                 body.push(
                     div()
                         .pt_8()
@@ -1614,74 +1808,93 @@ impl Render for GameSettings {
                         .into_any_element(),
                 );
             }
-        } else if let Some((g, settings)) = shown.first() {
-            body.push(title(&g.title));
-            let rows: Vec<AnyElement> = settings.iter().map(|s| self.row(s, window, cx)).collect();
-            body.push(
-                help::card()
-                    .child(help::rows().children(rows))
-                    .into_any_element(),
-            );
-            if g.id == "compat" {
-                body.push(self.reports_link());
+        } else if let Some((g, settings)) = shown.into_iter().next() {
+            body.push(help::title(g.title.clone()));
+            let mut parts: Vec<(usize, AnyElement)> = Vec::new();
+            for (title, settings) in sections(settings) {
+                let card = self.rows(&settings, window, cx);
+                parts.push((settings.len(), help::group(title, card)));
+                if g.id == "compat" && parts.len() == 1 {
+                    parts.push((1, self.reports_link()));
+                }
             }
+            body.push(help::flow(parts, shape.body));
         }
 
-        let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
-        let root = div()
-            .map(|d| match self.popped {
-                // its own window: it fills it
-                true => d.size_full(),
-                false => d
-                    .absolute()
-                    .left(at.x.max(px(16.)))
-                    .top(px(16.))
-                    .bottom(px(16.))
-                    .w(width)
-                    .rounded_2xl()
-                    .border_1()
-                    .border_color(theme::edge())
-                    .shadow_lg(),
-            })
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(theme::flyout())
-            .font_family(theme::ui_font())
-            .text_color(theme::text())
-            .occlude()
-            .child(header)
-            .children(tools)
-            .children(asking)
-            .children(top)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap_4()
-                    .child(sidebar)
-                    .child(
+        let over: Vec<AnyElement> = tools
+            .into_iter()
+            .chain(asking.map(|a| a.into_any_element()))
+            .chain(top)
+            .collect();
+        float::filled(
+            bar,
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(!over.is_empty(), |d| {
+                    d.child(
                         div()
-                            .id("game-settings-body")
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .child(div().flex().flex_col().gap_4().pr_3().pb_2().children(body)),
-                    ),
-            );
-        drag::follow(root, true, cx)
+                            .flex_none()
+                            .px_4()
+                            .pt_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(over),
+                    )
+                })
+                .child(help::window_body(
+                    "game-settings-body",
+                    shape,
+                    &search,
+                    tabs,
+                    &self.body,
+                    body,
+                )),
+        )
     }
 }
 
-/// The heading over a tab's settings.
-fn title(text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .px_1()
-        .text_xl()
-        .font_weight(FontWeight::BOLD)
-        .child(text.into())
-        .into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setting(json: Value) -> Setting {
+        let mut all = json!({ "key": "k", "label": "K", "group": "g", "kind": "choice",
+            "value": 0, "source": { "kind": "default" }, "applies": true });
+        all.as_object_mut()
+            .unwrap()
+            .extend(json.as_object().unwrap().clone());
+        serde_json::from_value(all).unwrap()
+    }
+
+    #[test]
+    fn a_typed_value_is_what_its_choices_are() {
+        let cap = setting(json!({ "value": 90, "editable": true, "unit": "FPS",
+            "choices": [{ "value": 0, "label": "Off" }, { "value": 60, "label": "60 FPS" }] }));
+        assert!(cap.typed());
+        assert_eq!(cap.show(&cap.value), "90 FPS");
+        assert_eq!(cap.value_of(" 90 "), Some(json!(90)));
+        assert_eq!(cap.value_of("59,94"), Some(json!(59.94)));
+        assert_eq!(cap.value_of("fast"), None);
+        let options = setting(json!({ "value": "nodxr", "editable": true,
+            "choices": [{ "value": "", "label": "None" }, { "value": "nodxr", "label": "No" }] }));
+        assert!(!options.typed());
+        assert_eq!(options.value_of("90"), Some(json!("90")));
+    }
+
+    #[test]
+    fn a_hidden_setting_is_found_by_the_one_it_needs() {
+        let gamescope = setting(json!({ "key": "gamescope", "label": "Gamescope" }));
+        let scale = setting(json!({ "key": "render_scale", "label": "Render scale",
+            "applies": false, "when": "gamescope, gpus>1" }));
+        assert_eq!(scale.needs().collect::<Vec<_>>(), ["gamescope", "gpus"]);
+        let all = [gamescope.clone(), scale];
+        assert!(help::matches(
+            "render scale",
+            &setting_words(&gamescope, "Display", &all)
+        ));
+    }
 }

@@ -5,7 +5,6 @@ game-settings-no-profile = No community profile.
 game-settings-loading = Loading…
 game-settings-saving = Saving…
 game-settings-undo = Undo the last change
-game-settings-close = Close
 
 ## A setting's row
 game-settings-on = On
@@ -18,6 +17,9 @@ game-settings-suggested = Suggested: { $value }. { $why }
 game-settings-from-community = From the community profile. { $why }
 game-settings-use = Use
 game-settings-reset = Reset
+game-settings-custom = Custom
+game-settings-custom-type = Custom…
+game-settings-not-a-number = { $label }: { $value } isn't a number.
 game-settings-changed-tab = Changed
 game-settings-nothing-changed = Nothing differs from Ludrift's defaults.
 

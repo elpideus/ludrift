@@ -1,9 +1,10 @@
 //! Ludrift's own downloads in the window (links, torrents, installers: the `downloads` module): the
-//! list in the Downloads panel, the dialog that adds one, the installers of a game to keep, and the
+//! list ([`crate::downloads_view`] shows it), the dialog that adds one, the installers of a game to keep, and the
 //! settings. The stores' installs are [`crate::jobs`].
 
 use crate::data;
 use crate::i18n::{t, tf};
+use crate::jobs::Trace;
 use crate::panels::modal;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -12,7 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
     ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
@@ -20,7 +21,7 @@ use gpui_kit::{
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,42 +49,20 @@ pub struct Link {
 }
 
 impl Link {
-    fn over(&self) -> bool {
+    pub(crate) fn over(&self) -> bool {
         matches!(self.state.as_str(), "done" | "failed")
     }
 
-    fn fraction(&self) -> f32 {
+    pub(crate) fn fraction(&self) -> f32 {
         match self.total {
             0 => 0.,
             t => (self.done as f64 / t as f64).min(1.) as f32,
         }
     }
-
-    /// `42% · 12 MB/s · 3 min`.
-    pub fn far(&self) -> String {
-        let whole = (self.fraction() * 100.).floor();
-        let percent = format!("{whole}%");
-        match self.state.as_str() {
-            "running" if self.total == 0 => t("downloads-looking").into(),
-            "running" if self.speed == 0 => percent,
-            "running" => format!(
-                "{percent} · {}/s · {}",
-                data::size(self.speed),
-                left((self.total - self.done.min(self.total)) / self.speed)
-            ),
-            "waiting" => crate::jobs::label("wait").into(),
-            "paused" => tf("jobs-paused", &[("percent", whole.into())]),
-            "offline" => t("downloads-offline").into(),
-            "seeding" => t("downloads-seeding").into(),
-            "done" => data::size(self.total),
-            "failed" => t("downloads-failed").into(),
-            s => s.to_string(),
-        }
-    }
 }
 
 /// `3 min`.
-fn left(secs: u64) -> String {
+pub(crate) fn left(secs: u64) -> String {
     match secs {
         0..60 => tf("downloads-seconds", &[("seconds", secs.max(1).into())]),
         60..3600 => tf("downloads-minutes", &[("minutes", (secs / 60).into())]),
@@ -106,9 +85,34 @@ pub struct Links {
     pub waits: Option<String>,
     /// The same, as the engine names it.
     pub wait: serde_json::Value,
+    /// How fast each goes, by its id.
+    #[serde(skip)]
+    pub(crate) traces: HashMap<u64, Trace>,
 }
 
 impl Links {
+    /// How fast one goes.
+    pub fn trace(&self, id: u64) -> Option<&Trace> {
+        self.traces.get(&id)
+    }
+
+    /// Takes a newer list; the speeds go on.
+    fn take(&mut self, newer: Links) {
+        let mut traces = std::mem::take(&mut self.traces);
+        traces.retain(|id, _| newer.items.iter().any(|i| i.id == *id && !i.over()));
+        *self = Links { traces, ..newer };
+    }
+
+    /// Takes the speeds of this second. Whether anything changed.
+    fn tick(&mut self, now: std::time::Instant) -> bool {
+        let mut changed = false;
+        for i in self.items.iter().filter(|i| i.state == "running") {
+            let trace = self.traces.entry(i.id).or_default();
+            changed |= trace.keep(now, i.speed as f32);
+        }
+        changed
+    }
+
     /// Something goes on: a dot on the rail.
     pub fn busy(&self) -> bool {
         self.items
@@ -153,15 +157,19 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<L
         loop {
             // the newest is the whole list
             let news = rx.try_iter().last();
-            let alive = match news {
-                Some(l) => model
-                    .update(cx, |links, cx| {
-                        *links = l;
+            let now = cx.background_executor().now();
+            let alive = model
+                .update(cx, |links, cx| {
+                    let mut changed = news.is_some();
+                    if let Some(l) = news {
+                        links.take(l);
+                    }
+                    changed |= links.tick(now);
+                    if changed {
                         cx.notify();
-                    })
-                    .is_ok(),
-                None => model.upgrade().is_some(),
-            };
+                    }
+                })
+                .is_ok();
             if !alive {
                 break;
             }
@@ -175,7 +183,7 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<L
 }
 
 /// Runs one of the downloads' actions for a button; what's wrong is told by the download itself.
-fn act(engine: &Arc<Engine>, action: &'static str, input: Value, cx: &mut App) {
+pub(crate) fn act(engine: &Arc<Engine>, action: &'static str, input: Value, cx: &mut App) {
     let engine = engine.clone();
     cx.background_executor()
         .spawn(async move {
@@ -184,157 +192,6 @@ fn act(engine: &Arc<Engine>, action: &'static str, input: Value, cx: &mut App) {
             }
         })
         .detach();
-}
-
-/// The downloads' rows in the Downloads panel.
-pub fn rows(links: &Links, engine: &Arc<Engine>) -> Option<AnyElement> {
-    if links.items.is_empty() {
-        return None;
-    }
-    let done = links.items.iter().filter(|i| i.state == "done").count();
-    let clear = engine.clone();
-    Some(
-        div()
-            .id("links")
-            .flex()
-            .flex_col()
-            .gap_3()
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .children(
-                crate::jobs::wait_words(&links.wait)
-                    .or_else(|| links.waits.clone())
-                    .map(|w| div().text_xs().text_color(theme::text_dim()).child(w)),
-            )
-            .children(links.items.iter().map(|i| row(i, engine)))
-            .when(done > 1, |d| {
-                d.child(
-                    div().flex().justify_end().child(
-                        Button::new("links-clear")
-                            .ghost()
-                            .small()
-                            .label(t("downloads-clear"))
-                            .tooltip(t("downloads-clear-tip"))
-                            .on_click(move |_, _, cx| {
-                                act(&clear, "downloads.clear", Value::Null, cx)
-                            }),
-                    ),
-                )
-            })
-            .into_any_element(),
-    )
-}
-
-fn row(i: &Link, engine: &Arc<Engine>) -> impl IntoElement + use<> {
-    let id = i.id;
-    let button = |what: &str, icon: Icon, tip: &'static str, action: &'static str| {
-        let engine = engine.clone();
-        Button::new(SharedString::from(format!("{what}-{id}")))
-            .ghost()
-            .xsmall()
-            .icon(icon)
-            .tooltip(tip)
-            .on_click(move |_, _, cx| act(&engine, action, json!({ "id": id }), cx))
-    };
-    let first = match i.state.as_str() {
-        "running" | "waiting" | "offline" => Some(button(
-            "pause",
-            Icon::new(IconName::Pause),
-            t("downloads-pause"),
-            "downloads.pause",
-        )),
-        "paused" => Some(button(
-            "resume",
-            Icon::new(IconName::Play),
-            t("downloads-resume"),
-            "downloads.resume",
-        )),
-        "failed" => Some(button(
-            "retry",
-            Icon::new(gpui_kit::assets::IconName::RotateCw),
-            t("downloads-retry"),
-            "downloads.resume",
-        )),
-        "seeding" => Some(button(
-            "stop",
-            Icon::new(IconName::Pause),
-            t("downloads-stop-sending"),
-            "downloads.pause",
-        )),
-        _ => None,
-    };
-    // a finished one's folder, at the file
-    let place = (i.state == "done" || i.state == "seeding")
-        .then(|| i.file.clone())
-        .flatten();
-    let remove = if i.over() || i.state == "seeding" {
-        t("downloads-remove")
-    } else {
-        t("downloads-cancel")
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(div().flex_1().min_w_0().truncate().child(i.name.clone()))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(i.far()),
-                )
-                .children(place.map(|file| {
-                    Button::new(SharedString::from(format!("place-{id}")))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::FolderOpen)
-                        .tooltip(t("downloads-open-folder"))
-                        .on_click(move |_, _, _| {
-                            let folder = Path::new(&file).parent().unwrap_or(Path::new("/"));
-                            crate::pages::open(&folder.display().to_string())
-                        })
-                }))
-                .children(first)
-                .child(button(
-                    "remove",
-                    Icon::new(IconName::Close),
-                    remove,
-                    "downloads.remove",
-                )),
-        )
-        .when(!i.over() && i.state != "seeding", |d| {
-            d.child(
-                div()
-                    .h(px(6.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(theme::control())
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(if i.state == "running" {
-                                theme::accent()
-                            } else {
-                                theme::text_dim()
-                            })
-                            .w(gpui_kit::relative(i.fraction())),
-                    ),
-            )
-        })
-        .children(
-            i.why
-                .clone()
-                .filter(|_| i.state == "failed")
-                .map(|w| div().text_xs().text_color(theme::danger()).child(w)),
-        )
 }
 
 /// A folder as people write it.
@@ -1177,22 +1034,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rows_words() {
-        let l = |state: &str, done: u64, speed: u64| {
-            Link {
-                state: state.into(),
-                done: done << 20,
-                total: 200 << 20,
-                speed: speed << 20,
-                ..Link::default()
-            }
-            .far()
-        };
-        assert_eq!(l("running", 50, 10), "25% · 10 MB/s · 15 s");
-        assert_eq!(l("running", 50, 0), "25%");
-        assert_eq!(l("paused", 50, 0), "Paused 25%");
-        assert_eq!(l("done", 200, 0), "200 MB");
+    fn links_and_the_time_left() {
         assert_eq!(left(3 * 3600 + 120), "3 h 2 min");
+        assert_eq!(left(0), "1 s");
         assert!(is_link(" https://example.com/x.zip "));
         assert!(!is_link("see https://example.com") && !is_link("hello"));
     }

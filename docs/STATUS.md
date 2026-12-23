@@ -168,8 +168,10 @@
   Stop, all closed 8 s later; a start called off; a Steam that dies while starting, told at once and
   nothing of it left behind.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
-  legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. The **Downloads panel**
-  shows every download with a progress bar (game installs, Proton and Wine builds, Ludrift's tools).
+  legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. **Downloads**
+  shows every download (game installs, Proton and Wine builds, Ludrift's tools): what downloads now
+  large, with its speed, the fastest, the time left and a graph of the last minute; then the queue, the
+  games with an update, and what's finished. The rail's Downloads shows the speed and a thin bar.
 - **Store comparison** (`prices compare`): a Prices card on the game page and the Store's game pages:
   the cheapest offer large, then every seller with its site's icon, cheapest first; official stores
   with a badge (and a filter for them alone); each seller's edition, region and code (a click copies
@@ -187,8 +189,13 @@
 - **Settings and a game's settings** are tabs down the left with a search over every setting (a
   word anywhere in its name, explanation or tab), and cards of rows. A setting that needs explaining
   says why when the pointer rests on it (a styled tip that goes when the pointer leaves), and its (i)
-  pins the tip open until clicked again. A game's settings have a **Changed** tab with only what
-  differs, and a count per tab. **Settings → Stores** opens the stores' own windows Ludrift hides:
+  pins the tip open until clicked again. A game's settings (since 23 Dec 2026) are three tabs,
+  Compatibility, Graphics, and Display and input, each with its settings under headings, and a
+  **Changed** tab with only what differs, and a count per tab. Every setting is explained. One that
+  needs another (Gamescope's, MangoHud's, the mouse's) shows under it once that one is on, a step in; a
+  search for it finds the one to turn on. One only NVIDIA's or AMD's cards have carries the maker's
+  logo. A list whose value can be anything (frame cap, render scale, refresh rate, vkd3d-proton's
+  options) ends with Custom…, to type it. **Settings → Stores** opens the stores' own windows Ludrift hides:
   Steam's (shown, from the running hidden Steam), Twintail's, and Epic's and GOG's sites.
 - **Libraries on other drives.** Settings → Libraries lists the main folder and the others with their
   free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,
@@ -382,6 +389,14 @@
   as Unity's saves; a reset that can't make the new one puts the old one back). Checked with the GOG test game: a save
   and a broken file; after the reset the save was there and the broken file gone; the restore brought
   the backup back.
+- **The Proton picker** (a game's settings, and Settings → Proton and Wine for the default): the builds
+  grouped by where they come from, with logos, a search, a "New" mark on a group with a newer build out,
+  and "Get or update builds", which opens Settings there.
+- **Descriptor heap** is a switch, on by default (23 Dec 2026): DirectX 12 games reach their
+  textures through the card's own descriptor heaps, less work for the processor. It goes into `VKD3D_CONFIG`
+  with the options picked. vkd3d-proton 3.2 has it on by itself; a few games glitch or crash with it on
+  some NVIDIA drivers, and turning it off passes `no_descriptor_heap`. A profile that hides
+  `vkd3d_config` hides it too.
 - **Proton per game:** each game's settings start with Compatibility → "Proton / Wine": the builds
   Ludrift offers, and for a Steam game also Steam's own tools it doesn't have (every Valve Proton,
   fetched by Steam when first used), each build once (matched by name: "Proton - Experimental" is
@@ -392,13 +407,14 @@
   its reset button.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:
   per-game presets picked by hand (see "Presets" below); **smart filtering** (settings the game
-  or the PC can't use are greyed out and say why: DLSS, NVIDIA-only, GPU check); **undo** and a change
+  or the PC can't use aren't shown: DLSS, FSR 4, the graphics card with only one); **undo** and a change
   log of who changed what (window, terminal, AI).
 - **The window** (`ludrift-gui`): covers, list or full-page grid; a foldable library column that takes a
   share of the window (26 %; dragged by its edge and remembered), its covers filling each row;
-  search, filters, sorting; the game page; floating panels you drag (game settings, Ludrift's settings
-  with Libraries, While a game runs, Downloads, Application menu, Launchers (where each stands, sign out, update Twintail, the setup again), AI access and
-  Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
+  search, filters, sorting; the game page; windows over the page, moved by their title, resized by any edge
+  and kept where they were, never covering all of Ludrift (game settings, Ludrift's settings
+  with Libraries, While a game runs, Downloads, Application menu, Launchers (where each stands, sign
+  out, update Twintail, the setup again), AI access and Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
 - **The game page** takes the colour at the bottom of its background picture: the page behind the cards

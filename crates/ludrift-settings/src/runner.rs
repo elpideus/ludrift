@@ -51,6 +51,7 @@ const SOBER_EXCLUDES: &[&str] = &[
     "fullscreen",
     "clipboard",
     "gamescope_args",
+    "gamescope_render",
     "game_resolution",
     "vsync",
     "frame_cap",
@@ -58,7 +59,9 @@ const SOBER_EXCLUDES: &[&str] = &[
     "dlss_preset",
     "low_latency",
     "nvidia_only",
+    "descriptor_heap",
     "vkd3d_config",
+    "fsr4_upgrade",
     "gamescope_mouse",
     "strip_wrappers",
 ];

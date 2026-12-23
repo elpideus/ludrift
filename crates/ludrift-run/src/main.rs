@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod card;
 mod tell;
 mod twintail;
 
@@ -431,7 +432,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             println!("screens: {}", s.join(", "));
         }
         if let Some(v) = p.gpu_check {
-            println!("check:   the NVIDIA card first, warn below {v} MiB free");
+            println!("check:   the graphics card first, warn below {v} MiB free");
         }
         if let Some(m) = &p.mouse {
             println!(
@@ -505,12 +506,18 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         game_mouse(paths, m);
     }
     if let Some(min) = p.gpu_check
-        && !gpu_check(paths, &game.info.name, min)
+        && !card::check(
+            paths,
+            &game.info.name,
+            p.env_value("MESA_VK_DEVICE_SELECT"),
+            &ludrift_settings::facts::cards(Path::new("/")),
+            min,
+        )
     {
         append_log(
             paths,
             &format!(
-                "{} {}: not started, the NVIDIA GPU check failed",
+                "{} {}: not started, the graphics card check failed",
                 ludrift_settings::clock::now_text(),
                 game.info.name
             ),
@@ -669,64 +676,6 @@ fn game_mouse(paths: &Paths, m: &plan::MouseAction) {
             .stderr(Stdio::null())
             .status();
     }
-}
-
-/// When the NVIDIA driver refuses new GPU programs (until Discord is quit, for one), games quietly
-/// start on the iGPU or crash. vulkaninfo makes a real device on the NVIDIA card first, with only
-/// its driver and the system's libraries; if that fails, the game would fail too.
-fn gpu_check(paths: &Paths, game: &str, vram_min: i64) -> bool {
-    let icd = Path::new("/usr/share/vulkan/icd.d/nvidia_icd.json");
-    if !icd.is_file() || which("vulkaninfo").is_none() {
-        return true;
-    }
-    let mut cmd = Command::new("vulkaninfo");
-    cmd.arg("--summary")
-        .env_remove("LD_PRELOAD")
-        .env_remove("LD_LIBRARY_PATH")
-        .env_remove("VK_INSTANCE_LAYERS")
-        .env("VK_DRIVER_FILES", icd)
-        .env("VK_ICD_FILENAMES", icd)
-        .env("VK_LOADER_LAYERS_DISABLE", "~implicit~")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let ok = output_within(cmd, Duration::from_secs(15)).is_some_and(|out| {
-        out.lines().any(|l| {
-            l.trim_start().strip_prefix("deviceName").is_some_and(|r| {
-                r.trim_start()
-                    .trim_start_matches('=')
-                    .trim_start()
-                    .starts_with("NVIDIA")
-            })
-        })
-    });
-    if !ok {
-        tell::cant_start(
-            "NVIDIA GPU not available",
-            &format!(
-                "The NVIDIA driver refused a new Vulkan device, so {game} would start on another GPU or not at all. Quit Discord completely (tray icon → Quit) and launch again; if that doesn't help, close other GPU programs or restart."
-            ),
-        );
-        return false;
-    }
-    if vram_min > 0 {
-        let mut q = Command::new("nvidia-smi");
-        q.args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        if let Some(free) = output_within(q, Duration::from_secs(5))
-            .and_then(|o| o.lines().next().and_then(|l| l.trim().parse::<i64>().ok()))
-            && free < vram_min
-        {
-            tell::tell(
-                "Low video memory",
-                &format!(
-                    "Only {free} MiB of video memory is free. If {game} fails or stutters, close GPU-heavy programs first."
-                ),
-            );
-            append_log(paths, &format!("  low video memory: {free} MiB free"));
-        }
-    }
-    true
 }
 
 fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {

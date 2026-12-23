@@ -440,8 +440,13 @@ fn lists(root: &Path, changes: &[Change]) -> Option<(Vec<DepotFiles>, Vec<DepotF
     Some(out)
 }
 
-/// When a build came out, from its manifests.
-fn date_of(root: &Path, b: &Build) -> u64 {
+/// When a build came out: Steam's own date for one its list has, else its newest manifest's (made some
+/// days before or after it).
+fn date_of(root: &Path, builds: Option<&AppBuilds>, b: &Build) -> u64 {
+    let listed = builds.and_then(|l| l.branches.iter().find(|x| x.build == b.id));
+    if let Some(on) = listed.filter(|x| !b.id.is_empty() && x.date > 0) {
+        return on.date;
+    }
     b.parts
         .iter()
         .filter_map(|(d, m)| depot_files(root, *d, m))
@@ -456,8 +461,10 @@ impl Versions for SteamStore {
             .filter(|b| !b.parts.is_empty())
     }
 
-    fn date(&self, _id: &str, build: &Build) -> u64 {
-        date_of(&self.root, build)
+    fn date(&self, id: &str, build: &Build) -> u64 {
+        let builds = app_id(id).ok();
+        let builds = builds.and_then(|app| ludrift_steam::app_builds(&self.root, app));
+        date_of(&self.root, builds.as_ref(), build)
     }
 
     /// From Steam's app cache: Steam brings it up to date each time it runs.
@@ -472,10 +479,7 @@ impl Versions for SteamStore {
         let mut seen = g.record.seen.clone();
         for b in std::iter::once(&mut now).chain(&mut seen) {
             if b.date == 0 {
-                b.date = match &newest {
-                    Some(n) if n.same(b) => n.date,
-                    _ => date_of(&self.root, b),
-                };
+                b.date = date_of(&self.root, builds.as_ref(), b);
             }
         }
         let depots = g.has.depots.iter().map(|d| Depot {
@@ -485,9 +489,7 @@ impl Versions for SteamStore {
             dlc: d.dlc,
             page: format!("https://steamdb.info/depot/{}/manifests/", d.depot),
         });
-        let as_of = std::fs::metadata(self.root.join("appcache/appinfo.vdf"))
-            .and_then(|m| m.modified())
-            .ok()
+        let as_of = ludrift_steam::app_cache_at(&self.root)
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
         Ok(Listed {
@@ -504,6 +506,7 @@ impl Versions for SteamStore {
                 manifests: true,
             },
             as_of,
+            notes: format!("https://steamdb.info/app/{app}/patchnotes/"),
             hidden: false,
             since: false,
             problem: builds
@@ -1253,6 +1256,17 @@ mod tests {
         // behind a password, Steam tells nothing
         assert_eq!(of("press"), None);
         assert_eq!(of("gone"), None);
+    }
+
+    #[test]
+    fn a_build_steam_lists_has_steams_date() {
+        let l = list("10", "210");
+        let root = Path::new("/nowhere");
+        let of = |id: &str| date_of(root, Some(&l), &build(id, &[(1002, "210")]));
+        assert_eq!(of("10"), 1_700_000_000);
+        // neither listed, nor its manifests here
+        assert_eq!((of("8"), of("")), (0, 0));
+        assert_eq!(date_of(root, None, &build("10", &[])), 0);
     }
 
     #[test]

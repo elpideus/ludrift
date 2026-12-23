@@ -655,6 +655,12 @@ fn builds_from(tree: &Vdf) -> AppBuilds {
     out
 }
 
+/// When Steam last wrote its app cache: how old what it says may be.
+pub fn app_cache_at(steam_root: &Path) -> Option<std::time::SystemTime> {
+    let cache = Cache::of(steam_root)?;
+    std::fs::metadata(cache.path()).ok()?.modified().ok()
+}
+
 /// The builds of an app, as the app cache has them: Steam brings it up to date each time it runs.
 pub fn app_builds(steam_root: &Path, id: u64) -> Option<AppBuilds> {
     let id = u32::try_from(id).ok()?;
@@ -1215,6 +1221,7 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert_eq!(app_info(d.path(), 440).unwrap().name, "Team Fortress 2");
+        assert_eq!(app_cache_at(d.path()), Some(later));
     }
 
     #[test]

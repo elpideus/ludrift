@@ -114,6 +114,8 @@ pub struct Listed {
     /// Other builds, the newest first.
     pub builds: Vec<Build>,
     pub depots: Vec<Depot>,
+    /// A page that tells what changed in each build, for people; empty: none.
+    pub notes: String,
     pub can: Can,
     /// There are branches the list leaves out: a password shows them.
     pub hidden: bool,

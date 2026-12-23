@@ -907,6 +907,79 @@ fn adding_a_game_shows_what_a_file_is() {
 }
 
 #[test]
+fn a_games_pictures_are_narrowed_and_seen_larger() {
+    let view = |dialog| View {
+        empty: true,
+        pretend: true,
+        dialog: Some(dialog),
+        ..View::default()
+    };
+    let pictures = view("pictures");
+    let click = |x, y| Some(((x, y), (x, y)));
+    // the button on the second picture, which shows while the pointer is over it
+    let larger = |keys| View {
+        hover: Some((460., 300.)),
+        drag: click(511., 384.),
+        keys,
+        ..pictures
+    };
+    let all = [
+        view("pictures-loading"),
+        view("pictures-no-key"),
+        pictures,
+        // "Style", then "Blurred"
+        View {
+            drag: click(325., 206.),
+            then_click: Some((343., 351.)),
+            ..pictures
+        },
+        larger(&[]),
+        larger(&["right"]),
+        larger(&["escape"]),
+        larger(&["escape", "escape"]),
+        view("pictures-tab"),
+    ];
+    let mut drawn = Vec::new();
+    for view in all {
+        let Ok(image) = draw(view) else {
+            eprintln!("skipped: no headless renderer here");
+            return;
+        };
+        drawn.push(image);
+    }
+    let [
+        loading,
+        keyless,
+        list,
+        blurred,
+        large,
+        next,
+        back,
+        closed,
+        tab,
+    ] = &drawn[..]
+    else {
+        unreachable!()
+    };
+    // (in the third picture's place: a shape, nothing, a picture)
+    let at = |image| hex(image, 1190, 650);
+    assert_ne!(at(loading), at(keyless));
+    assert_ne!(at(loading), at(list));
+    assert_ne!(at(list), at(blurred));
+    // the larger one covers the window; Esc closes it first, and then the dialog
+    assert_ne!(hex(large, 1320, 400), hex(back, 1320, 400));
+    assert_ne!(hex(large, 1320, 1000), hex(next, 1320, 1000));
+    assert!(
+        back == list,
+        "the list isn't as it was before the larger one"
+    );
+    assert_ne!(hex(back, 4, 4), DARK_GROUND);
+    assert_eq!(hex(closed, 4, 4), DARK_GROUND);
+    // in the settings there's no dialog around them: the pictures start at the top
+    assert_ne!(hex(tab, 100, 500), hex(list, 100, 500));
+}
+
+#[test]
 fn an_installers_music_has_a_button() {
     let view = |dialog| View {
         empty: true,

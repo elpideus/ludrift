@@ -32,7 +32,11 @@ picture of a small or maximized one starts with writing that:
 `SHOT_SIZE=WxH` draws a window of that size. `SHOT_HOVER=x,y` rests the pointer there before the
 click (for what shows on hover, as the media's arrows); `media` (with `pretend`) gives the selected
 pretend game three pictures, and `leftover` makes it a game that isn't installed, with 21 GB a
-stopped install left; `cancelling` asks "Stop installing?" for it. A bar that sticks once scrolled (Play, Buy) doesn't show
+stopped install left; `cancelling` asks "Stop installing?" for it. `SHOT_DIALOG=pictures` opens the
+dialog that chooses a game's pictures: with `pretend`, on painted ones that need no network and no
+key (`pictures-loading`, `-none`, `-no-key` and `-failed` draw what stands for them), else on the
+selected game's own; `pictures-tab` draws the same as a tab of the game's settings, alone in the
+window. A bar that sticks once scrolled (Play, Buy) doesn't show
 in a picture: the tool doesn't draw again after scrolling.
 The shot tool sets `LUDRIFT_SILENT`, which makes every video silent: a trailer clicked in a picture
 plays without sound.

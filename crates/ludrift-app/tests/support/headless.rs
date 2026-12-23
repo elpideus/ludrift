@@ -93,7 +93,8 @@ pub struct View {
     /// A dialog of the selected pretend game: "pictures" or "backups"; "info", of the selected game;
     /// or the one that adds a game:
     /// "add-game", with a file "add-game:/path/Setup.exe"; "installing" or "installing-muted": the
-    /// same with an installer at work.
+    /// same with an installer at work. "pictures-tab" is the pictures as a tab of the game's
+    /// settings, alone in the window; both have more states ([`pictures`]).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -115,6 +116,9 @@ pub struct View {
     /// lower case).
     pub store_id: Option<&'static str>,
 }
+
+#[path = "pictures.rs"]
+mod pictures;
 
 /// Renders one view of the window. Err: no usable renderer here.
 pub fn render(mut view: View) -> Result<RgbaImage, String> {
@@ -141,9 +145,20 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
     let games = library.clone();
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
+    // (of a real game, `art.*` answers itself)
+    if let Some(d) = view.dialog.filter(|d| d.starts_with("pictures"))
+        && view.pretend
+    {
+        cx.update(|cx| pictures::rehearse(d, cx));
+    }
+    let tab = view.dialog.is_some_and(|d| d.starts_with("pictures-tab"));
     let mut shell_entity = None;
     let window = cx
         .open_window(size(px(view.size.0), px(view.size.1)), |window, cx| {
+            if tab {
+                let tab = cx.new(|cx| pictures::Tab::new(engine.clone(), cx));
+                return cx.new(|cx| Root::new(tab, window, cx));
+            }
             let shell = cx.new(|cx| {
                 let shell = Shell::new(library, window, cx).with_view(view.page, view.panel);
                 if view.setup {
@@ -571,7 +586,11 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
         cx.update_window(window.into(), |_, w, cx| {
             shell.update(cx, |s, cx| match d {
-                "pictures" => s.pictures(1, "Cuphead".into(), cx),
+                d if d.starts_with("pictures") => {
+                    let l = games.read(cx);
+                    let (id, name) = (l.current().unwrap_or(1), l.current_name());
+                    s.pictures(id, name.unwrap_or_default(), cx)
+                }
                 "info" => {
                     let l = games.read(cx);
                     let (id, name) = (l.current().unwrap_or(1), l.current_name());
@@ -586,7 +605,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             })
         })
         .map_err(|e| e.to_string())?;
-        for _ in 0..4 {
+        for _ in 0..4.max((view.wait * 20.) as usize) {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
         }

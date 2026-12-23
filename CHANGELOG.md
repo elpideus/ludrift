@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.2.5 - 2026-12-23
 
 - **Epic games get their info**: description, pictures, trailers, requirements, reviews and news, found
   by name on Steam, else on the App Store, PCGamingWiki and Wikipedia. Epic itself tells Ludrift little

@@ -6,7 +6,7 @@
 
 ## What works today
 
-- **Releases and updates** (since 17 Dec 2026; 0.2.4 is of 23 Dec): GitHub checks every push (format, lints,
+- **Releases and updates** (since 17 Dec 2026; 0.2.5 is of 23 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
   releases (Settings → About → Updates: automatic by default, tell me, or off), the new version

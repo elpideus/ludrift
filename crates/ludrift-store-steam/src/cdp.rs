@@ -486,15 +486,24 @@ if(!mgr) return 'no launch manager';"#;
 /// answers Steam's routine launch steps itself, as the interface's default does, and keeps launch
 /// errors in `window.__ludriftLaunchError`. Then `SteamClient.Apps.RunGame`.
 ///
+/// `accepted`: the licenses (id, version) the user accepted in Ludrift, recorded first as for
+/// [`install`]; Steam decides whether that's all it asks for.
+///
 /// `way` is which of the game's launch options to take, by its description and its type's number
 /// (none: the first): Steam numbers what it offers on this PC, and asks for that number.
-pub fn play(page: &str, app: u64, way: Option<(&str, u8)>) -> Result<(), String> {
+pub fn play(
+    page: &str,
+    app: u64,
+    accepted: &[(String, String)],
+    way: Option<(&str, u8)>,
+) -> Result<(), String> {
     check_app(app)?;
     find_parts(page)?;
     let (said, kind) = way.unwrap_or_default();
     let wanted = way.is_some();
     // as a JSON string: nothing else gets into the call
     let said = serde_json::to_string(said).map_err(|e| e.to_string())?;
+    let accepted = serde_json::to_string(accepted).map_err(|e| e.to_string())?;
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
@@ -504,6 +513,12 @@ for(let i=0;i<60;i++){{
   try{{ const a=window.App,u=a&&a.m_CurrentUser; if(a&&a.m_cm&&a.m_cm.BIsConnected()&&u&&u.strAccountName) break; }}catch(e){{}}
   await new Promise(r=>setTimeout(r,500));
 }}
+// the licenses the user accepted in Ludrift
+const accepted={accepted}, number=v=>parseInt(v,10)||0;
+if(accepted.length) try{{
+  for(const e of await SteamClient.Apps.LoadEula({app})||[])
+    if(accepted.some(([id,v])=>id===e.id&&number(v)===number(e.version))) await SteamClient.Apps.MarkEulaAccepted({app},e.id,e.version);
+}}catch(e){{}}
 // this Steam's interface leaves launches to Ludrift (in its memory only, for this run of Steam)
 mgr.BShouldHandleGameActions=()=>false;
 if(!window.__ludriftLaunches){{

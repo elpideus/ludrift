@@ -5,7 +5,8 @@
 //!                                                               installs it there, no dialog;
 //!                                                               the licenses the user accepted,
 //!                                                               JSON: [["<id>", "<version>"], …]
-//!     ludrift-steam-bridge play <app id> [<words> <type>]       starts it, no Steam window (in one
+//!     ludrift-steam-bridge play <app id> <licenses> [<words> <type>]
+//!                                                               starts it, no Steam window (in one
 //!                                                               of its launch options)
 //!     ludrift-steam-bridge stop <app id>                        closes it, as Steam's Stop does
 //!     ludrift-steam-bridge verify <app id>                      checks its files, no dialog
@@ -32,6 +33,10 @@ fn main() {
         a.parse::<u64>()
             .map_err(|_| format!("“{a}” isn't a Steam app id"))
     };
+    let licenses = |accepted: &str| {
+        serde_json::from_str::<Vec<(String, String)>>(accepted)
+            .map_err(|e| format!("accepted licenses: {e}"))
+    };
     let result: Result<String, String> = match args
         .iter()
         .map(String::as_str)
@@ -42,16 +47,14 @@ fn main() {
             app(a).and_then(|a| cdp::install(&page()?, a, folder, &[]).map(|_| "ok".to_string()))
         }
         ["install", a, folder, accepted] => app(a).and_then(|a| {
-            let accepted: Vec<(String, String)> = serde_json::from_str(accepted)
-                .map_err(|e| format!("accepted licenses: {e}"))?;
-            cdp::install(&page()?, a, folder, &accepted).map(|_| "ok".to_string())
+            cdp::install(&page()?, a, folder, &licenses(accepted)?).map(|_| "ok".to_string())
         }),
-        ["play", a] => {
-            app(a).and_then(|a| cdp::play(&page()?, a, None).map(|_| "ok".to_string()))
-        }
-        ["play", a, said, kind] => app(a).and_then(|a| {
-            let kind = kind.parse().unwrap_or(0);
-            cdp::play(&page()?, a, Some((said, kind))).map(|_| "ok".to_string())
+        ["play", a, accepted] => app(a).and_then(|a| {
+            cdp::play(&page()?, a, &licenses(accepted)?, None).map(|_| "ok".to_string())
+        }),
+        ["play", a, accepted, said, kind] => app(a).and_then(|a| {
+            let way = Some((*said, kind.parse().unwrap_or(0)));
+            cdp::play(&page()?, a, &licenses(accepted)?, way).map(|_| "ok".to_string())
         }),
         ["verify", a] => app(a).and_then(|a| cdp::verify(&page()?, a).map(|_| "ok".to_string())),
         ["progress", a] => app(a)
@@ -83,7 +86,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

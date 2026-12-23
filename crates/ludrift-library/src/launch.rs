@@ -22,8 +22,15 @@ static WAITING: Mutex<Vec<(u64, mpsc::Sender<bool>)>> = Mutex::new(Vec::new());
 static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1);
 
 /// Puts a store's question to the user (event `install.question`) and waits for the answer
-/// (`install answer`), up to half an hour. No answer is a no.
+/// (`install answer`), up to half an hour. No answer is a no, and so is no window to ask in.
 pub(crate) fn ask(cx: &Context, q: &Question) -> bool {
+    if !cx.engine().heard("install.question") {
+        eprintln!(
+            "ludrift: {} has a license to accept: open Ludrift, then try again.",
+            q.game
+        );
+        return false;
+    }
     let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     WAITING
@@ -50,7 +57,7 @@ pub(crate) fn ask(cx: &Context, q: &Question) -> bool {
     answer
 }
 
-/// The user's answer to a question an install waits on.
+/// The user's answer to a question an install or a start waits on.
 pub fn answer(id: u64, accept: bool) -> Result<(), String> {
     let waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
     let (_, tx) = waiting
@@ -290,6 +297,9 @@ pub fn launch(
     }
     let way = crate::ways::pick(cx, &conn, game, &copy, way)?;
     let cmd = command_for(cx, &conn, &copy, &way)?;
+    if let Some(store) = cx.engine().store(&copy.store) {
+        store.before_start(&copy.store_id, &|q| ask(cx, q))?;
+    }
     let tracked = if let Some(ludrift) = ludrift_program() {
         let input = serde_json::json!({ "game": format!("#{game}"), "store": copy.store,
             "way": way.id });

@@ -12,6 +12,7 @@ mod dlc;
 pub mod hidden;
 pub mod instance;
 pub mod libraries;
+mod licenses;
 pub mod notes;
 pub mod private_net;
 mod storefront;
@@ -457,31 +458,13 @@ fn start_install(
     if !private_net::available() || bridge_path().is_none() {
         return Err("Installing Steam games needs pasta (the passt package).".into());
     }
-    let licenses = ludrift_steam::app_info(&steam.root(), app)
-        .map(|a| a.eulas)
-        .unwrap_or_default();
-    for l in &licenses {
-        let what = if l.name.is_empty() {
-            "License agreement"
-        } else {
-            &l.name
-        };
-        let question = ludrift_core::Question {
-            game: name.to_string(),
-            title: what.to_string(),
-            text: license_text(&l.url),
-            url: license_url(&l.url),
-        };
-        if !ask(&question) {
-            return Err(format!("{name} not installed: license declined."));
-        }
+    let accepted = licenses::of(steam, app);
+    if !licenses::ask(name, &accepted, ask) {
+        return Err(format!("{name} not installed: license declined."));
     }
+    licenses::remember(steam, &accepted)?;
     let private = start_private(steam, session, false, stop)?;
-    let accepted: Vec<(&str, &str)> = licenses
-        .iter()
-        .map(|l| (l.id.as_str(), l.version.as_str()))
-        .collect();
-    let accepted = serde_json::to_string(&accepted).map_err(|e| e.to_string())?;
+    let accepted = licenses::json(&accepted);
     let folder = folder.display().to_string();
     bridge(&private, &["install", &app.to_string(), &folder, &accepted])?;
     Ok(private)
@@ -704,6 +687,24 @@ impl Store for SteamStore {
 
     fn launch_way(&self, id: &str, way: &str) -> Result<LaunchCommand, String> {
         Ok(self.launch(id)?.arg(format!("way={way}")))
+    }
+
+    /// The licenses it was never asked about here. Steam records the answers when it starts.
+    fn before_start(
+        &self,
+        id: &str,
+        ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<(), String> {
+        let app = app_id(id)?;
+        let steam = Instance::ludrift();
+        let (_, new) = licenses::open(&steam, app);
+        let name = ludrift_steam::app_info(&steam.root(), app)
+            .map(|a| a.name)
+            .unwrap_or_default();
+        if !licenses::ask(&name, &new, ask) {
+            return Err("Its license wasn't accepted.".into());
+        }
+        licenses::remember(&steam, &new)
     }
 
     /// Ludrift's Steam installs it out of sight: its licenses are shown in Ludrift first, then
@@ -1237,7 +1238,8 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
     };
     let id = app_id.to_string();
     let kind = way.as_ref().map(|w| w.kind.to_string()).unwrap_or_default();
-    let mut start = vec!["play", id.as_str()];
+    let accepted = licenses::json(&licenses::open(&steam, app_id).0);
+    let mut start = vec!["play", id.as_str(), accepted.as_str()];
     if let Some(w) = &way {
         start.extend([w.said.as_str(), kind.as_str()]);
     }

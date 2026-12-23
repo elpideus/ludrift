@@ -277,6 +277,11 @@ impl Engine {
     pub fn subscribe(&self, topic: &str, listener: impl Fn(&Event) + Send + Sync + 'static) {
         self.events.add(topic, std::sync::Arc::new(listener));
     }
+
+    /// Whether someone listens to exactly this topic.
+    pub fn heard(&self, topic: &str) -> bool {
+        self.events.heard(topic)
+    }
 }
 
 /// The engine's own module: describes Ludrift itself, so every front end (and AI) can discover it.

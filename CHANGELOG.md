@@ -17,6 +17,10 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   other can be typed; a frame cap, render scale and refresh rate too.
 - **FSR 4 upgrade** for AMD cards. A setting for one maker's cards has its logo: NVIDIA's green, AMD's
   red. The check before a game starts works with any card.
+- **Steam games start with Gamescope again.** It couldn't make its display inside the private network
+  Ludrift's Steam runs in.
+- **A Steam game that crashes as it starts says so**, with its exit code and Gamescope's last error. It
+  looked like a game you had closed.
 
 ## 0.2.6 - 2026-12-23
 

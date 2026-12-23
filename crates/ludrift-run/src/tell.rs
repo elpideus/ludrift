@@ -19,10 +19,10 @@ pub fn tell(title: &str, text: &str) {
 }
 
 /// The game can't start, and why. The play session that started it tells the user, from this line
-/// in its log; Steam's games aren't under one that reads it.
+/// in its log (a Steam game's, from Steam's); with none, it's told here.
 pub fn cant_start(title: &str, text: &str) {
     eprintln!("ludrift-run: can't start: {title}: {text}");
-    if in_steam() || std::env::var_os(playing::ENV).is_none() {
+    if std::env::var_os(playing::ENV).is_none() {
         tell(title, text);
     }
 }

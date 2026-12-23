@@ -9,6 +9,7 @@
 pub mod cdp;
 mod details;
 mod dlc;
+mod end;
 pub mod hidden;
 pub mod instance;
 pub mod libraries;
@@ -1220,6 +1221,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         std::thread::sleep(Duration::from_secs(5));
         steam.shutdown_and_wait();
     };
+    let logs = end::Logs::from_now(&steam.root());
     // out of sight, in its private network (games' own ports come in; the debugging port never)
     let private = match start_private(&steam, &session, true, &stop_asked) {
         Ok(p) => p,
@@ -1270,7 +1272,8 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         ));
     };
     let mut was_updating = false;
-    while !runs() {
+    // one that ends at once may be gone before it's seen running
+    while !runs() && !logs.ended(app_id) {
         if stop_asked() {
             // not running yet: closing Steam ends whatever it was preparing
             phase(Phase::Ending);
@@ -1314,6 +1317,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         updating(1, 1);
     }
     phase(Phase::Running);
+    let running = Instant::now();
     let mut stopped: Option<Instant> = None;
     while runs() {
         // Stop: as Steam's own button; asked again when the game is still there ten seconds later
@@ -1324,6 +1328,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         forward_notifications(&private, None, &emit);
         std::thread::sleep(Duration::from_secs(1));
     }
+    let ran = running.elapsed();
     phase(Phase::Ending);
     // Steam's last steps (its cloud sync), and the notifications they bring, before it closes
     std::thread::sleep(Duration::from_secs(5));
@@ -1331,6 +1336,12 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
     steam.shutdown_and_wait();
     private.end_rest(&steam.root());
     drop(session);
+    if stopped.is_none()
+        && !stop_asked()
+        && let Some(why) = logs.failure(app_id, ran)
+    {
+        return Err(why);
+    }
     Ok(Played {
         app_id,
         started_steam: true,

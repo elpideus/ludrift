@@ -167,6 +167,14 @@
   Checked with Ludrift's Cuphead in an invisible session: running after 12 s, stopped 2 s after
   Stop, all closed 8 s later; a start called off; a Steam that dies while starting, told at once and
   nothing of it left behind.
+- **Gamescope in Steam's private network** (23 Dec 2026): X11's folder of displays is root's, root is
+  nobody inside the network, and Gamescope 3.17 then makes no display and crashes. Ludrift gives the
+  network a folder of its own there, in memory, with the desktop's displays in it. Checked with
+  Gamescope's headless backend (a test does it each time), alone and with a program in Steam's
+  container; not yet with a real game.
+- **Steam games that fail at once** are told from Steam's own log of processes: one that ends within
+  20 s with an error shows "didn't start" with its exit code or signal and Gamescope's last error.
+  What `ludrift-run` says when it holds a Steam game back comes the same way, once.
 - **Installing games** (`game install`): through Ludrift's own Steam (its download, watched until done),
   legendary (Epic) and gogdl (GOG), into `~/Games/Ludrift/PC_Games/<Store>`. **Downloads**
   shows every download (game installs, Proton and Wine builds, Ludrift's tools): what downloads now

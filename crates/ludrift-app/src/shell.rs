@@ -5,6 +5,7 @@
 //! One is open at a time. See SPEC.md section 7.
 
 use crate::asks::Asks;
+use crate::controls;
 use crate::data::Library;
 use crate::game_settings::GameSettings;
 use crate::i18n::{t, tf};
@@ -13,10 +14,10 @@ use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{downloads_view, float, keys, pages, panels, theme, watch};
+use crate::{downloads_view, fade, float, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -563,16 +564,38 @@ impl Shell {
         self.game_settings = None;
     }
 
-    /// The game settings panel, made when it's first shown (for the game selected then).
+    /// Puts the open game's settings into a window of their own.
+    pub fn pop_out_game(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        if let Some((panel, _)) = self.game_settings.take() {
+            let name = panel.read(cx).name.clone();
+            pop_out(panel, name, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the game's settings at one of their tabs.
+    pub fn game_settings_at(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        self.panel = Some(Panel::Game);
+        self.game_settings = None;
+        if let Some(panel) = self.game_settings(cx) {
+            panel.update(cx, |p, cx| p.open_tab(tab, cx));
+        }
+        cx.notify();
+    }
+
+    /// The game's settings, made when they're first shown: for the game selected then, whose details
+    /// may still be on their way.
     fn game_settings(&mut self, cx: &mut Context<Self>) -> Option<Entity<GameSettings>> {
         if let Some((panel, _)) = &self.game_settings {
             return Some(panel.clone());
         }
         let library = self.library.read(cx);
-        let info = library.info.clone()?;
-        let engine = library.engine().clone();
-        let name = info.game.name.clone();
-        let panel = cx.new(|cx| GameSettings::new(engine, &info, cx));
+        let info = library.info.as_ref().map(|i| &i.game);
+        let game = library.selected_game().or(info)?;
+        let (id, name) = (game.id, game.name.clone());
+        let (library, shell) = (self.library.clone(), cx.entity().downgrade());
+        let panel = cx.new(|cx| GameSettings::new((id, name), &library, shell, cx));
         let subs = vec![
             cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.panel = None;
@@ -580,15 +603,9 @@ impl Shell {
                 cx.notify();
             }),
             // into a window of its own
-            cx.subscribe(
-                &panel,
-                move |this, panel, _: &crate::prefs_panel::PopOut, cx| {
-                    this.panel = None;
-                    this.game_settings = None;
-                    pop_out(panel, name.clone(), cx);
-                    cx.notify();
-                },
-            ),
+            cx.subscribe(&panel, |this, _, _: &crate::prefs_panel::PopOut, cx| {
+                this.pop_out_game(cx)
+            }),
         ];
         self.game_settings = Some((panel.clone(), subs));
         Some(panel)
@@ -664,51 +681,10 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
-    /// The ways a game can be started.
-    pub fn ways(
-        &mut self,
-        game: i64,
-        name: String,
-        folder: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::ways::Ways::new(engine, game, name, folder, window, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// A game's pictures, to choose by hand.
-    pub fn pictures(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::pictures::Pictures::new(engine, game, name, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// Which game one without a store's page is, for its information.
-    pub fn game_info(
-        &mut self,
-        game: i64,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let library = self.library.clone();
-        let dialog = cx.new(|cx| crate::game_info::Which::new(library, game, name, window, cx));
-        self.show_dialog(dialog, cx);
-    }
-
     /// What players report on ProtonDB about a game (`#12`, `steam:46500`).
     pub fn proton_reports(&mut self, game: String, name: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();
         let dialog = cx.new(|cx| crate::proton::ProtonDb::new(engine, game, name, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// A game's Windows folder: its backups, and making it new.
-    pub fn backups(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::backups::Backups::new(engine, game, name, cx));
         self.show_dialog(dialog, cx);
     }
 
@@ -776,10 +752,7 @@ impl Shell {
             Cmd::Refresh => self.library.update(cx, |l, cx| l.reload(true, cx)),
             Cmd::Play(id) => self.library.update(cx, |l, cx| l.launch(id, cx)),
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
-            Cmd::GameSettings => {
-                self.panel = Some(Panel::Game);
-                self.game_settings = None;
-            }
+            Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
             Cmd::AddGame => self.add_game(None, window, cx),
             Cmd::Settings => {
                 self.panel = Some(Panel::Settings);
@@ -816,6 +789,12 @@ impl Shell {
             commands.iter().map(|e| e.cmd).collect::<Vec<_>>(),
             games.iter().map(|e| e.cmd).collect::<Vec<_>>(),
         ]);
+        // the games on their way: their places (a row can't be picked)
+        let coming = if pages::awaited(self.library.read(cx)) {
+            3
+        } else {
+            0
+        };
         let shell = cx.entity().downgrade();
         let cancel = shell.clone();
         let command = Command::new(state)
@@ -829,7 +808,12 @@ impl Shell {
             .group(
                 CommandGroup::new()
                     .label(t("shell-palette-games"))
-                    .items(games.iter().map(item)),
+                    .items(games.iter().map(item))
+                    .items((0..coming).map(|_| {
+                        CommandItem::new()
+                            .disabled(true)
+                            .child(|_, _| fade::lines(&[0.4]))
+                    })),
             )
             .on_confirm(move |ix, window, cx| {
                 let Some(cmd) = groups.get(ix.section).and_then(|g| g.get(ix.row)).copied() else {
@@ -850,6 +834,7 @@ impl Shell {
                 .pt(px(80.))
                 .bg(gpui_kit::rgba(0x00000080))
                 .occlude()
+                .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx)))
                 .child(
                     div()
@@ -863,6 +848,7 @@ impl Shell {
                         .border_1()
                         .border_color(theme::edge())
                         .shadow_lg()
+                        .cursor_default()
                         // clicks inside the palette don't close it
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(command),
@@ -1044,7 +1030,7 @@ impl Shell {
                                 .flex_col()
                                 .gap_1()
                                 .child(
-                                    Checkbox::new("confirm-prefix")
+                                    controls::checkbox("confirm-prefix")
                                         .label(tf("shell-delete-prefix", &[("size", size.into())]))
                                         .checked(rest_goes)
                                         .on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -1059,7 +1045,7 @@ impl Shell {
                         }))
                         .when_some(own, |d, only| {
                             let entry = div().flex().flex_col().gap_1().child(
-                                Checkbox::new("confirm-entry")
+                                controls::checkbox("confirm-entry")
                                     .label(t("shell-remove-too"))
                                     .checked(entry_goes)
                                     .on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -1080,7 +1066,7 @@ impl Shell {
                                 .justify_end()
                                 .gap_2()
                                 .child(
-                                    Button::new("confirm-cancel")
+                                    controls::button("confirm-cancel")
                                         .ghost()
                                         .label(match ask {
                                             Ask::CancelInstall => t("shell-dont-stop"),
@@ -1090,14 +1076,14 @@ impl Shell {
                                 )
                                 .when(ask == Ask::CancelInstall, |d| {
                                     d.child(
-                                        Button::new("confirm-keep")
+                                        controls::button("confirm-keep")
                                             .outline()
                                             .label(t("shell-cancel-install-keep"))
                                             .on_click(cx.listener(close(Answer::Keep))),
                                     )
                                 })
                                 .child(
-                                    Button::new("confirm-ok")
+                                    controls::button("confirm-ok")
                                         .map(|b| match ask {
                                             Ask::Start => b.primary(),
                                             _ => b.danger(),
@@ -1113,7 +1099,7 @@ impl Shell {
 
     /// The oldest install question: a game's license, its text, Accept or Decline.
     fn question(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::button::ButtonVariants as _;
         use gpui_kit::component::scroll::ScrollableElement as _;
         let q = self.asks.read(cx).questions.front()?.clone();
         let text = if q.text.trim().is_empty() {
@@ -1183,16 +1169,15 @@ impl Shell {
                                         .id("license-url")
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
                                         .text_xs()
                                         .text_color(theme::text_dim())
                                         .cursor_pointer()
                                         .hover(|s| s.text_color(theme::text()))
-                                        .child(q.url.clone())
+                                        .child(controls::line("url", q.url.clone()))
                                         .on_click(move |_, _, _| crate::pages::open(&url)),
                                 )
                                 .child(
-                                    Button::new("license-decline")
+                                    controls::button("license-decline")
                                         .ghost()
                                         .label(t("shell-decline"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1200,7 +1185,7 @@ impl Shell {
                                         })),
                                 )
                                 .child(
-                                    Button::new("license-accept")
+                                    controls::button("license-accept")
                                         .primary()
                                         .label(t("shell-accept"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1221,7 +1206,7 @@ impl Shell {
 
     /// The oldest AI request, as a dialog over everything.
     fn approval(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::button::ButtonVariants as _;
         let asks = self.asks.read(cx);
         let request = asks.approvals.front()?.request.clone();
         let waiting = asks.approvals.len() - 1;
@@ -1312,7 +1297,7 @@ impl Shell {
                                     },
                                 ))
                                 .child(
-                                    Button::new("ai-deny")
+                                    controls::button("ai-deny")
                                         .ghost()
                                         .label(t("shell-ai-reject"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1321,7 +1306,7 @@ impl Shell {
                                         })),
                                 )
                                 .child(
-                                    Button::new("ai-allow")
+                                    controls::button("ai-allow")
                                         .primary()
                                         .label(t("shell-ai-approve"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1408,9 +1393,8 @@ impl Shell {
             .gap_1()
             .rounded_lg()
             .when(active, |d| d.bg(theme::control()))
-            .when(available && !active, |d| {
-                d.cursor_pointer().hover(|s| s.bg(theme::hover()))
-            })
+            .when(available, |d| d.cursor_pointer())
+            .when(available && !active, |d| d.hover(|s| s.bg(theme::hover())))
             .when(!available, |d| d.opacity(0.4))
             .when_some(focus.filter(|_| available), |d, f| d.track_focus(&f))
             .when(ringed, |d| d.border_2().border_color(theme::accent()))
@@ -1492,7 +1476,12 @@ impl Shell {
         window.focus_prev(cx);
     }
 
-    fn find_game(&mut self, _: &keys::FindGame, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn find_game(
+        &mut self,
+        _: &keys::FindGame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.page = Page::Library;
         self.library.update(cx, |l, _| {
             l.folded = false;
@@ -1889,15 +1878,13 @@ impl Shell {
                             .gap_2()
                             .text_sm()
                             .child(
-                                div()
+                                controls::line("heading", n.heading())
                                     .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(n.heading()),
+                                    .font_weight(FontWeight::BOLD),
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_xs()
                                     .text_color(theme::text_dim())
                                     .child(crate::notices::ago(n.at, now)),
@@ -1908,8 +1895,7 @@ impl Shell {
                             div()
                                 .text_sm()
                                 .text_color(theme::text_dim())
-                                .max_h(px(40.))
-                                .overflow_hidden()
+                                .line_clamp(5)
                                 .child(n.body.clone()),
                         )
                     })
@@ -1933,7 +1919,7 @@ impl Shell {
             popped,
         )
         .extra((!empty).then(|| {
-            Button::new("notices-clear")
+            controls::button("notices-clear")
                 .ghost()
                 .small()
                 .label(t("shell-clear"))

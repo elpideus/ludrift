@@ -114,8 +114,9 @@ impl Private {
         Path::new(&format!("/proc/{}", self.pid)).exists()
     }
 
-    /// Ends what a closed Steam left behind (one that crashed leaves its web helpers): only
-    /// programs of the Steam in `root`, only in this network.
+    /// Ends what a closed Steam left behind (one that crashed leaves its web helpers, a game's
+    /// install script Windows' own services): only programs of the Steam in `root`, only in this
+    /// network.
     pub fn end_rest(&self, root: &Path) {
         let Some(network) = &self.network else {
             return;
@@ -134,7 +135,9 @@ impl Private {
             let words = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
             let word = String::from_utf8_lossy(words.split(|b| *b == 0).next().unwrap_or(&[]));
             let file = link("exe");
-            if steams_own(&word, &root) || steams_own(&file.display().to_string(), &root) {
+            let file = file.display().to_string();
+            let env = || std::fs::read(e.path().join("environ")).unwrap_or_default();
+            if steams_own(&word, &root) || steams_own(&file, &root) || of_a_script(&file, &env()) {
                 // SAFETY: kill only sends a signal, to a process checked just above
                 unsafe { libc::kill(pid, libc::SIGKILL) };
             }
@@ -146,6 +149,15 @@ impl Private {
 /// opened).
 fn steams_own(program: &str, root: &str) -> bool {
     program.starts_with(&format!("{root}/")) || program.ends_with("/pv-adverb")
+}
+
+/// Whether a program was left by a game's install script: those run in the prefix called 0, no game
+/// does. (Its wineserver ends by itself once they're gone, and saves the prefix's registry then.)
+fn of_a_script(file: &str, env: &[u8]) -> bool {
+    let prefix = env
+        .split(|b| *b == 0)
+        .find_map(|v| v.strip_prefix(b"STEAM_COMPAT_DATA_PATH="));
+    !file.ends_with("/wineserver") && prefix.is_some_and(|p| p.ends_with(b"/compatdata/0"))
 }
 
 /// Starts `steam` (its `steam.sh` with `args`, in its own environment) in a private network with
@@ -242,13 +254,15 @@ fn attach(pid: u32, games: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs a program inside the private network of `private`, as the same user.
+/// Runs a program inside the private network of `private`, as the same user, with `input` to read.
 pub fn run_inside(
     private: &Private,
     program: &Path,
     args: &[&str],
+    input: &str,
 ) -> std::io::Result<std::process::Output> {
-    Command::new("nsenter")
+    use std::io::Write as _;
+    let mut child = Command::new("nsenter")
         .args([
             "--target",
             &private.pid.to_string(),
@@ -259,8 +273,15 @@ pub fn run_inside(
         ])
         .arg(program)
         .args(args)
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // one that doesn't read it may be gone already
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output()
 }
 
 #[cfg(test)]
@@ -367,5 +388,11 @@ mod tests {
         assert!(steams_own("/usr/lib/pressure-vessel/x/pv-adverb", root));
         assert!(!steams_own("/usr/bin/firefox", root));
         assert!(!steams_own("/g/SteamGames/Cuphead/Cuphead.exe", root));
+        // an install script's Windows services, not a game's
+        let env = |app: &str| format!("A=1\0STEAM_COMPAT_DATA_PATH=/g/compatdata/{app}\0B=2");
+        assert!(of_a_script("/g/Proton/wine64", env("0").as_bytes()));
+        assert!(!of_a_script("/g/Proton/wine64", env("268910").as_bytes()));
+        assert!(!of_a_script("/g/Proton/wineserver", env("0").as_bytes()));
+        assert!(!of_a_script("/usr/bin/firefox", b"A=1"));
     }
 }

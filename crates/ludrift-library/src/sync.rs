@@ -2,8 +2,9 @@
 //! (Syncthing, Nextcloud…: SPEC.md section 16). Only what merges goes there, never the database:
 //!
 //! - What you say about games and collections (status, rating, notes, favourite, hidden, the store a
-//!   game starts from; collections and what's in them): each change with its time, the newest wins.
-//! - Play sessions Ludrift recorded: each computer's own, so the playtime adds up.
+//!   game starts from, the totals you edited; collections and what's in them): each change with its
+//!   time, the newest wins.
+//! - Play sessions Ludrift recorded, as you edited them: each computer's own, so the playtime adds up.
 //! - Games' settings files: the newest copy wins.
 //!
 //! Each computer writes only its own file, `<folder>/Ludrift/computers/<id>.json`, and reads the
@@ -25,13 +26,14 @@ fn sql(e: rusqlite::Error) -> String {
 }
 
 /// The game fields that are synced, as `changes` names them, and the column of each.
-const FIELDS: [(&str, &str); 6] = [
+const FIELDS: [(&str, &str); 7] = [
     ("status", "status"),
     ("rating", "rating"),
     ("notes", "notes"),
     ("favorite", "favorite"),
     ("hidden", "hidden"),
     ("preferred_store", "preferred_store"),
+    ("played", "played"),
 ];
 
 /// The time of what a library already said when it first synced: older than any change made
@@ -331,12 +333,13 @@ fn first_time(conn: &Connection) -> Result<()> {
     let mut games = conn
         .prepare(
             "SELECT id, status != 'not-played', rating IS NOT NULL, notes != '', favorite, hidden,
-                    preferred_store IS NOT NULL
+                    preferred_store IS NOT NULL, played IS NOT NULL
              FROM games WHERE status != 'not-played' OR rating IS NOT NULL
-             OR notes != '' OR favorite OR hidden OR preferred_store IS NOT NULL",
+             OR notes != '' OR favorite OR hidden OR preferred_store IS NOT NULL
+             OR played IS NOT NULL",
         )
         .map_err(sql)?;
-    let said: Vec<(i64, [bool; 6])> = games
+    let said: Vec<(i64, [bool; 7])> = games
         .query_map([], |r| {
             Ok((
                 r.get(0)?,
@@ -347,6 +350,7 @@ fn first_time(conn: &Connection) -> Result<()> {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ],
             ))
         })
@@ -415,7 +419,9 @@ fn ours(conn: &Connection, (id, name): (&str, &str)) -> Result<Computer> {
         .filter_map(|r| r.ok())
         .collect();
     let mut stmt = conn
-        .prepare("SELECT game, started, ended FROM sessions WHERE ended IS NOT NULL")
+        .prepare(
+            "SELECT game, started, ended FROM sessions WHERE ended IS NOT NULL AND NOT removed",
+        )
         .map_err(sql)?;
     let rows: Vec<(i64, i64, i64)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -1327,6 +1333,48 @@ mod tests {
         b.sync(folder.path());
         let played = queries::list(&b.conn, &Default::default()).unwrap()[0].playtime_minutes;
         assert_eq!(played, 60);
+    }
+
+    #[test]
+    fn edited_play_records_reach_the_other_computer() {
+        use crate::playtimes::{self, Wanted};
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (pc("pc-a", vec!["1"]), pc("pc-b", vec!["1"]));
+        let session = |p: &Pc, started: i64| {
+            playtimes::add_session(&p.conn, p.game("steam:1"), started, started + 3600).unwrap()
+        };
+        let minutes = |p: &Pc| {
+            queries::info(&p.conn, p.game("steam:1"))
+                .unwrap()
+                .summary
+                .playtime_minutes
+        };
+        let first = session(&a, 1_000_000);
+        session(&a, 2_000_000);
+        // edited before the first sync: it goes with what the library said already
+        let wanted = Wanted {
+            minutes: Some(500),
+            ..Wanted::default()
+        };
+        playtimes::set(&a.conn, a.game("steam:1"), wanted).unwrap();
+        a.sync(folder.path());
+        b.sync(folder.path());
+        assert_eq!((minutes(&a), minutes(&b)), (500, 500));
+
+        // a session less, and one more on the other side
+        playtimes::remove_session(&a.conn, first).unwrap();
+        session(&b, 3_000_000);
+        session(&b, 4_000_000);
+        a.sync(folder.path());
+        b.sync(folder.path());
+        a.sync(folder.path());
+        assert_eq!((minutes(&a), minutes(&b)), (560, 560));
+
+        // undone there, undone here
+        playtimes::as_recorded(&b.conn, b.game("steam:1"), Some(playtimes::Number::Total)).unwrap();
+        b.sync(folder.path());
+        a.sync(folder.path());
+        assert_eq!((minutes(&a), minutes(&b)), (180, 180));
     }
 
     #[test]

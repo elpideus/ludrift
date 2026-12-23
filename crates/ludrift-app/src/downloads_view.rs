@@ -5,8 +5,10 @@
 //! the stores' and Ludrift's own work on games ([`crate::jobs`]), and links and torrents
 //! ([`crate::downloads`]).
 
+use crate::controls;
 use crate::data::{self, Library};
 use crate::downloads::{self, Link, act, left};
+use crate::fade;
 use crate::float;
 use crate::goto::{self, Goto};
 use crate::help;
@@ -22,12 +24,12 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, FontFeatures, FontWeight, IntoElement,
-    ObjectFit, PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Where a download stands.
@@ -477,11 +479,9 @@ fn picture(file: Option<&String>, icon: Lucide, width: f32, height: f32) -> AnyE
         .rounded_md()
         .overflow_hidden()
         .child(match file {
-            Some(f) => img(PathBuf::from(f))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
+            Some(f) => fade::picture("picture", Some(f.clone()))
                 .rounded_md()
-                .with_fallback(tile)
+                .or(tile())
                 .into_any_element(),
             None => tile(),
         })
@@ -559,7 +559,7 @@ impl Hands {
         let mut out = Vec::new();
         if i.game.is_some() && doing == "installer" {
             out.push(
-                Button::new(i.id("continue"))
+                controls::button(i.id("continue"))
                     .outline()
                     .label(t("panels-continue"))
                     .tooltip(t("panels-continue-hint"))
@@ -578,7 +578,7 @@ impl Hands {
     /// Stops it for good: what becomes of what there is, its hint says.
     fn stop(&self, i: &Item) -> Option<AnyElement> {
         let button = |tip: &'static str| {
-            Button::new(i.id("stop"))
+            controls::button(i.id("stop"))
                 .ghost()
                 .icon(IconName::Close)
                 .tooltip(tip)
@@ -608,13 +608,13 @@ impl Hands {
         };
         if i.place.is_some() {
             out.push(match i.state {
-                State::Paused => Button::new(i.id("resume"))
+                State::Paused => controls::button(i.id("resume"))
                     .primary()
                     .icon(IconName::Play)
                     .label(t("downloads-resume"))
                     .on_click(self.line_action("downloads.resume", i))
                     .into_any_element(),
-                _ => Button::new(i.id("pause"))
+                _ => controls::button(i.id("pause"))
                     .outline()
                     .icon(IconName::Pause)
                     .label(t("downloads-pause"))
@@ -631,7 +631,7 @@ impl Hands {
     fn row_buttons(&self, i: &Item) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         let button = |part: &str, icon: Icon, tip: &'static str| {
-            Button::new(i.id(part)).ghost().icon(icon).tooltip(tip)
+            controls::button(i.id(part)).ghost().icon(icon).tooltip(tip)
         };
         if let From::Job(doing) = i.from {
             out.extend(self.installer(i, doing));
@@ -751,10 +751,10 @@ impl Hands {
                 .overflow_hidden()
                 .when(rests, |d| d.opacity(0.45))
                 .child(
-                    img(PathBuf::from(wide))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .rounded_tl(px(ROUND)),
+                    fade::picture("wide", Some(wide.clone()))
+                        .rounded_tl(px(ROUND))
+                        // (the card shows through where it can't be read)
+                        .or(div()),
                 ),
             // nothing to show of a file: its kind, large and quiet
             None => div()
@@ -892,25 +892,26 @@ impl Hands {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div()
+                                        controls::line("name", i.name.clone())
                                             .text_lg()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .truncate()
-                                            .child(i.name.clone()),
+                                            .font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .truncate()
-                                            .text_color(if running {
+                                        controls::line(
+                                            "doing",
+                                            match &i.why {
+                                                Some(why) => format!("{} · {why}", i.doing),
+                                                None => i.doing.to_string(),
+                                            },
+                                        )
+                                        .text_sm()
+                                        .text_color(
+                                            if running {
                                                 theme::accent()
                                             } else {
                                                 theme::text_dim()
-                                            })
-                                            .child(match &i.why {
-                                                Some(why) => format!("{} · {why}", i.doing),
-                                                None => i.doing.to_string(),
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                             .child(
@@ -1050,19 +1051,15 @@ impl Row {
                     .flex_col()
                     .gap_0p5()
                     .child(
-                        div()
+                        controls::line("name", self.name)
                             .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(self.name),
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
-                        div()
+                        controls::line("under", self.under.0)
                             .text_xs()
                             .font_features(tabular())
-                            .text_color(self.under.1)
-                            .truncate()
-                            .child(self.under.0),
+                            .text_color(self.under.1),
                     )
                     .children(self.bar.map(|b| b.mt_1())),
             )
@@ -1171,7 +1168,7 @@ impl Shell {
         if !finished.is_empty() {
             let clear = hands.clone();
             let jobs = self.jobs.clone();
-            let button = Button::new("links-clear")
+            let button = controls::button("links-clear")
                 .ghost()
                 .small()
                 .label(t("downloads-clear"))
@@ -1202,14 +1199,14 @@ impl Shell {
             popped,
         )
         .extra([
-            Button::new("add-download")
+            controls::button("add-download")
                 .ghost()
                 .small()
                 .icon(IconName::Plus)
                 .tooltip(t("shell-add-download"))
                 .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
                 .into_any_element(),
-            Button::new("downloads-settings")
+            controls::button("downloads-settings")
                 .ghost()
                 .small()
                 .icon(Icon::new(Lucide::SlidersHorizontal))
@@ -1269,7 +1266,7 @@ impl Shell {
                     under: (t("downloads-update-there").into(), theme::text_dim()),
                     bar: None,
                     buttons: vec![
-                        Button::new(("update", g.id as usize))
+                        controls::button(("update", g.id as usize))
                             .outline()
                             .small()
                             .label(t("shell-update"))
@@ -1281,7 +1278,7 @@ impl Shell {
             })
             .collect();
         let button = (all.len() > 1).then(|| {
-            Button::new("update-all")
+            controls::button("update-all")
                 .outline()
                 .small()
                 .label(t("shell-update-all"))
@@ -1298,6 +1295,7 @@ fn finished_job(f: &Finished, library: &Library, hands: &Hands) -> Row {
         "install" | "setup" | "installer" => t("downloads-installed"),
         "update" => t("downloads-updated"),
         "repair" => t("downloads-checked"),
+        "switch" => t("downloads-switched"),
         "move" => t("downloads-moved"),
         "uninstall" => t("downloads-uninstalled"),
         _ => t("downloads-done"),
@@ -1313,7 +1311,7 @@ fn finished_job(f: &Finished, library: &Library, hands: &Hands) -> Row {
         })
         .map(|g| {
             let (library, id) = (hands.library.clone(), g.id);
-            Button::new(("finished-play", g.id as usize))
+            controls::button(("finished-play", g.id as usize))
                 .outline()
                 .small()
                 .icon(IconName::Play)

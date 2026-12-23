@@ -3,12 +3,14 @@
 //! user presses the button; then each moved game to check, and "Ludrift will take it from here"),
 //! the main Ludrift folder, and a system check of what needs root.
 
+use crate::controls::{self, Off as _};
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, Entity, EventEmitter, FontWeight, IntoElement,
     ParentElement, Render, SharedString, Window, div, prelude::*, px,
@@ -16,7 +18,7 @@ use gpui_kit::{
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -70,7 +72,10 @@ pub struct Setup {
     /// The folder's text arrived and is in the box.
     folder_shown: bool,
     folder_text: Option<String>,
-    checks: Vec<Check>,
+    /// The system check, once it's done.
+    checks: Option<Vec<Check>>,
+    /// The launchers that have said how they stand (until then, shapes stand for it).
+    read: HashSet<&'static str>,
     steam: SteamStatus,
     epic: SignIn,
     gog: SignIn,
@@ -80,7 +85,7 @@ pub struct Setup {
     /// What's being done (steam, epic, gog), so its button waits.
     busy: Option<&'static str>,
     /// Launchers showing the paste-a-code fallback (epic, gog).
-    paste: std::collections::HashSet<&'static str>,
+    paste: HashSet<&'static str>,
     /// A line under each launcher: what happened, or what went wrong.
     notes: HashMap<&'static str, String>,
     error: Option<String>,
@@ -116,7 +121,7 @@ impl Setup {
             Value::Null,
             cx,
             |this: &mut Setup, r: Result<Vec<Check>, String>, _| {
-                this.checks = r.unwrap_or_default();
+                this.checks = Some(r.unwrap_or_default());
             },
         );
         let setup = Setup {
@@ -124,7 +129,8 @@ impl Setup {
             folder,
             folder_shown: false,
             folder_text: None,
-            checks: Vec::new(),
+            checks: None,
+            read: HashSet::new(),
             steam: SteamStatus::default(),
             epic: SignIn::default(),
             gog: SignIn::default(),
@@ -132,7 +138,7 @@ impl Setup {
             epic_code,
             gog_code,
             busy: None,
-            paste: std::collections::HashSet::new(),
+            paste: HashSet::new(),
             notes: HashMap::new(),
             error: None,
             candidates: Vec::new(),
@@ -160,6 +166,7 @@ impl Setup {
             Value::Null,
             cx,
             |this: &mut Setup, r: Result<SteamStatus, String>, _| {
+                this.read.insert("steam");
                 if let Ok(s) = r {
                     this.steam = s;
                 }
@@ -171,6 +178,7 @@ impl Setup {
             Value::Null,
             cx,
             |this: &mut Setup, r: Result<TwintailStatus, String>, _| {
+                this.read.insert("twintail");
                 if let Ok(s) = r {
                     this.twintail = s;
                 }
@@ -183,6 +191,7 @@ impl Setup {
                 Value::Null,
                 cx,
                 move |this: &mut Setup, r: Result<SignIn, String>, _| {
+                    this.read.insert(which);
                     if let Ok(s) = r {
                         match which {
                             "epic" => this.epic = s,
@@ -329,7 +338,10 @@ impl Setup {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_sm().truncate().child(m.name.clone()))
+                                .child(
+                                    controls::line(("setup-moved-name", i), m.name.clone())
+                                        .text_sm(),
+                                )
                                 .child(
                                     div()
                                         .text_xs()
@@ -339,7 +351,7 @@ impl Setup {
                         )
                         .when(m.moved, |d| {
                             d.child(
-                                Button::new(("setup-play", i))
+                                controls::button(("setup-play", i))
                                     .small()
                                     .ghost()
                                     .icon(IconName::Play)
@@ -391,14 +403,14 @@ impl Setup {
                 .flex()
                 .justify_end()
                 .child(
-                    Button::new("setup-move-in")
+                    controls::button("setup-move-in")
                         .small()
                         .label(if busy {
                             t("setup-moving")
                         } else {
                             t("setup-move-in")
                         })
-                        .disabled(busy)
+                        .off(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.move_in(cx))),
                 )
                 .into_any_element(),
@@ -459,6 +471,20 @@ impl Setup {
             .into_any_element()
     }
 
+    /// A launcher's row once it has said how it stands; until then its name, and shapes for the
+    /// rest (with the line to paste a code, under Epic's and GOG's).
+    fn arriving(
+        &self,
+        which: &'static str,
+        name: &'static str,
+        row: AnyElement,
+        paste: bool,
+    ) -> AnyElement {
+        let row = self.read.contains(which).then_some(row);
+        let id = SharedString::from(format!("setup-{which}-line"));
+        fade::swap(id, row, move || launcher_shape(name, paste)).into_any_element()
+    }
+
     fn steam_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.busy == Some("steam");
         let (state, button): (&str, Option<(&str, &'static str, &'static str)>) =
@@ -483,10 +509,10 @@ impl Setup {
             };
         let controls = button
             .map(|(label, action, done)| {
-                Button::new("setup-steam")
+                controls::button("setup-steam")
                     .small()
                     .label(if busy { t("setup-working") } else { label })
-                    .disabled(busy)
+                    .off(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act("steam", action, Value::Null, done, cx)
                     }))
@@ -514,7 +540,7 @@ impl Setup {
             tf("setup-twintail-games", &[("count", tw.games.into())])
         };
         let button = if tw.installed {
-            Button::new("setup-twintail")
+            controls::button("setup-twintail")
                 .small()
                 .ghost()
                 .label(t("setup-open"))
@@ -528,14 +554,14 @@ impl Setup {
                     )
                 }))
         } else {
-            Button::new("setup-twintail")
+            controls::button("setup-twintail")
                 .small()
                 .label(if busy {
                     t("setup-installing")
                 } else {
                     t("setup-install")
                 })
-                .disabled(busy)
+                .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.act(
                         "twintail",
@@ -574,14 +600,14 @@ impl Setup {
         } else {
             "gog.sign-in"
         };
-        let sign_in = Button::new(SharedString::from(format!("setup-{which}-window")))
+        let sign_in = controls::button(SharedString::from(format!("setup-{which}-window")))
             .small()
             .label(if busy {
                 t("setup-signing-in")
             } else {
                 t("setup-sign-in")
             })
-            .disabled(busy)
+            .off(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.act(which, action, json!({}), t("setup-signed-in"), cx)
             }))
@@ -616,7 +642,7 @@ impl Setup {
                 .into_any_element();
         }
         let code_entity = code.clone();
-        let open = Button::new(SharedString::from(format!("setup-{which}-page")))
+        let open = controls::button(SharedString::from(format!("setup-{which}-page")))
             .small()
             .ghost()
             .icon(IconName::ExternalLink)
@@ -635,14 +661,14 @@ impl Setup {
                     .child(open)
                     .child(div().flex_1().min_w_0().child(Input::new(code).small()))
                     .child(
-                        Button::new(SharedString::from(format!("setup-{which}-sign-in")))
+                        controls::button(SharedString::from(format!("setup-{which}-sign-in")))
                             .small()
                             .label(if busy {
                                 t("setup-working")
                             } else {
                                 t("setup-use-code")
                             })
-                            .disabled(busy)
+                            .off(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let text = code_entity.read(cx).value().to_string();
                                 this.act(
@@ -657,6 +683,57 @@ impl Setup {
             )
             .into_any_element()
     }
+}
+
+fn launcher_shape(name: &'static str, paste: bool) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .py_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(24.))
+                .child(div().w(px(100.)).text_sm().child(name))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(fade::bone().w(px(150.)).h(px(11.)).rounded_sm()),
+                )
+                .child(fade::bone().w(px(64.)).h(px(24.)).flex_none()),
+        )
+        .when(paste, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(19.))
+                    .pl(px(108.))
+                    .child(fade::bone().w(px(120.)).h(px(11.)).rounded_sm()),
+            )
+        })
+        .into_any_element()
+}
+
+/// The system check while it runs: its five lines.
+fn checks_shape() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children((0..5).map(|_| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(22.5))
+                .child(fade::bone().size(px(14.)).flex_none().rounded_full())
+                .child(fade::bone().w(px(180.)).h(px(11.)).rounded_sm())
+        }))
+        .into_any_element()
 }
 
 fn heading(text: &'static str) -> gpui_kit::Div {
@@ -687,8 +764,12 @@ impl Render for Setup {
         let gog = self.sign_in_row("GOG", "gog", &self.gog.clone(), &self.gog_code.clone(), cx);
         let twintail = self.twintail_row(cx);
         let move_in = self.move_in_step(cx);
-        let check_rows: Vec<_> =
-            self.checks
+        let steam = self.arriving("steam", "Steam", steam, false);
+        let epic = self.arriving("epic", "Epic Games", epic, true);
+        let gog = self.arriving("gog", "GOG", gog, true);
+        let twintail = self.arriving("twintail", "Twintail", twintail, false);
+        let check_rows: Option<Vec<_>> = self.checks.as_ref().map(|checks| {
+            checks
                 .iter()
                 .map(|c| {
                     div()
@@ -719,7 +800,16 @@ impl Render for Setup {
                                 })),
                         )
                 })
-                .collect();
+                .collect()
+        });
+        let checks = check_rows.map(|rows| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(rows)
+                .into_any_element()
+        });
 
         div()
             .absolute()
@@ -784,11 +874,11 @@ impl Render for Setup {
                     .child(twintail)
                     .children(move_in)
                     .child(heading(t("setup-system-check")))
-                    .children(check_rows)
+                    .child(fade::swap("setup-checks", checks, checks_shape))
                     .children(self.error.clone().map(|e| div().text_sm().child(e)))
                     .child(
                         div().pt_3().flex().justify_end().child(
-                            Button::new("setup-done")
+                            controls::button("setup-done")
                                 .primary()
                                 .label(t("setup-done"))
                                 .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),

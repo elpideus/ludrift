@@ -3,13 +3,14 @@
 //! the addresses (they last a few hours and follow the connection), it asks once more for fresh
 //! ones. Esc, the close button or a click outside closes it; the browser stays one click away.
 
+use crate::controls;
 use crate::data;
 use crate::i18n::t;
 use crate::shell::Shell;
 use crate::theme;
 use crate::video::{Setup, VideoEvent, VideoView};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Rgba, Subscription,
@@ -171,22 +172,19 @@ pub fn overlay(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
+                                controls::line("title", w.video.title.clone())
                                     .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(w.video.title.clone()),
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                div()
+                                controls::line("channel", w.video.channel.clone())
                                     .text_xs()
-                                    .text_color(gpui_kit::rgb(0xb0b0b0))
-                                    .child(w.video.channel.clone()),
+                                    .text_color(gpui_kit::rgb(0xb0b0b0)),
                             ),
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("watch-youtube")
+                        controls::button("watch-youtube")
                             .ghost()
                             .small()
                             .icon(Icon::new(Lucide::ExternalLink))
@@ -197,7 +195,7 @@ pub fn overlay(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                             }),
                     )
                     .child(
-                        Button::new("watch-close")
+                        controls::button("watch-close")
                             .ghost()
                             .icon(Icon::new(Lucide::X))
                             .tooltip(t("pages-close"))

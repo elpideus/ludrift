@@ -41,11 +41,11 @@ prefs-panel-downloads = Downloads
 prefs-panel-application-menu = Application menu
 prefs-panel-menu-every = Every installed game
 prefs-panel-menu-every-on = Your desktop's menu starts them too.
-prefs-panel-menu-none = Or add a game from its ⋯ menu.
+prefs-panel-menu-none = Or add a game in its settings, under General.
 prefs-panel-menu-added =
     { $count ->
-        [one] 1 game added from its ⋯ menu.
-       *[other] { $count } games added from their ⋯ menus.
+        [one] 1 game added in its settings.
+       *[other] { $count } games added in their settings.
     }
 
 ## Launchers
@@ -140,7 +140,7 @@ prefs-find-ai = ai assistants mcp access permissions claude agents
 prefs-find-about = version preferences file config
 
 ## Explanations (tips and the (i))
-prefs-panel-menu-every-help = Puts every installed game in your desktop's application menu, so it starts them too. Off: only the games you add from their ⋯ menu.
+prefs-panel-menu-every-help = Puts every installed game in your desktop's application menu, so it starts them too. Off: only the games you add in their settings, under General.
 prefs-panel-motion-help = How much the window animates. Like the desktop follows its reduce-motion setting.
 prefs-panel-density-help = Compact puts covers and lines closer together, and smaller.
 prefs-panel-steam-help = Ludrift's own Steam, kept out of sight. Open shows its window: its store, its settings, its downloads.

@@ -2,23 +2,115 @@
 //! computers: `sync.*`) and Pictures (SteamGridDB with your own key, the kinds it comes first for:
 //! `art.*`).
 
+use crate::controls::{self, Off as _};
 use crate::data;
-use crate::downloads::{error_note, pick, setting, short};
+use crate::downloads::{error_note, pick, setting};
+use crate::fade;
+use crate::help::Label;
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Window,
-    div, prelude::*, px,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
+    Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// A settings row as [`crate::help::row`] lays it out, with its words built by hand: for a line
+/// under the name that a label can't make (a folder to open, a path cut in the middle).
+pub(crate) fn row_of(what: Vec<AnyElement>, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_h(px(48.))
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .children(what),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(control),
+        )
+        .into_any_element()
+}
+
+/// A settings row while it's on its way: its name, a line under it when it has one, its control.
+pub(crate) fn row_shape(detail: bool) -> AnyElement {
+    let (high, words): (f32, &[f32]) = if detail {
+        (61., &[0.25, 0.4])
+    } else {
+        (48., &[0.25])
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(high))
+        .px_3()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(div().flex_1().child(fade::lines(words)))
+        .child(fade::bone().w(px(56.)).h(px(24.)).flex_none())
+        .into_any_element()
+}
+
+/// A line of text on a card while it's on its way (a [`crate::help::note`]).
+pub(crate) fn note_shape() -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .h(px(37.))
+        .px_3()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(fade::lines(&[0.3]))
+        .into_any_element()
+}
+
+/// Sync while it's asked: the folder's row.
+fn sync_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(true))
+        .into_any_element()
+}
+
+/// Pictures while they're asked: the key, the line over the kinds, the four of them.
+fn pictures_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(false))
+        .child(note_shape())
+        .children((0..4).map(|_| row_shape(false)))
+        .into_any_element()
+}
+
+/// Game profiles while they're asked: the three rows.
+fn profiles_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(true))
+        .child(row_shape(false))
+        .child(row_shape(false))
+        .into_any_element()
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -85,18 +177,19 @@ impl Render for SyncSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(status) = self.status.clone() else {
-            return list.children(error_note(self.error.as_ref()));
+            // no answer yet: its shape; a failed one: why
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("sync-rows", failed, sync_shape).into_any_element();
         };
-        let about = match &status.folder {
-            Some(f) => short(f),
-            None => t("more-settings-sync-off").into(),
-        };
-        let choose = Button::new("sync-choose")
+        let choose = controls::button("sync-choose")
             .ghost()
             .small()
             .label(t("more-settings-choose"))
             .loading(self.busy)
-            .disabled(self.busy)
+            .off(self.busy)
             .on_click(cx.listener(|_, _, _, cx| {
                 pick(
                     false,
@@ -117,11 +210,11 @@ impl Render for SyncSettings {
             .child(choose)
             .when(status.folder.is_some(), |d| {
                 d.child(
-                    Button::new("sync-stop")
+                    controls::button("sync-stop")
                         .ghost()
                         .small()
                         .label(t("more-settings-sync-stop"))
-                        .disabled(self.busy)
+                        .off(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.set(String::new(), cx))),
                 )
             });
@@ -138,14 +231,34 @@ impl Render for SyncSettings {
                 )
             }
         });
-        list.child(setting(
-            t("more-settings-sync-folder"),
-            about,
-            t("more-settings-sync-about"),
-            control,
-        ))
-        .children(others.map(|o| crate::help::note(o, theme::text_dim())))
-        .children(error_note(self.error.as_ref()))
+        let folder = match &status.folder {
+            None => setting(
+                t("more-settings-sync-folder"),
+                t("more-settings-sync-off"),
+                t("more-settings-sync-about"),
+                control,
+            ),
+            Some(f) => {
+                let name = t("more-settings-sync-folder");
+                let name = div()
+                    .flex()
+                    .child(Label::new(name, name).help(t("more-settings-sync-about")));
+                let path = f.display().to_string();
+                let place = div().flex().child(
+                    crate::pages::folder_link("sync-folder", &path).text_color(theme::text_dim()),
+                );
+                row_of(
+                    vec![name.into_any_element(), place.into_any_element()],
+                    control,
+                )
+            }
+        };
+        let rows = list
+            .child(folder)
+            .children(others.map(|o| crate::help::note(o, theme::text_dim())))
+            .children(error_note(self.error.as_ref()))
+            .into_any_element();
+        fade::swap("sync-rows", Some(rows), sync_shape).into_any_element()
     }
 }
 
@@ -238,7 +351,11 @@ impl Render for PictureSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(art) = self.art.clone() else {
-            return list.children(error_note(self.error.as_ref()));
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("picture-rows", failed, pictures_shape).into_any_element();
         };
         let key = self
             .key
@@ -256,7 +373,7 @@ impl Render for PictureSettings {
                 t("more-settings-key"),
                 t("more-settings-key-kept"),
                 t("more-settings-key-where"),
-                Button::new("art-key-forget")
+                controls::button("art-key-forget")
                     .ghost()
                     .small()
                     .label(t("more-settings-key-forget"))
@@ -278,10 +395,10 @@ impl Render for PictureSettings {
                             .child(Input::new(&key).small().mask_toggle()),
                     )
                     .child(
-                        Button::new("art-key-save")
+                        controls::button("art-key-save")
                             .small()
                             .label(t("more-settings-key-save"))
-                            .disabled(!typed)
+                            .off(!typed)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let value = key.read(cx).value().trim().to_string();
                                 key.update(cx, |k, cx| k.set_value("", window, cx));
@@ -296,15 +413,16 @@ impl Render for PictureSettings {
                 t(label),
                 "",
                 "",
-                Switch::new(SharedString::from(format!("art-first-{kind}")))
+                controls::switch(SharedString::from(format!("art-first-{kind}")))
                     .checked(on && art.steamgriddb_key)
-                    .disabled(!art.steamgriddb_key)
+                    .off(!art.steamgriddb_key)
                     .on_click(
                         cx.listener(move |this, on: &bool, _, cx| this.set_first(kind, *on, cx)),
                     ),
             )
         });
-        list.child(key_row)
+        let rows = list
+            .child(key_row)
             .child(crate::help::note(
                 t("more-settings-first"),
                 theme::text_dim(),
@@ -314,7 +432,7 @@ impl Render for PictureSettings {
                 art.steamgriddb_key && !art.steamgriddb_first.is_empty(),
                 |d| {
                     d.child(crate::help::plain(
-                        Button::new("art-update")
+                        controls::button("art-update")
                             .ghost()
                             .small()
                             .label(t("more-settings-fetch-now"))
@@ -329,6 +447,8 @@ impl Render for PictureSettings {
                     .map(|n| crate::help::note(t(n), theme::text_dim())),
             )
             .children(error_note(self.error.as_ref()))
+            .into_any_element();
+        fade::swap("picture-rows", Some(rows), pictures_shape).into_any_element()
     }
 }
 
@@ -445,7 +565,11 @@ impl Render for ProfileSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(l) = self.list.clone() else {
-            return list.children(error_note(self.error.as_ref()));
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("profile-rows", failed, profiles_shape).into_any_element();
         };
         let state = match l.updated {
             Some(at) => tf(
@@ -465,51 +589,54 @@ impl Render for ProfileSettings {
             None => t("more-settings-profiles-never").into(),
         };
         let repository = l.repository.clone();
-        list.child(setting(
-            t("more-settings-profiles"),
-            state,
-            "",
-            Button::new("profiles-update")
-                .ghost()
-                .small()
-                .label(t("more-settings-profiles-update"))
-                .loading(self.busy)
-                .disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
-        ))
-        .child(setting(
-            t("more-settings-profiles-auto"),
-            "",
-            t("more-settings-profiles-auto-what"),
-            Switch::new("profiles-auto")
-                .checked(l.automatic)
-                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
-        ))
-        .when(!l.waiting.is_empty() && !l.automatic, |d| {
-            let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
-            d.child(crate::help::note(
-                tf(
-                    "more-settings-profiles-waiting",
-                    &[("names", names.join(", ").into())],
-                ),
-                theme::accent(),
+        let rows = list
+            .child(setting(
+                t("more-settings-profiles"),
+                state,
+                "",
+                controls::button("profiles-update")
+                    .ghost()
+                    .small()
+                    .label(t("more-settings-profiles-update"))
+                    .loading(self.busy)
+                    .off(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
             ))
-        })
-        .child(setting(
-            t("more-settings-profiles-share"),
-            "",
-            t("more-settings-profiles-share-how"),
-            Button::new("profiles-repository")
-                .ghost()
-                .small()
-                .label(t("more-settings-profiles-open"))
-                .on_click(move |_, _, _| crate::pages::open(&repository)),
-        ))
-        .children(
-            self.note
-                .clone()
-                .map(|n| crate::help::note(n, theme::text_dim())),
-        )
-        .children(error_note(self.error.as_ref()))
+            .child(setting(
+                t("more-settings-profiles-auto"),
+                "",
+                t("more-settings-profiles-auto-what"),
+                controls::switch("profiles-auto")
+                    .checked(l.automatic)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
+            ))
+            .when(!l.waiting.is_empty() && !l.automatic, |d| {
+                let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
+                d.child(crate::help::note(
+                    tf(
+                        "more-settings-profiles-waiting",
+                        &[("names", names.join(", ").into())],
+                    ),
+                    theme::accent(),
+                ))
+            })
+            .child(setting(
+                t("more-settings-profiles-share"),
+                "",
+                t("more-settings-profiles-share-how"),
+                controls::button("profiles-repository")
+                    .ghost()
+                    .small()
+                    .label(t("more-settings-profiles-open"))
+                    .on_click(move |_, _, _| crate::pages::open(&repository)),
+            ))
+            .children(
+                self.note
+                    .clone()
+                    .map(|n| crate::help::note(n, theme::text_dim())),
+            )
+            .children(error_note(self.error.as_ref()))
+            .into_any_element();
+        fade::swap("profile-rows", Some(rows), profiles_shape).into_any_element()
     }
 }

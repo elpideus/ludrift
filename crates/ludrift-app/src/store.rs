@@ -3,22 +3,24 @@
 //! game's own page with what every store asks for it, cheapest first. Buying happens at the seller:
 //! a price opens it in the browser, and Steam's own page opens in Ludrift's Steam.
 
+use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
+use crate::fade;
 use crate::i18n::{t, tf};
+use crate::shapes;
 use crate::theme;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ObjectFit,
-    ParentElement, Render, Rgba, SharedString, Subscription, Window, div, img, linear_color_stop,
-    linear_gradient, prelude::*, px, relative,
+    AnyElement, Context, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
+    Render, Rgba, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px, relative,
 };
 use ludrift_core::{Engine, Prices, StoreCategory, StoreHome, StoreItem, StoreSection};
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -63,15 +65,14 @@ pub struct StorePage {
     /// Where Back goes.
     back: Vec<View>,
     home: Asked<StoreHome>,
-    categories: Vec<StoreCategory>,
+    /// `None` while they come.
+    categories: Option<Vec<StoreCategory>>,
     /// A category's games, by its id.
     lists: HashMap<String, Asked<StoreSection>>,
     /// What a search found, by what was searched.
     results: HashMap<String, Asked<Vec<StoreItem>>>,
     /// Every store's prices, by name.
     prices: HashMap<String, Asked<Prices>>,
-    /// Pictures fetched into the cache: their path by URL (`None` while fetching).
-    pics: HashMap<String, Option<String>>,
     /// The page of each row of the front page.
     pages: HashMap<String, usize>,
     /// The featured game shown, since when, and whether the pointer rests on it.
@@ -123,11 +124,10 @@ impl StorePage {
             view: View::Home,
             back: Vec::new(),
             home: None,
-            categories: Vec::new(),
+            categories: None,
             lists: HashMap::new(),
             results: HashMap::new(),
             prices: HashMap::new(),
-            pics: HashMap::new(),
             pages: HashMap::new(),
             feature: 0,
             feature_since: Instant::now(),
@@ -158,7 +158,7 @@ impl StorePage {
             json!(null),
             cx,
             |this: &mut StorePage, r: Result<Vec<StoreCategory>, String>, cx| {
-                this.categories = r.unwrap_or_default();
+                this.categories = Some(r.unwrap_or_default());
                 cx.notify();
             },
         );
@@ -302,29 +302,6 @@ impl StorePage {
         );
     }
 
-    /// A picture's local path, once fetched (asks for it the first time).
-    fn pic(&mut self, url: Option<&String>, cx: &mut Context<Self>) -> Option<String> {
-        let url = url?;
-        if let Some(path) = self.pics.get(url) {
-            return path.clone();
-        }
-        self.pics.insert(url.clone(), None);
-        let key = url.clone();
-        data::call(
-            &self.engine,
-            "art.fetch",
-            json!({ "url": url }),
-            cx,
-            move |this: &mut StorePage, r: Result<serde_json::Value, String>, cx| {
-                if let Some(path) = r.ok().and_then(|v| v["path"].as_str().map(String::from)) {
-                    this.pics.insert(key.clone(), Some(path));
-                    cx.notify();
-                }
-            },
-        );
-        None
-    }
-
     /// The library game of the same name: its id and whether it's installed.
     pub(crate) fn owned(&self, name: &str, cx: &gpui_kit::App) -> Option<(i64, bool)> {
         let name = plain(name);
@@ -361,7 +338,7 @@ impl StorePage {
 
     /// A game's card: its picture, its name, its price.
     fn card(&mut self, item: &StoreItem, id: ElementId, cx: &mut Context<Self>) -> AnyElement {
-        let pic = self.pic(item.capsule.as_ref().or(item.header.as_ref()), cx);
+        let pic = item.capsule.clone().or_else(|| item.header.clone());
         let owned = self.owned(&item.name, cx);
         let open = item.clone();
         div()
@@ -385,13 +362,12 @@ impl StorePage {
                     .aspect_ratio(CAPSULE)
                     .rounded_md()
                     .overflow_hidden()
-                    .bg(theme::control())
-                    .children(pic.map(|p| {
-                        img(PathBuf::from(p))
-                            .size_full()
-                            .rounded_md()
-                            .object_fit(ObjectFit::Cover)
-                    }))
+                    // (keyed by its game: a row's next page puts others in its place)
+                    .child(
+                        fade::picture(SharedString::from(format!("capsule-{}", item.app_id)), pic)
+                            .or(no_picture(&item.name))
+                            .rounded_md(),
+                    )
                     .children(owned.map(|(_, installed)| {
                         div()
                             .absolute()
@@ -420,7 +396,7 @@ impl StorePage {
                             })
                     })),
             )
-            .child(div().px_0p5().text_sm().truncate().child(item.name.clone()))
+            .child(controls::line("name", item.name.clone()).px_0p5().text_sm())
             .child(div().px_0p5().child(price_line(item)))
             .into_any_element()
     }
@@ -463,8 +439,8 @@ impl StorePage {
     fn featured(&mut self, items: &[StoreItem], cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = items.len();
         let item = items.get(self.feature.min(count.checked_sub(1)?))?.clone();
-        let pic = self.pic(item.hero.as_ref().or(item.capsule.as_ref()), cx);
-        let side = self.pic(item.capsule.as_ref(), cx);
+        let pic = item.hero.clone().or_else(|| item.capsule.clone());
+        let side = item.capsule.clone().filter(|_| item.hero.is_some());
         let owned = self.owned(&item.name, cx);
         let ground = theme::ground();
         let open = item.clone();
@@ -483,7 +459,7 @@ impl StorePage {
                 .on_click(cx.listener(move |this, _, _, cx| this.show_feature(i, cx)))
         });
         let arrow = |id: &'static str, icon: IconName, to: usize| {
-            Button::new(id)
+            controls::button(id)
                 .ghost()
                 .icon(icon)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_feature(to, cx)))
@@ -524,14 +500,13 @@ impl StorePage {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.go(View::Game(Box::new(open.clone())), cx)
                         }))
-                        .children(pic.map(|p| {
-                            img(PathBuf::from(p))
+                        // one fades into the next
+                        .child(
+                            fade::picture("feature-picture", pic)
                                 .absolute()
                                 .inset_0()
-                                .size_full()
-                                .rounded_xl()
-                                .object_fit(ObjectFit::Cover)
-                        }))
+                                .rounded_xl(),
+                        )
                         // the words stay readable on any picture
                         .child(div().absolute().inset_0().rounded_xl().bg(linear_gradient(
                             90.,
@@ -581,7 +556,7 @@ impl StorePage {
                                 ),
                         )
                         // the game's own capsule, at the right
-                        .children(side.filter(|_| item.hero.is_some()).map(|p| {
+                        .children(side.map(|p| {
                             div()
                                 .absolute()
                                 .right(px(28.))
@@ -591,12 +566,7 @@ impl StorePage {
                                 .rounded_lg()
                                 .overflow_hidden()
                                 .shadow_lg()
-                                .child(
-                                    img(PathBuf::from(p))
-                                        .size_full()
-                                        .rounded_lg()
-                                        .object_fit(ObjectFit::Cover),
-                                )
+                                .child(fade::picture("feature-capsule", Some(p)).rounded_lg())
                         }))
                         .when(count > 1, |d| {
                             d.child(
@@ -639,7 +609,7 @@ impl StorePage {
 
     /// The categories, as chips.
     fn category_chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chips = self.categories.iter().map(|c| {
+        let chips = self.categories.iter().flatten().map(|c| {
             let (id, name) = (c.id.clone(), c.name.clone());
             div()
                 .id(ElementId::from(SharedString::from(format!(
@@ -710,11 +680,11 @@ impl StorePage {
             .collect();
         let turn = |id: &str, icon: IconName, to: usize, disabled: bool| {
             let key = section.id.clone();
-            Button::new(SharedString::from(format!("{id}-{}", section.id)))
+            controls::button(SharedString::from(format!("{id}-{}", section.id)))
                 .ghost()
                 .small()
                 .icon(icon)
-                .disabled(disabled)
+                .off(disabled)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pages.insert(key.clone(), to);
                     cx.notify();
@@ -749,7 +719,7 @@ impl StorePage {
                             .child(heading(section_icon(&section.id), section.title.clone())),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("row-all-{}", section.id)))
+                        controls::button(SharedString::from(format!("row-all-{}", section.id)))
                             .ghost()
                             .small()
                             .label(tf(
@@ -769,19 +739,29 @@ impl StorePage {
 
     fn home(&mut self, per_row: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let home = match &self.home {
-            None => return vec![message(t("store-loading"), "")],
+            None => return vec![coming("store-home", None, move || home_shape(per_row))],
             Some(Err(e)) => return vec![message(t("store-unread-home"), &e.clone())],
             Some(Ok(h)) => h.clone(),
         };
         let mut out = Vec::new();
         out.extend(self.featured(&home.featured, cx));
-        if !self.categories.is_empty() {
-            out.push(self.category_chips(cx));
-        }
+        let some = self.categories.as_ref().is_some_and(|c| !c.is_empty());
+        let chips = some.then(|| self.category_chips(cx));
+        out.extend(shapes::arriving(
+            "store-categories",
+            self.categories.is_none(),
+            chips,
+            categories_shape,
+        ));
         for section in &home.sections {
             out.push(self.row(section, per_row, cx));
         }
-        out
+        let all = div().flex().flex_col().gap_6().children(out);
+        vec![coming(
+            "store-home",
+            Some(all.into_any_element()),
+            move || home_shape(per_row),
+        )]
     }
 
     /// A list of games under a title: a whole row, a category, a search.
@@ -799,35 +779,35 @@ impl StorePage {
                 .child(title)
                 .into_any_element(),
         ];
-        match items {
-            None => out.push(message(t("store-loading"), "")),
-            Some(Err(e)) => out.push(message(t("store-unread"), &e)),
-            Some(Ok(items)) if items.is_empty() => out.push(message(t("store-nothing"), "")),
-            Some(Ok(items)) => out.push(self.grid("list", &items, per_row, cx)),
-        }
+        let list = items.map(|items| match items {
+            Err(e) => message(t("store-unread"), &e),
+            Ok(items) if items.is_empty() => message(t("store-nothing"), ""),
+            Ok(items) => self.grid("list", &items, per_row, cx),
+        });
+        out.push(coming("store-list", list, move || grid_shape(per_row, 4)));
         out
     }
 
     /// Every store's price for a name, cheapest first.
     fn prices_list(&self, name: &str) -> AnyElement {
         let body = match self.prices.get(name) {
-            None | Some(None) => div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(t("store-looking"))
-                .into_any_element(),
-            Some(Some(Err(e))) => div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(tf("store-prices-unread", &[("error", e.as_str().into())]))
-                .into_any_element(),
-            Some(Some(Ok(p))) if p.offers.is_empty() => div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(t("store-no-offers"))
-                .into_any_element(),
+            None | Some(None) => None,
+            Some(Some(Err(e))) => Some(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(tf("store-prices-unread", &[("error", e.as_str().into())]))
+                    .into_any_element(),
+            ),
+            Some(Some(Ok(p))) if p.offers.is_empty() => Some(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(t("store-no-offers"))
+                    .into_any_element(),
+            ),
             Some(Some(Ok(p))) => {
-                crate::offers::Offers::new("store-offers", p, MAX_OFFERS).into_any_element()
+                Some(crate::offers::Offers::new("store-offers", p, MAX_OFFERS).into_any_element())
             }
         };
         div()
@@ -840,7 +820,7 @@ impl StorePage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("store-compare")),
             )
-            .child(body)
+            .child(fade::swap("store-prices", body, shapes::offers))
             .into_any_element()
     }
 
@@ -950,12 +930,12 @@ impl StorePage {
             .pb_3()
             .when(!at_home, |d| {
                 d.child(
-                    Button::new("store-back")
+                    controls::button("store-back")
                         .ghost()
                         .small()
                         .icon(IconName::ArrowLeft)
                         .tooltip(t("store-back"))
-                        .disabled(self.back.is_empty())
+                        .off(self.back.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                 )
             })
@@ -978,6 +958,99 @@ impl StorePage {
             )
             .into_any_element()
     }
+}
+
+/// What a part of the page shows while it loads, then what it loaded.
+fn coming(
+    id: &'static str,
+    content: Option<AnyElement>,
+    shape: impl FnOnce() -> AnyElement + 'static,
+) -> AnyElement {
+    fade::swap(id, content, shape).into_any_element()
+}
+
+/// Rows of cards to come.
+fn grid_shape(per_row: usize, rows: usize) -> AnyElement {
+    let card = || {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_1p5()
+            .child(fade::bone().w_full().aspect_ratio(CAPSULE))
+            .child(fade::bone().h(px(12.)).w(relative(0.7)).rounded_sm())
+            .child(fade::bone().h(px(12.)).w(relative(0.3)).rounded_sm())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .children((0..rows).map(|_| {
+            div()
+                .flex()
+                .gap(px(GAP))
+                .children((0..per_row).map(|_| card()))
+        }))
+        .into_any_element()
+}
+
+/// The front page to come: the featured game, then rows.
+fn home_shape(per_row: usize) -> AnyElement {
+    let row = || {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(fade::bone().h(px(18.)).w(px(180.)).rounded_sm())
+            .child(grid_shape(per_row, 1))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .child(fade::bone().w_full().h(px(340.)).rounded_xl())
+        .child(categories_shape())
+        .children((0..3).map(|_| row()))
+        .into_any_element()
+}
+
+/// The categories to come: their title, and chips.
+fn categories_shape() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .child(fade::bone().h(px(18.)).w(px(140.)).rounded_sm()),
+        )
+        .child(
+            div().flex().flex_wrap().gap_2().children(
+                [92., 110., 74., 98., 120., 80., 86., 104., 96., 88., 116.]
+                    .map(|w: f32| fade::bone().h(px(34.)).w(px(w)).rounded_full()),
+            ),
+        )
+        .into_any_element()
+}
+
+/// A game's card without a picture: its name.
+fn no_picture(name: &str) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_2()
+        .text_xs()
+        .text_center()
+        .text_color(theme::text_dim())
+        .child(div().w_full().child(name.to_string()))
+        .into_any_element()
 }
 
 /// A name as compared: lower case, letters and digits only ("DOOM: Eternal" is "doometernal").

@@ -7,17 +7,21 @@
 //! [`ludrift_core::Store`] and registers it, with the actions that install, sign in to and play it.
 
 pub mod cdp;
+mod depots;
 mod details;
 mod dlc;
 mod end;
+mod feed;
 pub mod hidden;
 pub mod instance;
 pub mod libraries;
 mod licenses;
 pub mod notes;
+mod overlay;
 pub mod private_net;
 mod storefront;
 mod stuck;
+mod versions;
 pub mod ways;
 
 use instance::Instance;
@@ -142,6 +146,7 @@ impl Module for SteamModule {
                     ));
                 }
                 // a Steam already running (out of sight, for a game) is asked to show its window
+                hold_all_if_closed(&steam);
                 steam
                     .command()
                     .arg("steam://open/main")
@@ -161,6 +166,7 @@ impl Module for SteamModule {
                         "Ludrift's Steam isn't installed. Run: ludrift steam install",
                     ));
                 }
+                hold_all_if_closed(&steam);
                 steam
                     .command()
                     .arg(format!("steam://store/{}", i.app_id))
@@ -273,8 +279,17 @@ fn bridge_path() -> Option<PathBuf> {
 
 /// Runs Ludrift's bridge inside Steam's private network: its output, or the problem.
 fn bridge(private: &private_net::Private, args: &[&str]) -> Result<String, String> {
+    bridge_with(private, args, "")
+}
+
+/// The same, with something for it to read that a command line isn't the place for.
+fn bridge_with(
+    private: &private_net::Private,
+    args: &[&str],
+    input: &str,
+) -> Result<String, String> {
     let program = bridge_path().ok_or("ludrift-steam-bridge is missing")?;
-    let out = private_net::run_inside(private, &program, args)
+    let out = private_net::run_inside(private, &program, args, input)
         .map_err(|e| format!("the bridge didn't run: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -566,6 +581,9 @@ impl Store for SteamStore {
             .map(|app| {
                 let user = played.get(&app.id).copied().unwrap_or_default();
                 let art = ludrift_steam::art(&self.root, app.id);
+                let known = ludrift_core::versions::record("steam", &app.id.to_string());
+                // Steam may take one that did stay for the newest still
+                let behind = !known.stay && (app.update_waits || known.on.is_some());
                 StoreGame {
                     id: app.id.to_string(),
                     name: app.name,
@@ -575,7 +593,7 @@ impl Store for SteamStore {
                         std::fs::canonicalize(&app.install_dir).unwrap_or(app.install_dir),
                     ),
                     size_bytes: Some(app.size_on_disk).filter(|s| *s > 0),
-                    update: app.update_waits.then(|| "new version".to_string()),
+                    update: behind.then(|| "new version".to_string()),
                     playtime_minutes: user.playtime_minutes,
                     last_played: user.last_played.or(app.last_played),
                     art: ludrift_core::Art {
@@ -744,6 +762,7 @@ impl Store for SteamStore {
             }
         } else {
             libraries::sync(&steam)?;
+            versions::hold_all(&steam);
             let s = hidden::Session::new()?;
             let started = if !underway {
                 let folder = libraries::folder_of(&steam, library);
@@ -788,7 +807,9 @@ impl Store for SteamStore {
                     continue;
                 }
                 break match &private {
-                    Some(p) if stuck::damaged(app) => self.verified(&steam, p, app, progress),
+                    Some(p) if stuck::damaged(app) && !versions::unchecked(app) => {
+                        self.verified(&steam, p, app, progress)
+                    }
                     _ => Ok(()),
                 };
             }
@@ -834,7 +855,7 @@ impl Store for SteamStore {
         self.hidden(app, progress, |steam, private| {
             bridge(private, &["update", &app.to_string()])?;
             self.until_downloaded(steam, private, app, progress)?;
-            if stuck::damaged(app) {
+            if stuck::damaged(app) && !versions::unchecked(app) {
                 self.verified(steam, private, app, progress)?;
             }
             Ok(())
@@ -848,6 +869,10 @@ impl Store for SteamStore {
         self.hidden(app, progress, |steam, private| {
             self.verified(steam, private, app, progress)
         })
+    }
+
+    fn versions(&self) -> Option<&dyn ludrift_core::versions::Versions> {
+        Some(self)
     }
 
     fn uninstall(&self, id: &str) -> Result<(), String> {
@@ -923,6 +948,17 @@ impl SteamStore {
         progress: &ludrift_core::Progress,
         work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.hidden_after(app, progress, |_| Ok(()), work)
+    }
+
+    /// The same, with something to do to Steam's files last thing before it starts.
+    fn hidden_after(
+        &self,
+        app: u64,
+        progress: &ludrift_core::Progress,
+        before: impl FnOnce(&Instance) -> Result<(), String>,
+        work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
+    ) -> Result<(), String> {
         let steam = Instance::ludrift();
         if let Some(busy) = steam.busy() {
             return Err(busy.to_string());
@@ -934,6 +970,8 @@ impl SteamStore {
             return Err("It isn't installed.".into());
         }
         libraries::sync(&steam)?;
+        versions::hold_all(&steam);
+        before(&steam)?;
         let session = hidden::Session::new()?;
         let private = start_private(&steam, &session, false, &|| progress.stopped())?;
         let result = work(&steam, &private);
@@ -1105,6 +1143,13 @@ struct Download {
     error: u64,
 }
 
+impl Download {
+    /// Steam downloads it now, or waits to.
+    fn updating(&self) -> bool {
+        !self.done && self.downloaded < self.to_download
+    }
+}
+
 /// A game's download state in a Steam: `None` until its manifest exists.
 fn download_state(root: &std::path::Path, app: u64) -> Option<Download> {
     let apps = libraries::apps_of(root, app)?;
@@ -1193,6 +1238,13 @@ struct Played {
     app_id: u64,
     /// Ludrift started Steam for the game (and closed it afterwards).
     started_steam: bool,
+}
+
+/// Before that Steam is opened with its window: what [`versions::hold_all`] does.
+fn hold_all_if_closed(steam: &Instance) {
+    if !steam.running() {
+        versions::hold_all(steam);
+    }
 }
 
 /// Starts a game of Ludrift's Steam and stays until it ends. When that Steam wasn't running, it's
@@ -1316,28 +1368,52 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
     let tool = steam_tool(cx, &steam.root(), app_id);
     ludrift_steam::set_compat_tool(&steam.root(), app_id, tool.as_deref())?;
     let _ = libraries::sync(&steam);
+    versions::hold_all(&steam);
+    let stays = versions::held(app_id);
     let session = hidden::Session::new()?;
     let shutdown = || {
         std::thread::sleep(Duration::from_secs(5));
         steam.shutdown_and_wait();
     };
     let logs = end::Logs::from_now(&steam.root());
-    // out of sight, in its private network (games' own ports come in; the debugging port never)
-    let private = match start_private(&steam, &session, true, &stop_asked) {
-        Ok(p) => p,
+    // out of sight, in its private network (games' own ports come in; the debugging port never).
+    // An error is how it ended
+    let begin = || match start_private(&steam, &session, true, &stop_asked) {
+        Ok(p) => Ok(p),
         Err(_) if stop_asked() => {
             phase(Phase::Ending);
             shutdown();
-            return Ok(Played {
+            Err(Ok(Played {
                 app_id,
                 started_steam: true,
-            });
+            }))
         }
         Err(e) => {
             shutdown();
-            return Err(e);
+            Err(Err(e))
         }
     };
+    let mut private = match begin() {
+        Ok(p) => p,
+        Err(ended) => return ended,
+    };
+    // it stays on its version, and Steam learned of a newer one just now: once more, with that one
+    // in its record
+    if stays && versions::wants_update(&private, &steam.root(), app_id) {
+        steam.shutdown_and_wait();
+        private.end_rest(&steam.root());
+        versions::call_off(&steam, app_id)?;
+        private = match begin() {
+            Ok(p) => p,
+            Err(ended) => return ended,
+        };
+        if versions::wants_update(&private, &steam.root(), app_id) {
+            shutdown();
+            private.end_rest(&steam.root());
+            versions::call_off(&steam, app_id)?;
+            return Err(versions::MUST_UPDATE.into());
+        }
+    }
     let id = app_id.to_string();
     let kind = way.as_ref().map(|w| w.kind.to_string()).unwrap_or_default();
     let accepted = licenses::json(&licenses::open(&steam, app_id).0);
@@ -1384,7 +1460,14 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
             });
         }
         match download_state(&steam.root(), app_id) {
-            Some(d) if !d.done && d.downloaded < d.to_download => {
+            Some(d) if stays && d.updating() => {
+                // before anything of it reaches the game
+                steam.shutdown_and_wait();
+                private.end_rest(&steam.root());
+                versions::call_off(&steam, app_id)?;
+                return Err(versions::MUST_UPDATE.into());
+            }
+            Some(d) if d.updating() => {
                 started = Instant::now();
                 was_updating = true;
                 updating(d.downloaded, d.to_download);

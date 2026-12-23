@@ -24,10 +24,19 @@ impl Picture {
     }
 }
 
+/// How far a picture from the web is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stage {
+    Coming,
+    Here(Picture),
+    /// It couldn't be fetched (not asked again until Ludrift starts again).
+    Failed,
+}
+
 pub struct Remote {
     engine: Arc<Engine>,
-    /// By URL; `None` while it comes, or when it couldn't be fetched.
-    pictures: HashMap<String, Option<Picture>>,
+    /// By URL.
+    pictures: HashMap<String, Stage>,
     /// Site icons by host.
     icons: HashMap<String, Option<String>>,
 }
@@ -63,8 +72,32 @@ pub fn picture(url: &str, cx: &mut App) -> Option<Picture> {
             size: None,
         });
     }
-    let remote = cx.try_global::<Shared>()?.0.clone();
-    remote.update(cx, |r, cx| r.picture(url, cx))
+    match fetch(url, cx) {
+        Stage::Here(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// How far a web picture is (asks for it the first time).
+pub fn fetch(url: &str, cx: &mut App) -> Stage {
+    match cx.try_global::<Shared>().map(|s| s.0.clone()) {
+        Some(remote) => remote.update(cx, |r, cx| r.picture(url, cx)),
+        None => Stage::Failed,
+    }
+}
+
+/// A web picture that was fetched before. Doesn't ask for it.
+pub fn known(url: &str, cx: &App) -> Option<Picture> {
+    let remote = cx.try_global::<Shared>()?.0.read(cx);
+    match remote.pictures.get(url)? {
+        Stage::Here(p) => Some(p.clone()),
+        _ => None,
+    }
+}
+
+/// Its file ([`known`]).
+pub fn here(url: &str, cx: &App) -> Option<String> {
+    known(url, cx).map(|p| p.path)
 }
 
 /// The icon of the site an address belongs to, once here (asks for it the first time).
@@ -75,11 +108,11 @@ pub fn favicon(url: &str, cx: &mut App) -> Option<String> {
 }
 
 impl Remote {
-    fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Picture> {
+    fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Stage {
         if let Some(p) = self.pictures.get(url) {
             return p.clone();
         }
-        self.pictures.insert(url.to_string(), None);
+        self.pictures.insert(url.to_string(), Stage::Coming);
         // only https is fetched
         let https = match url.strip_prefix("http://") {
             Some(rest) => format!("https://{rest}"),
@@ -102,15 +135,14 @@ impl Remote {
                 })
                 .await;
             this.update(cx, |r, cx| {
-                if found.is_some() {
-                    r.pictures.insert(key, found);
-                    cx.notify();
-                }
+                r.pictures
+                    .insert(key, found.map_or(Stage::Failed, Stage::Here));
+                cx.notify();
             })
             .ok();
         })
         .detach();
-        None
+        Stage::Coming
     }
 
     fn favicon(&mut self, host: String, cx: &mut Context<Self>) -> Option<String> {

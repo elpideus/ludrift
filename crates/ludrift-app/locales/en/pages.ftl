@@ -1,7 +1,6 @@
 # The Library page: the library column, and the selected game's details and cards.
 
 ## The library column
-pages-reading-library = Reading library…
 pages-library-unreadable = Library unreadable
 pages-no-games = No games
 pages-no-games-hint = Sign in to a store in Settings, or add your own.
@@ -9,7 +8,6 @@ pages-add-game = Add a game
 pages-choose-program = Choose its program
 pages-continue = Continue
 pages-continue-hint = Its installer is open. Press Continue when you're done with it.
-pages-program = Program…
 pages-remove = Remove from library…
 pages-no-matches = No matches
 pages-checking-stores = Checking stores…
@@ -24,6 +22,7 @@ pages-games-shown = { $total ->
     }
 pages-hide-library = Hide library
 pages-show-library = Show library
+pages-search-library = Search library
 pages-filters = Filters
 pages-installed-only = Installed only
 pages-favourites-only = Favourites only
@@ -37,7 +36,6 @@ pages-group-by = Group by
 pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus
-pages-loading = Loading…
 pages-no-game-selected = No game selected
 pages-last-played = Last played { $date }
 pages-played-last = { $playtime } · last played { $date }
@@ -62,15 +60,11 @@ pages-copy-report = Copy report
 pages-copy-report-hint = What to share when asking for help
 pages-more = More
 pages-open-folder = Open folder
+pages-open-this = Open { $folder }
 pages-ways-to-start = Ways to start…
-pages-open-prefix = Open prefix folder
 pages-steam-store-page = Steam store page
 pages-copy-debug-report = Copy debug report
-pages-repair = Check and repair files
-pages-download-installers = Download installers…
-pages-menu-remove = Remove from application menu
-pages-menu-add = Add to application menu
-pages-move = Move…
+pages-settings = Settings…
 pages-uninstall = Uninstall…
 
 ## The cards
@@ -101,7 +95,6 @@ pages-no-reviews-match = No reviews match.
 pages-more-reviews = More reviews
 pages-about = About
 pages-about-from = Source: { $site }
-pages-loading-description = Loading description…
 pages-requirements = Requirements
 pages-minimum = Minimum
 pages-recommended = Recommended
@@ -122,7 +115,6 @@ pages-website = Website
 
 ## Will it run here?
 pages-will-it-run = Will it run here?
-pages-checking = Checking…
 pages-verdict-great = Runs great here
 pages-verdict-should = Should run
 pages-verdict-struggle = Might struggle
@@ -136,6 +128,8 @@ pages-meets-minimum = Meets the minimum only.
 pages-below-minimum = Below the minimum.
 pages-cant-tell = Can't tell.
 pages-check-tip = { $how } Needs: { $need }.
+# one library and its free space, in a list under the line above
+pages-library-free = { $folder }: { $free } free
 pages-native-linux = Native Linux
 pages-native-tip = A native Linux version: no Proton needed.
 pages-protondb-tip = ProtonDB: { $tier }. How well it runs through Proton, by players' reports.
@@ -152,15 +146,10 @@ pages-hardware-estimate = Hardware compared by estimate.
 
 ## Prices
 pages-prices = Prices
-pages-loading-prices = Loading prices…
 pages-no-offers = No offers found.
-pages-all-sellers = All { $count } sellers on AllKeyShop
 pages-prices-from = Prices from AllKeyShop
 pages-official-stores = Official stores, from { $source }
 pages-lowest-ever = Lowest ever: { $price }
-pages-prefix-backups = Windows folder backups…
-pages-change-pictures = Change pictures…
-pages-game-info = Game info…
 pages-deck = Deck: { $rating }
 pages-close = Close
 

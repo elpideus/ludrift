@@ -11,5 +11,4 @@ proton-as-is = Works as is
 proton-tweaked = After changes
 proton-copy-tip = Copy the launch options
 proton-none = No reports here.
-proton-loading = Reading reports…
 proton-more = More reports

@@ -298,6 +298,7 @@ pub fn launch(
     let way = crate::ways::pick(cx, &conn, game, &copy, way)?;
     let cmd = command_for(cx, &conn, &copy, &way)?;
     if let Some(store) = cx.engine().store(&copy.store) {
+        crate::versions::mend(store.as_ref(), &copy.store_id)?;
         store.before_start(&copy.store_id, &|q| ask(cx, q))?;
     }
     let tracked = if let Some(ludrift) = ludrift_program() {

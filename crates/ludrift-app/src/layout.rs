@@ -12,6 +12,12 @@ use gpui_kit::{AnyElement, div, px};
 
 /// Between columns and cards.
 pub const GAP: f32 = 16.;
+/// The room beside the rail in a window `viewport` wide: less the window's edges and the gap after
+/// the rail.
+pub fn beside_rail(viewport: f32) -> f32 {
+    viewport - crate::theme::RAIL_WIDTH - 3. * 8.
+}
+
 /// The widest the cards get, all columns together.
 pub const WIDEST: f32 = 3200.;
 /// Narrower than this, one column.

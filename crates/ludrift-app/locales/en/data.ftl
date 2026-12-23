@@ -6,9 +6,6 @@ data-files-fine = Its files are fine.
 data-uninstalled = Uninstalled.
 data-discarded = Deleted.
 data-report-copied = Report copied.
-data-in-menu = In the application menu.
-data-out-of-menu = Out of the application menu.
-data-no-prefix = No prefix yet.
 data-sort-name = Name
 data-sort-last-played = Last played
 data-sort-playtime = Playtime
@@ -30,6 +27,8 @@ data-date = { $day } { $month ->
         [11] Nov
        *[12] Dec
     } { $year }
+# a date and the time of day
+data-when = { $day }, { $time }
 data-language-italian = Italian
 data-language-german = German
 data-language-french = French

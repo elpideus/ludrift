@@ -17,6 +17,7 @@
 //! See `docs/architecture.md` for how to add, change or remove a module.
 
 pub mod action;
+pub mod beside;
 pub mod buying;
 pub mod dirs;
 pub mod engine;
@@ -24,6 +25,7 @@ pub mod event;
 pub mod files;
 pub mod known;
 pub mod line;
+pub mod local;
 pub mod module;
 pub mod playing;
 pub mod prefs;
@@ -32,6 +34,8 @@ pub mod rich;
 pub mod runner;
 pub mod store;
 pub mod text;
+pub mod trade;
+pub mod versions;
 pub mod waiting;
 
 pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safety, action};

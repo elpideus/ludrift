@@ -3,9 +3,12 @@
 //! of what playing it needs: what it costs and has cost, every store's price, how many play it,
 //! what players and critics think, and videos about it.
 
-use crate::data::{self, Library};
+use crate::controls::{self, Off as _};
+use crate::data::{self, Library, Part};
+use crate::fade::bone;
 use crate::i18n::{t, tf};
 use crate::pages;
+use crate::shapes;
 use crate::shell::Shell;
 use crate::store::StorePage;
 use crate::theme;
@@ -13,10 +16,10 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Rgba, SharedString,
-    WeakEntity, Window, div, prelude::*, px,
+    WeakEntity, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::{GameDetails, PriceHistory, StoreItem};
 
@@ -47,62 +50,28 @@ pub fn page(
     let video_kind = library.buying.video_kind.clone();
     let shot = library.screenshot;
 
-    // the pictures: fetched into the cache first
-    let hero_url = item.hero.clone().or_else(|| item.capsule.clone());
-    let logo_url = d.as_ref().and_then(|d| d.logo.clone());
+    let hero = item.hero.clone().or_else(|| item.capsule.clone());
+    let logo = d.as_ref().and_then(|d| d.logo.clone());
     let items = d.as_ref().map(pages::media_items).unwrap_or_default();
-    let video_thumbs: Vec<String> = videos
-        .as_ref()
-        .and_then(|v| v.as_ref())
-        .and_then(|v| v.as_ref().ok())
-        .map(|v| v.iter().map(|v| v.thumbnail.clone()).collect())
-        .unwrap_or_default();
-    let wanted: Vec<String> = [&hero_url, &logo_url]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .chain(items.iter().filter_map(|i| i.picture().cloned()))
-        .chain(video_thumbs)
-        .chain(
-            game_cards::dlc_shown(library, id)
-                .0
-                .into_iter()
-                .filter_map(|d| d.picture),
-        )
-        .filter(|u| u.starts_with("https://"))
-        .filter(|u| !library.fetched.contains_key(u))
-        .collect();
-    let fetched = library.fetched.clone();
-    let local = move |url: &Option<String>| url.as_ref().and_then(|u| fetched.get(u).cloned());
-    let hero = local(&hero_url);
-    let logo = local(&logo_url);
-    if !wanted.is_empty() {
-        shell.library.update(cx, |l, cx| l.want_art(wanted, cx));
-    }
-    let shape = items
-        .get(shot.min(items.len().saturating_sub(1)))
-        .and_then(|i| i.picture())
-        .filter(|p| !p.starts_with("https://"))
-        .cloned();
-    let ratio = shape.as_ref().and_then(|p| {
-        if !shell.library.read(cx).sizes.contains_key(p) {
-            let p = p.clone();
-            shell.library.update(cx, |l, cx| l.want_size(p, cx));
-        }
-        shell.library.read(cx).sizes.get(p).copied().flatten()
-    });
+    let coming = |part: Part| library.coming.contains(&(id, part));
+    let (details_come, news_come) = (coming(Part::Details), coming(Part::News));
+    let ratio = pages::shown_size(&shell.library, &items, shot, cx);
     // the page takes the colour at the bottom of its background picture
-    let tint = hero.as_ref().and_then(|p| {
-        if !shell.library.read(cx).tints.contains_key(p) {
-            let p = p.clone();
-            shell.library.update(cx, |l, cx| l.want_tint(p, cx));
-        }
-        shell.library.read(cx).tints.get(p).copied().flatten()
-    });
+    let tint = hero
+        .as_ref()
+        .and_then(|u| crate::remote::picture(u, cx))
+        .and_then(|p| {
+            let p = &p.path;
+            if !shell.library.read(cx).tints.contains_key(p) {
+                let p = p.clone();
+                shell.library.update(cx, |l, cx| l.want_tint(p, cx));
+            }
+            shell.library.read(cx).tints.get(p).copied().flatten()
+        });
     let ground = crate::tint::page(theme::island(), tint, theme::is_light());
 
     // the page's width, and its columns
-    let wide = f32::from(window.viewport_size().width) - theme::RAIL_WIDTH - 16.;
+    let wide = crate::layout::beside_rail(f32::from(window.viewport_size().width));
     let columns = crate::layout::columns(wide);
     let lib = shell.library.downgrade();
     let stuck = f32::from(shell.store_scroll.offset().y) < -crate::layout::hero_height(wide);
@@ -122,7 +91,7 @@ pub fn page(
     };
     let top_bar = stuck.then(|| bar(true, cx));
     let main_bar = bar(false, cx);
-    let about = pages::about(shell, id, details.as_ref(), lib.clone(), cx);
+    let about = pages::about(shell, id, d.as_ref(), lib.clone(), cx);
     let news_cards = pages::news_section(id, &news, columns.second, lib.clone(), cx);
     let game_ref = (data::reference(id), item.name.clone());
     let media = pages::media(
@@ -135,41 +104,111 @@ pub fn page(
     );
     let history_span = shell.library.read(cx).buying.history_span;
     use crate::layout::Place::{First, Second};
+    let loads = |asked: Option<bool>| asked == Some(true);
+    let second = columns.second;
     let cards: Vec<(crate::layout::Place, AnyElement)> = [
-        history_card(history.as_ref(), item, history_span, lib.clone()).map(|c| (First, c)),
-        game_cards::videos_card(
-            videos.as_ref(),
-            (video_kind.as_deref(), "before_you_buy"),
-            &shell.library.read(cx).fetched,
-            columns.second,
-            lib.clone(),
+        shapes::arriving(
+            "card-history",
+            loads(history.as_ref().map(Option::is_none)) && !item.free,
+            history_card(history.as_ref(), item, history_span, lib.clone()),
+            shapes::history,
+        )
+        .map(|c| (First, c)),
+        shapes::arriving(
+            "card-videos",
+            loads(videos.as_ref().map(Option::is_none)),
+            game_cards::videos_card(
+                videos.as_ref(),
+                (video_kind.as_deref(), "before_you_buy"),
+                second,
+                lib.clone(),
+            ),
+            move || shapes::videos(second),
         )
         .map(|c| (Second, c)),
-        about.map(|c| (First, c.into_any_element())),
-        pages::requirements(d.as_ref()).map(|c| (First, c.into_any_element())),
-        pages::reviews_card(reviews, columns.second, lib.clone())
-            .map(|c| (Second, c.into_any_element())),
-        news_cards.map(|c| (Second, c.into_any_element())),
+        shapes::arriving(
+            "card-about",
+            details_come,
+            about.map(|c| c.into_any_element()),
+            shapes::about,
+        )
+        .map(|c| (First, c)),
+        shapes::arriving(
+            "card-requirements",
+            details_come,
+            pages::requirements(d.as_ref()).map(|c| c.into_any_element()),
+            shapes::requirements,
+        )
+        .map(|c| (First, c)),
+        shapes::arriving(
+            "card-reviews",
+            reviews.first_come(),
+            pages::reviews_card(reviews, second, lib.clone()).map(|c| c.into_any_element()),
+            shapes::reviews,
+        )
+        .map(|c| (Second, c)),
+        shapes::arriving(
+            "card-news",
+            news_come,
+            news_cards.map(|c| c.into_any_element()),
+            move || shapes::news(second),
+        )
+        .map(|c| (Second, c)),
     ]
     .into_iter()
     .flatten()
     .collect();
     let side: Vec<AnyElement> = [
-        pages::verdict_card(verdict.as_ref(), game_ref).map(|c| c.into_any_element()),
-        pages::prices_card(prices.as_ref()).map(|c| c.into_any_element()),
-        game_cards::scores_card(critics.as_ref(), d.as_ref(), cx),
-        game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
-        Some(facts_card(item, d.as_ref(), cx)),
-        game_cards::dlc_card(
-            shell.library.read(cx),
-            id,
-            &shell.library.read(cx).fetched,
-            lib.clone(),
+        shapes::arriving(
+            "card-verdict",
+            loads(verdict.as_ref().map(Option::is_none)),
+            pages::verdict_card(verdict.as_ref(), game_ref).map(|c| c.into_any_element()),
+            shapes::verdict,
+        ),
+        shapes::arriving(
+            "card-prices",
+            loads(prices.as_ref().map(Option::is_none)),
+            pages::prices_card(prices.as_ref()).map(|c| c.into_any_element()),
+            shapes::prices,
+        ),
+        shapes::arriving(
+            "card-scores",
+            loads(critics.as_ref().map(Option::is_none)),
+            game_cards::scores_card(critics.as_ref(), d.as_ref(), cx),
+            shapes::scores,
+        ),
+        shapes::arriving(
+            "card-players",
+            loads(players.as_ref().map(Option::is_none)),
+            game_cards::players_card(players.as_ref(), recent_players, lib.clone()),
+            shapes::players,
+        ),
+        Some(facts_card(item, d.as_ref(), details_come, cx)),
+        shapes::arriving(
+            "card-dlc",
+            loads(
+                shell
+                    .library
+                    .read(cx)
+                    .buying
+                    .dlc
+                    .get(&id)
+                    .map(Option::is_none),
+            ),
+            game_cards::dlc_card(shell.library.read(cx), id, lib.clone()),
+            shapes::dlc,
         ),
     ]
     .into_iter()
     .flatten()
     .collect();
+    let lead = columns.lead;
+    let media = shapes::arriving(
+        "card-media",
+        details_come,
+        media.map(|c| c.into_any_element()),
+        move || shapes::media(lead),
+    );
 
     div()
         .relative()
@@ -204,12 +243,12 @@ pub fn page(
                             d.as_ref().and_then(|d| d.logo_spot.as_ref()),
                         ))
                         .child(main_bar)
-                        .child(div().px_4().pb_4().child(crate::layout::arrange(
-                            &columns,
-                            media.map(|c| c.into_any_element()),
-                            cards,
-                            side,
-                        ))),
+                        .child(
+                            div()
+                                .px_4()
+                                .pb_4()
+                                .child(crate::layout::arrange(&columns, media, cards, side)),
+                        ),
                 )
                 .children(top_bar.map(|b| {
                     div()
@@ -241,7 +280,7 @@ fn buy_bar(
         let app_id = app_id.clone();
         let store = store.clone();
         b.loading(opening)
-            .disabled(opening)
+            .off(opening)
             .tooltip(t("store-open-in-steam-tip"))
             .on_click(move |_, _, cx| {
                 store.update(cx, |s, cx| s.open_in_steam(&app_id, cx)).ok();
@@ -249,7 +288,7 @@ fn buy_bar(
     };
     let first = match owned {
         // it's in the library: there, rather than buying it again
-        Some((id, installed)) => Button::new("store-show-in-library")
+        Some((id, installed)) => controls::button("store-show-in-library")
             .primary()
             .large()
             .icon(Icon::new(Lucide::Library))
@@ -261,7 +300,7 @@ fn buy_bar(
             .on_click(cx.listener(move |this, _, _, cx| this.show_in_library(id, cx)))
             .into_any_element(),
         None => steam(
-            Button::new("store-buy")
+            controls::button("store-buy")
                 .primary()
                 .large()
                 .icon(Icon::new(Lucide::ShoppingCart))
@@ -275,7 +314,7 @@ fn buy_bar(
     };
     let second = owned.is_some().then(|| {
         steam(
-            Button::new("store-open-steam")
+            controls::button("store-open-steam")
                 .ghost()
                 .icon(Icon::new(Lucide::AppWindow))
                 .label(t("store-open-in-steam")),
@@ -324,16 +363,13 @@ fn buy_bar(
                 .min_w_0()
                 .text_sm()
                 .text_color(theme::text_dim())
-                .truncate()
-                .children(lowest),
+                .children(lowest.map(|l| controls::line("lowest", l))),
         )
         .children(error.map(|e| {
-            div()
+            controls::line("steam-error", e)
                 .max_w(px(320.))
                 .text_sm()
-                .truncate()
                 .text_color(theme::danger())
-                .child(e)
         }))
         .into_any_element()
 }
@@ -406,13 +442,7 @@ fn history_card(
         return None;
     }
     let h = match history? {
-        None => {
-            return Some(
-                card(t("store-game-history"), Lucide::ChartLine)
-                    .child(note(t("store-game-history-loading")))
-                    .into_any_element(),
-            );
-        }
+        None => return None,
         Some(Err(_)) => return None,
         Some(Ok(h)) => h,
     };
@@ -590,19 +620,24 @@ fn history_card(
 }
 
 /// Who made it, when, what kind, how it runs here, and the game elsewhere.
-fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyElement {
-    let mut rows: Vec<(&'static str, String)> = Vec::new();
+fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut App) -> AnyElement {
+    // a value of `None` is still on its way
+    let mut rows: Vec<(&'static str, Option<String>)> = Vec::new();
     if let Some(r) = item
         .release
         .clone()
         .or_else(|| d.and_then(|d| d.release_date.clone()))
     {
-        rows.push((t("pages-released"), r));
+        rows.push((t("pages-released"), Some(r)));
     }
-    if let Some(d) = d {
-        rows.push((t("pages-developer"), d.developers.join(", ")));
-        rows.push((t("pages-publisher"), d.publishers.join(", ")));
-        rows.push((t("pages-genres"), d.genres.join(", ")));
+    for (label, names) in [
+        (t("pages-developer"), d.map(|d| &d.developers)),
+        (t("pages-publisher"), d.map(|d| &d.publishers)),
+        (t("pages-genres"), d.map(|d| &d.genres)),
+    ] {
+        if names.is_some() || coming {
+            rows.push((label, names.map(|n| n.join(", "))));
+        }
     }
     let systems: Vec<&str> = [
         item.windows.then_some("Windows"),
@@ -611,11 +646,11 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyEle
     .into_iter()
     .flatten()
     .collect();
-    rows.push((t("store-game-systems"), systems.join(", ")));
+    rows.push((t("store-game-systems"), Some(systems.join(", "))));
     if let Some(deck) = &item.deck {
-        rows.push(("Steam Deck", deck.clone()));
+        rows.push(("Steam Deck", Some(deck.clone())));
     }
-    rows.retain(|(_, v)| !v.is_empty());
+    rows.retain(|(_, v)| v.as_ref().is_none_or(|v| !v.is_empty()));
     let id = &item.app_id;
     let mut links: Vec<(gpui_kit::SharedString, gpui_kit::SharedString, String)> = [
         ("Steam", "https://store.steampowered.com/app/"),
@@ -645,7 +680,18 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, cx: &mut App) -> AnyEle
                         .text_color(theme::text_dim())
                         .child(label),
                 )
-                .child(div().flex_1().min_w_0().text_xs().child(value))
+                .child(
+                    div().flex_1().min_w_0().text_xs().child(match value {
+                        Some(value) => value.into_any_element(),
+                        // as tall as a line of it
+                        None => div()
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
+                            .into_any_element(),
+                    }),
+                )
         }))
         .children(pages::links_line(links, cx))
         .into_any_element()

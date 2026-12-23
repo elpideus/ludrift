@@ -45,8 +45,9 @@ pub struct View {
     pub links: bool,
     /// A pretend game has several ways to start.
     pub ways: bool,
-    /// The dialog of the selected game's ways to start is open.
-    pub managing: bool,
+    /// The selected game's settings are open at this tab: "general", "pictures", "versions", "files",
+    /// one of the engine's ("compat", "graphics"…) or "changed".
+    pub tab: Option<&'static str>,
     /// The dialog that adds a download is open.
     pub adding: bool,
     /// The installers of this GOG game are offered (uses the network and the sign-in).
@@ -65,7 +66,7 @@ pub struct View {
     /// "Uninstall?" is asked for the selected pretend game, which leaves 3 GB: its prefix alone, or
     /// one this other game uses too.
     pub uninstalling: Option<&'static str>,
-    /// The game being uninstalled is one of your own.
+    /// The selected pretend game is one of your own.
     pub own: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
@@ -79,7 +80,8 @@ pub struct View {
     pub then_scroll: Option<((f32, f32), f32)>,
     /// Clicks again (logical pixels) after the first click has had its answer.
     pub then_click: Option<(f32, f32)>,
-    /// And once more after that one (as on an item of the menu it opened).
+    /// And once more after that one (as on an item of the menu it opened); in the panel's own window
+    /// when it's `popped` out.
     pub last_click: Option<(f32, f32)>,
     /// The games have the keyboard's focus (as after a click on one).
     pub focus_games: bool,
@@ -87,13 +89,14 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
-    /// A panel in a window of its own ("settings", "downloads" or "alerts"): the picture is of
-    /// that window.
+    /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
+    /// the picture is of that window.
     pub popped: Option<&'static str>,
-    /// A dialog of the selected pretend game: "pictures" or "backups"; "info", of the selected game;
-    /// or the one that adds a game:
-    /// "add-game", with a file "add-game:/path/Setup.exe"; "installing" or "installing-muted": the
-    /// same with an installer at work.
+    /// The dialog that adds a game: "add-game", with a file "add-game:/path/Setup.exe"; "installing"
+    /// or "installing-muted": the same with an installer at work. "pictures": the Pictures tab of the
+    /// pretend game's settings, with pretend pictures; more states in [`pictures`]. "versions", with
+    /// ":steam", ":gog", ":epic", ":password", ":working", ":none" or ":loading": the Versions tab of a
+    /// pretend game's settings by itself (alone: of the game `game` of the library).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -109,12 +112,16 @@ pub struct View {
     pub paused: bool,
     /// A Proton build comes at the same time, and two games are done.
     pub beside: bool,
-    /// The stores are being asked for new games (the library column's mark).
+    /// The stores are being asked for new games (the library column's mark); with no games, the
+    /// first start.
     pub checking: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
 }
+
+#[path = "pictures.rs"]
+mod pictures;
 
 /// Renders one view of the window. Err: no usable renderer here.
 pub fn render(mut view: View) -> Result<RgbaImage, String> {
@@ -138,9 +145,18 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         shell::init(cx);
         ludrift_app::float::rehearse(view.kept, view.saves, cx);
     });
+    if let Some(which) = view.dialog.and_then(|d| d.strip_prefix("versions")) {
+        return versions(&mut cx, engine, &view, which.trim_start_matches(':'));
+    }
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
     let games = library.clone();
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
+    // (of a real game, `art.*` answers itself)
+    if let Some(d) = view.dialog.filter(|d| d.starts_with("pictures"))
+        && view.pretend
+    {
+        cx.update(|cx| pictures::rehearse(d, cx));
+    }
     let mut shell_entity = None;
     let window = cx
         .open_window(size(px(view.size.0), px(view.size.1)), |window, cx| {
@@ -212,6 +228,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             )
         });
     }
+    // nothing is caught halfway through a fade
+    cx.update(|cx| cx.set_reduce_motion(true));
     // let the library load, then the images it names (both happen off the UI thread); the
     // window's own timers (AI requests, library changes) run on the test clock
     let quick =
@@ -305,6 +323,19 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     }
                     l.games.extend(serde_json::from_value(game));
                 }
+                // everything about the game still on its way, for the shapes that stand for it
+                if std::env::var_os("SHOT_LOADING").is_some() {
+                    use ludrift_app::data::Part;
+                    let id = view.select.unwrap_or(1);
+                    l.coming
+                        .extend([Part::Details, Part::News, Part::Reviews].map(|p| (id, p)));
+                    l.verdicts.insert(id, None);
+                    l.prices.insert(id, None);
+                    l.buying.players.insert(id, None);
+                    l.buying.videos.insert(id, None);
+                    l.buying.critics.insert(id, None);
+                    l.buying.dlc.insert(id, None);
+                }
                 if view.media {
                     let shots = ["one", "two", "three"].map(|n| format!("/nonexistent/{n}.jpg"));
                     l.details.insert(
@@ -320,16 +351,32 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     l.checking = 1;
                 }
                 // its settings open (an Epic game's: its settings file is made on the first change)
-                if view.panel == Some(Panel::Game) {
+                if view.panel == Some(Panel::Game) || view.tab.is_some() {
                     let id = view.select.unwrap_or(1);
                     let name = ["Cuphead", "Syberia", "Warframe"][(id as usize - 1).min(2)];
+                    let here = !view.leftover;
+                    let store = if view.own { "custom" } else { "epic" };
+                    let folder = "/home/you/Games/Cuphead";
+                    let program = format!("{folder}/Cuphead.exe");
                     l.info = serde_json::from_value(serde_json::json!({ "id": id, "name": name,
-                        "stores": ["epic"], "installed": true, "playtime_minutes": 41,
-                        "copies": [{ "store": "epic",
+                        "stores": [store], "installed": here, "playtime_minutes": 41,
+                        "own": view.own.then(|| serde_json::json!({ "program": program })),
+                        "copies": [{ "store": store,
                             "store_id": view.store_id.map_or(name.to_lowercase(), String::from),
-                            "installed": true, "install_dir": null, "size_bytes": null }] }))
+                            "installed": here, "size_bytes": here.then_some(4_044_947_883u64),
+                            "install_dir": here.then_some(folder) }] }))
                     .ok();
                 }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    // the first start: no games yet, while the stores are asked
+    if view.checking && !view.pretend {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                l.checking = 1;
                 cx.notify();
             })
         });
@@ -431,17 +478,17 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
-    if view.managing
-        && let Some(shell) = &shell_entity
-    {
-        let id = cx.update(|cx| games.read(cx).selected).unwrap_or(1);
-        cx.update_window(window.into(), |_, window, cx| {
-            shell.update(cx, |s, cx| s.ways(id, "Cuphead".into(), None, window, cx))
-        })
-        .map_err(|e| e.to_string())?;
-        for _ in 0..4 {
+    if let (Some(tab), Some(shell)) = (view.tab, &shell_entity) {
+        cx.update(|cx| shell.update(cx, |s, cx| s.game_settings_at(tab, cx)));
+        // its settings and what's in the tab come from the engine (or are still on their way)
+        let rounds = match std::env::var_os("SHOT_LOADING") {
+            Some(_) => 0,
+            None => 12.max((view.wait * 1000. / 300.) as usize),
+        };
+        for _ in 0..rounds {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
         }
     }
     if view.updates {
@@ -556,22 +603,13 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
         cx.update_window(window.into(), |_, w, cx| {
             shell.update(cx, |s, cx| match d {
-                "pictures" => s.pictures(1, "Cuphead".into(), cx),
-                "info" => {
-                    let l = games.read(cx);
-                    let (id, name) = (l.current().unwrap_or(1), l.current_name());
-                    s.game_info(id, name.unwrap_or_default(), w, cx)
-                }
-                "add-game" => s.add_game(None, w, cx),
-                d if d.starts_with("add-game:") => {
-                    s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx)
-                }
+                d if d.starts_with("pictures") => s.game_settings_at("pictures", cx),
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
-                _ => s.backups(1, "Cuphead".into(), cx),
+                d => s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx),
             })
         })
         .map_err(|e| e.to_string())?;
-        for _ in 0..4 {
+        for _ in 0..4.max((view.wait * 20.) as usize) {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -596,13 +634,15 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let Some(s) = view.scroll {
         scroll(&mut cx, s);
     }
-    let drag = |cx: &mut HeadlessAppContext, (from, to): ((f32, f32), (f32, f32))| {
+    let drag = |cx: &mut HeadlessAppContext,
+                on: gpui_kit::AnyWindowHandle,
+                (from, to): ((f32, f32), (f32, f32))| {
         use gpui_kit::{
             MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
         };
         let at = |(x, y): (f32, f32)| point(px(x), px(y));
         let mut send = |e: PlatformInput| {
-            cx.update_window(window.into(), |_, w, cx| {
+            cx.update_window(on, |_, w, cx| {
                 w.dispatch_event(e, cx);
             })
             .ok();
@@ -652,7 +692,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         }
     }
     if let Some(d) = view.drag {
-        drag(&mut cx, d);
+        drag(&mut cx, window.into(), d);
     }
     if let (true, Some(shell)) = (view.focus_games, &shell_entity) {
         cx.update_window(window.into(), |_, window, cx| {
@@ -680,8 +720,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             cx.advance_clock(Duration::from_millis(250));
         }
     }
-    for p in [view.then_click, view.last_click].into_iter().flatten() {
-        drag(&mut cx, (p, p));
+    let last = view.last_click.filter(|_| view.popped.is_none());
+    for p in [view.then_click, last].into_iter().flatten() {
+        drag(&mut cx, window.into(), (p, p));
         for _ in 0..rounds {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
@@ -703,6 +744,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             shell.update(cx, |s, cx| match which {
                 "downloads" => s.pop_out_panel(Panel::Downloads, cx),
                 "alerts" => s.pop_out_panel(Panel::Notifications, cx),
+                "game" => s.pop_out_game(cx),
                 _ => s.pop_out_settings(cx),
             })
         })
@@ -717,7 +759,99 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             .into_iter()
             .find(|w| w.window_id() != window.window_id())
             .ok_or("no window of its own")?;
+        if let Some(p) = view.last_click {
+            drag(&mut cx, other, (p, p));
+            for _ in 0..rounds {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(50));
+                cx.advance_clock(Duration::from_millis(250));
+            }
+        }
         return cx.capture_screenshot(other).map_err(|e| e.to_string());
+    }
+    cx.capture_screenshot(window.into())
+        .map_err(|e| e.to_string())
+}
+
+/// The Versions tab on the ground its window gives it.
+struct Tab(gpui_kit::Entity<ludrift_app::versions::Versions>);
+
+impl gpui_kit::Render for Tab {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+        };
+        use gpui_kit::{Styled as _, div};
+        div()
+            .id("tab")
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(16.))
+            .bg(theme::flyout())
+            .font_family(theme::ui_font())
+            .text_color(theme::text())
+            .child(self.0.clone())
+    }
+}
+
+/// The Versions tab by itself: of a game of the library, or as `versions.json` says it is.
+fn versions(
+    cx: &mut HeadlessAppContext,
+    engine: Arc<ludrift_core::Engine>,
+    view: &View,
+    which: &str,
+) -> Result<RgbaImage, String> {
+    use ludrift_app::versions::Versions;
+    let told: serde_json::Value =
+        serde_json::from_str(include_str!("versions.json")).map_err(|e| e.to_string())?;
+    let game = view.game.filter(|_| which.is_empty()).and_then(|name| {
+        let input = serde_json::json!({ "game": name });
+        let info = engine.call(Caller::Window, "game.info", input).ok()?;
+        info["id"].as_i64()
+    });
+    let mut tab = None;
+    let window = cx
+        .open_window(size(px(view.size.0), px(view.size.1)), |window, cx| {
+            let v = cx.new(|cx| Versions::new(engine.clone(), game.unwrap_or(-1), cx));
+            tab = Some(v.clone());
+            let host = cx.new(|_| Tab(v));
+            cx.new(|cx| Root::new(host, window, cx))
+        })
+        .map_err(|e| e.to_string())?;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    if which == "loading" {
+        return cx
+            .capture_screenshot(window.into())
+            .map_err(|e| e.to_string());
+    }
+    for _ in 0..20.max((view.wait * 20.) as usize) {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Some(v) = tab.filter(|_| !which.is_empty()) {
+        let mut case = told[which].clone();
+        if let Some(other) = case["list"].as_str() {
+            case["list"] = told[other]["list"].clone();
+        }
+        cx.update(|cx| v.update(cx, |v, cx| v.rehearse(&case, cx)));
+        cx.run_until_parked();
+    }
+    if let Some(((x, y), down)) = view.scroll {
+        use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
+        let event = PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())

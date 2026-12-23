@@ -84,6 +84,10 @@ gpui_kit::assets::icon_assets!(
         FileDown,
         ArrowUpToLine,
         GripVertical,
+        ListPlus,
+        MemoryStick,
+        Pencil,
+        Package,
     ]
 );
 

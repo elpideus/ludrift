@@ -6,12 +6,13 @@
 //! A place is kept as a size and how far from the middle it is, so a window put at an edge stays at
 //! that edge, and one in the middle stays there, whatever size Ludrift's own window gets.
 
+use crate::controls;
 use crate::i18n::t;
 use crate::looks::Looks;
 use crate::shell::{Panel, Shell};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, CursorStyle, DragMoveEvent, FontWeight,
@@ -572,18 +573,14 @@ impl Bar {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
+                        controls::line("title", self.title)
                             .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(self.title),
+                            .font_weight(FontWeight::BOLD),
                     )
                     .children(self.under.map(|u| {
-                        div()
+                        controls::line("under", u)
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .truncate()
-                            .child(u)
                     })),
             )
             .when(!popped, |d| {
@@ -599,7 +596,7 @@ impl Bar {
                     })
             });
         let button = |id: &str, icon: Icon, tip: &'static str| {
-            Button::new(SharedString::from(format!("{id}-{}", key(panel))))
+            controls::button(SharedString::from(format!("{id}-{}", key(panel))))
                 .ghost()
                 .small()
                 .icon(icon)

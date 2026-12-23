@@ -3,6 +3,7 @@
 //! build out says so. At the bottom, a way to Settings → Proton and Wine, where builds are fetched and
 //! updated. A game's settings and the default build are both picked with it.
 
+use crate::controls;
 use crate::data;
 use crate::goto::{self, Goto};
 use crate::help;
@@ -10,7 +11,6 @@ use crate::i18n::{t, tf};
 use crate::proton_builds::{Build, Update, build_source, picture};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -362,8 +362,11 @@ impl ProtonPicker {
             .items_center()
             .gap_2()
             .min_w_0()
-            .children(shown.map(|o| picture(&self.logos, &source_of(&o, &self.builds), 16.)))
-            .child(div().min_w_0().truncate().child(offer.label))
+            .children(shown.map(|o| {
+                let source = source_of(&o, &self.builds);
+                picture("face-logo", &self.logos, &source, 16.)
+            }))
+            .child(controls::line("face-name", offer.label))
             .child(
                 Icon::new(IconName::ChevronDown)
                     .size(px(14.))
@@ -394,21 +397,21 @@ impl ProtonPicker {
             .when(first, |d| d.bg(theme::hover()))
             .hover(|s| s.bg(theme::hover()))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(value.clone(), cx)));
-        let name = div()
+        let name = controls::line("name", o.label.clone())
             .flex_1()
-            .min_w_0()
-            .truncate()
-            .when(on, |d| d.text_color(theme::accent()))
-            .child(o.label.clone());
+            .when(on, |d| d.text_color(theme::accent()));
         let row = if o.value.is_empty() {
+            let now = self
+                .default_now
+                .clone()
+                .map(|n| controls::line("default-now", n));
             row.child(name.flex_none()).child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_xs()
                     .text_color(theme::text_dim())
-                    .children(self.default_now.clone()),
+                    .children(now),
             )
         } else {
             row.child(name)
@@ -453,14 +456,16 @@ impl ProtonPicker {
                 this.folds.insert(source.clone(), !open);
                 cx.notify();
             }))
-            .child(picture(&self.logos, &g.source, 20.))
+            .child(picture(
+                SharedString::from(format!("group-logo-{}", g.source)),
+                &self.logos,
+                &g.source,
+                20.,
+            ))
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
+                controls::line("group-name", self.group_name(&g.source))
                     .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.group_name(&g.source)),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()
@@ -472,12 +477,12 @@ impl ProtonPicker {
             .child(div().flex_1())
             .children(update.map(|u| {
                 help::hover(
-                    bubble("proton-new", t("proton-picker-new")).on_click(cx.listener(
-                        |this, _, window, cx| {
+                    bubble("proton-new", t("proton-picker-new"))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.open_settings(window, cx);
-                        },
-                    )),
+                        })),
                     tf(
                         "proton-picker-out",
                         &[("name", u.newest.name.as_str().into())],
@@ -628,7 +633,7 @@ impl Render for ProtonPicker {
         Popover::new("proton-picker")
             .anchor(Anchor::TopRight)
             .trigger(
-                Button::new("proton-picker-button")
+                controls::button("proton-picker-button")
                     .outline()
                     .small()
                     .max_w(px(320.))

@@ -19,6 +19,8 @@ ludrift-steam.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Steam names a file's contents by it
+sha1 = "0.11"
 ureq.workspace = true
 
 [dev-dependencies]

@@ -3,6 +3,7 @@
 
 use crate::db::{self, now};
 use crate::model::*;
+use crate::playtimes::{self, Edits, Record};
 use ludrift_core::{Art, Store, StoreGame};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-fn sql(e: rusqlite::Error) -> String {
+pub(crate) fn sql(e: rusqlite::Error) -> String {
     format!("the library database: {e}")
 }
 
@@ -36,7 +37,8 @@ pub fn refresh(conn: &Connection, stores: &[Arc<dyn Store>]) -> Result<Vec<Store
     for store in stores {
         let id = store.id();
         match store.games() {
-            Ok(games) => {
+            Ok(mut games) => {
+                crate::versions::look(store.as_ref(), &mut games);
                 let new = save_store_games(conn, id, &games).map_err(sql)?;
                 reports.push(StoreReport {
                     store: id.into(),
@@ -135,11 +137,14 @@ struct Row {
     notes: String,
     added: i64,
     preferred_store: Option<String>,
+    /// What the user edited of how it was played ([`Edits::read`]).
+    played: Option<String>,
 }
 
 fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, favorite, hidden, status, rating, notes, added, preferred_store FROM games",
+        "SELECT id, name, favorite, hidden, status, rating, notes, added, preferred_store, played
+         FROM games",
     )?;
     stmt.query_map([], |r| {
         Ok(Row {
@@ -152,6 +157,7 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
             notes: r.get(6)?,
             added: r.get(7)?,
             preferred_store: r.get(8)?,
+            played: r.get(9)?,
         })
     })?
     .collect()
@@ -213,36 +219,6 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
     Ok(out)
 }
 
-/// Per game: (sessions, tracked minutes, last session start).
-type SessionStats = (u64, u64, Option<i64>);
-
-fn sessions(conn: &Connection) -> rusqlite::Result<HashMap<i64, SessionStats>> {
-    // this computer's own sessions, and the other computers' (crate::sync: the game each is here was
-    // found when they came in); one that is also here (a library copied from there) counts once
-    let mut stmt = conn.prepare(
-        "SELECT game, COUNT(*), COALESCE(SUM(MAX(COALESCE(ended, started) - started, 0)), 0) / 60,
-                MAX(started)
-         FROM (
-            SELECT game, started, ended FROM sessions
-            UNION ALL
-            SELECT r.local, r.started, r.ended FROM remote_sessions r
-            WHERE r.local IS NOT NULL AND NOT EXISTS
-                (SELECT 1 FROM sessions s WHERE s.game = r.local AND s.started = r.started)
-         ) GROUP BY game",
-    )?;
-    stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            (
-                r.get::<_, i64>(1)?.max(0) as u64,
-                r.get::<_, i64>(2)?.max(0) as u64,
-                r.get::<_, Option<i64>>(3)?,
-            ),
-        ))
-    })?
-    .collect()
-}
-
 /// The art to show for a game: a picture picked by hand, else SteamGridDB's for the kinds that come
 /// first from it, else the preferred store's copy's, then any copy's ([`crate::griddb::pick`]).
 fn best_art(
@@ -275,12 +251,13 @@ struct Loaded {
     summary: GameSummary,
     row: Row,
     copies: Vec<Copy>,
-    sessions: (u64, u64),
+    /// What Ludrift tracked of it.
+    tracked: Record,
 }
 
 fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
     let mut entries = entries(conn)?;
-    let sessions = sessions(conn)?;
+    let mut sessions = playtimes::tracked(conn)?;
     let pictures = crate::griddb::all(conn)?;
     // SteamGridDB comes first only with a key
     let griddb_first = match crate::griddb::key() {
@@ -291,7 +268,11 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
         .into_iter()
         .map(|row| {
             let own = entries.remove(&row.id).unwrap_or_default();
-            let (count, tracked, last_session) = sessions.get(&row.id).copied().unwrap_or_default();
+            let tracked = sessions.remove(&row.id).unwrap_or_default();
+            let played = Edits::read(row.played.as_deref()).on(&tracked.clone().with_stores(
+                own.iter().map(|e| e.copy.playtime_minutes).sum(),
+                own.iter().filter_map(|e| e.copy.last_played).max(),
+            ));
             let mut stores: Vec<String> = own.iter().map(|e| e.copy.store.clone()).collect();
             stores.dedup();
             let summary = GameSummary {
@@ -300,13 +281,8 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 stores,
                 installed: own.iter().any(|e| e.copy.installed),
                 update: own.iter().find_map(|e| e.copy.update.clone()),
-                playtime_minutes: own.iter().map(|e| e.copy.playtime_minutes).sum::<u64>()
-                    + tracked,
-                last_played: own
-                    .iter()
-                    .filter_map(|e| e.copy.last_played)
-                    .chain(last_session)
-                    .max(),
+                playtime_minutes: played.minutes,
+                last_played: played.last_played,
                 status: row.status,
                 favorite: row.favorite,
                 hidden: row.hidden,
@@ -322,7 +298,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
             Loaded {
                 summary,
                 copies: own.into_iter().map(|e| e.copy).collect(),
-                sessions: (count, tracked),
+                tracked,
                 row,
             }
         })
@@ -493,8 +469,8 @@ pub fn info(conn: &Connection, id: i64) -> Result<GameInfo> {
         preferred_store: l.row.preferred_store,
         copies: l.copies,
         collections,
-        sessions: l.sessions.0,
-        tracked_minutes: l.sessions.1,
+        sessions: l.tracked.launches,
+        tracked_minutes: l.tracked.minutes,
         own: own(conn, id)?,
         known_as: known_as(conn, id)?,
     })
@@ -869,7 +845,7 @@ pub fn custom_command(conn: &Connection, store_id: &str) -> Result<ludrift_core:
         .ok_or_else(|| format!("no custom game “{store_id}”"))?;
     if program.is_empty() {
         return Err(
-            "Ludrift doesn't know which program starts it. Choose it in its ⋯ menu.".into(),
+            "Ludrift doesn't know which program starts it. Choose it in its settings.".into(),
         );
     }
     let program = PathBuf::from(program);

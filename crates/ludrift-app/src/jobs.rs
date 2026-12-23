@@ -2,6 +2,7 @@
 //! whose topic ends in `.progress`, with `name`, `done` and `total`, becomes a running job here
 //! until it's done. Views observe the model to draw progress bars.
 
+use crate::controls;
 use crate::i18n::t;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -21,6 +22,7 @@ pub fn label(doing: &str) -> &'static str {
         "installer" => t("jobs-installer-open"),
         "update" => t("jobs-updating"),
         "repair" => t("jobs-checking"),
+        "switch" => t("jobs-switching"),
         "move" => t("jobs-moving"),
         "uninstall" => t("jobs-uninstalling"),
         "prepare" => t("jobs-preparing"),
@@ -37,6 +39,7 @@ pub fn kind(of: &str) -> Option<&'static str> {
         "install" => t("jobs-kind-install"),
         "update" => t("jobs-kind-update"),
         "repair" => t("jobs-kind-repair"),
+        "switch" => t("jobs-kind-switch"),
         "move" => t("jobs-kind-move"),
         "uninstall" => t("jobs-kind-uninstall"),
         _ => return None,
@@ -46,7 +49,8 @@ pub fn kind(of: &str) -> Option<&'static str> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub name: String,
-    /// What is done: "install", "update", "repair", "move", "uninstall", "prepare"; empty for a plain download.
+    /// What is done: "install", "update", "repair", "switch" (to another version), "move", "uninstall",
+    /// "prepare"; empty for a plain download.
     pub what: String,
     /// While it waits or is paused: what it's for ("install").
     pub of: String,
@@ -87,8 +91,8 @@ pub fn wait_words(wait: &serde_json::Value) -> Option<String> {
 }
 
 impl Job {
-    /// What is done, as a key for [`label`] and [`Job::stop_hint`]: install, update, repair, move,
-    /// uninstall, prepare, wait (its turn), later (a game's end, the hours), paused (by the user),
+    /// What is done, as a key for [`label`] and [`Job::stop_hint`]: install, update, repair, switch,
+    /// move, uninstall, prepare, wait (its turn), later (a game's end, the hours), paused (by the user),
     /// download.
     pub fn doing(&self) -> &'static str {
         match self.what.as_str() {
@@ -98,6 +102,7 @@ impl Job {
             "installer" => "installer",
             "update" => "update",
             "repair" => "repair",
+            "switch" => "switch",
             "move" => "move",
             "uninstall" => "uninstall",
             // the Windows folder of a game's first start
@@ -120,6 +125,7 @@ impl Job {
                 | "installer"
                 | "update"
                 | "repair"
+                | "switch"
                 | "move"
                 | "wait"
                 | "later"
@@ -131,6 +137,7 @@ impl Job {
     pub fn stop_hint(doing: &str) -> &'static str {
         match doing {
             "move" => t("jobs-stop-move"),
+            "switch" => t("jobs-stop-switch"),
             "setup" | "installer" => t("jobs-stop-setup"),
             "wait" => t("jobs-stop-wait"),
             // an install asks; one that waits may be one
@@ -141,7 +148,7 @@ impl Job {
 
     /// Work that can be paused: it stands in the line of downloads.
     pub fn pausable(doing: &str) -> bool {
-        matches!(doing, "install" | "update" | "repair" | "later")
+        matches!(doing, "install" | "update" | "repair" | "switch" | "later")
     }
 
     /// It tells how far it is in bytes (some tell files, or parts of a hundred): it has a speed.
@@ -149,7 +156,7 @@ impl Job {
         self.total >= 1 << 20
             && matches!(
                 self.doing(),
-                "install" | "update" | "move" | "download" | "setup"
+                "install" | "update" | "switch" | "move" | "download" | "setup"
             )
     }
 
@@ -408,7 +415,7 @@ pub fn mute_button(
     engine: &Arc<Engine>,
 ) -> Button {
     let (jobs, engine) = (jobs.clone(), engine.clone());
-    Button::new(id)
+    controls::button(id)
         .ghost()
         .small()
         .icon(Icon::new(if muted {

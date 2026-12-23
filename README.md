@@ -33,7 +33,7 @@ Everything Ludrift can do works from three places:
   Shell completion (including your game names): `ludrift completions fish > ~/.config/fish/completions/ludrift.fish`
   (also `zsh` and `bash`).
 - **Your desktop:** a game's own entry in the application menu (Settings → Application menu, or the
-  game's ⋯ menu), and links: `ludrift://game/steam:268910` opens a game's page,
+  game's own settings), and links: `ludrift://game/steam:268910` opens a game's page,
   `ludrift://play/steam:268910` asks there whether to start it.
 - **AI assistants**, through MCP: `ludrift mcp` offers the same features as tools, so an assistant can
   help debug and configure your games. Changes need your approval.

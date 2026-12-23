@@ -30,6 +30,8 @@ fn an_uninstalled_game_is_added_again_as_it_was() {
         unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), at(what)) };
     }
     unsafe { std::env::set_var("LUDRIFT_FOLDER", at("Games")) };
+    // a library named from outside isn't this test's
+    unsafe { std::env::remove_var("LUDRIFT_LIBRARY") };
     std::fs::create_dir_all(at("bin")).unwrap();
     std::fs::write(at("bin/umu-run"), UMU).unwrap();
     std::fs::set_permissions(at("bin/umu-run"), PermissionsExt::from_mode(0o755)).unwrap();

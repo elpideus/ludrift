@@ -450,7 +450,7 @@ fn go_on(engine: &Arc<Engine>) {
         };
         if !matches!(
             action.as_str(),
-            "game.install" | "game.update" | "game.repair"
+            "game.install" | "game.update" | "game.repair" | "versions.switch"
         ) {
             line::leave(place.item);
             continue;

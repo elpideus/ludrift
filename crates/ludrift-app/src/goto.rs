@@ -2,6 +2,7 @@
 //! button that opens Settings on that setting (shown, and lit for a moment). Anything in the window
 //! can ask ([`open`]); the shell does it.
 
+use crate::controls;
 use crate::i18n::t;
 use crate::prefs_panel::Tab;
 use crate::shell::Shell;
@@ -99,7 +100,7 @@ pub fn open(to: Goto, window: &mut Window, cx: &mut App) {
 
 /// A small button that goes there.
 pub fn button(id: impl Into<gpui_kit::ElementId>, to: Goto) -> Button {
-    Button::new(id)
+    controls::button(id)
         .small()
         .outline()
         .icon(Icon::new(gpui_kit::assets::IconName::Settings))

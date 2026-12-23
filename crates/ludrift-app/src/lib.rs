@@ -14,11 +14,17 @@
 //! - [`help`]: settings' rows, cards, tabs and explanations (tips and the (i)).
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
-//! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
+//! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`
+//!   ([`game_page`]), with presets and profiles over them ([`game_presets`]).
+//! - [`game_tabs`]: the tabs there that aren't settings: [`game_general`] ([`ways`], [`game_program`],
+//!   [`play_times`], [`game_info`]), [`pictures`], [`versions`] and [`game_files`] ([`backups`]).
+//! - [`game_about`]: the game that window is about, as the library has it.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
 //! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
 //! - [`add_game`]: adding your own game, from its program or its installer.
-//! - [`ways`]: the ways a game can be started.
+//! - [`controls`]: buttons, switches and lines of text, as the whole window has them.
+//! - [`fade`]: how things arrive: shapes while something loads, pictures that fade in.
+//! - [`shapes`]: the shapes of a game page's cards while they load.
 //! - [`drag`]: moving floating panels by their header.
 //! - [`jobs`]: long jobs and their progress, from the engine's `.progress` events.
 //! - [`libraries`]: which library a game goes to, when there's a choice.
@@ -39,14 +45,23 @@ pub mod asks;
 pub mod assets;
 pub mod backups;
 pub mod clips;
+pub mod controls;
 pub mod data;
 pub mod downloads;
 pub mod downloads_view;
 pub mod drag;
+pub mod fade;
 pub mod float;
+pub mod game_about;
 pub mod game_cards;
+pub mod game_files;
+pub mod game_general;
 pub mod game_info;
+pub mod game_page;
+pub mod game_presets;
+pub mod game_program;
 pub mod game_settings;
+pub mod game_tabs;
 pub mod goto;
 pub mod help;
 pub mod i18n;
@@ -63,8 +78,10 @@ pub mod pages;
 pub mod palette;
 pub mod panel_window;
 pub mod panels;
+pub mod picture_filters;
 pub mod pictures;
 pub mod play;
+pub mod play_times;
 pub mod prefs_panel;
 pub mod proton;
 pub mod proton_builds;
@@ -72,6 +89,7 @@ pub mod proton_picker;
 pub mod remote;
 pub mod rich;
 pub mod setup;
+pub mod shapes;
 pub mod shell;
 pub mod store;
 pub mod store_game;
@@ -79,6 +97,7 @@ pub mod theme;
 pub mod tint;
 pub mod tray;
 pub mod updates;
+pub mod versions;
 pub mod video;
 pub mod watch;
 pub mod ways;

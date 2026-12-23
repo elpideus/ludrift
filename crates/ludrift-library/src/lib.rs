@@ -7,6 +7,7 @@
 //! - [`db`]: the SQLite database and its schema.
 //! - [`queries`]: reading and changing it.
 //! - [`launch`]: starting games and tracking play sessions.
+//! - [`playtimes`]: how a game was played, and your edits of it.
 //! - [`model`]: what the actions take and return.
 
 pub mod art;
@@ -19,6 +20,7 @@ pub mod griddb;
 pub mod launch;
 pub mod model;
 pub mod own;
+pub mod playtimes;
 pub mod prefix;
 pub mod queries;
 pub mod report;
@@ -28,6 +30,7 @@ pub mod shared;
 mod sound;
 pub mod sync;
 pub mod umu;
+mod versions;
 pub mod ways;
 mod window;
 
@@ -821,16 +824,28 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.options",
-            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network).",
+            "Lists the pictures of a kind (cover, hero, logo, icon) to choose from for a game: SteamGridDB's, with your key (uses the network). With `page`, a page of them, how many match and whether there are more.",
             Safety::Reads,
-            |_, i: PictureKind| {
+            |_, i: griddb::Ask| {
                 let info = with_game(&i.game, queries::info)?;
                 let steam = info
                     .copies
                     .iter()
                     .find(|c| c.store == "steam")
                     .map(|c| c.store_id.clone());
-                griddb::pictures(&info.summary.name, steam.as_deref(), &i.kind).map_err(failed)
+                griddb::options(&info.summary.name, steam.as_deref(), &i)
+                    .map(|page| griddb::Answer::of(page, &i))
+                    .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.shown",
+            "Shows where each of a game's pictures (cover, hero, logo, icon) comes from now: picked by hand, SteamGridDB or a store.",
+            Safety::Reads,
+            |_, g: GameRef| {
+                with_game(&g.game, |conn, id| {
+                    griddb::shown(conn, id, &queries::info(conn, id)?.summary.art)
+                })
             },
         ));
         r.action(action(
@@ -1176,6 +1191,7 @@ impl Module for LibraryModule {
                 care::work(cx, id, g.store.as_deref(), care::Work::Repair, None).map_err(failed)
             },
         ));
+        versions::register(r);
         r.action(action(
             "game.move",
             "Moves an installed game to another of Ludrift's libraries (copied, checked, then removed from the old place).",
@@ -1290,7 +1306,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.cancel",
-            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there (game.discard deletes it). With discard, what an install downloaded is deleted.",
+            "Stops installing, updating or repairing a game, or changing its version. What was downloaded stays: doing it again goes on from there (game.discard deletes it). With discard, what an install or a change of version downloaded is deleted.",
             Safety::Changes,
             |_, g: CancelInput| {
                 let (id, name) = with_game(&g.game, |conn, id| {
@@ -1302,7 +1318,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.work",
-            "What is being done to a game's files now: install, update, repair, move, uninstall (null: nothing), and whether an installer of your own does it.",
+            "What is being done to a game's files now: install, update, repair, switch (another version), move, uninstall (null: nothing), and whether an installer of your own does it.",
             Safety::Reads,
             |_, g: GameRef| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
@@ -1411,6 +1427,7 @@ impl Module for LibraryModule {
             Safety::Changes,
             |cx, i: NoteInput| set_field(cx, &i.game, || Field::Notes(i.notes)),
         ));
+        playtimes::register(r);
         r.action(action(
             "game.favorite",
             "Marks a game as a favourite (on=false to unmark).",

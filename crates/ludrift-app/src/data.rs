@@ -42,6 +42,8 @@ pub struct Game {
     pub status: String,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub hidden: bool,
     pub rating: Option<u8>,
     #[serde(default)]
     pub art: Art,
@@ -78,7 +80,7 @@ impl Menu {
     }
 }
 
-/// Everything about the selected game (`game.info`).
+/// Everything about a game (`game.info`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct GameInfo {
     #[serde(flatten)]
@@ -128,6 +130,40 @@ impl GameInfo {
                 .preferred_store
                 .as_deref()
                 .is_some_and(|p| p != "custom" && installed(p))
+    }
+
+    /// Ludrift looks after its files: it checks, moves and updates them.
+    pub fn cared_for(&self) -> bool {
+        self.copies
+            .iter()
+            .any(|c| c.installed && matches!(c.store.as_str(), "steam" | "epic" | "gog"))
+    }
+
+    /// Ludrift can delete its files: it only does what it put there itself.
+    pub fn can_uninstall(&self) -> bool {
+        self.game.installed
+            && match &self.own {
+                Some(o) => self.cared_for() || o.folder.is_some(),
+                None => true,
+            }
+    }
+
+    /// It can leave the library. One Ludrift installed is uninstalled first: its files would be left
+    /// with no one's name.
+    pub fn can_remove(&self) -> bool {
+        self.own.as_ref().is_some_and(|o| o.folder.is_none())
+    }
+
+    /// The folder it's installed in. (An uninstalled copy keeps the path it had.)
+    pub fn folder(&self) -> Option<&str> {
+        let here = self.copies.iter().filter(|c| c.installed);
+        here.filter_map(|c| c.install_dir.as_deref()).next()
+    }
+
+    /// Its id on a store.
+    pub fn id_on(&self, store: &str) -> Option<&str> {
+        let copy = self.copies.iter().find(|c| c.store == store)?;
+        Some(&copy.store_id)
     }
 
     /// In no store: without your own copy it isn't in the library.
@@ -242,8 +278,12 @@ const STORE_ORDER: [&str; 5] = ["steam", "epic", "gog", "twintail", "custom"];
 /// The library as the window sees it.
 pub struct Library {
     engine: Arc<Engine>,
-    /// Every game `library.list` returned, sorted by name.
+    /// Every game `library.list` returned, sorted by name; not the hidden ones.
     pub games: Vec<Game>,
+    /// The hidden ones: a search finds them, nothing else shows them.
+    pub hidden: Vec<Game>,
+    /// How many times they were listed: more since, and something of a game may have changed.
+    pub listed: u64,
     /// Still loading the first time.
     pub loading: bool,
     /// How many times the stores are being asked for their games now (`library.checking`): the
@@ -349,13 +389,21 @@ pub struct Library {
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
     pub tints: HashMap<String, Option<u32>>,
-    /// Web pictures fetched into the cache: their file by address.
-    pub fetched: HashMap<String, String>,
+    /// What's being asked for about each game, of what has no place of its own to say so.
+    pub coming: HashSet<(i64, Part)>,
     /// The Store's game whose page is shown (its stand-in id, see [`store_id`], and its name): the
     /// game page's parts draw it as they draw a game of the library.
     pub store_game: Option<(i64, String)>,
     /// What helps decide on buying a game, by game.
     pub buying: Buying,
+}
+
+/// A part of a game's page that loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Details,
+    News,
+    Reviews,
 }
 
 /// Something asked for: `None` while it comes.
@@ -442,6 +490,8 @@ impl Library {
         let library = Library {
             engine,
             games: Vec::new(),
+            hidden: Vec::new(),
+            listed: 0,
             loading: true,
             checking: 0,
             error: None,
@@ -496,7 +546,7 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
-            fetched: HashMap::new(),
+            coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
         };
@@ -587,6 +637,8 @@ impl Library {
         Library {
             engine,
             games: Vec::new(),
+            hidden: Vec::new(),
+            listed: 0,
             loading: false,
             checking: 0,
             error: None,
@@ -641,7 +693,7 @@ impl Library {
             folded: false,
             fetching: HashSet::new(),
             tints: HashMap::new(),
-            fetched: HashMap::new(),
+            coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
         }
@@ -670,6 +722,7 @@ impl Library {
             self.reviews.insert(id, Vec::new());
             self.review_cursor.remove(&id);
             self.review_open.clear();
+            self.coming.insert((id, Part::Reviews));
         }
         let mut input = serde_json::to_value(&q).unwrap_or_default();
         input["game"] = Value::String(reference(id));
@@ -683,6 +736,7 @@ impl Library {
                 if this.review_query != asked {
                     return;
                 }
+                this.coming.remove(&(id, Part::Reviews));
                 let page = match result {
                     Ok(page) => {
                         this.review_error.remove(&id);
@@ -750,18 +804,17 @@ impl Library {
         );
         self.call(
             "library.list",
-            Value::Null,
+            serde_json::json!({ "include_hidden": true }),
             cx,
             |this, result: Result<Vec<Game>, String>, cx| {
                 this.loading = false;
                 match result {
                     Ok(games) => {
-                        this.games = games;
+                        this.listed += 1;
+                        (this.hidden, this.games) = games.into_iter().partition(|g| g.hidden);
                         this.error = None;
                         // keep the selection when the game is still there, else pick the most recently played
-                        let keep = this
-                            .selected
-                            .filter(|id| this.games.iter().any(|g| g.id == *id));
+                        let keep = this.selected.filter(|id| this.game(*id).is_some());
                         let pick = keep.or_else(|| {
                             this.games
                                 .iter()
@@ -786,9 +839,11 @@ impl Library {
             .split_whitespace()
             .map(str::to_string)
             .collect();
+        let hidden = self.hidden.iter().filter(|_| !words.is_empty());
         let mut list: Vec<&Game> = self
             .games
             .iter()
+            .chain(hidden)
             .filter(|g| !self.installed_only || g.installed)
             .filter(|g| !self.favorites_only || g.favorite)
             .filter(|g| {
@@ -862,12 +917,11 @@ impl Library {
     }
 
     pub fn game(&self, id: i64) -> Option<&Game> {
-        self.games.iter().find(|g| g.id == id)
+        self.games.iter().chain(&self.hidden).find(|g| g.id == id)
     }
 
     pub fn selected_game(&self) -> Option<&Game> {
-        self.selected
-            .and_then(|id| self.games.iter().find(|g| g.id == id))
+        self.selected.and_then(|id| self.game(id))
     }
 
     /// Selects a game and loads its info, then its store details (once per game).
@@ -911,6 +965,15 @@ impl Library {
         );
         self.ask_leftover(id, cx);
         self.load_page(id, cx);
+    }
+
+    /// Shows a game whose info is known already: what's asked about it next (uninstall it? move it
+    /// where?) needn't wait.
+    pub fn select_known(&mut self, info: GameInfo, cx: &mut Context<Self>) {
+        if self.selected != Some(info.game.id) || self.info.is_none() {
+            self.select(info.game.id, cx);
+            self.info = Some(info);
+        }
     }
 
     /// Asks what a stopped install left of a game that isn't installed.
@@ -990,6 +1053,7 @@ impl Library {
         }
         if let std::collections::hash_map::Entry::Vacant(e) = self.news.entry(id) {
             e.insert(Vec::new());
+            self.coming.insert((id, Part::News));
             // whole posts: read in the window
             let mut input = game.clone();
             input["body"] = serde_json::json!(true);
@@ -998,6 +1062,7 @@ impl Library {
                 input,
                 cx,
                 move |this, result: Result<Vec<News>, String>, _| {
+                    this.coming.remove(&(id, Part::News));
                     this.news.insert(id, result.unwrap_or_default());
                 },
             );
@@ -1029,11 +1094,13 @@ impl Library {
             );
         }
         if !self.details.contains_key(&id) {
+            self.coming.insert((id, Part::Details));
             self.call(
                 "game.details",
                 game.clone(),
                 cx,
                 move |this, result: Result<Option<GameDetails>, String>, cx| {
+                    this.coming.remove(&(id, Part::Details));
                     this.details.insert(id, result.ok().flatten());
                     this.want_trailers(id, cx);
                 },
@@ -1334,8 +1401,6 @@ impl Library {
         );
     }
 
-    /// Fetches web pictures that are on screen (Epic's and GOG's art) into Ludrift's cache, then
-    /// shows the local copies. Each address is asked once.
     /// How many media items the selected game has (trailers, then screenshots).
     pub fn media_count(&self) -> usize {
         self.current()
@@ -1426,6 +1491,8 @@ impl Library {
         .detach();
     }
 
+    /// Fetches the web pictures of games on screen (Epic's and GOG's art) into Ludrift's cache, then
+    /// shows the local copies. Each address is asked once.
     pub fn want_art(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         #[derive(Deserialize)]
         struct Fetched {
@@ -1442,7 +1509,6 @@ impl Library {
                 cx,
                 move |this, result: Result<Fetched, String>, _| {
                     let Ok(f) = result else { return };
-                    this.fetched.insert(url.clone(), f.path.clone());
                     let swap = |a: &mut Option<String>| {
                         if a.as_deref() == Some(url.as_str()) {
                             *a = Some(f.path.clone());
@@ -1451,22 +1517,13 @@ impl Library {
                     for g in this
                         .games
                         .iter_mut()
+                        .chain(this.hidden.iter_mut())
                         .chain(this.info.iter_mut().map(|i| &mut i.game))
                     {
                         swap(&mut g.art.cover);
                         swap(&mut g.art.hero);
                         swap(&mut g.art.logo);
                         swap(&mut g.art.icon);
-                    }
-                    for d in this.details.values_mut().flatten() {
-                        for shot in &mut d.screenshots {
-                            if shot == &url {
-                                *shot = f.path.clone();
-                            }
-                        }
-                        for trailer in &mut d.trailers {
-                            swap(&mut trailer.thumbnail);
-                        }
                     }
                 },
             );
@@ -1540,48 +1597,6 @@ impl Library {
                     this.ask_leftover(id, cx);
                 }
                 this.reload(false, cx);
-            },
-        );
-    }
-
-    /// Puts a game in the desktop's application menu, or takes it out.
-    pub fn set_in_menu(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
-        let action = if on {
-            "shortcuts.add"
-        } else {
-            "shortcuts.remove"
-        };
-        let game = serde_json::json!({ "game": format!("#{id}") });
-        self.call(
-            action,
-            game,
-            cx,
-            move |this, result: Result<Value, String>, _| {
-                this.notice = Some(match result {
-                    Ok(_) if on => t("data-in-menu").into(),
-                    Ok(_) => t("data-out-of-menu").into(),
-                    Err(e) => e,
-                });
-            },
-        );
-    }
-
-    /// Opens the game's Wine prefix folder, when it has one.
-    pub fn open_prefix(&mut self, id: i64, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        struct Prefix {
-            path: String,
-            exists: bool,
-        }
-        let game = serde_json::json!({ "game": format!("#{id}") });
-        self.call(
-            "prefix.info",
-            game,
-            cx,
-            |this, result: Result<Prefix, String>, _| match result {
-                Ok(p) if p.exists => crate::pages::open(&p.path),
-                Ok(_) => this.notice = Some(t("data-no-prefix").into()),
-                Err(e) => this.notice = Some(e),
             },
         );
     }
@@ -1776,7 +1791,12 @@ pub fn store_label(id: &str) -> String {
 fn waits(action: &str) -> bool {
     matches!(
         action,
-        "game.install" | "game.update" | "game.repair" | "game.move" | "game.uninstall"
+        "game.install"
+            | "game.update"
+            | "game.repair"
+            | "versions.switch"
+            | "game.move"
+            | "game.uninstall"
     )
 }
 
@@ -1908,6 +1928,16 @@ pub struct VerdictHardware {
     pub memory_gib: Option<f64>,
     pub gpu: Option<String>,
     pub vram_gib: Option<f64>,
+    /// Each library's free space.
+    pub libraries: Vec<Room>,
+}
+
+/// One library, and how much fits in it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    pub folder: String,
+    pub free_gib: f64,
 }
 
 /// One level of a game's requirements, as read from the store's text.
@@ -2010,7 +2040,25 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// A Unix time as a date: "13 Nov 2026".
+/// A Unix time as the clock here shows it: "13 Nov 2026, 21:10". Midnight is a day alone: a day was
+/// typed, with no time.
+pub fn when(secs: i64) -> String {
+    let at = ludrift_core::local::of(secs);
+    let day = day_words(at.day.into(), at.month.into(), at.year.into());
+    if (at.hour, at.minute) == (0, 0) {
+        return day;
+    }
+    let time = format!("{:02}:{:02}", at.hour, at.minute);
+    tf("data-when", &[("day", day.into()), ("time", time.into())])
+}
+
+/// The day of a Unix time, by the clock here: when something was done on this computer.
+pub fn day(secs: i64) -> String {
+    let at = ludrift_core::local::of(secs);
+    day_words(at.day.into(), at.month.into(), at.year.into())
+}
+
+/// A Unix time as a date, by the clock in Greenwich, as stores tell their dates: "13 Nov 2026".
 pub fn date(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
@@ -2023,6 +2071,10 @@ pub fn date(secs: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
+    day_words(day, month, year)
+}
+
+fn day_words(day: i64, month: i64, year: i64) -> String {
     tf(
         "data-date",
         &[
@@ -2087,6 +2139,10 @@ mod tests {
         assert_eq!(count(686_177), "686,177");
         assert_eq!(count(12), "12");
         assert_eq!(date(1_796_938_342), "10 Dec 2026");
+        // by the clock here: its midnight and the last minute before it are two days
+        let midnight = ludrift_core::local::parse("2026-12-10").unwrap();
+        assert_eq!(day(midnight), "10 Dec 2026");
+        assert_eq!(day(midnight - 60), "9 Dec 2026");
     }
 
     #[test]

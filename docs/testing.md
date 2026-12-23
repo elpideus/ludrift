@@ -20,11 +20,16 @@ the PC.
 The shot tool reads the real library; point `LUDRIFT_LIBRARY` at a scratch database and
 `LUDRIFT_CONFIG_DIR` at a scratch folder to keep your own files out of it. `game` opens the selected
 game's settings panel (with `pretend`, the selected pretend game is an Epic game, so it opens there
-too), `palette` the Ctrl+K palette, `ai` an AI request waiting for approval.
+too), `palette` the Ctrl+K palette, `ai` an AI request waiting for approval. `SHOT_TAB=files` opens
+those settings at a tab (`general`, `pictures`, `versions`, `files`, `compat`, `graphics`, `display`,
+`changed`); `own` makes the pretend game one of your own, `leftover` one that isn't installed.
+`SHOT_POPPED=game` (or `settings`, `downloads`, `alerts`) draws the panel in a window of its own, and
+`SHOT_LOADING=1` leaves what the game's page and settings ask for on its way.
 `SHOT_WAIT=seconds` lets the network answer longer before the picture (the Store, a game's news and
 prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click,
 `SHOT_THEN_SCROLL` after it, and `SHOT_THEN_CLICK=x,y` clicks again once the first click has had its
-answer (`SHOT_LAST_CLICK=x,y` once more: on an item of the menu that opened). `speeds` pretends a
+answer (`SHOT_LAST_CLICK=x,y` once more: on an item of the menu that opened, or in the panel's own
+window with `SHOT_POPPED`). `speeds` pretends a
 minute of a game's download, for the graph in Downloads. The windows over the page (Settings, a game's
 settings, Downloads, Alerts, Stats) open where `window.toml` in `LUDRIFT_CONFIG_DIR` keeps them, so a
 picture of a small or maximized one starts with writing that:
@@ -32,7 +37,10 @@ picture of a small or maximized one starts with writing that:
 `SHOT_SIZE=WxH` draws a window of that size. `SHOT_HOVER=x,y` rests the pointer there before the
 click (for what shows on hover, as the media's arrows); `media` (with `pretend`) gives the selected
 pretend game three pictures, and `leftover` makes it a game that isn't installed, with 21 GB a
-stopped install left; `cancelling` asks "Stop installing?" for it. A bar that sticks once scrolled (Play, Buy) doesn't show
+stopped install left; `cancelling` asks "Stop installing?" for it. `SHOT_DIALOG=pictures` opens the
+Pictures tab of a game's settings: with `pretend`, on painted ones that need no network and no
+key (`pictures-loading`, `-none`, `-no-key` and `-failed` draw what stands for them), else on the
+selected game's own. A bar that sticks once scrolled (Play, Buy) doesn't show
 in a picture: the tool doesn't draw again after scrolling.
 The shot tool sets `LUDRIFT_SILENT`, which makes every video silent: a trailer clicked in a picture
 plays without sound.

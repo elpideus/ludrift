@@ -34,25 +34,15 @@ fn scalar(v: &Value) -> Option<String> {
 }
 
 /// Fields holding Unix times, shown as local dates.
-const TIME_FIELDS: &[&str] = &["last_played", "added", "started", "ended"];
-
-/// A Unix time as a local date and time: `2026-12-10 14:12`.
-fn local_time(secs: i64) -> String {
-    let t = secs as libc::time_t;
-    // SAFETY: localtime_r fills the zeroed struct we own; both pointers are valid for the call
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
-        return secs.to_string();
-    }
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min
-    )
-}
+const TIME_FIELDS: &[&str] = &[
+    "first_played",
+    "last_played",
+    "added",
+    "started",
+    "ended",
+    "was_started",
+    "was_ended",
+];
 
 fn human(v: &Value, indent: usize, out: &mut String) {
     let pad = " ".repeat(indent);
@@ -63,7 +53,7 @@ fn human(v: &Value, indent: usize, out: &mut String) {
                 if TIME_FIELDS.contains(&k.as_str())
                     && let Some(secs) = val.as_i64()
                 {
-                    out.push_str(&format!("{pad}{key}: {}\n", local_time(secs)));
+                    out.push_str(&format!("{pad}{key}: {}\n", ludrift_core::local::of(secs)));
                     continue;
                 }
                 match scalar(val) {

@@ -1,13 +1,23 @@
-//! A game's settings, in a window over its page (never a page of its own: your round 1 answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
-//! and every change goes through `settings set` and `settings reset` like theirs.
+//! A game's settings, in a window over its page or on its own. First what isn't a setting of how it
+//! runs: how it starts and was played, its pictures, versions and files ([`crate::game_tabs`]). Then
+//! the engine's settings, built from `settings view`: exactly what the terminal and AI assistants
+//! see, and every change goes through `settings set` and `settings reset` like theirs. The search
+//! looks through all of it.
 
 use crate::controls;
-use crate::data::{self, GameInfo};
+use crate::data::{self, GameInfo, Library};
+use crate::fade;
 use crate::float;
+use crate::game_about::{self, About, Fresh, Part};
+use crate::game_page::{
+    Choice, GroupInfo, Setting, SettingsPage, maker_of_card, same, sections, setting_words, text_of,
+};
+use crate::game_presets::PresetAsk;
+use crate::game_tabs::{self, Tab, Tabs};
 use crate::help::{self, Label, Maker};
 use crate::i18n::{t, tf};
 use crate::proton_picker::{Offer, Picked, ProtonPicker};
-use crate::shell::Panel;
+use crate::shell::{Panel, Shell};
 use crate::theme;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -19,7 +29,6 @@ use gpui_kit::{
     div, prelude::*, px,
 };
 use ludrift_core::Engine;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -30,239 +39,31 @@ const TEXT_WIDTH: f32 = 180.;
 const LABEL_MIN: f32 = 240.;
 const LABEL_MIN_NARROW: f32 = 140.;
 
-// What `settings view` returns: the fields the panel needs.
+/// The id of the tab that shows only what differs from Ludrift's defaults.
+const CHANGED: &str = "changed";
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct SettingsPage {
-    pub name: String,
-    pub key: Option<String>,
-    pub profile: Option<String>,
-    #[serde(default)]
-    pub profile_name: Option<String>,
-    #[serde(default)]
-    pub profile_version: Option<u32>,
-    /// The Proton the profile's suggestions were tried with.
-    #[serde(default)]
-    pub proton: Option<String>,
-    /// A newer version of the profile, waiting.
-    #[serde(default)]
-    pub update: Option<ProfileUpdate>,
-    /// An update was taken lately: Undo puts the profile before it back.
-    #[serde(default)]
-    pub undo_update: bool,
-    #[serde(default)]
-    pub presets: Vec<PresetInfo>,
-    /// The Proton build the game names that isn't on this PC (fetched before it starts).
-    #[serde(default)]
-    pub missing_build: Option<String>,
-    #[serde(default)]
-    pub notes: Vec<String>,
-    pub preset: Option<String>,
-    #[serde(default)]
-    pub groups: Vec<GroupInfo>,
-    #[serde(default)]
-    pub settings: Vec<Setting>,
-}
-
-/// What's asked under the Preset button.
-enum PresetAsk {
-    /// A name: for a new preset of the game's settings, or for this one (renamed).
-    Name {
-        input: Entity<InputState>,
-        rename: Option<String>,
-    },
-    /// Whether to delete this one.
-    Delete(String),
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct PresetInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub help: String,
-    /// offered by the game's community profile
-    #[serde(default)]
-    pub profile: bool,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct ProfileUpdate {
-    pub version: u32,
-    /// What it changes (`profile::Change`, tagged by `type`).
-    #[serde(default)]
-    pub changes: Vec<Value>,
-}
-
-/// A profile made from the game's settings (`profiles draft`).
-#[derive(Clone, Debug, Deserialize)]
-struct Draft {
-    id: String,
-    text: String,
-    submit: String,
-}
-
-/// What Share does with the game's settings as a profile.
-#[derive(Clone, Copy, PartialEq)]
-enum Share {
-    Copy,
-    Save,
-    Submit,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct GroupInfo {
-    pub id: String,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Source {
-    pub kind: String,
-    pub preset: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Choice {
-    pub value: Value,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Suggestion {
-    pub value: Value,
-    pub why: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Setting {
-    pub key: String,
-    pub label: String,
-    #[serde(default)]
-    pub help: String,
-    pub group: String,
-    /// The heading it's under in its group.
-    #[serde(default)]
-    pub section: String,
-    /// It only does something on this maker's graphics cards (nvidia, amd).
-    #[serde(default)]
-    pub maker: Option<String>,
-    /// toggle, choice, number, text or resolution
-    pub kind: String,
-    pub value: Value,
-    pub source: Source,
-    pub own: Option<Value>,
-    pub applies: bool,
-    pub suggestion: Option<Suggestion>,
-    /// The value is the one the community profile suggests: its reason.
-    #[serde(default)]
-    pub suggested_why: Option<String>,
-    #[serde(default)]
-    pub choices: Vec<Choice>,
-    /// A value that isn't one of the choices can be typed.
-    #[serde(default)]
-    pub editable: bool,
-    /// What it needs to do anything (`gamescope`, `mouse=dpi`).
-    #[serde(default)]
-    pub when: Option<String>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub step: Option<f64>,
-    pub unit: Option<String>,
-    pub placeholder: Option<String>,
-    #[serde(default)]
-    pub mono: bool,
-}
-
-impl Setting {
-    /// A value as the panel shows it: the choice's label, or the value itself.
-    fn show(&self, value: &Value) -> String {
-        if let Some(c) = self.choices.iter().find(|c| same(&c.value, value)) {
-            return c.label.clone();
-        }
-        match value {
-            Value::Bool(true) => t("game-settings-on").into(),
-            Value::Bool(false) => t("game-settings-off").into(),
-            Value::String(s) if s.is_empty() => t("game-settings-none").into(),
-            Value::String(s) => s.clone(),
-            Value::Number(n) => match &self.unit {
-                Some(u) => format!("{n} {u}"),
-                None => n.to_string(),
-            },
-            other => other.to_string(),
-        }
-    }
-
-    /// Whether its value is one that was typed, not one of its choices.
-    fn typed(&self) -> bool {
-        self.editable && !self.choices.iter().any(|c| same(&c.value, &self.value))
-    }
-
-    /// The settings and facts it needs.
-    fn needs(&self) -> impl Iterator<Item = &str> {
-        self.when
-            .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(|c| {
-                let c = c.trim().trim_start_matches('!');
-                c.split(['=', '!', '<', '>']).next().unwrap_or_default()
-            })
-    }
-
-    /// A typed text as its value: a number where its choices are numbers.
-    fn value_of(&self, text: &str) -> Option<Value> {
-        if !self.choices.iter().any(|c| c.value.is_number()) {
-            return Some(Value::String(text.to_string()));
-        }
-        let n: f64 = text.trim().replace(',', ".").parse().ok()?;
-        if !n.is_finite() || n < 0. {
-            return None;
-        }
-        Some(if n.fract() == 0. {
-            json!(n as i64)
-        } else {
-            json!(n)
-        })
-    }
-}
-
-/// Two values are the same setting value (1 and 1.0 are).
-fn same(a: &Value, b: &Value) -> bool {
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) => (x - y).abs() < 1e-9,
-        _ => a == b,
-    }
-}
-
-fn text_of(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
-/// The settings panel of one game.
+/// The settings window of one game.
 pub struct GameSettings {
-    engine: Arc<Engine>,
-    /// Which game, as the settings actions take it.
-    which: Value,
-    name: String,
-    page: Option<SettingsPage>,
-    error: Option<String>,
+    pub(crate) engine: Arc<Engine>,
+    /// The game itself, as the library has it.
+    about: Entity<About>,
+    /// The tabs that aren't the engine's groups.
+    tabs: Tabs,
+    /// Which game, as the settings actions take it (null: its copies aren't known yet).
+    pub(crate) which: Value,
+    pub(crate) name: String,
+    pub(crate) page: Option<SettingsPage>,
+    pub(crate) error: Option<String>,
     /// A change is on its way.
-    saving: bool,
+    pub(crate) saving: bool,
     /// The text boxes, by setting, with the value last put in each.
     texts: HashMap<String, (Entity<InputState>, String)>,
     /// The settings whose value is being typed though they have choices ("Custom…" was picked).
     typing: BTreeSet<String>,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
-    /// Only what differs from Ludrift's defaults (the Changed tab).
-    changed_only: bool,
-    /// The group whose tab is shown (else the first).
-    tab: Option<String>,
+    /// The tab shown, by its id: one of [`Tab`]'s, a group of settings, or [`CHANGED`].
+    tab: String,
     /// The search box (made on the first draw: an input needs the window), and what's in it.
     search: Option<Entity<InputState>>,
     query: String,
@@ -273,14 +74,53 @@ pub struct GameSettings {
     /// The least room a setting's name gets now.
     label_width: f32,
     /// What the last Share, preset or update did.
-    note: Option<SharedString>,
+    pub(crate) note: Option<SharedString>,
     /// A preset's name, or whether to delete it, while it's asked.
-    asking: Option<PresetAsk>,
+    pub(crate) asking: Option<PresetAsk>,
     /// The Proton build being fetched for the game.
-    fetching: Option<String>,
+    pub(crate) fetching: Option<String>,
     /// Picks its Proton build.
     proton: Entity<ProtonPicker>,
-    _subscriptions: Vec<Subscription>,
+    pub(crate) _subscriptions: Vec<Subscription>,
+}
+
+/// Which tab is shown.
+#[derive(Clone, Debug, PartialEq)]
+enum At {
+    Own(Tab),
+    Group(String),
+    Changed,
+    /// One of the engine's, which hasn't told its groups yet.
+    Coming,
+}
+
+/// Which tab to show for the one wanted: a tab the game hasn't got is General.
+fn at(wanted: &str, own: &[Tab], groups: &[GroupInfo], coming: bool) -> At {
+    match Tab::of(wanted) {
+        Some(tab) if own.contains(&tab) => At::Own(tab),
+        Some(_) => At::Own(Tab::General),
+        None if coming => At::Coming,
+        None if wanted == CHANGED && !groups.is_empty() => At::Changed,
+        None if groups.iter().any(|g| g.id == wanted) => At::Group(wanted.to_string()),
+        None => At::Own(Tab::General),
+    }
+}
+
+/// A game as the settings actions take it. A Steam game by its app id, a game Ludrift starts itself by
+/// its store and id: its settings file is made on the first change.
+fn which(info: &GameInfo) -> Value {
+    let name = &info.game.name;
+    let steam = info.id_on("steam").and_then(|id| id.parse::<u64>().ok());
+    match (steam, info.copies.first()) {
+        (Some(id), _) => json!({ "steam_id": id, "name": name }),
+        (None, Some(c)) => json!({
+            "store": c.store,
+            "store_id": c.store_id,
+            "name": name,
+            "dir": c.install_dir,
+        }),
+        (None, None) => json!({ "game": name }),
+    }
 }
 
 impl EventEmitter<DismissEvent> for GameSettings {}
@@ -352,37 +192,30 @@ impl GameSettings {
             .into_any_element()
     }
 
-    /// Opens the settings of a game, as `game.info` describes it.
-    pub fn new(engine: Arc<Engine>, info: &GameInfo, cx: &mut Context<Self>) -> GameSettings {
-        let name = info.game.name.clone();
-        // a Steam game is found by its app id (its settings file is made on the first change);
-        // other games by name
-        // a Steam game by its app id; a game Ludrift starts itself by its store and id (its
-        // settings file is made on the first change, either way)
-        let steam = info
-            .copies
-            .iter()
-            .find(|c| c.store == "steam")
-            .and_then(|c| c.store_id.parse::<u64>().ok());
-        let which = match (steam, info.copies.first()) {
-            (Some(id), _) => json!({ "steam_id": id, "name": name }),
-            (None, Some(c)) => json!({
-                "store": c.store,
-                "store_id": c.store_id,
-                "name": name,
-                "dir": c.install_dir,
-            }),
-            (None, None) => json!({ "game": name }),
-        };
+    /// The settings of a game in the library: they open at once, and fill in as they're told.
+    pub fn new(
+        game: (i64, String),
+        library: &Entity<Library>,
+        shell: WeakEntity<Shell>,
+        cx: &mut Context<Self>,
+    ) -> GameSettings {
+        let engine = library.read(cx).engine().clone();
+        let name = game.1.clone();
+        let about = cx.new(|cx| About::new(game, library, shell, cx));
         let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), false, cx));
-        cx.subscribe(&proton, |this, _, Picked(name), cx| {
-            this.set("runtime", json!(name), cx)
-        })
-        .detach();
-        let panel = GameSettings {
+        let _subscriptions = vec![
+            cx.subscribe(&proton, |this, _, Picked(name), cx| {
+                this.set("runtime", json!(name), cx)
+            }),
+            cx.subscribe(&about, |this, _, _: &Fresh, cx| this.told(cx)),
+            cx.observe(&about, |_, _, cx| cx.notify()),
+        ];
+        let mut panel = GameSettings {
             proton,
             engine,
-            which,
+            tabs: Tabs::new(about.clone()),
+            about,
+            which: Value::Null,
             name,
             page: None,
             error: None,
@@ -390,8 +223,7 @@ impl GameSettings {
             texts: HashMap::new(),
             typing: BTreeSet::new(),
             popped: false,
-            changed_only: false,
-            tab: None,
+            tab: Tab::General.id().to_string(),
             search: None,
             query: String::new(),
             body: gpui_kit::ScrollHandle::new(),
@@ -400,13 +232,31 @@ impl GameSettings {
             note: None,
             asking: None,
             fetching: None,
-            _subscriptions: Vec::new(),
+            _subscriptions,
         };
-        panel.load("settings.view", panel.which.clone(), cx);
+        panel.told(cx);
         panel
     }
 
-    fn load(&self, action: &'static str, input: Value, cx: &mut Context<Self>) {
+    /// The library told about the game: its settings are asked for by its copies.
+    fn told(&mut self, cx: &mut Context<Self>) {
+        let about = self.about.read(cx);
+        if about.gone {
+            // (in a window of its own, drawing it closes it)
+            cx.emit(DismissEvent);
+            return;
+        }
+        self.name = about.name.clone();
+        let Some(which) = about.info.as_ref().map(which) else {
+            return;
+        };
+        if which != self.which {
+            self.which = which;
+            self.load("settings.view", self.which.clone(), cx);
+        }
+    }
+
+    pub(crate) fn load(&self, action: &'static str, input: Value, cx: &mut Context<Self>) {
         data::call(
             &self.engine,
             action,
@@ -425,7 +275,7 @@ impl GameSettings {
         );
     }
 
-    fn input(&self, extra: Value) -> Value {
+    pub(crate) fn input(&self, extra: Value) -> Value {
         let mut input = self.which.clone();
         if let (Some(map), Value::Object(more)) = (input.as_object_mut(), extra) {
             map.extend(more);
@@ -447,493 +297,13 @@ impl GameSettings {
     }
 
     /// Gives the game its own value for a setting.
-    fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+    pub(crate) fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         self.saving = true;
         let mut values = BTreeMap::new();
         values.insert(key.to_string(), value);
         let input = self.input(json!({ "values": values }));
         self.load("settings.set", input, cx);
         cx.notify();
-    }
-
-    /// Runs a presets action that answers with the game's page; `done` says what it did.
-    fn preset_action(
-        &mut self,
-        action: &'static str,
-        extra: Value,
-        done: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        self.saving = true;
-        self.note = None;
-        self.error = None;
-        data::call(
-            &self.engine,
-            action,
-            self.input(extra),
-            cx,
-            move |this: &mut GameSettings, r: Result<SettingsPage, String>, cx| {
-                this.saving = false;
-                match r {
-                    Ok(page) => {
-                        // a picked preset's Proton build comes at once: one click is all it takes
-                        let fetch = page
-                            .missing_build
-                            .clone()
-                            .filter(|_| action == "presets.pick");
-                        this.page = Some(page);
-                        this.asking = None;
-                        this.note = done.clone();
-                        if let Some(build) = fetch {
-                            this.fetch_build(build, cx);
-                        }
-                    }
-                    Err(e) => this.error = Some(e),
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    /// Fetches the Proton build the game names (its progress shows with the other jobs), then
-    /// shows the page again.
-    fn fetch_build(&mut self, build: String, cx: &mut Context<Self>) {
-        if self.fetching.is_some() {
-            return;
-        }
-        self.fetching = Some(build.clone());
-        self.error = None;
-        data::call(
-            &self.engine,
-            "runtimes.ensure",
-            json!({ "name": build }),
-            cx,
-            move |this: &mut GameSettings, r: Result<Value, String>, cx| {
-                this.fetching = None;
-                match r {
-                    Ok(got) => {
-                        this.note = Some(
-                            tf(
-                                "game-settings-build-ready",
-                                &[("build", build.as_str().into())],
-                            )
-                            .into(),
-                        );
-                        // asked for by its release tag, it may be listed under another name: the
-                        // game (its preset) names it so from now on
-                        match got["name"].as_str().filter(|n| *n != build) {
-                            Some(listed) => this.set("runtime", json!(listed), cx),
-                            None => this.load("settings.view", this.which.clone(), cx),
-                        }
-                    }
-                    Err(e) => this.error = Some(e),
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    /// Picks the preset this game uses (None: its own settings).
-    fn pick_preset(&mut self, preset: Option<String>, cx: &mut Context<Self>) {
-        self.asking = None;
-        self.preset_action("presets.pick", json!({ "preset": preset }), None, cx);
-    }
-
-    /// Asks a preset's name under the Preset button: a new one's, or this one's (`rename`).
-    fn ask_name(&mut self, rename: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.note = None;
-        self.error = None;
-        let name = rename
-            .as_deref()
-            .map(|id| self.preset_name(id))
-            .unwrap_or_default();
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("game-settings-preset-name"))
-                .default_value(name)
-        });
-        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.name_given(cx);
-            }
-        });
-        self._subscriptions.push(sub);
-        input.update(cx, |s, cx| s.focus(window, cx));
-        self.asking = Some(PresetAsk::Name { input, rename });
-        cx.notify();
-    }
-
-    /// The name was given: a new preset of the game's settings (the game picks it), or a new name.
-    fn name_given(&mut self, cx: &mut Context<Self>) {
-        let Some(PresetAsk::Name { input, rename }) = &self.asking else {
-            return;
-        };
-        let name = input.read(cx).value().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        match rename.clone() {
-            Some(id) => self.preset_action(
-                "presets.rename",
-                json!({ "preset": id, "preset_name": name }),
-                None,
-                cx,
-            ),
-            None => {
-                let done = tf(
-                    "game-settings-preset-saved",
-                    &[("preset", name.as_str().into())],
-                );
-                self.preset_action(
-                    "presets.save",
-                    json!({ "preset_name": name }),
-                    Some(done.into()),
-                    cx,
-                )
-            }
-        }
-    }
-
-    /// Deletes one of the game's presets (asked first).
-    fn delete_preset(&mut self, id: String, cx: &mut Context<Self>) {
-        let name = self.preset_name(&id);
-        let done = tf(
-            "game-settings-preset-deleted",
-            &[("preset", name.as_str().into())],
-        );
-        self.preset_action(
-            "presets.delete",
-            json!({ "preset": id }),
-            Some(done.into()),
-            cx,
-        );
-    }
-
-    /// The name of a preset the game can pick (its id if it's gone).
-    fn preset_name(&self, id: &str) -> String {
-        self.page
-            .as_ref()
-            .and_then(|p| p.presets.iter().find(|x| x.id == id))
-            .map_or_else(|| id.to_string(), |p| p.name.clone())
-    }
-
-    /// Takes the profile update that waits, or undoes the last one taken.
-    fn profile_update(&mut self, take: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.page.as_ref().and_then(|p| p.profile.clone()) else {
-            return;
-        };
-        self.saving = true;
-        self.note = None;
-        data::call(
-            &self.engine,
-            if take {
-                "profiles.take"
-            } else {
-                "profiles.undo"
-            },
-            json!({ "id": id }),
-            cx,
-            |this: &mut GameSettings, r: Result<Value, String>, cx| {
-                if let Err(e) = r {
-                    this.error = Some(e);
-                }
-                this.load("settings.view", this.which.clone(), cx);
-            },
-        );
-        cx.notify();
-    }
-
-    /// The game's settings as a profile: copied, saved to a file, or opened in the browser to
-    /// submit to the community's repository.
-    fn share(&mut self, how: Share, cx: &mut Context<Self>) {
-        self.note = None;
-        self.error = None;
-        data::call(
-            &self.engine,
-            "profiles.draft",
-            self.input(json!({})),
-            cx,
-            move |this: &mut GameSettings, r: Result<Draft, String>, cx| match r {
-                Err(e) => this.error = Some(e),
-                Ok(d) => match how {
-                    Share::Copy => {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(d.text));
-                        this.note = Some(t("game-settings-copied").into());
-                    }
-                    Share::Submit => {
-                        crate::pages::open(&d.submit);
-                        this.note = Some(t("game-settings-submitted").into());
-                    }
-                    Share::Save => this.save_as(&d.id, cx),
-                },
-            },
-        );
-        cx.notify();
-    }
-
-    /// Asks where to save the profile, then writes it there (`profiles export`).
-    fn save_as(&mut self, id: &str, cx: &mut Context<Self>) {
-        let home = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
-        let asked = cx.prompt_for_new_path(&home, Some(&format!("{id}.toml")));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(file))) = asked.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let file = file.display().to_string();
-                data::call(
-                    &this.engine,
-                    "profiles.export",
-                    this.input(json!({ "file": file })),
-                    cx,
-                    move |this: &mut GameSettings, r: Result<Value, String>, _| match r {
-                        Ok(_) => {
-                            this.note = Some(
-                                tf("game-settings-saved", &[("file", file.clone().into())]).into(),
-                            )
-                        }
-                        Err(e) => this.error = Some(e),
-                    },
-                );
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// One change a profile update makes, in words.
-    fn change_text(&self, c: &Value) -> String {
-        let s = |k: &str| c[k].as_str().unwrap_or_default().to_string();
-        let label = s("label");
-        match c["type"].as_str().unwrap_or_default() {
-            "new_setting" => tf("game-settings-change-new", &[("label", label.into())]),
-            "removed_setting" => tf(
-                "game-settings-change-removed",
-                &[("label", label.into()), ("why", s("why").into())],
-            ),
-            "suggestion" => {
-                let value = self
-                    .page
-                    .as_ref()
-                    .and_then(|p| p.settings.iter().find(|x| x.key == s("key")))
-                    .map(|x| x.show(&c["value"]))
-                    .unwrap_or_else(|| c["value"].to_string());
-                tf(
-                    "game-settings-change-suggests",
-                    &[
-                        ("label", label.into()),
-                        ("value", value.into()),
-                        ("why", s("why").into()),
-                    ],
-                )
-            }
-            "dropped_suggestion" => tf("game-settings-change-dropped", &[("label", label.into())]),
-            "new_choice" => tf(
-                "game-settings-change-choice",
-                &[("label", label.into()), ("choice", s("choice").into())],
-            ),
-            "new_preset" => tf("game-settings-change-preset", &[("name", s("name").into())]),
-            "notes" => t("game-settings-change-notes").into(),
-            "name" => tf("game-settings-change-name", &[("name", s("name").into())]),
-            _ => String::new(),
-        }
-    }
-
-    /// The row under the header: the preset this game uses, and Share.
-    fn tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let page = self.page.as_ref()?;
-        let label = page.preset.as_deref().map_or_else(
-            || t("game-settings-preset-none").to_string(),
-            |p| self.preset_name(p),
-        );
-        // the preset picked, when it's one of the game's own (a profile's is copied on picking)
-        let own = page
-            .preset
-            .clone()
-            .filter(|id| page.presets.iter().any(|p| &p.id == id && !p.profile));
-        let own_name = own.as_deref().map(|id| self.preset_name(id));
-        let entity = cx.entity().downgrade();
-        let presets = page.presets.clone();
-        let picked = page.preset.clone();
-        let picker = controls::button("game-settings-preset")
-            .outline()
-            .small()
-            .label(tf(
-                "game-settings-preset-button",
-                &[("preset", label.into())],
-            ))
-            .dropdown_menu(move |mut menu, _, _| {
-                let pick = |preset: Option<String>| {
-                    let entity = entity.clone();
-                    move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                        entity
-                            .update(cx, |p, cx| p.pick_preset(preset.clone(), cx))
-                            .ok();
-                    }
-                };
-                menu = menu.item(
-                    PopupMenuItem::new(t("game-settings-preset-none"))
-                        .checked(picked.is_none())
-                        .on_click(pick(None)),
-                );
-                for p in &presets {
-                    let label = if p.profile {
-                        tf(
-                            "game-settings-preset-profile",
-                            &[("preset", p.name.as_str().into())],
-                        )
-                    } else {
-                        p.name.clone()
-                    };
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(picked.as_deref() == Some(p.id.as_str()))
-                            .on_click(pick(Some(p.id.clone()))),
-                    );
-                }
-                menu = menu.separator();
-                let save = entity.clone();
-                menu = menu.item(PopupMenuItem::new(t("game-settings-preset-save")).on_click(
-                    move |_, window, cx| {
-                        save.update(cx, |p, cx| p.ask_name(None, window, cx)).ok();
-                    },
-                ));
-                if let (Some(id), Some(name)) = (&own, &own_name) {
-                    let (rename, id_r) = (entity.clone(), id.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(tf(
-                            "game-settings-preset-rename",
-                            &[("preset", name.as_str().into())],
-                        ))
-                        .on_click(move |_, window, cx| {
-                            rename
-                                .update(cx, |p, cx| p.ask_name(Some(id_r.clone()), window, cx))
-                                .ok();
-                        }),
-                    );
-                    let (delete, id_d) = (entity.clone(), id.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(tf(
-                            "game-settings-preset-delete",
-                            &[("preset", name.as_str().into())],
-                        ))
-                        .on_click(move |_, _, cx| {
-                            delete
-                                .update(cx, |p, cx| {
-                                    p.asking = Some(PresetAsk::Delete(id_d.clone()));
-                                    p.note = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                    );
-                }
-                menu
-            });
-        let picker = Some(picker);
-        let entity = cx.entity().downgrade();
-        let share = page.key.is_some().then(|| {
-            controls::button("game-settings-share")
-                .ghost()
-                .small()
-                .label(t("game-settings-share"))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (how, words) in [
-                        (Share::Copy, "game-settings-share-copy"),
-                        (Share::Save, "game-settings-share-save"),
-                        (Share::Submit, "game-settings-share-submit"),
-                    ] {
-                        let entity = entity.clone();
-                        menu = menu.item(PopupMenuItem::new(t(words)).on_click(move |_, _, cx| {
-                            entity.update(cx, |p, cx| p.share(how, cx)).ok();
-                        }));
-                    }
-                    menu
-                })
-        });
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .children(picker)
-                .child(div().flex_1())
-                .children(share)
-                .into_any_element(),
-        )
-    }
-
-    /// The card for a profile update that waits (with what it changes), or Undo after one.
-    fn update_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let page = self.page.as_ref()?;
-        if let Some(u) = &page.update {
-            let lines: Vec<String> = u
-                .changes
-                .iter()
-                .map(|c| self.change_text(c))
-                .filter(|l| !l.is_empty())
-                .collect();
-            return Some(
-                div()
-                    .mb_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tf(
-                                        "game-settings-update",
-                                        &[("version", u.version.into())],
-                                    )),
-                            )
-                            .child(
-                                controls::button("game-settings-update-take")
-                                    .small()
-                                    .label(t("game-settings-update-take"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.profile_update(true, cx)),
-                                    ),
-                            ),
-                    )
-                    .children(
-                        lines
-                            .into_iter()
-                            .map(|l| div().text_xs().text_color(theme::text_dim()).child(l)),
-                    )
-                    .into_any_element(),
-            );
-        }
-        page.undo_update.then(|| {
-            div()
-                .mb_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(div().flex_1().child(t("game-settings-updated")))
-                .child(
-                    controls::button("game-settings-update-undo")
-                        .ghost()
-                        .small()
-                        .label(t("game-settings-update-undo"))
-                        .on_click(cx.listener(|this, _, _, cx| this.profile_update(false, cx))),
-                )
-                .into_any_element()
-        })
     }
 
     /// Puts the settings back as they were before the last change.
@@ -1374,17 +744,16 @@ impl GameSettings {
 
     /// Opens at a tab, by its id (a new panel: nothing is searched for yet).
     pub fn open_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
-        self.changed_only = false;
-        self.tab = Some(tab.to_string());
+        self.tab = tab.to_string();
         cx.notify();
     }
 
-    /// Shows a group's tab (None: the Changed view), leaving the search.
-    fn show_tab(&mut self, tab: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.changed_only = tab.is_none();
-        if tab.is_some() {
-            self.tab = tab;
+    /// Shows a tab, leaving the search.
+    fn show_tab(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            self.body.set_offset(gpui_kit::point(px(0.), px(0.)));
         }
+        self.tab = tab.to_string();
         if !self.query.is_empty() {
             self.query.clear();
             if let Some(s) = &self.search {
@@ -1404,41 +773,6 @@ fn group_icon(id: &str) -> gpui_kit::assets::IconName {
         "display" => I::Monitor,
         _ => I::SlidersHorizontal,
     }
-}
-
-/// The words a search finds a setting by: its name, what it is, its choices, where it is, and the
-/// settings that only show once it's on.
-fn setting_words(s: &Setting, group: &str, all: &[Setting]) -> String {
-    let mut words = format!("{} {} {} {} {group}", s.label, s.help, s.key, s.section);
-    for c in &s.choices {
-        words.push(' ');
-        words.push_str(&c.label);
-    }
-    for under in all
-        .iter()
-        .filter(|o| !o.applies && o.needs().any(|k| k == s.key))
-    {
-        words.push(' ');
-        words.push_str(&under.label);
-    }
-    words
-}
-
-/// The settings under their headings, in order: a section's follow each other.
-fn sections(settings: Vec<Setting>) -> Vec<(String, Vec<Setting>)> {
-    let mut out: Vec<(String, Vec<Setting>)> = Vec::new();
-    for s in settings {
-        match out.last_mut() {
-            Some((title, list)) if *title == s.section => list.push(s),
-            _ => out.push((s.section.clone(), vec![s])),
-        }
-    }
-    out
-}
-
-/// Whose card a value of "Graphics card" names.
-fn maker_of_card(value: &Value) -> Option<Maker> {
-    Maker::of(value.as_str()?.split(':').next()?)
 }
 
 /// A choice in a setting's menu; a graphics card's, with its maker's logo.
@@ -1474,15 +808,21 @@ fn choice_item(
     })
 }
 
-impl Render for GameSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shape = help::shape(float::room(Panel::Game, self.popped, window, cx).0);
-        self.text_width = (help::column(shape.body) * 0.42).clamp(TEXT_WIDTH, 360.);
-        self.label_width = if shape.narrow {
-            LABEL_MIN_NARROW
-        } else {
-            LABEL_MIN
-        };
+/// What is looked for, or was changed: a line where there's none of it.
+fn none(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .pt_8()
+        .flex()
+        .justify_center()
+        .text_sm()
+        .text_color(theme::text_dim())
+        .child(text.into())
+        .into_any_element()
+}
+
+impl GameSettings {
+    /// The title bar: which profile the settings follow, and undo.
+    fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let under = match &self.page {
             Some(p) if p.key.is_none() => t("game-settings-defaults").to_string(),
             Some(p) => match (&p.profile_name, p.profile_version) {
@@ -1495,6 +835,7 @@ impl Render for GameSettings {
                 ),
                 _ => t("game-settings-no-profile").into(),
             },
+            None if self.error.is_some() => t("game-settings-unread").into(),
             None => t("game-settings-loading").into(),
         };
         let saving = self.saving.then(|| {
@@ -1506,20 +847,17 @@ impl Render for GameSettings {
                 .into_any_element()
         });
         // undo the last change (a settings file exists once something was changed)
-        let undo = self
-            .page
-            .as_ref()
-            .is_some_and(|p| p.key.is_some())
-            .then(|| {
-                controls::button("game-settings-undo")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Undo2)
-                    .tooltip(t("game-settings-undo"))
-                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
-                    .into_any_element()
-            });
-        let bar = float::Bar::new(
+        let changed = self.page.as_ref().is_some_and(|p| p.key.is_some());
+        let undo = changed.then(|| {
+            controls::button("game-settings-undo")
+                .ghost()
+                .small()
+                .icon(IconName::Undo2)
+                .tooltip(t("game-settings-undo"))
+                .on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
+                .into_any_element()
+        });
+        float::Bar::new(
             Panel::Game,
             gpui_kit::assets::IconName::SlidersHorizontal,
             self.name.clone(),
@@ -1532,335 +870,335 @@ impl Render for GameSettings {
             cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut)),
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
             cx,
-        );
+        )
+    }
 
-        let tools = self.tools(cx);
-        // a preset's name, or whether to delete it, asked under the Preset button
-        let asking = self.asking.as_ref().map(|ask| {
-            let cancel = controls::button("game-settings-preset-cancel")
-                .ghost()
-                .small()
-                .label(t("game-settings-preset-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.asking = None;
-                    cx.notify();
-                }));
-            let row = div().flex().items_center().gap_2();
-            match ask {
-                PresetAsk::Name { input, rename } => row
-                    .child(div().flex_1().child(Input::new(input).small()))
-                    .child(
-                        controls::button("game-settings-preset-name-save")
-                            .primary()
-                            .small()
-                            .label(if rename.is_some() {
-                                t("game-settings-preset-rename-button")
-                            } else {
-                                t("game-settings-preset-save-button")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.name_given(cx))),
-                    )
-                    .child(cancel),
-                PresetAsk::Delete(id) => {
-                    let id = id.clone();
-                    row.child(div().flex_1().min_w_0().text_sm().child(tf(
-                        "game-settings-preset-delete-ask",
-                        &[
-                            ("preset", self.preset_name(&id).into()),
-                            ("game", self.name.as_str().into()),
-                        ],
-                    )))
-                    .child(
-                        controls::button("game-settings-preset-delete-yes")
-                            .danger()
-                            .small()
-                            .label(t("game-settings-preset-delete-button"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.delete_preset(id.clone(), cx)
-                            })),
-                    )
-                    .child(cancel)
-                }
+    /// The settings that do something now (one shows once what it needs is on), with their groups.
+    fn settings(&self) -> Vec<(GroupInfo, Vec<Setting>)> {
+        let Some(page) = &self.page else {
+            return Vec::new();
+        };
+        let of = |g: &GroupInfo| -> Vec<Setting> {
+            page.settings
+                .iter()
+                .filter(|s| s.applies && s.group == g.id)
+                .cloned()
+                .collect()
+        };
+        page.groups
+            .iter()
+            .map(|g| (g.clone(), of(g)))
+            .filter(|(_, s)| !s.is_empty())
+            .collect()
+    }
+
+    /// The parts of the tabs that aren't settings, that a search finds.
+    fn found_parts(
+        &mut self,
+        own: &[Tab],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(Tab, Vec<Part>)> {
+        let mut found = Vec::new();
+        for &tab in own {
+            if tab.words().is_none() {
+                self.tabs.make(tab, window, cx);
             }
-        });
-        // over both columns: what Share did, a profile update, an error, the profile's notes
-        let mut top: Vec<AnyElement> = Vec::new();
-        if let Some(n) = &self.note {
-            top.push(
-                div()
-                    .text_xs()
-                    .text_color(theme::accent())
-                    .child(n.clone())
-                    .into_any_element(),
-            );
+            let mut parts = self.tabs.parts(tab, cx);
+            parts.retain(|p| help::matches(&self.query, &format!("{} {}", tab.title(), p.words)));
+            let itself = tab.words().is_some_and(|w| help::matches(&self.query, w));
+            if itself || !parts.is_empty() {
+                found.push((tab, parts));
+            }
         }
-        // the Proton build the game names: on its way, or not on this PC yet
-        if let Some(build) = &self.fetching {
-            top.push(
-                div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(tf(
-                        "game-settings-build-getting",
-                        &[("build", build.as_str().into())],
-                    ))
-                    .into_any_element(),
-            );
-        } else if let Some(build) = self.page.as_ref().and_then(|p| p.missing_build.clone()) {
-            top.push(
+        found
+    }
+
+    /// The tabs down the side. `found`: those a search found something in (None: no search).
+    fn side(
+        &self,
+        own: &[Tab],
+        settings: &[(GroupInfo, Vec<Setting>)],
+        at: Option<&At>,
+        found: Option<&[String]>,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut tabs: Vec<AnyElement> = Vec::new();
+        let tab = |id: &str, icon, title: SharedString, on: bool, count: usize| {
+            let there = found.is_none_or(|f| f.iter().any(|x| x == id));
+            let to = id.to_string();
+            help::tab(
+                format!("gs-tab-{id}"),
+                icon,
+                title,
+                on,
+                there,
+                count,
+                narrow,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.show_tab(&to, window, cx)))
+            .into_any_element()
+        };
+        let line = || {
+            div()
+                .flex_none()
+                .my_1()
+                .h(px(1.))
+                .bg(theme::edge())
+                .into_any_element()
+        };
+        for own in own {
+            let on = at == Some(&At::Own(*own));
+            tabs.push(tab(own.id(), own.icon(), own.title().into(), on, 0));
+        }
+        // the engine's are on their way
+        if self.page.is_none() && self.error.is_none() {
+            tabs.push(line());
+            tabs.extend((0..3).map(|_| {
+                fade::bone()
+                    .my(px(5.))
+                    .h(px(24.))
+                    .w_full()
+                    .into_any_element()
+            }));
+        }
+        if settings.is_empty() {
+            return tabs;
+        }
+        tabs.push(line());
+        let mut all = 0;
+        for (g, settings) in settings {
+            let changed = settings.iter().filter(|s| is_changed(s)).count();
+            all += changed;
+            let on = at == Some(&At::Group(g.id.clone()));
+            tabs.push(tab(
+                &g.id,
+                group_icon(&g.id),
+                g.title.clone().into(),
+                on,
+                changed,
+            ));
+        }
+        tabs.push(line());
+        tabs.push(tab(
+            CHANGED,
+            gpui_kit::assets::IconName::Undo2,
+            t("game-settings-changed-tab").into(),
+            at == Some(&At::Changed),
+            all,
+        ));
+        tabs
+    }
+
+    /// What a search found: the parts of the other tabs, then the settings, under their tabs' names.
+    fn results(
+        &mut self,
+        parts: Vec<(Tab, Vec<Part>)>,
+        settings: Vec<(GroupInfo, Vec<Setting>)>,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if parts.is_empty() && settings.is_empty() {
+            return vec![none(tf(
+                "prefs-no-match",
+                &[("query", self.query.as_str().into())],
+            ))];
+        }
+        let mut body = Vec::new();
+        for (tab, parts) in parts {
+            if tab.words().is_some() {
+                body.push(self.way_to(tab, cx));
+                continue;
+            }
+            body.push(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(tf(
-                                "game-settings-build-missing",
-                                &[
-                                    ("build", build.as_str().into()),
-                                    ("game", self.name.as_str().into()),
-                                ],
-                            )),
-                    )
-                    .child(
-                        controls::button("game-settings-build-get")
-                            .small()
-                            .label(t("game-settings-build-get"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.fetch_build(build.clone(), cx)
-                            })),
-                    )
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(Icon::new(tab.icon()).size(px(14.)))
+                    .child(tab.title())
                     .into_any_element(),
             );
+            body.extend(game_tabs::lay(parts, width));
         }
-        top.extend(self.update_card(cx));
-        if let Some(e) = &self.error {
-            top.push(
+        for (g, settings) in settings {
+            let card = self.rows(&settings, window, cx);
+            body.push(help::group(g.title.clone(), card));
+        }
+        body
+    }
+
+    /// A tab a search found that is one thing of its own: a click goes there.
+    fn way_to(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
+        help::card()
+            .child(
                 div()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .text_sm()
-                    .text_color(theme::danger())
-                    .child(e.clone())
-                    .into_any_element(),
-            );
-        }
-        // only what does something now: a setting shows once what it needs is on
-        let mut page = self.page.clone();
-        let all = page
-            .as_ref()
-            .map(|p| p.settings.clone())
-            .unwrap_or_default();
-        if let Some(p) = &mut page {
-            p.settings.retain(|s| s.applies);
-        }
-        if let Some(page) = &page {
-            // the profile's notes, and the Proton its suggestions were tried with
-            let lines: Vec<String> = page
-                .notes
-                .iter()
-                .cloned()
-                .chain(
-                    page.proton
-                        .as_ref()
-                        .map(|p| tf("game-settings-proton", &[("proton", p.as_str().into())])),
-                )
-                .collect();
-            if !lines.is_empty() {
-                top.push(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(theme::card())
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .children(lines.into_iter().map(|l| div().child(l)))
-                        .into_any_element(),
-                );
+                    .id(SharedString::from(format!("gs-to-{}", tab.id())))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .h(px(48.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::hover()))
+                    .child(
+                        Icon::new(tab.icon())
+                            .size(px(16.))
+                            .text_color(theme::text_dim()),
+                    )
+                    .child(div().flex_1().text_sm().child(tab.title()))
+                    .child(Icon::new(IconName::ChevronRight).text_color(theme::text_dim()))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.show_tab(tab.id(), window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A group's settings, under their headings.
+    fn group_body(
+        &mut self,
+        g: &GroupInfo,
+        settings: Vec<Setting>,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut parts: Vec<(usize, AnyElement)> = Vec::new();
+        for (title, settings) in sections(settings) {
+            let card = self.rows(&settings, window, cx);
+            parts.push((settings.len(), help::group(title, card)));
+            if g.id == "compat" && parts.len() == 1 {
+                parts.push((1, self.reports_link()));
             }
         }
+        vec![help::title(g.title.clone()), help::flow(parts, width)]
+    }
 
-        let search = self.search_box(window, cx);
-        let searching = !self.query.is_empty();
-        let groups: Vec<GroupInfo> = page
-            .as_ref()
-            .map(|p| {
-                p.groups
-                    .iter()
-                    .filter(|g| p.settings.iter().any(|s| s.group == g.id))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let tab = self
-            .tab
-            .clone()
-            .filter(|t| groups.iter().any(|g| &g.id == t))
-            .or_else(|| groups.first().map(|g| g.id.clone()));
-        let changed = |s: &Setting| s.source.kind != "default";
-        // what each group shows: matching the search, only the changed ones, or all of the tab's
-        let shown: Vec<(GroupInfo, Vec<Setting>)> = groups
-            .iter()
-            .map(|g| {
-                let settings = page
-                    .as_ref()
-                    .map(|p| {
-                        p.settings
-                            .iter()
-                            .filter(|s| s.group == g.id)
-                            .filter(|s| {
-                                if searching {
-                                    help::matches(&self.query, &setting_words(s, &g.title, &all))
-                                } else if self.changed_only {
-                                    changed(s)
-                                } else {
-                                    tab.as_deref() == Some(g.id.as_str())
-                                }
-                            })
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                (g.clone(), settings)
-            })
-            .filter(|(_, s): &(GroupInfo, Vec<Setting>)| !s.is_empty())
-            .collect();
-        let changed_count = page
-            .as_ref()
-            .map_or(0, |p| p.settings.iter().filter(|s| changed(s)).count());
-
-        let mut tabs: Vec<AnyElement> = Vec::new();
-        for g in &groups {
-            let n = page.as_ref().map_or(0, |p| {
-                p.settings
-                    .iter()
-                    .filter(|s| s.group == g.id && changed(s))
-                    .count()
-            });
-            let found = !searching || shown.iter().any(|(s, _)| s.id == g.id);
-            let id = g.id.clone();
-            tabs.push(
-                help::tab(
-                    format!("gs-tab-{}", g.id),
-                    group_icon(&g.id),
-                    g.title.clone(),
-                    !searching && !self.changed_only && tab.as_deref() == Some(g.id.as_str()),
-                    found,
-                    n,
-                    shape.narrow,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.show_tab(Some(id.clone()), window, cx)
-                }))
-                .into_any_element(),
-            );
-        }
-        if !groups.is_empty() {
-            tabs.push(
-                div()
-                    .flex_none()
-                    .my_1()
-                    .h(px(1.))
-                    .bg(theme::edge())
-                    .into_any_element(),
-            );
-            tabs.push(
-                help::tab(
-                    "gs-tab-changed",
-                    gpui_kit::assets::IconName::Undo2,
-                    t("game-settings-changed-tab"),
-                    !searching && self.changed_only,
-                    !searching || changed_count > 0,
-                    changed_count,
-                    shape.narrow,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx)))
-                .into_any_element(),
-            );
-        }
-
-        let mut body: Vec<AnyElement> = Vec::new();
-        let nothing = shown.is_empty();
-        if searching || self.changed_only {
-            // several groups: each under its heading
-            if !searching {
-                body.push(help::title(t("game-settings-changed-tab")));
-            }
-            for (g, settings) in shown {
+    /// Only what differs from Ludrift's defaults, of every group.
+    fn changed_body(
+        &mut self,
+        settings: Vec<(GroupInfo, Vec<Setting>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut body = vec![help::title(t("game-settings-changed-tab"))];
+        for (g, mut settings) in settings {
+            settings.retain(is_changed);
+            if !settings.is_empty() {
                 let card = self.rows(&settings, window, cx);
                 body.push(help::group(g.title.clone(), card));
             }
-            if nothing {
-                body.push(
-                    div()
-                        .pt_8()
-                        .flex()
-                        .justify_center()
-                        .text_sm()
-                        .text_color(theme::text_dim())
-                        .child(if searching {
-                            tf("prefs-no-match", &[("query", self.query.as_str().into())])
-                        } else {
-                            t("game-settings-nothing-changed").to_string()
-                        })
-                        .into_any_element(),
-                );
-            }
-        } else if let Some((g, settings)) = shown.into_iter().next() {
-            body.push(help::title(g.title.clone()));
-            let mut parts: Vec<(usize, AnyElement)> = Vec::new();
-            for (title, settings) in sections(settings) {
-                let card = self.rows(&settings, window, cx);
-                parts.push((settings.len(), help::group(title, card)));
-                if g.id == "compat" && parts.len() == 1 {
-                    parts.push((1, self.reports_link()));
-                }
-            }
-            body.push(help::flow(parts, shape.body));
         }
+        if body.len() == 1 {
+            body.push(none(t("game-settings-nothing-changed")));
+        }
+        body
+    }
 
-        let over: Vec<AnyElement> = tools
-            .into_iter()
-            .chain(asking.map(|a| a.into_any_element()))
-            .chain(top)
-            .collect();
+    /// What Ludrift's window asks about the game, over a window of its own too: the button that asked
+    /// is here.
+    fn asked(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let about = self.about.read(cx);
+        if !self.popped || !about.asking {
+            return Vec::new();
+        }
+        let shell = about.shell.clone();
+        let asked = shell.update(cx, |s, cx| {
+            let confirm = s.confirm(cx);
+            confirm.into_iter().chain(crate::libraries::question(s, cx))
+        });
+        asked.map(Iterator::collect).unwrap_or_default()
+    }
+}
+
+/// The game has its own value for a setting, or a preset or profile gives it one.
+fn is_changed(s: &Setting) -> bool {
+    s.source.kind != "default"
+}
+
+impl Render for GameSettings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.popped && self.about.read(cx).gone {
+            window.remove_window();
+        }
+        let shape = help::shape(float::room(Panel::Game, self.popped, window, cx).0);
+        self.text_width = (help::column(shape.body) * 0.42).clamp(TEXT_WIDTH, 360.);
+        self.label_width = if shape.narrow {
+            LABEL_MIN_NARROW
+        } else {
+            LABEL_MIN
+        };
+        let bar = self.bar(cx);
+        let search = self.search_box(window, cx);
+        let own = self.tabs.there(window, cx);
+        let settings = self.settings();
+        let groups: Vec<GroupInfo> = settings.iter().map(|(g, _)| g.clone()).collect();
+        let coming = self.page.is_none() && self.error.is_none();
+        let at = at(&self.tab, &own, &groups, coming);
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        let why = self.error.clone().or(self.about.read(cx).error.clone());
+        body.extend(why.map(|e| {
+            div()
+                .p_3()
+                .rounded_lg()
+                .bg(theme::card())
+                .text_sm()
+                .text_color(theme::danger())
+                .child(e)
+                .into_any_element()
+        }));
+        let tabs;
+        if self.query.is_empty() {
+            tabs = self.side(&own, &settings, Some(&at), None, shape.narrow, cx);
+            // the preset and what's about the profile are over the settings they're about
+            if matches!(at, At::Group(_) | At::Changed) {
+                body.extend(self.over(cx));
+            }
+            body.extend(match &at {
+                At::Own(tab) => {
+                    self.tabs.make(*tab, window, cx);
+                    let mut own = vec![help::title(tab.title())];
+                    own.extend(self.tabs.body(*tab, shape.body, cx));
+                    own
+                }
+                At::Changed => self.changed_body(settings, window, cx),
+                At::Group(id) => match settings.into_iter().find(|(g, _)| &g.id == id) {
+                    Some((g, settings)) => self.group_body(&g, settings, shape.body, window, cx),
+                    None => Vec::new(),
+                },
+                At::Coming => vec![help::card().child(game_about::bones(5)).into_any_element()],
+            });
+        } else {
+            let parts = self.found_parts(&own, window, cx);
+            let all = self.page.as_ref().map(|p| p.settings.clone());
+            let all = all.unwrap_or_default();
+            let mut hits = settings.clone();
+            for (g, list) in &mut hits {
+                list.retain(|s| help::matches(&self.query, &setting_words(s, &g.title, &all)));
+            }
+            hits.retain(|(_, list)| !list.is_empty());
+            let mut found: Vec<String> = parts.iter().map(|(t, _)| t.id().to_string()).collect();
+            found.extend(hits.iter().map(|(g, _)| g.id.clone()));
+            if hits.iter().any(|(_, list)| list.iter().any(is_changed)) {
+                found.push(CHANGED.to_string());
+            }
+            tabs = self.side(&own, &settings, None, Some(&found), shape.narrow, cx);
+            body.extend(self.results(parts, hits, shape.body, window, cx));
+        }
+        let asked = self.asked(cx);
         float::filled(
             bar,
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .when(!over.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .px_4()
-                            .pt_3()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(over),
-                    )
-                })
-                .child(help::window_body(
-                    "game-settings-body",
-                    shape,
-                    &search,
-                    tabs,
-                    &self.body,
-                    body,
-                )),
+            help::window_body("game-settings-body", shape, &search, tabs, &self.body, body),
         )
+        .relative()
+        .children(asked)
     }
 }
 
@@ -1868,40 +1206,28 @@ impl Render for GameSettings {
 mod tests {
     use super::*;
 
-    fn setting(json: Value) -> Setting {
-        let mut all = json!({ "key": "k", "label": "K", "group": "g", "kind": "choice",
-            "value": 0, "source": { "kind": "default" }, "applies": true });
-        all.as_object_mut()
-            .unwrap()
-            .extend(json.as_object().unwrap().clone());
-        serde_json::from_value(all).unwrap()
+    fn group(id: &str) -> GroupInfo {
+        GroupInfo {
+            id: id.into(),
+            title: id.into(),
+        }
     }
 
     #[test]
-    fn a_typed_value_is_what_its_choices_are() {
-        let cap = setting(json!({ "value": 90, "editable": true, "unit": "FPS",
-            "choices": [{ "value": 0, "label": "Off" }, { "value": 60, "label": "60 FPS" }] }));
-        assert!(cap.typed());
-        assert_eq!(cap.show(&cap.value), "90 FPS");
-        assert_eq!(cap.value_of(" 90 "), Some(json!(90)));
-        assert_eq!(cap.value_of("59,94"), Some(json!(59.94)));
-        assert_eq!(cap.value_of("fast"), None);
-        let options = setting(json!({ "value": "nodxr", "editable": true,
-            "choices": [{ "value": "", "label": "None" }, { "value": "nodxr", "label": "No" }] }));
-        assert!(!options.typed());
-        assert_eq!(options.value_of("90"), Some(json!("90")));
-    }
-
-    #[test]
-    fn a_hidden_setting_is_found_by_the_one_it_needs() {
-        let gamescope = setting(json!({ "key": "gamescope", "label": "Gamescope" }));
-        let scale = setting(json!({ "key": "render_scale", "label": "Render scale",
-            "applies": false, "when": "gamescope, gpus>1" }));
-        assert_eq!(scale.needs().collect::<Vec<_>>(), ["gamescope", "gpus"]);
-        let all = [gamescope.clone(), scale];
-        assert!(help::matches(
-            "render scale",
-            &setting_words(&gamescope, "Display", &all)
-        ));
+    fn it_opens_at_the_tab_that_was_asked_for() {
+        let own = [Tab::General, Tab::Pictures];
+        let groups = [group("compat")];
+        let at = |wanted: &str, coming| at(wanted, &own, &groups, coming);
+        assert_eq!(at("general", false), At::Own(Tab::General));
+        assert_eq!(at("pictures", true), At::Own(Tab::Pictures));
+        assert_eq!(at("compat", false), At::Group("compat".into()));
+        assert_eq!(at(CHANGED, false), At::Changed);
+        // on its way, then not there
+        assert_eq!(at("graphics", true), At::Coming);
+        assert_eq!(at("graphics", false), At::Own(Tab::General));
+        // a tab this game hasn't got
+        assert_eq!(at("files", false), At::Own(Tab::General));
+        // its settings couldn't be read: nothing was changed as far as is known
+        assert_eq!(super::at(CHANGED, &own, &[], false), At::Own(Tab::General));
     }
 }

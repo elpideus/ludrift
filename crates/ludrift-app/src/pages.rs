@@ -1138,24 +1138,11 @@ fn play_bar(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let id = game.id;
-    // not while something else is done to it
-    let can_move = *state == State::Idle
-        && library
-            .read_with(cx, |l, _| l.can_move())
-            .unwrap_or_default();
     let ways = library
         .read_with(cx, |l, _| l.ways.get(&id).cloned())
         .ok()
         .flatten()
         .unwrap_or_default();
-    let in_menu = info.and_then(|i| {
-        let of = |l: &Library| l.menu.as_ref().map(|m| (m.every, m.has(i)));
-        match library.read_with(cx, |l, _| of(l)).ok()?? {
-            // nothing to pick: every installed game is there
-            (true, _) => None,
-            (_, there) => Some(there),
-        }
-    });
     let installed = game.installed;
     let own = info.and_then(|i| i.own.clone());
     // one of your own that nothing starts: its program is asked for
@@ -1384,14 +1371,7 @@ fn play_bar(
                     cx.notify();
                 })),
         )
-        .child(more_menu(
-            game,
-            info,
-            can_move,
-            in_menu,
-            library,
-            cx.entity().downgrade(),
-        ))
+        .child(more_menu(game, info, library, cx.entity().downgrade()))
         .child(
             div()
                 .flex_1()
@@ -1519,44 +1499,34 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
         )
 }
 
-/// The ⋯ menu: the game's folder, its store page, moving, uninstalling.
+/// The quick things about a game; the rest is in its settings.
 fn more_menu(
     game: &Game,
     info: Option<&data::GameInfo>,
-    can_move: bool,
-    in_menu: Option<bool>,
     library: WeakEntity<Library>,
     shell: WeakEntity<Shell>,
 ) -> impl IntoElement {
-    let name = game.name.clone();
-    // its GOG id: GOG lets its games' installers be kept
-    let gog = info.and_then(|i| {
-        let copy = i.copies.iter().find(|c| c.store == "gog")?;
-        Some(copy.store_id.clone())
-    });
     let id = game.id;
-    let installed = game.installed;
-    let looked_up = data::looked_up(&game.stores);
-    // Ludrift looks after the files of these stores' games
-    let files = info.is_some_and(|i| {
-        i.copies
-            .iter()
-            .any(|c| c.installed && matches!(c.store.as_str(), "steam" | "epic" | "gog"))
-    });
-    let folder = info.and_then(|i| i.copies.iter().find_map(|c| c.install_dir.clone()));
-    let own = info.and_then(|i| i.own.clone());
-    // Ludrift only deletes what it put there
-    let can_uninstall = installed
-        && match &own {
-            Some(o) => files || o.folder.is_some(),
-            None => true,
-        };
-    let steam = info.and_then(|i| {
-        i.copies
-            .iter()
-            .find(|c| c.store == "steam")
-            .map(|c| c.store_id.clone())
-    });
+    let folder = info.and_then(|i| i.folder()).map(str::to_string);
+    let steam = info.and_then(|i| i.id_on("steam")).map(str::to_string);
+    let can_uninstall = info.is_some_and(data::GameInfo::can_uninstall);
+    let can_remove = info.is_some_and(data::GameInfo::can_remove);
+    // the question is asked over the window: what's deleted, and what stays
+    let ask = move |library: &WeakEntity<Library>, uninstall: bool| {
+        let library = library.clone();
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            library
+                .update(cx, |l, cx| {
+                    match uninstall {
+                        true => l.confirm_uninstall = Some(id),
+                        false => l.confirm_remove = Some(id),
+                    }
+                    l.ask_rest(id, cx);
+                    cx.notify();
+                })
+                .ok();
+        }
+    };
     controls::button("more")
         .ghost()
         .icon(IconName::Ellipsis)
@@ -1564,187 +1534,48 @@ fn more_menu(
         .dropdown_menu(move |mut menu, _, _| {
             if let Some(dir) = folder.clone() {
                 menu = menu.item(
-                    PopupMenuItem::new(t("pages-open-folder"))
-                        .icon(IconName::FolderOpen)
+                    controls::menu_item(IconName::FolderOpen, t("pages-open-folder"), false)
                         .on_click(move |_, _, _| open(&dir)),
                 );
             }
-            if installed {
-                let (shell, name, folder) = (shell.clone(), name.clone(), folder.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-ways-to-start"))
-                        .icon(IconName::Play)
-                        .on_click(move |_, window, cx| {
-                            let (name, folder) = (name.clone(), folder.clone());
-                            shell
-                                .update(cx, |s, cx| s.ways(id, name, folder, window, cx))
-                                .ok();
-                        }),
-                );
-            }
-            if let Some(own) = own.clone().filter(|_| installed) {
-                let (shell, name) = (shell.clone(), name.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-program"))
-                        .icon(Icon::new(Lucide::AppWindow))
-                        .on_click(move |_, window, cx| {
-                            let (game, now) = ((id, name.clone()), own.program.clone());
-                            shell
-                                .update(cx, |s, cx| s.program_of(game, now, window, cx))
-                                .ok();
-                        }),
-                );
-            }
-            {
-                let library = library.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-open-prefix"))
-                        .icon(IconName::FolderClosed)
-                        .on_click(move |_, _, cx| {
-                            library.update(cx, |l, cx| l.open_prefix(id, cx)).ok();
-                        }),
-                );
-            }
-            {
-                let (shell, name) = (shell.clone(), name.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-prefix-backups"))
-                        .icon(Icon::new(Lucide::ArchiveRestore))
-                        .on_click(move |_, _, cx| {
-                            shell
-                                .update(cx, |s, cx| s.backups(id, name.clone(), cx))
-                                .ok();
-                        }),
-                );
-            }
-            {
-                let (shell, name) = (shell.clone(), name.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-change-pictures"))
-                        .icon(Icon::new(Lucide::Image))
-                        .on_click(move |_, _, cx| {
-                            shell
-                                .update(cx, |s, cx| s.pictures(id, name.clone(), cx))
-                                .ok();
-                        }),
-                );
-            }
-            // its stores have no page of it: which game it is can be said
-            if looked_up {
-                let (shell, name) = (shell.clone(), name.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-game-info"))
-                        .icon(Icon::new(Lucide::Info))
-                        .on_click(move |_, window, cx| {
-                            shell
-                                .update(cx, |s, cx| s.game_info(id, name.clone(), window, cx))
-                                .ok();
-                        }),
-                );
-            }
             if let Some(app) = steam.clone() {
+                let page = format!("https://store.steampowered.com/app/{app}/");
                 menu = menu.item(
-                    PopupMenuItem::new(t("pages-steam-store-page"))
-                        .icon(IconName::ExternalLink)
-                        .on_click(move |_, _, _| {
-                            open(&format!("https://store.steampowered.com/app/{app}/"))
-                        }),
+                    controls::menu_item(IconName::ExternalLink, t("pages-steam-store-page"), false)
+                        .on_click(move |_, _, _| open(&page)),
                 );
             }
-            {
-                let library = library.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-copy-debug-report"))
-                        .icon(IconName::Copy)
+            let report = library.clone();
+            let settings = shell.clone();
+            menu = menu
+                .item(
+                    controls::menu_item(IconName::Copy, t("pages-copy-debug-report"), false)
                         .on_click(move |_, _, cx| {
-                            library.update(cx, |l, cx| l.copy_report(id, cx)).ok();
+                            report.update(cx, |l, cx| l.copy_report(id, cx)).ok();
                         }),
-                );
-            }
-            if files {
-                let library = library.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-repair"))
-                        .icon(Icon::new(Lucide::Wrench))
-                        .on_click(move |_, _, cx| {
-                            library.update(cx, |l, cx| l.repair(id, cx)).ok();
-                        }),
-                );
-            }
-            if let Some((gog, shell)) = gog.clone().zip(Some(shell.clone())) {
-                let name = name.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-download-installers"))
-                        .icon(Icon::new(Lucide::Download))
-                        .on_click(move |_, _, cx| {
-                            let (name, gog) = (name.clone(), gog.clone());
-                            shell.update(cx, |s, cx| s.installers(name, gog, cx)).ok();
-                        }),
-                );
-            }
-            // the desktop's application menu; none: every installed game is there anyway
-            if let Some(there) = in_menu.filter(|there| installed || *there) {
-                let library = library.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(if there {
-                        t("pages-menu-remove")
-                    } else {
-                        t("pages-menu-add")
-                    })
-                    .icon(Icon::new(if there {
-                        Lucide::CircleMinus
-                    } else {
-                        Lucide::CirclePlus
-                    }))
-                    .on_click(move |_, _, cx| {
-                        library
-                            .update(cx, |l, cx| l.set_in_menu(id, !there, cx))
-                            .ok();
-                    }),
-                );
-            }
-            if files && can_move {
-                let library = library.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t("pages-move"))
-                        .icon(Icon::new(Lucide::FolderInput))
-                        .on_click(move |_, _, cx| {
-                            library.update(cx, |l, cx| l.ask_move(id, cx)).ok();
-                        }),
-                );
-            }
-            // one Ludrift installed is uninstalled first: its files would be left with no one's name
-            if own.as_ref().is_some_and(|o| o.folder.is_none()) {
-                let library = library.clone();
-                menu = menu.item(PopupMenuItem::separator()).item(
-                    PopupMenuItem::new(t("pages-remove"))
-                        .icon(Icon::new(Lucide::CircleMinus))
-                        .on_click(move |_, _, cx| {
-                            library
-                                .update(cx, |l, cx| {
-                                    l.confirm_remove = Some(id);
-                                    l.ask_rest(id, cx);
-                                    cx.notify();
-                                })
+                )
+                .item(
+                    controls::menu_item(IconName::Settings, t("pages-settings"), false).on_click(
+                        move |_, _, cx| {
+                            settings
+                                .update(cx, |s, cx| s.game_settings_at("general", cx))
                                 .ok();
-                        }),
+                        },
+                    ),
                 );
+            if can_uninstall || can_remove {
+                menu = menu.item(PopupMenuItem::separator());
             }
             if can_uninstall {
-                let library = library.clone();
-                menu = menu.item(PopupMenuItem::separator()).item(
-                    PopupMenuItem::new(t("pages-uninstall"))
-                        .icon(IconName::Delete)
-                        .on_click(move |_, _, cx| {
-                            // Ludrift asks first: the game's files go
-                            library
-                                .update(cx, |l, cx| {
-                                    l.confirm_uninstall = Some(id);
-                                    l.ask_rest(id, cx);
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
+                menu = menu.item(
+                    controls::menu_item(Icon::new(Lucide::Trash), t("pages-uninstall"), true)
+                        .on_click(ask(&library, true)),
+                );
+            }
+            if can_remove {
+                menu = menu.item(
+                    controls::menu_item(Icon::new(Lucide::CircleMinus), t("pages-remove"), true)
+                        .on_click(ask(&library, false)),
                 );
             }
             menu

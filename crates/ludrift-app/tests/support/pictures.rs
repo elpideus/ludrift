@@ -1,17 +1,11 @@
-//! Pretend pictures to choose from, for the dialog that picks a game's: painted here, no network and
-//! no key. `SHOT_DIALOG=pictures` draws it, `pictures-tab` the same as a tab of the game's settings;
-//! with `-loading`, `-none`, `-no-key` or `-failed` after either, what stands for them.
+//! Pretend pictures to choose from, for the Pictures tab of a game's settings: painted here, no
+//! network and no key. `SHOT_DIALOG=pictures` draws it; with `-loading`, `-none`, `-no-key` or
+//! `-failed` after it, what stands for them.
 
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
-};
+use gpui_kit::App;
 use image::{Rgba, RgbaImage};
-use ludrift_app::pictures::Pictures;
-use ludrift_core::Engine;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Arc;
 
 /// How many there are of a kind.
 const COUNT: usize = 130;
@@ -126,10 +120,7 @@ fn options(dir: &Path, input: &Value) -> Value {
 /// Has pretend answers stand for the engine's; `state`: what the dialog's name ends with.
 pub fn rehearse(dialog: &str, cx: &mut App) {
     let dir = tempfile::tempdir().expect("a folder for the pretend pictures");
-    let state = dialog
-        .trim_start_matches("pictures")
-        .trim_start_matches("-tab")
-        .to_string();
+    let state = dialog.trim_start_matches("pictures").to_string();
     ludrift_app::pictures::rehearse(
         move |action, input| {
             let answer = match (action, state.as_str()) {
@@ -154,27 +145,4 @@ pub fn rehearse(dialog: &str, cx: &mut App) {
         },
         cx,
     );
-}
-
-/// The tab, on a settings window's ground, scrolled by it.
-pub struct Tab(Entity<Pictures>);
-
-impl Tab {
-    pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> Tab {
-        Tab(cx.new(|cx| Pictures::embedded(engine, 1, "Cuphead".into(), cx)))
-    }
-}
-
-impl Render for Tab {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("tab")
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .bg(ludrift_app::theme::flyout())
-            .text_color(ludrift_app::theme::text())
-            .font_family(ludrift_app::theme::ui_font())
-            .child(self.0.clone())
-    }
 }

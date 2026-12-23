@@ -2,8 +2,8 @@
 //! SteamGridDB's to pick from (with a key), a picture file of one's own, or the store's again. A
 //! picture picked here stays, whatever the stores or an update bring.
 //!
-//! A dialog ([`Pictures::new`]), or a tab of the game's settings ([`Pictures::embedded`]). What
-//! narrows the pictures is [`crate::picture_filters`]'s. Only the rows near the view are drawn, so
+//! It's a tab of the game's settings ([`crate::game_tabs`]). What narrows the pictures is
+//! [`crate::picture_filters`]'s. Only the rows near the view are drawn, so
 //! only their pictures are fetched; the next page is asked for as the last row comes near.
 
 use crate::controls::{self, Off as _};
@@ -15,7 +15,6 @@ use crate::help;
 use crate::i18n::{t, tf};
 use crate::keys::CloseTop;
 use crate::looks::Looks;
-use crate::panels::modal;
 use crate::picture_filters::{Hidden, Kind, Moving, Wanted, language_name, style_name};
 use crate::remote;
 use crate::theme;
@@ -24,14 +23,13 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, FontWeight, Global, ImgResourceLoader, IntoElement, ObjectFit, ParentElement,
-    Pixels, Render, RenderImage, Resource, Rgba, ScrollHandle, SharedString, Window, anchored,
-    canvas, deferred, div, img, point, prelude::*, px,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, FontWeight,
+    Global, ImgResourceLoader, IntoElement, ObjectFit, ParentElement, Pixels, Render, RenderImage,
+    Resource, Rgba, SharedString, Window, anchored, canvas, deferred, div, img, point, prelude::*,
+    px,
 };
 use ludrift_core::Engine;
 use ludrift_video::{Options, Player};
@@ -48,8 +46,6 @@ use std::time::Duration;
 
 /// Between the pictures.
 const GAP: f32 = 10.;
-/// The widest the dialog gets.
-const WIDEST: f32 = 780.;
 /// Pictures kept read once they're far from the view: more than these are let go of.
 const KEPT: usize = 120;
 /// First frames of animated pictures read at once.
@@ -188,8 +184,6 @@ enum Still {
 pub struct Pictures {
     engine: Arc<Engine>,
     game: i64,
-    name: String,
-    embedded: bool,
     kind: Kind,
     lists: [List; 4],
     now: HashMap<String, Now>,
@@ -207,12 +201,9 @@ pub struct Pictures {
     stills: HashMap<String, Still>,
     /// The pictures read so far, by their address: let go of when they're too many.
     read: HashSet<String>,
-    scroll: ScrollHandle,
     /// Where the list was when it was last drawn.
     place: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
-
-impl EventEmitter<DismissEvent> for Pictures {}
 
 /// For pictures and tests of the window: answers the actions in the engine's place (`None`: no
 /// answer ever comes).
@@ -371,29 +362,8 @@ fn dim(text: impl Into<SharedString>) -> gpui_kit::Div {
 }
 
 impl Pictures {
-    /// The dialog.
-    pub fn new(engine: Arc<Engine>, game: i64, name: String, cx: &mut Context<Self>) -> Pictures {
-        Pictures::made(engine, game, name, false, cx)
-    }
-
-    /// The same as a tab of the game's settings: no frame, title or Close of its own. It's as wide
-    /// as its place and as long as its pictures.
-    pub fn embedded(
-        engine: Arc<Engine>,
-        game: i64,
-        name: String,
-        cx: &mut Context<Self>,
-    ) -> Pictures {
-        Pictures::made(engine, game, name, true, cx)
-    }
-
-    fn made(
-        engine: Arc<Engine>,
-        game: i64,
-        name: String,
-        embedded: bool,
-        cx: &mut Context<Self>,
-    ) -> Pictures {
+    /// It's as wide as its place and as long as its pictures: the window it's in scrolls it.
+    pub fn new(engine: Arc<Engine>, game: i64, cx: &mut Context<Self>) -> Pictures {
         remote::follow(cx);
         // what was read for it leaves with it
         cx.on_release(|this: &mut Pictures, cx| {
@@ -426,8 +396,6 @@ impl Pictures {
         let mut p = Pictures {
             engine,
             game,
-            name,
-            embedded,
             kind: Kind::Cover,
             lists: [list(), list(), list(), list()],
             now: HashMap::new(),
@@ -441,7 +409,6 @@ impl Pictures {
             playing: None,
             stills: HashMap::new(),
             read: HashSet::new(),
-            scroll: ScrollHandle::new(),
             place: Rc::default(),
         };
         p.look(cx);
@@ -509,7 +476,6 @@ impl Pictures {
     fn show(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.error = None;
-        self.scroll.set_offset(point(px(0.), px(0.)));
         self.refresh(cx);
     }
 
@@ -560,7 +526,6 @@ impl Pictures {
                 }
                 if this.kind == kind {
                     this.close_larger(cx);
-                    this.scroll.set_offset(point(px(0.), px(0.)));
                 }
             },
         );
@@ -1855,77 +1820,39 @@ fn whole(e: impl IntoElement) -> AnyElement {
 
 impl Render for Pictures {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.viewport_size();
-        let (wide, high) = (f32::from(size.width), f32::from(size.height));
+        let high = f32::from(window.viewport_size().height);
         // without a key there's nothing to narrow
         let keyless = self.list().wants_key();
         let filters = (!keyless).then(|| self.filters(cx));
         let tabs = self.tabs(cx);
         let status = self.status();
         let [file, store] = self.sources(cx);
-        if self.embedded {
-            let list = self.body(600., (high * 0.5).clamp(200., 420.), window, cx);
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().child(tabs))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .gap_1()
-                                .child(file.small())
-                                .child(store.small()),
-                        ),
-                )
-                .child(div().flex().child(status))
-                .children(filters)
-                .child(list)
-                .children(self.overlay(window, cx))
-                .into_any_element();
-        }
-        let width = (wide - 48.).clamp(320., WIDEST);
-        // (as high as ever without the filters)
-        let tall = (high - 330.).clamp(160., 480.) + if keyless { 36. } else { 0. };
-        let list = self.body(width - 42., tall, window, cx);
-        let list = div()
-            .id("pictures-scroll")
-            .h(px(tall))
-            .track_scroll(&self.scroll)
-            .overflow_y_scrollbar()
-            .child(list);
-        let mut body = vec![tabs, div().flex().child(status).into_any_element()];
-        body.extend(filters);
-        body.push(list.into_any_element());
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(file)
-            .child(store)
-            .child(div().flex_1())
-            .child(
-                controls::button("pictures-done")
-                    .primary()
-                    .label(t("pictures-done"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-            );
-        let title = tf("pictures-title", &[("game", self.name.as_str().into())]);
+        let list = self.body(600., (high * 0.5).clamp(200., 420.), window, cx);
         div()
-            .absolute()
-            .inset_0()
-            .child(modal(width, title, body, buttons.into_any_element()))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(tabs))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_1()
+                            .child(file.small())
+                            .child(store.small()),
+                    ),
+            )
+            .child(div().flex().child(status))
+            .children(filters)
+            .child(list)
             .children(self.overlay(window, cx))
-            .into_any_element()
     }
 }
 
@@ -2034,7 +1961,7 @@ mod tests {
                 cx,
             );
             let engine = Arc::new(Engine::builder().build().unwrap());
-            cx.new(|cx| Pictures::embedded(engine, 1, "Cuphead".into(), cx))
+            cx.new(|cx| Pictures::new(engine, 1, cx))
         });
         cx.run_until_parked();
         (cx, view, key)

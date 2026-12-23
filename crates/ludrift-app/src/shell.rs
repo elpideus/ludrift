@@ -564,7 +564,16 @@ impl Shell {
         self.game_settings = None;
     }
 
-    /// The game settings panel, made when it's first shown (for the game selected then).
+    /// Puts the open game's settings into a window of their own.
+    pub fn pop_out_game(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        if let Some((panel, _)) = self.game_settings.take() {
+            let name = panel.read(cx).name.clone();
+            pop_out(panel, name, cx);
+        }
+        cx.notify();
+    }
+
     /// Opens the game's settings at one of their tabs.
     pub fn game_settings_at(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         self.panel = Some(Panel::Game);
@@ -575,15 +584,18 @@ impl Shell {
         cx.notify();
     }
 
+    /// The game's settings, made when they're first shown: for the game selected then, whose details
+    /// may still be on their way.
     fn game_settings(&mut self, cx: &mut Context<Self>) -> Option<Entity<GameSettings>> {
         if let Some((panel, _)) = &self.game_settings {
             return Some(panel.clone());
         }
         let library = self.library.read(cx);
-        let info = library.info.clone()?;
-        let engine = library.engine().clone();
-        let name = info.game.name.clone();
-        let panel = cx.new(|cx| GameSettings::new(engine, &info, cx));
+        let info = library.info.as_ref().map(|i| &i.game);
+        let game = library.selected_game().or(info)?;
+        let (id, name) = (game.id, game.name.clone());
+        let (library, shell) = (self.library.clone(), cx.entity().downgrade());
+        let panel = cx.new(|cx| GameSettings::new((id, name), &library, shell, cx));
         let subs = vec![
             cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.panel = None;
@@ -591,15 +603,9 @@ impl Shell {
                 cx.notify();
             }),
             // into a window of its own
-            cx.subscribe(
-                &panel,
-                move |this, panel, _: &crate::prefs_panel::PopOut, cx| {
-                    this.panel = None;
-                    this.game_settings = None;
-                    pop_out(panel, name.clone(), cx);
-                    cx.notify();
-                },
-            ),
+            cx.subscribe(&panel, |this, _, _: &crate::prefs_panel::PopOut, cx| {
+                this.pop_out_game(cx)
+            }),
         ];
         self.game_settings = Some((panel.clone(), subs));
         Some(panel)
@@ -675,51 +681,10 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
-    /// The ways a game can be started.
-    pub fn ways(
-        &mut self,
-        game: i64,
-        name: String,
-        folder: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::ways::Ways::new(engine, game, name, folder, window, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// A game's pictures, to choose by hand.
-    pub fn pictures(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::pictures::Pictures::new(engine, game, name, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// Which game one without a store's page is, for its information.
-    pub fn game_info(
-        &mut self,
-        game: i64,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let library = self.library.clone();
-        let dialog = cx.new(|cx| crate::game_info::Which::new(library, game, name, window, cx));
-        self.show_dialog(dialog, cx);
-    }
-
     /// What players report on ProtonDB about a game (`#12`, `steam:46500`).
     pub fn proton_reports(&mut self, game: String, name: String, cx: &mut Context<Self>) {
         let engine = self.library.read(cx).engine().clone();
         let dialog = cx.new(|cx| crate::proton::ProtonDb::new(engine, game, name, cx));
-        self.show_dialog(dialog, cx);
-    }
-
-    /// A game's Windows folder: its backups, and making it new.
-    pub fn backups(&mut self, game: i64, name: String, cx: &mut Context<Self>) {
-        let engine = self.library.read(cx).engine().clone();
-        let dialog = cx.new(|cx| crate::backups::Backups::new(engine, game, name, cx));
         self.show_dialog(dialog, cx);
     }
 
@@ -787,10 +752,7 @@ impl Shell {
             Cmd::Refresh => self.library.update(cx, |l, cx| l.reload(true, cx)),
             Cmd::Play(id) => self.library.update(cx, |l, cx| l.launch(id, cx)),
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
-            Cmd::GameSettings => {
-                self.panel = Some(Panel::Game);
-                self.game_settings = None;
-            }
+            Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
             Cmd::AddGame => self.add_game(None, window, cx),
             Cmd::Settings => {
                 self.panel = Some(Panel::Settings);

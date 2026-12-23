@@ -86,6 +86,8 @@ gpui_kit::assets::icon_assets!(
         GripVertical,
         ListPlus,
         MemoryStick,
+        Pencil,
+        Package,
     ]
 );
 

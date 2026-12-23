@@ -311,11 +311,99 @@ fn stopping_an_install_asks_and_dont_stop_only_closes() {
     assert_eq!(px(&closed, RAIL_BLANK), DARK_ISLAND);
 }
 
+/// The ⋯ beside Play, its "Settings…" (the game isn't installed: nothing to open or uninstall), and an
+/// empty spot of the page the settings lie over.
+const MORE: (f32, f32) = (651., 273.);
+const MORE_SETTINGS: (f32, f32) = (690., 338.);
+const OVER_THE_PAGE: (f32, f32) = (1140., 700.);
+
+#[test]
+fn the_more_menu_opens_the_games_settings() {
+    let page = View {
+        pretend: true,
+        empty: true,
+        select: Some(2),
+        ..View::default()
+    };
+    let Ok(closed) = draw(page) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let open = draw(View {
+        drag: Some((MORE, MORE)),
+        then_click: Some(MORE_SETTINGS),
+        ..page
+    })
+    .unwrap();
+    let scale = open.width() / WINDOW_SIZE.0 as u32;
+    let at = |i: &RgbaImage| {
+        let (x, y) = OVER_THE_PAGE;
+        hex(i, x as u32 * scale, y as u32 * scale)
+    };
+    assert_ne!(at(&closed), DARK_FLYOUT);
+    assert_eq!(at(&open), DARK_FLYOUT);
+}
+
+/// The Files tab of an installed game's settings, and Uninstall… in it when the settings have a window
+/// of their own.
+const FILES_TAB: (f32, f32) = (300., 294.);
+const UNINSTALL: (f32, f32) = (826., 516.);
+
+#[test]
+fn a_game_with_nothing_here_has_no_files_tab() {
+    let files = |leftover| {
+        draw(View {
+            pretend: true,
+            empty: true,
+            select: Some(2),
+            tab: Some("files"),
+            leftover,
+            ..View::default()
+        })
+    };
+    let (Ok(installed), Ok(not)) = (files(false), files(true)) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scale = not.width() / WINDOW_SIZE.0 as u32;
+    let at = |i: &RgbaImage| {
+        let (x, y) = FILES_TAB;
+        hex(i, x as u32 * scale, y as u32 * scale)
+    };
+    // the chosen tab has a ground of its own
+    assert_ne!(at(&installed), DARK_FLYOUT);
+    assert_eq!(at(&not), DARK_FLYOUT);
+}
+
+#[test]
+fn uninstalling_from_the_settings_own_window_asks_there() {
+    let own = View {
+        pretend: true,
+        empty: true,
+        select: Some(2),
+        tab: Some("files"),
+        popped: Some("game"),
+        ..View::default()
+    };
+    let Ok(before) = draw(own) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let asked = draw(View {
+        last_click: Some(UNINSTALL),
+        ..own
+    })
+    .unwrap();
+    // the question darkens the window around it
+    assert_eq!(hex(&before, 8, 8), DARK_FLYOUT);
+    assert_ne!(hex(&asked, 8, 8), DARK_FLYOUT);
+}
+
 /// The Preset button in a game's settings, its "Save these settings as a preset…", and a spot of
 /// the name box that item opens (right of where the menu was).
-const PRESET_BUTTON: (f32, f32) = (240., 147.);
-const PRESET_SAVE: (f32, f32) = (300., 215.);
-const PRESET_NAME: (f32, f32) = (800., 179.);
+const PRESET_BUTTON: (f32, f32) = (490., 147.);
+const PRESET_SAVE: (f32, f32) = (550., 215.);
+const PRESET_NAME: (f32, f32) = (900., 187.);
 
 #[test]
 fn every_game_has_presets_and_a_new_one_is_named_first() {
@@ -323,7 +411,7 @@ fn every_game_has_presets_and_a_new_one_is_named_first() {
     let open = View {
         pretend: true,
         select: Some(2),
-        panel: Some(Panel::Game),
+        tab: Some("compat"),
         ..View::default()
     };
     let Ok(plain) = draw(open) else {
@@ -346,7 +434,7 @@ fn every_game_has_presets_and_a_new_one_is_named_first() {
 }
 
 // "Get it now", on the line saying the game's Proton build isn't on this PC
-const GET_BUILD: (f32, f32) = (1053., 179.);
+const GET_BUILD: (f32, f32) = (1053., 187.);
 
 #[test]
 fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
@@ -362,7 +450,7 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
     let Ok(image) = draw(View {
         pretend: true,
         select: Some(3),
-        panel: Some(Panel::Game),
+        tab: Some("compat"),
         ..View::default()
     }) else {
         eprintln!("skipped: no headless renderer here");
@@ -375,7 +463,7 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
 
 /// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room, under the
 /// line saying the build isn't on this PC (logical pixels: left, top, right, bottom).
-const RUNTIME_NAME_END: (u32, u32, u32, u32) = (470, 297, 501, 312);
+const RUNTIME_NAME_END: (u32, u32, u32, u32) = (462, 309, 501, 324);
 
 #[test]
 fn a_long_proton_name_leaves_its_setting_readable() {
@@ -391,7 +479,7 @@ fn a_long_proton_name_leaves_its_setting_readable() {
     let Ok(image) = draw(View {
         pretend: true,
         empty: true,
-        panel: Some(Panel::Game),
+        tab: Some("compat"),
         store_id: Some("long-proton-name"),
         ..View::default()
     }) else {
@@ -407,12 +495,16 @@ fn a_long_proton_name_leaves_its_setting_readable() {
     assert!(written, "the setting's name is squeezed");
 }
 
-/// The Display and input tab of a game's settings, and a spot right under Gamescope's row there.
-const DISPLAY_TAB: (f32, f32) = (284., 294.);
+/// A spot right under Gamescope's row in the Display and input tab.
 const UNDER_GAMESCOPE: (f32, f32) = (800., 308.);
 
-/// A game of its own with these settings, its settings open; `click` first.
-fn game_with(id: &'static str, settings: &str, click: (f32, f32)) -> Option<RgbaImage> {
+/// A game of its own with these settings, its settings open at `tab`; `click` first.
+fn game_with(
+    id: &'static str,
+    settings: &str,
+    tab: &'static str,
+    click: Option<(f32, f32)>,
+) -> Option<RgbaImage> {
     let games = scratch().join("CONFIG/games");
     std::fs::create_dir_all(&games).unwrap();
     std::fs::write(
@@ -426,9 +518,9 @@ fn game_with(id: &'static str, settings: &str, click: (f32, f32)) -> Option<Rgba
     draw(View {
         pretend: true,
         empty: true,
-        panel: Some(Panel::Game),
+        tab: Some(tab),
         store_id: Some(id),
-        drag: Some((click, click)),
+        drag: click.map(|c| (c, c)),
         ..View::default()
     })
     .map_err(|_| eprintln!("skipped: no headless renderer here"))
@@ -437,10 +529,10 @@ fn game_with(id: &'static str, settings: &str, click: (f32, f32)) -> Option<Rgba
 
 #[test]
 fn settings_show_once_what_they_need_is_on() {
-    let Some(off) = game_with("no-gamescope", "mangohud = true", DISPLAY_TAB) else {
+    let Some(off) = game_with("no-gamescope", "mangohud = true", "display", None) else {
         return;
     };
-    let on = game_with("with-gamescope", "gamescope = true", DISPLAY_TAB).unwrap();
+    let on = game_with("with-gamescope", "gamescope = true", "display", None).unwrap();
     let scale = on.width() / WINDOW_SIZE.0 as u32;
     let at = |i: &RgbaImage| {
         let (x, y) = UNDER_GAMESCOPE;
@@ -451,20 +543,18 @@ fn settings_show_once_what_they_need_is_on() {
     assert_ne!(at(&on), DARK_FLYOUT);
 }
 
-/// The Graphics tab, the menu of vkd3d-proton's options there, its "Custom…", and where its box is.
-const GRAPHICS_TAB: (f32, f32) = (259., 258.);
-const VKD3D_MENU: (f32, f32) = (1072., 509.);
-const VKD3D_CUSTOM: (f32, f32) = (1000., 662.);
-const VKD3D_BOX: (f32, f32) = (900., 509.);
+/// The menu of vkd3d-proton's options in the Graphics tab, its "Custom…", and where its box is.
+const VKD3D_MENU: (f32, f32) = (1080., 514.);
+const VKD3D_CUSTOM: (f32, f32) = (920., 667.);
+const VKD3D_BOX: (f32, f32) = (900., 514.);
 
 #[test]
 fn an_option_ludrift_doesnt_list_can_be_typed() {
     let view = View {
         pretend: true,
         empty: true,
-        panel: Some(Panel::Game),
+        tab: Some("graphics"),
         store_id: Some("types-its-own"),
-        drag: Some((GRAPHICS_TAB, GRAPHICS_TAB)),
         ..View::default()
     };
     let Ok(listed) = draw(view) else {
@@ -485,18 +575,18 @@ fn an_option_ludrift_doesnt_list_can_be_typed() {
 }
 
 /// Between the cards under it, where its menu was.
-const UNDER_VKD3D: (f32, f32) = (1000., 540.);
+const UNDER_VKD3D: (f32, f32) = (1000., 545.);
 
 /// The Proton picker in a game's settings, and a spot of the window its list opens over.
-const PROTON_PICKER: (f32, f32) = (1073., 272.);
+const PROTON_PICKER: (f32, f32) = (1080., 276.);
 const UNDER_PICKER: (f32, f32, f32, f32) = (900., 320., 1100., 460.);
 
 #[test]
 fn the_proton_picker_opens_its_list() {
-    let Some(closed) = game_with("picks-proton", "", (700., 730.)) else {
+    let Some(closed) = game_with("picks-proton", "", "compat", None) else {
         return;
     };
-    let open = game_with("picks-proton", "", PROTON_PICKER).unwrap();
+    let open = game_with("picks-proton", "", "compat", Some(PROTON_PICKER)).unwrap();
     let scale = open.width() / WINDOW_SIZE.0 as u32;
     let (left, top, right, bottom) = UNDER_PICKER;
     let changed = (left as u32 * scale..right as u32 * scale)
@@ -857,26 +947,18 @@ fn downloads_are_paused_and_put_elsewhere_by_hand() {
 
 #[test]
 fn ways_to_start_show() {
-    let view = |ways, managing| View {
+    let view = |ways| View {
         empty: true,
         pretend: true,
         ways,
-        managing,
         ..View::default()
     };
-    let (Ok(one), Ok(several), Ok(dialog)) = (
-        draw(view(false, false)),
-        draw(view(true, false)),
-        draw(view(true, true)),
-    ) else {
+    let (Ok(one), Ok(several)) = (draw(view(false)), draw(view(true))) else {
         eprintln!("skipped: no headless renderer here");
         return;
     };
     // the arrow is there only with more than one way to start
     assert_ne!(one.as_raw(), several.as_raw());
-    // the dialog darkens the window around it
-    assert_eq!(hex(&several, 4, 4), DARK_GROUND);
-    assert_ne!(hex(&dialog, 4, 4), DARK_GROUND);
 }
 
 #[test]
@@ -918,8 +1000,8 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
     let click = |x, y| Some(((x, y), (x, y)));
     // the button on the second picture, which shows while the pointer is over it
     let larger = |keys| View {
-        hover: Some((460., 300.)),
-        drag: click(511., 384.),
+        hover: Some((580., 430.)),
+        drag: click(618., 502.),
         keys,
         ..pictures
     };
@@ -929,15 +1011,14 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         pictures,
         // "Style", then "Blurred"
         View {
-            drag: click(325., 206.),
-            then_click: Some((343., 351.)),
+            drag: click(432., 326.),
+            then_click: Some((450., 471.)),
             ..pictures
         },
         larger(&[]),
         larger(&["right"]),
         larger(&["escape"]),
         larger(&["escape", "escape"]),
-        view("pictures-tab"),
     ];
     let mut drawn = Vec::new();
     for view in all {
@@ -947,39 +1028,26 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         };
         drawn.push(image);
     }
-    let [
-        loading,
-        keyless,
-        list,
-        blurred,
-        large,
-        next,
-        back,
-        closed,
-        tab,
-    ] = &drawn[..]
-    else {
+    let [loading, keyless, list, blurred, large, next, back, closed] = &drawn[..] else {
         unreachable!()
     };
     // (in the third picture's place: a shape, nothing, a picture)
-    let at = |image| hex(image, 1190, 650);
+    let at = |image| hex(image, 1403, 889);
     assert_ne!(at(loading), at(keyless));
     assert_ne!(at(loading), at(list));
     assert_ne!(at(list), at(blurred));
-    // the larger one covers the window; Esc closes it first, and then the dialog
+    // the larger one covers the window; Esc closes it first, and then the settings
     assert_ne!(hex(large, 1320, 400), hex(back, 1320, 400));
     assert_ne!(hex(large, 1320, 1000), hex(next, 1320, 1000));
-    // (the dialog alone: another test may leave a note on the page behind it)
-    let dialog =
-        |image| image::imageops::crop_imm::<RgbaImage>(image, 560, 150, 1520, 1380).to_image();
+    // (the settings alone: another test may leave a note on the page behind them)
+    let settings =
+        |image| image::imageops::crop_imm::<RgbaImage>(image, 350, 250, 1920, 1270).to_image();
     assert!(
-        dialog(back) == dialog(list),
+        settings(back) == settings(list),
         "the list isn't as it was before the larger one"
     );
-    assert_ne!(hex(back, 4, 4), DARK_GROUND);
-    assert_eq!(hex(closed, 4, 4), DARK_GROUND);
-    // in the settings there's no dialog around them: the pictures start at the top
-    assert_ne!(hex(tab, 100, 500), hex(list, 100, 500));
+    // (under the tabs' names)
+    assert_ne!(hex(back, 500, 1400), hex(closed, 500, 1400));
 }
 
 #[test]

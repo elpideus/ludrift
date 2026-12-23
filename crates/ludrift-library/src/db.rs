@@ -3,7 +3,8 @@
 //! - `games`: one row per game, with what's yours about it (status, rating, notes, favourite…).
 //! - `entries`: one row per store copy of a game (a game owned on Steam and GOG has two).
 //! - `custom`: how your own games (store `custom`) start.
-//! - `sessions`: play sessions Ludrift tracked.
+//! - `sessions`: play sessions Ludrift tracked, and your edits of them ([`crate::playtimes`]; those of
+//!   a game's totals are in `games.played`).
 //! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
 //! - `changes` and `remote_sessions`: what's synced with other computers ([`crate::sync`]).
@@ -123,6 +124,15 @@ const MIGRATIONS: &[&str] = &[
     // 8: which game it is, for the information about one no store has a page of: a name or a link to
     // look it up by; empty: it isn't looked up; NULL: by its own name
     "ALTER TABLE games ADD COLUMN known_as TEXT;",
+    // 9: how a game was played, as the user edits it: the totals (JSON), and a session's recorded
+    // times once it's changed, whether it was added by hand, and whether it still counts
+    "
+    ALTER TABLE games ADD COLUMN played TEXT;
+    ALTER TABLE sessions ADD COLUMN was_started INTEGER;
+    ALTER TABLE sessions ADD COLUMN was_ended INTEGER;
+    ALTER TABLE sessions ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

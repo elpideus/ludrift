@@ -5350,7 +5350,6 @@ dependencies = [
 name = "ludrift-cli"
 version = "0.3.2"
 dependencies = [
- "libc",
  "ludrift-core",
  "ludrift-ipc",
  "ludrift-mcp",

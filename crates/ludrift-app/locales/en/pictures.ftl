@@ -1,5 +1,4 @@
 # A game's pictures, chosen by hand.
-pictures-title = { $game }'s pictures
 pictures-cover = Cover
 pictures-background = Background
 pictures-logo = Logo
@@ -16,7 +15,6 @@ pictures-key-get = Open steamgriddb.com
 pictures-file = Choose a file…
 pictures-file-prompt = Use this picture
 pictures-store = As the store has it
-pictures-done = Done
 pictures-now-picked = Now: the one picked here. It stays, whatever the stores bring.
 pictures-now-file = Now: your file { $file }. It stays, whatever the stores bring.
 pictures-now-griddb = Now: SteamGridDB's first one.

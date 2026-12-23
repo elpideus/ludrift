@@ -1,0 +1,316 @@
+//! The Files tab of a game's settings: where it's installed, moving, checking and repairing it, its
+//! Windows folder ([`crate::backups`]), and taking it away.
+
+use crate::backups::Backups;
+use crate::controls::{self, Off as _};
+use crate::data::{self, GameInfo};
+use crate::downloads::error_note;
+use crate::game_about::{self, About, Part};
+use crate::help::{self, Label};
+use crate::i18n::t;
+use crate::pages::folder_link;
+use crate::theme;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, Window, div, prelude::*,
+};
+use serde_json::Value;
+
+/// The tab's parts, made when it's first shown.
+pub struct Files {
+    folder: Entity<Folder>,
+    trouble: Entity<Trouble>,
+    windows: Entity<Backups>,
+    leave: Entity<Leave>,
+}
+
+impl Files {
+    pub fn new(about: &Entity<About>, cx: &mut App) -> Files {
+        Files {
+            folder: game_about::part(about, cx, |_| Folder(about.clone())),
+            trouble: game_about::part(about, cx, |_| Trouble {
+                about: about.clone(),
+                asked: false,
+                said: None,
+            }),
+            windows: Backups::new(about, cx),
+            leave: game_about::part(about, cx, |_| Leave(about.clone())),
+        }
+    }
+
+    /// The parts the game has: none for one that has nothing on this computer.
+    pub fn parts(&self, info: Option<&GameInfo>, cx: &App) -> Vec<Part> {
+        let Some(info) = info else {
+            return Vec::new();
+        };
+        let mut parts = Vec::new();
+        let folders = folders(info).count();
+        let installers = info.id_on("gog").is_some();
+        if folders > 0 || installers {
+            let mut words = Vec::new();
+            if folders > 0 {
+                words.extend([
+                    t("game-files-where"),
+                    t("game-files-folder"),
+                    t("game-files-move"),
+                    t("game-files-find"),
+                ]);
+            }
+            if installers {
+                words.extend([
+                    t("game-files-installers"),
+                    t("game-files-installers-detail"),
+                ]);
+            }
+            let rows = folders + usize::from(installers);
+            parts.push(Part::new(self.folder.clone(), rows, &words));
+        }
+        let installed = info.game.installed;
+        if installed || self.windows.read(cx).any() {
+            parts.push(Backups::part(&self.windows, cx));
+        }
+        if installed {
+            parts.push(Part::new(
+                self.trouble.clone(),
+                2,
+                &[
+                    t("game-files-trouble"),
+                    if info.cared_for() {
+                        t("game-files-repair")
+                    } else {
+                        ""
+                    },
+                    t("game-files-report"),
+                    t("game-files-trouble-find"),
+                ],
+            ));
+        }
+        if info.can_uninstall() || info.can_remove() {
+            let what = [
+                (info.can_uninstall(), t("game-files-uninstall")),
+                (info.can_remove(), t("game-files-remove")),
+            ];
+            let words = what.map(|(can, word)| if can { word } else { "" });
+            let words = [words[0], words[1], t("game-files-leave-find")];
+            parts.push(Part::new(self.leave.clone(), 1, &words).apart());
+        }
+        parts
+    }
+}
+
+/// The folders it's installed in, and how large each is. (An uninstalled copy keeps the path it had.)
+fn folders(info: &GameInfo) -> impl Iterator<Item = &data::Copy> {
+    let here = |c: &&data::Copy| c.installed && c.install_dir.is_some();
+    info.copies.iter().filter(here)
+}
+
+fn small(id: &'static str, label: &'static str) -> Button {
+    controls::button(id).ghost().small().label(label)
+}
+
+/// Where it's installed, and what GOG lets one keep of it.
+struct Folder(Entity<About>);
+
+impl Folder {
+    fn folder(
+        &self,
+        copy: &data::Copy,
+        only: bool,
+        movable: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let about = self.0.read(cx);
+        let title = match only {
+            true => t("game-files-folder").to_string(),
+            false => data::store_label(&copy.store),
+        };
+        let dir = copy.install_dir.as_deref().unwrap_or_default();
+        let size = copy.size_bytes.map(data::size);
+        // moving, or something else is done to it
+        let aside = about.doing().or(size);
+        let busy = about.busy();
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(aside.map(game_about::aside))
+            .when(movable, |d| {
+                d.child(
+                    small("game-files-move", t("game-files-move-dots"))
+                        .off(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let id = this.0.read(cx).id;
+                            game_about::in_library(&this.0, cx, |l, cx| l.ask_move(id, cx))
+                        })),
+                )
+            });
+        game_about::row(title, folder_link("game-files-folder", dir), control)
+    }
+
+    fn installers(&self, gog: String, cx: &mut Context<Self>) -> AnyElement {
+        help::row(
+            Label::new("game-files-installers-label", t("game-files-installers"))
+                .detail(t("game-files-installers-detail")),
+            small("game-files-installers", t("game-files-installers-get")).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let (name, gog) = (this.0.read(cx).name.clone(), gog.clone());
+                    game_about::in_shell(&this.0, cx, |s, cx| s.installers(name, gog, cx))
+                },
+            )),
+        )
+    }
+}
+
+impl Render for Folder {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = self.0.read(cx);
+        let can_move = about.can_move;
+        let info = about.info.clone();
+        let copies: Vec<data::Copy> = info.iter().flat_map(folders).cloned().collect();
+        let movable = can_move && info.as_ref().is_some_and(GameInfo::cared_for);
+        let gog = info.as_ref().and_then(|i| i.id_on("gog"));
+        let gog = gog.map(|id| self.installers(id.to_string(), cx));
+        let only = copies.len() == 1;
+        let title = match copies.is_empty() {
+            true => data::store_label("gog"),
+            false => t("game-files-where").into(),
+        };
+        help::group(
+            title,
+            help::rows()
+                .children(copies.iter().enumerate().map(|(n, c)| {
+                    // the first is the one that moves
+                    let row = self.folder(c, only, movable && n == 0, cx);
+                    div().id(n).child(row)
+                }))
+                .children(gog),
+        )
+    }
+}
+
+/// For when it doesn't work.
+struct Trouble {
+    about: Entity<About>,
+    /// A check was asked for here: what it came to is said here.
+    asked: bool,
+    /// What the last report came to: copied, or why not.
+    said: Option<Result<&'static str, String>>,
+}
+
+impl Trouble {
+    fn repair(&self, cx: &mut Context<Self>) -> AnyElement {
+        let about = self.about.read(cx);
+        let detail = about.doing().filter(|_| self.asked);
+        let busy = about.busy();
+        help::row(
+            Label::new("game-files-repair-label", t("game-files-repair"))
+                .detail(detail.unwrap_or(t("game-files-repair-detail").into())),
+            small("game-files-repair", t("game-files-repair-now"))
+                .off(busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.asked = true;
+                    let id = this.about.read(cx).id;
+                    game_about::in_library(&this.about, cx, |l, cx| l.repair(id, cx));
+                })),
+        )
+    }
+
+    fn report(&self, cx: &mut Context<Self>) -> AnyElement {
+        help::row(
+            Label::new("game-files-report-label", t("game-files-report"))
+                .detail(t("game-files-report-detail")),
+            small("game-files-report", t("game-files-report-copy")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    game_about::ask(
+                        &this.about,
+                        "game.report",
+                        cx,
+                        |this: &mut Trouble, r: Result<Value, String>, cx| {
+                            this.said = Some(r.map(|v| {
+                                let text = v["report"].as_str().unwrap_or_default().to_string();
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                                t("data-report-copied")
+                            }));
+                        },
+                    )
+                },
+            )),
+        )
+    }
+}
+
+impl Render for Trouble {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = self.about.read(cx);
+        let cared_for = about.info.as_ref().is_some_and(GameInfo::cared_for);
+        let came = about.notice.clone().filter(|_| self.asked && !about.busy());
+        let (note, error) = match &self.said {
+            Some(Ok(said)) => (Some(*said), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        help::group(
+            t("game-files-trouble"),
+            help::rows()
+                .when(cared_for, |d| d.child(self.repair(cx)))
+                .children(came.map(|n| help::note(n, theme::text_dim())))
+                .child(self.report(cx))
+                .children(note.map(|n| help::note(n, theme::text_dim())))
+                .children(error_note(error)),
+        )
+    }
+}
+
+/// Taking it away: its files, or itself.
+struct Leave(Entity<About>);
+
+impl Render for Leave {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = self.0.read(cx);
+        let busy = about.busy();
+        let id = about.id;
+        let info = about.info.as_ref();
+        let (uninstall, remove) = (
+            info.is_some_and(GameInfo::can_uninstall),
+            info.is_some_and(GameInfo::can_remove),
+        );
+        let danger = |id, label| {
+            controls::button(id)
+                .danger()
+                .outline()
+                .small()
+                .label(label)
+                .off(busy)
+        };
+        let uninstall = uninstall.then(|| {
+            help::row(
+                Label::new("game-files-uninstall-label", t("game-files-uninstall"))
+                    .detail(t("game-files-uninstall-detail")),
+                danger("game-files-uninstall", t("game-files-uninstall-dots")).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        game_about::in_library(&this.0, cx, |l, cx| {
+                            l.confirm_uninstall = Some(id);
+                            l.ask_rest(id, cx);
+                        })
+                    }),
+                ),
+            )
+        });
+        let remove = remove.then(|| {
+            help::row(
+                Label::new("game-files-remove-label", t("game-files-remove"))
+                    .detail(t("game-files-remove-detail")),
+                danger("game-files-remove", t("game-files-remove-dots")).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        game_about::in_library(&this.0, cx, |l, cx| {
+                            l.confirm_remove = Some(id);
+                            l.ask_rest(id, cx);
+                        })
+                    },
+                )),
+            )
+        });
+        help::card().child(help::rows().children(uninstall).children(remove))
+    }
+}

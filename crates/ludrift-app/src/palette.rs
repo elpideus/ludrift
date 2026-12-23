@@ -12,7 +12,8 @@ gpui_kit::actions!(ludrift, [TogglePalette]);
 pub enum Cmd {
     Refresh,
     Play(i64),
-    GameSettings,
+    /// The game's settings, at one of their tabs.
+    GameSettings(&'static str),
     /// Add your own game.
     AddGame,
     Settings,
@@ -61,11 +62,31 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
             play.keywords = keywords(t("palette-play-keywords"));
             commands.push(play);
         }
-        commands.push(entry(
-            Cmd::GameSettings,
-            tf("palette-game-settings", &[("game", g.name.as_str().into())]),
+        // its settings, and the tabs that aren't about how it runs
+        let game = || [("game", g.name.as_str().into())];
+        let mut settings = entry(
+            Cmd::GameSettings("general"),
+            tf("palette-game-settings", &game()),
             IconName::Settings2,
-        ));
+        );
+        settings.keywords = keywords(t("palette-game-settings-keywords"));
+        commands.push(settings);
+        let mut pictures = entry(
+            Cmd::GameSettings("pictures"),
+            tf("palette-game-pictures", &game()),
+            Lucide::Image,
+        );
+        pictures.keywords = keywords(t("palette-game-pictures-keywords"));
+        commands.push(pictures);
+        if g.installed {
+            let mut files = entry(
+                Cmd::GameSettings("files"),
+                tf("palette-game-files", &game()),
+                Lucide::HardDrive,
+            );
+            files.keywords = keywords(t("palette-game-files-keywords"));
+            commands.push(files);
+        }
     }
     let mut add = entry(Cmd::AddGame, t("palette-add-game"), IconName::Plus);
     add.keywords = keywords(t("palette-add-game-keywords"));
@@ -110,6 +131,7 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
     let mut games: Vec<Entry> = library
         .games
         .iter()
+        .chain(&library.hidden)
         .map(|g| entry(Cmd::Game(g.id), g.name.clone(), Lucide::Gamepad2))
         .collect();
     games.sort_by_key(|e| e.label.to_lowercase());

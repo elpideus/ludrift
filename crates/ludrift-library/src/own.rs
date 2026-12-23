@@ -204,7 +204,7 @@ fn work(
     installer: &Installer,
     library: &Path,
 ) -> Result<Installed, String> {
-    let hold = Hold::on(game, name, Work::Install)?;
+    let hold = Hold::on(game, name, Work::Install)?.by_own_installer();
     let result = attempt(cx, game, name, copy, look, installer, library, &hold);
     cx.emit(Event::new(
         "downloads.progress",
@@ -275,7 +275,29 @@ fn attempt(
     // a prefix that's there already has saves: only one made for this install goes with it
     let prefix = umu::prefix_dir(name);
     let new_prefix = prefix.symlink_metadata().is_err();
-    let ran = in_prefix(cx, game, name, copy, look, installer, &folder, hold, &show);
+    if !new_prefix {
+        prefix::forget_gone(&prefix);
+    }
+    let started = Instant::now();
+    let mut tries = 1;
+    let ran = loop {
+        let ran = in_prefix(cx, game, name, copy, look, installer, &folder, hold, &show);
+        let again = ran.as_ref().err().is_some_and(|e| e == UNLUCKY)
+            && by_itself
+            && tries < TRIES
+            && started.elapsed() < TRYING;
+        if !again {
+            break ran;
+        }
+        tries += 1;
+        eprintln!("ludrift: {name}'s unpacker crashed: try {tries}");
+        // from the start, as if it had never been there
+        let _ = std::fs::remove_dir_all(&folder);
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            break Err(format!("{}: {e}", folder.display()));
+        }
+        prefix::forget_gone(&prefix);
+    };
     if ran.is_err() {
         let _ = std::fs::remove_dir_all(&folder);
         if new_prefix {
@@ -429,17 +451,19 @@ fn in_prefix(
     }
     let _window = (!by_itself).then(|| Window::open(cx, game, name));
     let mut unseen = (by_itself && look.repack).then(|| Unseen::new(&prefix, &mark));
+    // what goes wrong is in the log
+    c.env("WINEDEBUG", "err+all,fixme-all");
     if let Some(u) = &unseen {
-        // what goes wrong is in the log
-        c.env("WINEDEBUG", "err+all,fixme-all");
         match &u.screen {
             Some(s) => s.show(&mut c),
             None => eprintln!("ludrift: no screen to hide {name}'s installer on (Xvfb, Gamescope)"),
         }
     }
     let _sound = sound::muted().map(|_| Sound::of(&mark, || sound::muted() == Some(true)));
+    let unlucky = Cell::new(false);
     let over = || {
         stopped()
+            || unlucky.get()
             || open_windows().get(&game) == Some(&true)
             || unseen.as_ref().is_some_and(Unseen::over)
     };
@@ -463,6 +487,8 @@ fn in_prefix(
             measured.set(Some(Instant::now()));
         }
     };
+    let mut logged = 0;
+    let mut counting = Counting::default();
     let status = ludrift_core::runner::follow(
         &mut c,
         &|| {
@@ -470,7 +496,18 @@ fn in_prefix(
             over()
         },
         |line| {
-            if let Some(f) = &mut log {
+            if !unlucky.get() && counting.is_endless(line, Instant::now()) {
+                unlucky.set(true);
+                // at once: it would only go on crashing
+                runs::end(&runs::marked(&mark), true);
+            }
+            let crash = is_crash(line);
+            if let Some(u) = unseen.as_ref().filter(|_| crash) {
+                u.crashed.set(true);
+            }
+            // one that goes wrong can say the same thing for ever
+            if let Some(f) = log.as_mut().filter(|_| crash || logged < LOGGED) {
+                logged += line.len();
                 let _ = writeln!(f, "{line}");
             }
         },
@@ -484,6 +521,7 @@ fn in_prefix(
     // the user went on before it ended by itself
     let cut = over();
     let stuck = unseen.as_ref().is_some_and(|u| u.stuck.get());
+    let crashed = unseen.as_ref().is_some_and(|u| u.crashed.get());
     if !stopped() {
         // its window is done with: what's left is Ludrift's
         show("setup", 0, 0);
@@ -496,15 +534,21 @@ fn in_prefix(
     if let Some(f) = &mut log {
         let _ = writeln!(f, "ludrift: the installer ended: {status}");
     }
+    if unlucky.get() {
+        return Err(UNLUCKY.into());
+    }
     let said = said
         .flatten()
         .map_or(String::new(), |s| format!(" It said: {s}"));
     // one that waits with the whole game there only offers something
     let whole = || installers::repack::missing(folder).is_some_and(|(gone, _)| gone == 0);
     if stuck && !whole() {
-        return Err(format!(
-            "Its installer stopped going on: it may be asking something.{said} Try its own window."
-        ));
+        return Err(match crashed {
+            true => format!("Its installer crashed.{said} Try again, or try its own window."),
+            false => format!(
+                "Its installer stopped going on: it may be asking something.{said} Try its own window."
+            ),
+        });
     }
     let found = programs::find(
         name,
@@ -579,6 +623,8 @@ struct Unseen {
     prefix: PathBuf,
     done: Cell<bool>,
     stuck: Cell<bool>,
+    /// A program of its crashed. What crashed can go on playing its music.
+    crashed: Cell<bool>,
     seen: RefCell<Seen>,
 }
 
@@ -586,6 +632,7 @@ struct Unseen {
 struct Seen {
     at: Instant,
     worked: HashMap<i32, u64>,
+    moved: HashMap<i32, u64>,
     bytes: u64,
     /// When it last did something.
     busy: Instant,
@@ -600,9 +647,11 @@ impl Unseen {
             prefix: prefix.to_path_buf(),
             done: Cell::new(false),
             stuck: Cell::new(false),
+            crashed: Cell::new(false),
             seen: RefCell::new(Seen {
                 at: Instant::now(),
                 worked: HashMap::new(),
+                moved: HashMap::new(),
                 bytes: 0,
                 busy: Instant::now(),
             }),
@@ -621,14 +670,18 @@ impl Unseen {
         if seen.at.elapsed() < Duration::from_secs(20) {
             return;
         }
-        let worked = runs::worked(&runs::marked(&self.mark));
-        if !seen.is_idle(&worked, bytes, seen.at.elapsed()) {
+        let all = runs::marked(&self.mark);
+        let (worked, moved) = (runs::worked(&all), runs::moved(&all));
+        if !seen.is_idle(&worked, &moved, bytes, seen.at.elapsed()) {
             seen.busy = Instant::now();
         }
-        // unpacking keeps the processor busy: nothing for minutes is a question nobody sees
+        // unpacking keeps the processor and the disk busy: nothing for minutes is a question nobody
+        // sees. After a crash there's no need to wait so long; a helper's needn't stop the rest.
+        let patience = if self.crashed.get() { 30 } else { 180 };
         self.stuck
-            .set(seen.busy.elapsed() > Duration::from_secs(180));
-        (seen.at, seen.worked, seen.bytes) = (Instant::now(), worked, bytes);
+            .set(seen.busy.elapsed() > Duration::from_secs(patience));
+        (seen.at, seen.bytes) = (Instant::now(), bytes);
+        (seen.worked, seen.moved) = (worked, moved);
     }
 
     /// It has ended: its log goes to Ludrift's, and what it left in the prefix's temporary folder
@@ -662,15 +715,66 @@ impl Unseen {
 }
 
 impl Seen {
-    /// Whether next to nothing was done since, in `time`: under a fiftieth of one processor, and
-    /// nothing written.
-    fn is_idle(&self, worked: &HashMap<i32, u64>, bytes: u64, time: Duration) -> bool {
-        let more: u64 = worked
-            .iter()
-            .map(|(pid, w)| w.saturating_sub(self.worked.get(pid).copied().unwrap_or(0)))
-            .sum();
-        bytes == self.bytes && more * 50 < time.as_millis() as u64 / 10
+    /// Whether next to nothing was done since, in `time`: under a tenth of one processor (its music
+    /// takes some), under 50 kB read and written a second, and nothing new in the game's folder.
+    fn is_idle(
+        &self,
+        worked: &HashMap<i32, u64>,
+        moved: &HashMap<i32, u64>,
+        bytes: u64,
+        time: Duration,
+    ) -> bool {
+        let more = |now: &HashMap<i32, u64>, was: &HashMap<i32, u64>| -> u64 {
+            now.iter()
+                .map(|(pid, n)| n.saturating_sub(was.get(pid).copied().unwrap_or(0)))
+                .sum()
+        };
+        let time = time.as_millis() as u64;
+        bytes == self.bytes
+            && more(worked, &self.worked) * 10 < time / 10
+            && more(moved, &self.moved) < time * 50
     }
+}
+
+/// How often an installer is started again after its unpacker failed by chance ([`Counting`]), and
+/// for how long: one that got far before may not get there again.
+const TRIES: u32 = 12;
+const TRYING: Duration = Duration::from_secs(20 * 60);
+
+/// Why an install failed whose unpacker never got to unpack.
+const UNLUCKY: &str = "Its unpacker crashed, as it does at times with Proton. Try again.";
+
+/// Notices an unpacker that counts the memory without end. Many repacks' (FreeArc's) takes the
+/// biggest piece of memory that's left, then the next, until there's none. Proton can refuse a piece
+/// it gave a moment before, depending on where things are in memory, which is by chance at each
+/// start: it's then asked for again and again, until the unpacker crashes ("stack overflow").
+#[derive(Default)]
+struct Counting {
+    refused: u32,
+    last: Option<Instant>,
+}
+
+impl Counting {
+    /// Whether this line of Wine's makes it one. A count that ends has some 200 refused pieces, and
+    /// there are a few for each archive.
+    fn is_endless(&mut self, line: &str, now: Instant) -> bool {
+        if line.contains("err:virtual:allocate_virtual_memory out of memory") {
+            let before = self.last.replace(now);
+            if before.is_none_or(|b| now.duration_since(b) > Duration::from_secs(2)) {
+                self.refused = 0;
+            }
+            self.refused += 1;
+        }
+        self.refused > 10_000 || line.contains("wine: Unhandled stack overflow")
+    }
+}
+
+/// How much of what an installer prints is kept, in bytes; its crashes are, whatever came before.
+const LOGGED: usize = 4_000_000;
+
+/// Whether a line is Wine telling that a program crashed.
+fn is_crash(line: &str) -> bool {
+    line.contains("wine: Unhandled ")
 }
 
 fn setup_log(prefix: &Path) -> PathBuf {
@@ -1019,9 +1123,11 @@ mod tests {
             prefix: d.path().to_path_buf(),
             done: Cell::new(false),
             stuck: Cell::new(false),
+            crashed: Cell::new(false),
             seen: RefCell::new(Seen {
                 at: start,
                 worked: HashMap::new(),
+                moved: HashMap::new(),
                 bytes: 0,
                 busy: start,
             }),
@@ -1053,21 +1159,79 @@ mod tests {
         let seen = Seen {
             at: Instant::now(),
             worked: HashMap::from([(1, 1000), (2, 50)]),
+            moved: HashMap::from([(1, 9_000_000)]),
             bytes: 7,
             busy: Instant::now(),
         };
-        let idle = |worked: &[(i32, u64)], bytes| {
-            seen.is_idle(&worked.iter().copied().collect(), bytes, minute)
+        let idle = |worked: &[(i32, u64)], moved, bytes| {
+            let worked = worked.iter().copied().collect();
+            seen.is_idle(&worked, &HashMap::from([(1, moved)]), bytes, minute)
         };
-        // Wine's own programs always do a little
-        assert!(idle(&[(1, 1020), (2, 60)], 7));
-        assert!(idle(&[(2, 50)], 7));
-        assert!(!idle(&[(1, 1020), (2, 60)], 8));
-        assert!(!idle(&[(1, 1200), (2, 50)], 7));
+        // Wine's own programs always do a little, and its music plays on
+        assert!(idle(&[(1, 1200), (2, 200)], 9_100_000, 7));
+        assert!(idle(&[(2, 50)], 0, 7));
+        assert!(!idle(&[(1, 1020), (2, 60)], 9_100_000, 8));
+        assert!(!idle(&[(1, 1800), (2, 50)], 9_100_000, 7));
+        // it waits for a slow disk
+        assert!(!idle(&[(1, 1020), (2, 60)], 40_000_000, 7));
         // a decoder that wasn't there before
-        assert!(!idle(&[(1, 1000), (2, 50), (3, 900)], 7));
+        assert!(!idle(&[(1, 1000), (2, 50), (3, 900)], 9_100_000, 7));
         let own = std::process::id() as i32;
         assert!(runs::worked(&[own, -1]).contains_key(&own));
+        assert!(runs::moved(&[own, -1])[&own] > 0);
+    }
+
+    #[test]
+    fn a_crash_ends_an_installer_that_does_nothing_more() {
+        assert!(is_crash(
+            "wine: Unhandled stack overflow at address 7BC3083A (thread 01d0), starting debugger..."
+        ));
+        assert!(!is_crash("0024:err:module:open_dll_file not found"));
+        let d = tempfile::tempdir().unwrap();
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
+        let after = |crashed, idle| {
+            let unseen = Unseen {
+                screen: None,
+                mark: "LUDRIFT_NOTHING=1".into(),
+                prefix: d.path().to_path_buf(),
+                done: Cell::new(false),
+                stuck: Cell::new(false),
+                crashed: Cell::new(crashed),
+                seen: RefCell::new(Seen {
+                    at: ago(21),
+                    worked: HashMap::new(),
+                    moved: HashMap::new(),
+                    bytes: 5,
+                    busy: ago(idle),
+                }),
+            };
+            unseen.look(5);
+            unseen.stuck.get()
+        };
+        assert!(!after(false, 40) && after(false, 200));
+        // a helper's crash needn't be the end: it's given a moment
+        assert!(!after(true, 21) && after(true, 40));
+    }
+
+    #[test]
+    fn a_count_of_the_memory_without_end_is_noticed() {
+        let refused = "01d0:err:virtual:allocate_virtual_memory out of memory for allocation, \
+                       base (nil) size 06c2b000";
+        let start = Instant::now();
+        let mut counting = Counting::default();
+        let mut lines = |n, at| {
+            let at = start + Duration::from_secs(at);
+            (0..n).any(|_| counting.is_endless(refused, at))
+        };
+        // an archive after another, each with its counts
+        assert!((0..100).all(|archive| !lines(800, archive * 5)));
+        assert!(lines(10_001, 900));
+        let mut counting = Counting::default();
+        assert!(!counting.is_endless("0024:err:ole:something", start));
+        assert!(counting.is_endless(
+            "wine: Unhandled stack overflow at address 7BC3083A (thread 01d0), starting debugger...",
+            start
+        ));
     }
 
     #[test]

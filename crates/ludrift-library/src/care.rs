@@ -52,19 +52,28 @@ enum Stop {
     Discard,
 }
 
-/// The games something is done to now, in this Ludrift, and whether the user stopped it.
-static BUSY: Mutex<BTreeMap<i64, (Work, Stop)>> = Mutex::new(BTreeMap::new());
+/// What is done to a game now.
+struct Busy {
+    work: Work,
+    /// Whether the user stopped it.
+    stop: Stop,
+    /// An installer of the user's own does it: stopped, it leaves nothing to go on from.
+    own: bool,
+}
 
-fn busy_games() -> MutexGuard<'static, BTreeMap<i64, (Work, Stop)>> {
+/// The games something is done to now, in this Ludrift.
+static BUSY: Mutex<BTreeMap<i64, Busy>> = Mutex::new(BTreeMap::new());
+
+fn busy_games() -> MutexGuard<'static, BTreeMap<i64, Busy>> {
     BUSY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Why a game can't be started or changed now: something is being done to it.
 pub fn busy(game: i64, name: &str) -> Result<(), String> {
     match busy_games().get(&game) {
-        Some((w, _)) => Err(format!(
+        Some(b) => Err(format!(
             "{name} is being {}. Wait until it's done.",
-            w.doing()
+            b.work.doing()
         )),
         None => Ok(()),
     }
@@ -79,39 +88,49 @@ impl Hold {
             return Err(format!("{name} is running: close it first."));
         }
         let mut games = busy_games();
-        if let Some((w, _)) = games.get(&game) {
-            return Err(format!("{name} is already being {}.", w.doing()));
+        if let Some(b) = games.get(&game) {
+            return Err(format!("{name} is already being {}.", b.work.doing()));
         }
-        games.insert(game, (work, Stop::No));
+        let (stop, own) = (Stop::No, false);
+        games.insert(game, Busy { work, stop, own });
         Ok(Hold(game))
+    }
+
+    /// An installer of the user's own does it.
+    pub(crate) fn by_own_installer(self) -> Hold {
+        if let Some(b) = busy_games().get_mut(&self.0) {
+            b.own = true;
+        }
+        self
     }
 
     pub(crate) fn stopped(&self) -> bool {
         busy_games()
             .get(&self.0)
-            .is_some_and(|(_, stop)| *stop != Stop::No)
+            .is_some_and(|b| b.stop != Stop::No)
     }
 
     /// The user stopped an install and wants nothing of it kept.
     fn discarding(&self) -> bool {
         busy_games()
             .get(&self.0)
-            .is_some_and(|(_, stop)| *stop == Stop::Discard)
+            .is_some_and(|b| b.stop == Stop::Discard)
     }
 }
 
-/// What is being done to a game now, in this Ludrift.
-pub fn doing(game: i64) -> Option<Work> {
-    busy_games().get(&game).map(|(w, _)| *w)
+/// What is being done to a game now, in this Ludrift, and whether an installer of the user's own
+/// does it.
+pub fn doing(game: i64) -> Option<(Work, bool)> {
+    busy_games().get(&game).map(|b| (b.work, b.own))
 }
 
 /// Stops what is being done to a game. What was downloaded stays, so it can go on later; with
 /// `discard`, what an install downloaded is deleted.
 pub fn stop(game: i64, name: &str, discard: bool) -> Result<(), String> {
     match busy_games().get_mut(&game) {
-        Some((Work::Uninstall, _)) => Err(format!("{name} is being uninstalled.")),
-        Some((work, stop)) => {
-            *stop = match (discard, *work) {
+        Some(b) if b.work == Work::Uninstall => Err(format!("{name} is being uninstalled.")),
+        Some(b) => {
+            b.stop = match (discard, b.work) {
                 (true, Work::Install) => Stop::Discard,
                 _ => Stop::Keep,
             };
@@ -637,7 +656,9 @@ mod tests {
         assert!(hold.stopped() && !hold.discarding());
         drop(hold);
         let hold = Hold::on(game, "Cuphead", Work::Install).unwrap();
-        assert_eq!(doing(game), Some(Work::Install));
+        assert_eq!(doing(game), Some((Work::Install, false)));
+        let hold = hold.by_own_installer();
+        assert_eq!(doing(game), Some((Work::Install, true)));
         stop(game, "Cuphead", true).unwrap();
         assert!(hold.stopped() && hold.discarding());
         drop(hold);

@@ -1933,8 +1933,7 @@ impl Shell {
                             div()
                                 .text_sm()
                                 .text_color(theme::text_dim())
-                                .max_h(px(40.))
-                                .overflow_hidden()
+                                .line_clamp(5)
                                 .child(n.body.clone()),
                         )
                     })

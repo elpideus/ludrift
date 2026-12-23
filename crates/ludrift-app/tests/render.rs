@@ -248,7 +248,7 @@ fn a_picture_opens_on_a_click_and_the_arrows_only_move() {
     .unwrap();
     assert_eq!(px(&page, RAIL_BLANK), DARK_ISLAND);
     // the last picture is shown: its thumbnail has the frame, the first's doesn't
-    let (first, last) = ((459., 697.), (699., 697.));
+    let (first, last) = ((459., 697.), (697., 697.));
     assert_eq!(px(&page, first), px(&page, (first.0 + 50., first.1)));
     assert_ne!(px(&page, last), px(&page, (last.0 + 50., last.1)));
 }

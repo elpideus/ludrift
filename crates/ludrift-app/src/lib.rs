@@ -14,11 +14,14 @@
 //! - [`help`]: settings' rows, cards, tabs and explanations (tips and the (i)).
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
-//! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`.
+//! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`
+//!   ([`game_page`]), with presets and profiles over them ([`game_presets`]).
+//! - [`game_tabs`]: the tabs there that aren't settings: [`game_general`] ([`ways`], [`game_program`],
+//!   [`play_times`], [`game_info`]), [`pictures`], [`versions`] and [`game_files`] ([`backups`]).
+//! - [`game_about`]: the game that window is about, as the library has it.
 //! - [`prefs_panel`]: Ludrift's own settings (AI access), in the rail's Settings panel.
 //! - [`downloads`]: Ludrift's own downloads (links, torrents, installers): the list, adding, settings.
 //! - [`add_game`]: adding your own game, from its program or its installer.
-//! - [`ways`]: the ways a game can be started.
 //! - [`controls`]: buttons, switches and lines of text, as the whole window has them.
 //! - [`fade`]: how things arrive: shapes while something loads, pictures that fade in.
 //! - [`shapes`]: the shapes of a game page's cards while they load.

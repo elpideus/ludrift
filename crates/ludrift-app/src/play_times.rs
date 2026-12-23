@@ -427,6 +427,7 @@ impl PlayTimes {
                     .flex()
                     .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap_x_3()
                     .gap_y_2()
                     .child(div().flex_1().min_w(px(120.)).text_sm().child(label))

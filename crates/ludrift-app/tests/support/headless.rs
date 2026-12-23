@@ -80,7 +80,8 @@ pub struct View {
     pub then_scroll: Option<((f32, f32), f32)>,
     /// Clicks again (logical pixels) after the first click has had its answer.
     pub then_click: Option<(f32, f32)>,
-    /// And once more after that one (as on an item of the menu it opened).
+    /// And once more after that one (as on an item of the menu it opened); in the panel's own window
+    /// when it's `popped` out.
     pub last_click: Option<(f32, f32)>,
     /// The games have the keyboard's focus (as after a click on one).
     pub focus_games: bool,
@@ -606,13 +607,15 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let Some(s) = view.scroll {
         scroll(&mut cx, s);
     }
-    let drag = |cx: &mut HeadlessAppContext, (from, to): ((f32, f32), (f32, f32))| {
+    let drag = |cx: &mut HeadlessAppContext,
+                on: gpui_kit::AnyWindowHandle,
+                (from, to): ((f32, f32), (f32, f32))| {
         use gpui_kit::{
             MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
         };
         let at = |(x, y): (f32, f32)| point(px(x), px(y));
         let mut send = |e: PlatformInput| {
-            cx.update_window(window.into(), |_, w, cx| {
+            cx.update_window(on, |_, w, cx| {
                 w.dispatch_event(e, cx);
             })
             .ok();
@@ -662,7 +665,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         }
     }
     if let Some(d) = view.drag {
-        drag(&mut cx, d);
+        drag(&mut cx, window.into(), d);
     }
     if let (true, Some(shell)) = (view.focus_games, &shell_entity) {
         cx.update_window(window.into(), |_, window, cx| {
@@ -690,8 +693,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             cx.advance_clock(Duration::from_millis(250));
         }
     }
-    for p in [view.then_click, view.last_click].into_iter().flatten() {
-        drag(&mut cx, (p, p));
+    let last = view.last_click.filter(|_| view.popped.is_none());
+    for p in [view.then_click, last].into_iter().flatten() {
+        drag(&mut cx, window.into(), (p, p));
         for _ in 0..rounds {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
@@ -728,6 +732,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             .into_iter()
             .find(|w| w.window_id() != window.window_id())
             .ok_or("no window of its own")?;
+        if let Some(p) = view.last_click {
+            drag(&mut cx, other, (p, p));
+            for _ in 0..rounds {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(50));
+                cx.advance_clock(Duration::from_millis(250));
+            }
+        }
         return cx.capture_screenshot(other).map_err(|e| e.to_string());
     }
     cx.capture_screenshot(window.into())

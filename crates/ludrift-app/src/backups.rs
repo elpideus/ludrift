@@ -170,7 +170,11 @@ impl Backups {
         cx.notify();
     }
 
-    fn folder(&self) -> AnyElement {
+    /// Where it is. (When that can't be told, the reason stands under it.)
+    fn folder(&self) -> Option<AnyElement> {
+        if self.prefix.is_none() && self.error.is_some() {
+            return None;
+        }
         let row = self.prefix.as_ref().map(|p| match p.exists {
             true => game_about::row(
                 t("backups-folder"),
@@ -179,7 +183,7 @@ impl Backups {
             ),
             false => help::note(t("backups-no-folder"), theme::text_dim()),
         });
-        fade::swap("backups-where", row, || game_about::bones(1)).into_any_element()
+        Some(fade::swap("backups-where", row, || game_about::bones(1)).into_any_element())
     }
 
     fn row(&self, n: usize, b: &Backup, off: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -283,7 +287,7 @@ impl Render for Backups {
         help::group(
             t("backups-title"),
             help::rows()
-                .child(self.folder())
+                .children(self.folder())
                 .children(back_up)
                 .children(
                     list.iter()

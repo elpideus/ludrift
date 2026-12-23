@@ -13,7 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
     AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Window, div,
-    prelude::*,
+    prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -540,6 +540,8 @@ impl GameSettings {
         let row = div().flex().items_center().gap_2();
         let row = match ask {
             PresetAsk::Name { input, rename } => row
+                // room for the ring around the box: what scrolls cuts it off
+                .pl(px(3.))
                 .child(div().flex_1().child(Input::new(input).small()))
                 .child(
                     controls::button("game-settings-preset-name-save")

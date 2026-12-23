@@ -6,7 +6,7 @@
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer; SHOT_LAST_CLICK=x,y once
-//! more after that.
+//! more after that (with SHOT_POPPED: in that panel's own window).
 //! SHOT_SIZE=WxH draws a window of that size (logical pixels).
 //! SHOT_GAME="a game" opens that game of the library.
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).

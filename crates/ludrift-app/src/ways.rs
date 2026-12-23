@@ -351,7 +351,10 @@ impl Render for Ways {
             div()
                 .flex()
                 .flex_col()
-                .child(fade::swap("ways", list, || game_about::bones(1)))
+                // (a list that didn't come has the reason in its place)
+                .when(list.is_some() || self.error.is_none(), |d| {
+                    d.child(fade::swap("ways", list, || game_about::bones(1)))
+                })
                 .child(end)
                 .children(error_note(self.error.as_ref())),
         )

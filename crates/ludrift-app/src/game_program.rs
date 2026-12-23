@@ -175,7 +175,9 @@ impl Program {
             div()
                 .flex()
                 .flex_col()
-                .child(fade::swap("game-programs", rows, || game_about::bones(2)))
+                .when(rows.is_some() || self.error.is_none(), |d| {
+                    d.child(fade::swap("game-programs", rows, || game_about::bones(2)))
+                })
                 .child(help::plain(div().flex().gap_1().child(other).child(close)))
                 .into_any_element(),
         )

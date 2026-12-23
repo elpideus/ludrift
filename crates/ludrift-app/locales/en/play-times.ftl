@@ -21,7 +21,7 @@ play-times-h = h
 play-times-min = min
 play-times-from = From
 play-times-to = To
-play-times-not-a-number = That isn't a number.
+play-times-not-a-number = A whole number, 0 or more.
 
 ## Sessions
 play-times-sessions = Sessions

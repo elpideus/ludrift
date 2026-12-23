@@ -19,8 +19,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
+    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -295,7 +295,7 @@ impl Mine {
             .small()
             .label(label)
             .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 STATUSES.iter().fold(menu, |menu, (key, word)| {
                     let this = this.clone();
                     menu.item(controls::menu_choice(t(word), *key == now).on_click(
@@ -464,7 +464,7 @@ impl Mine {
             .small()
             .icon(IconName::Plus)
             .label(t("game-general-collect"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let menu = others.iter().fold(menu, |menu, name| {
                     let (this, name) = (this.clone(), name.clone());
                     menu.item(controls::menu_choice(name.clone(), false).on_click(

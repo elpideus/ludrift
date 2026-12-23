@@ -210,7 +210,9 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **Play bar**, which **sticks to the top** as a slim bar when scrolling: **v1**
   - Main button follows the game's state: Install (size) → Downloading % → Update → Play → Running
     (time) · Stop. Its arrow lists the Play actions.
-  - **Gear** button: opens the game's settings panel. **⋯** menu: folder, prefix tools, uninstall…
+  - **Gear** button: opens the game's settings panel, with everything about the game: ways to start,
+    play times, pictures, versions, files and prefix, then its settings. **⋯** menu: only the quick
+    things (folder, store page, debug report, uninstall).
   - **Playtime.** The HowLongToBeat bar with its "you are here" triangle comes **later**.
   - **"Will it run here?" verdict** (Runs great here / Should run / Might struggle / Won't work:
     anti-cheat). Clicking it shows the details: your hardware next to the minimum and recommended

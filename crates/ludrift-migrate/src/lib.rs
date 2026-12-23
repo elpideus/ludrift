@@ -8,11 +8,14 @@
 //!   legendary takes it on (`legendary import`, after the Epic sign-in). Their prefix goes into
 //!   Ludrift's `Prefixes`.
 //!
-//! A game only ever moves on its own drive, which is a rename: instant, nothing copied. A game on
-//! another drive than the main Ludrift folder goes into that drive's own Ludrift folder
-//! (`<drive>/Ludrift`, SPEC.md section 6).
+//! A game only ever moves on its own drive, which is a rename: instant, nothing copied. It goes into
+//! the library Ludrift has on that drive; without one, a new library is made there
+//! (`<drive>/Ludrift`, SPEC.md section 6). Games Ludrift has already stay where they are.
 
-use ludrift_core::{ActionError, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action};
+use ludrift_core::{
+    ActionError, Event, Module, ModuleInfo, NoInput, Progress, Registrar, Safety, action, files,
+};
+use ludrift_store_steam::libraries;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -64,12 +67,58 @@ fn mount_root(p: &Path) -> PathBuf {
     root
 }
 
-/// The Ludrift folder on `p`'s drive: the main one when it's on that drive, else `<drive>/Ludrift`.
-pub fn ludrift_folder_for(p: &Path, main: &Path) -> PathBuf {
-    if device(p) == device(main) {
-        main.to_path_buf()
-    } else {
-        mount_root(p).join("Ludrift")
+/// Where Ludrift keeps its games.
+pub struct Ludrift {
+    /// Its libraries, the main folder first.
+    pub libraries: Vec<PathBuf>,
+    /// The library games go into first.
+    pub preferred: PathBuf,
+    /// Its legendary's files.
+    pub legendary: PathBuf,
+}
+
+impl Ludrift {
+    fn load() -> Ludrift {
+        let prefs = ludrift_core::prefs::Prefs::load();
+        Ludrift {
+            libraries: prefs.library_folders(),
+            preferred: ludrift_library::folders::preferred(&prefs),
+            legendary: ludrift_core::dirs::config().join("legendary"),
+        }
+    }
+
+    fn main(&self) -> &Path {
+        &self.libraries[0]
+    }
+
+    /// The library on `game`'s drive, else a new one there.
+    fn library_for(&self, game: &Path) -> PathBuf {
+        let drive = device(game);
+        std::iter::once(&self.preferred)
+            .chain(&self.libraries)
+            // the main folder is made when it's needed; another one that's gone is an unplugged drive
+            .filter(|l| *l == self.main() || l.is_dir())
+            .find(|l| device(l) == drive)
+            .cloned()
+            .unwrap_or_else(|| mount_root(game).join("Ludrift"))
+    }
+
+    fn has_steam(&self, app: u64) -> bool {
+        let manifest = format!("PC_Games/Steam/steamapps/appmanifest_{app}.acf");
+        self.libraries.iter().any(|l| l.join(&manifest).is_file())
+    }
+
+    fn has_epic(&self, app: &str) -> bool {
+        read_json(&self.legendary.join("installed.json")).is_some_and(|v| v[app].is_object())
+    }
+
+    fn has_gog(&self, id: &str) -> bool {
+        let info = format!("goggame-{id}.info");
+        self.libraries
+            .iter()
+            .filter_map(|l| std::fs::read_dir(l.join("PC_Games/GOG")).ok())
+            .flat_map(|games| games.flatten())
+            .any(|g| g.path().join(&info).is_file())
     }
 }
 
@@ -83,19 +132,19 @@ fn folder_name(p: &Path) -> String {
         .unwrap_or_else(|| "game".into())
 }
 
-/// The games other launchers installed: the user's own Steam, and Heroic's (or legendary's) Epic and
-/// GOG games. `home` is the user's home; `main` the main Ludrift folder.
-pub fn scan(home: &Path, main: &Path) -> Vec<Candidate> {
+/// The games other launchers installed and Ludrift doesn't have: the user's own Steam's, and
+/// Heroic's (or legendary's) Epic and GOG games. `home` is the user's home.
+pub fn scan(home: &Path, ludrift: &Ludrift) -> Vec<Candidate> {
     let mut out = Vec::new();
     // the user's own Steam (never Ludrift's)
     let steam = ludrift_steam::steam_root(home);
-    let ludrift_steam = ludrift_steam::steam_root(&main.join("Launchers/Steam/home"));
+    let ludrift_steam = ludrift_steam::steam_root(&ludrift.main().join("Launchers/Steam/home"));
     if steam != ludrift_steam {
         for app in ludrift_steam::installed_apps(&steam)
             .into_iter()
-            .filter(|a| a.is_game() && a.fully_installed)
+            .filter(|a| a.is_game() && a.fully_installed && !ludrift.has_steam(a.id))
         {
-            let root = ludrift_folder_for(&app.install_dir, main);
+            let root = ludrift.library_for(&app.install_dir);
             let prefix = app
                 .library
                 .join("steamapps/compatdata")
@@ -125,13 +174,14 @@ pub fn scan(home: &Path, main: &Path) -> Vec<Candidate> {
         for (app, g) in games {
             if g["is_dlc"].as_bool() == Some(true)
                 || out.iter().any(|c| c.id == format!("epic:{app}"))
+                || ludrift.has_epic(&app)
             {
                 continue;
             }
             let Some(from) = g["install_path"].as_str().map(PathBuf::from) else {
                 continue;
             };
-            let root = ludrift_folder_for(&from, main);
+            let root = ludrift.library_for(&from);
             out.push(Candidate {
                 id: format!("epic:{app}"),
                 launcher: "epic".into(),
@@ -154,7 +204,10 @@ pub fn scan(home: &Path, main: &Path) -> Vec<Candidate> {
             ) else {
                 continue;
             };
-            let root = ludrift_folder_for(&from, main);
+            if ludrift.has_gog(id.as_str()) {
+                continue;
+            }
+            let root = ludrift.library_for(&from);
             out.push(Candidate {
                 id: format!("gog:{id}"),
                 launcher: "gog".into(),
@@ -178,48 +231,29 @@ fn heroic_prefix(heroic: &Path, id: &str) -> Option<PathBuf> {
         .filter(|p| p.is_dir())
 }
 
-/// Renames `from` to `to` (making `to`'s parent first). Never copies: a different drive is an error.
-fn rename(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
-        return Err(format!("{} is already there", to.display()));
-    }
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    std::fs::rename(from, to).map_err(|e| format!("{} can't move: {e}", from.display()))
+/// Puts a folder at `to`: renamed on the same drive, else copied, checked, and the old one removed.
+fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
+    files::move_folder(from, to, &quiet())?.finish()
 }
 
-/// Moves a Windows game's prefix into Ludrift's `Prefixes` (renamed on the same drive, else copied:
-/// the old one then stays where it was).
+/// A rename has nothing to tell.
+fn quiet() -> Progress<'static> {
+    Progress::new(&|_, _| (), &|| false)
+}
+
+/// Moves a Windows game's prefix into Ludrift's `Prefixes`.
 fn move_prefix(prefix: &Path, name: &str) -> String {
-    let to = ludrift_library::umu::prefix_dir(name);
-    if to.exists() {
-        return format!("its prefix is already at {}", to.display());
-    }
-    if rename(prefix, &to).is_ok() {
-        return "prefix moved".into();
-    }
-    if let Some(parent) = to.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let copied = std::process::Command::new("cp")
-        .arg("-a")
-        .arg(prefix)
-        .arg(&to)
-        .status()
-        .is_ok_and(|s| s.success());
-    if copied {
-        format!("prefix copied (the old one stays at {})", prefix.display())
-    } else {
-        format!("its prefix stays at {}", prefix.display())
+    match move_folder(prefix, &ludrift_library::umu::prefix_dir(name)) {
+        Ok(()) => "prefix moved".into(),
+        Err(e) => format!("its prefix stays at {}: {e}", prefix.display()),
     }
 }
 
 /// Moves one game in. `home` is the user's home (for their Steam).
-pub fn move_in(c: &Candidate, home: &Path) -> Moved {
+pub fn move_in(c: &Candidate, home: &Path, ludrift: &Ludrift) -> Moved {
     let result = match c.launcher.as_str() {
-        "steam" => move_steam(c, home),
-        "epic" => move_epic(c),
+        "steam" => move_steam(c, home, ludrift),
+        "epic" => move_epic(c, ludrift),
         "gog" => move_gog(c),
         other => Err(format!("{other}: can't move these yet")),
     };
@@ -261,58 +295,45 @@ fn add_library_of(game: &Path, steam: bool) {
     }
     let ludrift_steam = ludrift_store_steam::instance::Instance::ludrift();
     if steam && !ludrift_steam.running() {
-        let _ = ludrift_store_steam::libraries::sync(&ludrift_steam);
+        let _ = libraries::sync(&ludrift_steam);
     }
 }
 
-fn move_steam(c: &Candidate, home: &Path) -> Result<String, String> {
-    let steam = ludrift_steam::steam_root(home);
-    if ludrift_steam::steam_running(&steam) {
+/// Its folder, workshop files, prefix and manifest go into Ludrift's Steam; failed, all is as it was.
+fn move_steam(c: &Candidate, home: &Path, ludrift: &Ludrift) -> Result<String, String> {
+    if ludrift_steam::steam_running(&ludrift_steam::steam_root(home)) {
         return Err("your Steam is running: close it first".into());
     }
     let app = c.id.trim_start_matches("steam:");
-    let old_apps = c
-        .from
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("odd Steam folder")?
-        .to_path_buf();
-    let library =
-        c.to.parent()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-            .ok_or("odd destination")?
-            .to_path_buf();
-    let new_apps = library.join("steamapps");
-    rename(&c.from, &c.to)?;
-    let manifest = format!("appmanifest_{app}.acf");
-    rename(&old_apps.join(&manifest), &new_apps.join(&manifest))?;
-    let mut note = String::from("moved into Ludrift's Steam");
-    if let Some(prefix) = &c.prefix {
-        let to = new_apps.join("compatdata").join(app);
-        note = match rename(prefix, &to) {
-            Ok(()) => format!("{note}, with its prefix"),
-            Err(e) => format!("{note}; prefix not moved: {e}"),
-        };
+    let app = app.parse().map_err(|_| "odd Steam app id")?;
+    let from = c.from.ancestors().nth(2).ok_or("odd Steam folder")?;
+    let library = ludrift_folder_of(&c.to).ok_or("odd destination")?;
+    let steam = library.join("PC_Games/Steam");
+    if library != ludrift.main() {
+        // prefixes are kept in the main library, wherever the game is
+        libraries::prepare(&steam, &ludrift.main().join("PC_Games/Steam"))?;
     }
-    Ok(note)
+    libraries::move_game(from, &steam.join("steamapps"), app, &quiet())?;
+    Ok(match c.prefix {
+        Some(_) => "moved into Ludrift's Steam, with its prefix".into(),
+        None => "moved into Ludrift's Steam".into(),
+    })
 }
 
-fn move_epic(c: &Candidate) -> Result<String, String> {
+fn move_epic(c: &Candidate, ludrift: &Ludrift) -> Result<String, String> {
     let app = c.id.trim_start_matches("epic:");
-    let legendary_cfg = ludrift_core::dirs::config().join("legendary");
-    if !legendary_cfg.join("user.json").is_file() {
+    if !ludrift.legendary.join("user.json").is_file() {
         return Err("sign in to Epic Games first".into());
     }
-    rename(&c.from, &c.to)?;
     let legendary = ludrift_runtimes::tools::ensure(
         &ludrift_runtimes::runtimes_dir(),
         &ludrift_runtimes::tools::LEGENDARY,
     )?;
+    move_folder(&c.from, &c.to)?;
     let ok = std::process::Command::new(legendary)
         .args(["import", app])
         .arg(&c.to)
-        .env("LEGENDARY_CONFIG_PATH", &legendary_cfg)
+        .env("LEGENDARY_CONFIG_PATH", &ludrift.legendary)
         .stdin(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
@@ -331,7 +352,7 @@ fn move_epic(c: &Candidate) -> Result<String, String> {
 }
 
 fn move_gog(c: &Candidate) -> Result<String, String> {
-    rename(&c.from, &c.to)?;
+    move_folder(&c.from, &c.to)?;
     let mut note = "moved into PC_Games/GOG".to_string();
     if let Some(prefix) = &c.prefix {
         note = format!("{note}; {}", move_prefix(prefix, &c.name));
@@ -368,11 +389,10 @@ impl Module for MigrateModule {
     fn register(&self, r: &mut Registrar) {
         r.action(action(
             "migrate.scan",
-            "Lists the games other launchers installed (your own Steam, Heroic's Epic and GOG games) and where each would go.",
+            "Lists the games other launchers installed (your own Steam, Heroic's Epic and GOG games) that Ludrift doesn't have, and where each would go.",
             Safety::Reads,
             |_, _: NoInput| {
-                let main = ludrift_core::prefs::Prefs::load().folder();
-                Ok(scan(&home(), &main))
+                Ok(scan(&home(), &Ludrift::load()))
             },
         ));
         r.action(action(
@@ -380,13 +400,12 @@ impl Module for MigrateModule {
             "Moves games in from other launchers (on their own drive: instant, nothing downloaded). Their old launchers can be uninstalled afterwards.",
             Safety::NeverForAi,
             |cx, i: MoveInput| {
-                let main = ludrift_core::prefs::Prefs::load().folder();
-                let home = home();
-                let results: Vec<Moved> = scan(&home, &main)
+                let (home, ludrift) = (home(), Ludrift::load());
+                let results: Vec<Moved> = scan(&home, &ludrift)
                     .iter()
                     .filter(|c| i.games.is_empty() || i.games.contains(&c.id))
                     .map(|c| {
-                        let moved = move_in(c, &home);
+                        let moved = move_in(c, &home, &ludrift);
                         // here, not in move_in: its tests mustn't touch the user's preferences
                         if moved.moved {
                             add_library_of(&c.to, c.launcher == "steam");
@@ -412,17 +431,47 @@ impl Module for MigrateModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
-    #[test]
-    fn finds_and_moves_a_gog_game_on_its_drive() {
-        let d = tempfile::tempdir().unwrap();
-        let home = d.path().join("home");
-        let game = d.path().join("Games/GOG/Unreal");
-        std::fs::create_dir_all(&game).unwrap();
-        std::fs::write(game.join("goggame-1207658924.info"), "{}").unwrap();
+    /// Ludrift with these libraries in `d`, the last one games go into first.
+    fn ludrift(d: &Path, libraries: &[&str]) -> Ludrift {
+        let libraries: Vec<PathBuf> = libraries.iter().map(|l| d.join(l)).collect();
+        for l in &libraries {
+            fs::create_dir_all(l).unwrap();
+        }
+        Ludrift {
+            preferred: libraries.last().unwrap().clone(),
+            libraries,
+            legendary: d.join("legendary"),
+        }
+    }
+
+    /// A game in the user's own Steam, with its prefix and shaders.
+    fn on_steam(home: &Path, app: u64, name: &str) {
+        let apps = home.join(".local/share/Steam/steamapps");
+        fs::create_dir_all(apps.join("common").join(name)).unwrap();
+        fs::write(apps.join("common").join(name).join("game.exe"), "MZ").unwrap();
+        let prefix = apps.join(format!("compatdata/{app}/pfx"));
+        fs::create_dir_all(&prefix).unwrap();
+        fs::write(prefix.join("save"), name).unwrap();
+        fs::create_dir_all(apps.join(format!("shadercache/{app}"))).unwrap();
+        fs::write(
+            apps.join(format!("appmanifest_{app}.acf")),
+            format!(
+                "\"AppState\"\n{{\n\t\"appid\"\t\t\"{app}\"\n\t\"name\"\t\t\"{name}\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"{name}\"\n}}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Heroic's list with one GOG game, in `d`.
+    fn on_gog(d: &Path, home: &Path) -> PathBuf {
+        let game = d.join("Games/GOG/Unreal");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("goggame-1207658924.info"), "{}").unwrap();
         let gog = home.join(".config/heroic/gog_store");
-        std::fs::create_dir_all(&gog).unwrap();
-        std::fs::write(
+        fs::create_dir_all(&gog).unwrap();
+        fs::write(
             gog.join("installed.json"),
             format!(
                 r#"{{"installed": [{{"appName": "1207658924", "install_path": "{}"}}]}}"#,
@@ -430,8 +479,107 @@ mod tests {
             ),
         )
         .unwrap();
-        let main = d.path().join("Ludrift");
-        let found = scan(&home, &main);
+        game
+    }
+
+    #[test]
+    fn a_steam_game_goes_into_the_library_there_with_its_prefix() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let ludrift = ludrift(d.path(), &["Main", "Games/Ludrift"]);
+        on_steam(&home, 46500, "Syberia");
+        let found = scan(&home, &ludrift);
+        assert_eq!(found.len(), 1);
+        let apps = d.path().join("Games/Ludrift/PC_Games/Steam/steamapps");
+        assert_eq!(found[0].to, apps.join("common/Syberia"));
+        let r = move_in(&found[0], &home, &ludrift);
+        assert!(r.moved, "{}", r.note);
+        assert!(apps.join("common/Syberia/game.exe").is_file());
+        assert!(apps.join("appmanifest_46500.acf").is_file());
+        // its prefix is with the main library's, and seen from the game's
+        let save = "PC_Games/Steam/steamapps/compatdata/46500/pfx/save";
+        assert!(
+            !d.path()
+                .join("Main/PC_Games/Steam/steamapps/compatdata")
+                .is_symlink()
+        );
+        assert!(d.path().join("Main").join(save).is_file());
+        assert!(d.path().join("Games/Ludrift").join(save).is_file());
+        let old = home.join(".local/share/Steam/steamapps");
+        for gone in [
+            "common/Syberia",
+            "compatdata/46500",
+            "appmanifest_46500.acf",
+        ] {
+            assert!(!old.join(gone).exists(), "{gone}");
+        }
+        assert!(scan(&home, &ludrift).is_empty(), "nothing left to move");
+    }
+
+    #[test]
+    fn a_steam_game_goes_into_the_main_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let ludrift = ludrift(d.path(), &["Main"]);
+        on_steam(&home, 46500, "Syberia");
+        let r = move_in(&scan(&home, &ludrift)[0], &home, &ludrift);
+        assert!(r.moved, "{}", r.note);
+        let apps = d.path().join("Main/PC_Games/Steam/steamapps");
+        assert!(apps.join("common/Syberia/game.exe").is_file());
+        assert!(apps.join("compatdata/46500/pfx/save").is_file());
+    }
+
+    #[test]
+    fn games_ludrift_has_stay_where_they_are() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let ludrift = ludrift(d.path(), &["Main", "Games/Ludrift"]);
+        on_steam(&home, 46500, "Syberia");
+        on_gog(d.path(), &home);
+        let epic = home.join(".config/legendary");
+        fs::create_dir_all(&epic).unwrap();
+        let installed = format!(
+            r#"{{"Sugar": {{"title": "Rocket League", "install_path": "{}"}}}}"#,
+            home.display()
+        );
+        fs::write(epic.join("installed.json"), &installed).unwrap();
+        assert_eq!(scan(&home, &ludrift).len(), 3);
+        // each in another library than the one it would go into
+        let games = d.path().join("Main/PC_Games");
+        fs::create_dir_all(games.join("Steam/steamapps")).unwrap();
+        fs::write(games.join("Steam/steamapps/appmanifest_46500.acf"), "").unwrap();
+        fs::create_dir_all(games.join("GOG/Unreal Gold")).unwrap();
+        fs::write(games.join("GOG/Unreal Gold/goggame-1207658924.info"), "").unwrap();
+        fs::create_dir_all(&ludrift.legendary).unwrap();
+        fs::write(ludrift.legendary.join("installed.json"), &installed).unwrap();
+        assert_eq!(scan(&home, &ludrift), []);
+    }
+
+    #[test]
+    fn a_drive_without_a_library_gets_one() {
+        let (Ok(d), Ok(other)) = (tempfile::tempdir_in("/dev/shm"), tempfile::tempdir_in("."))
+        else {
+            return;
+        };
+        let mut ludrift = ludrift(d.path(), &["Main"]);
+        assert_eq!(ludrift.library_for(d.path()), d.path().join("Main"));
+        let new = ludrift.library_for(other.path());
+        assert_eq!(new, mount_root(other.path()).join("Ludrift"));
+        // an unplugged library isn't on the drive its folder would be on
+        ludrift.libraries.push(other.path().join("unplugged"));
+        assert_eq!(ludrift.library_for(other.path()), new);
+        ludrift.libraries.push(other.path().to_path_buf());
+        assert_eq!(ludrift.library_for(other.path()), other.path());
+    }
+
+    #[test]
+    fn finds_and_moves_a_gog_game_on_its_drive() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let game = on_gog(d.path(), &home);
+        let ludrift = ludrift(d.path(), &["Ludrift"]);
+        let main = ludrift.main();
+        let found = scan(&home, &ludrift);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "gog:1207658924");
         assert_eq!(
@@ -439,14 +587,19 @@ mod tests {
             main.join("PC_Games/GOG/Unreal"),
             "same drive: the main folder"
         );
-        let r = move_in(&found[0], &home);
+        // never over something that's there
+        fs::create_dir_all(&found[0].to).unwrap();
+        assert!(!move_in(&found[0], &home, &ludrift).moved);
+        assert!(game.join("goggame-1207658924.info").is_file());
+        fs::remove_dir(&found[0].to).unwrap();
+        let r = move_in(&found[0], &home, &ludrift);
         assert!(r.moved, "{}", r.note);
         assert!(
             main.join("PC_Games/GOG/Unreal/goggame-1207658924.info")
                 .is_file()
         );
         assert!(!game.exists());
-        assert!(scan(&home, &main).is_empty(), "nothing left to move");
+        assert!(scan(&home, &ludrift).is_empty(), "nothing left to move");
     }
 
     #[test]
@@ -457,14 +610,5 @@ mod tests {
             Some("/mnt/D/Ludrift")
         );
         assert_eq!(of("/mnt/D/Other/Game"), None);
-    }
-
-    #[test]
-    fn never_moves_over_something_there() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(d.path().join("a")).unwrap();
-        std::fs::create_dir_all(d.path().join("b")).unwrap();
-        assert!(rename(&d.path().join("a"), &d.path().join("b")).is_err());
-        assert!(d.path().join("a").is_dir());
     }
 }

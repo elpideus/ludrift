@@ -33,7 +33,10 @@
     runtime Ludrift's Steam already has instead of downloading it (700 MB).
   - **Moving games in:** the setup lists the games your own launchers installed and moves them in only
     when you press "Move them in" (on their own drive: instant, nothing downloaded), then lists each
-    to check with Play, then: "Ludrift will take it from here." Nothing has been moved here.
+    to check with Play, then: "Ludrift will take it from here." They go into the library on their
+    drive (a new `Ludrift` folder only where there's none), Windows games' prefixes with the others;
+    games Ludrift has already aren't listed. Seven of your Steam games were moved in on 23 Dec 2026, by
+    hand: the button would have made a second library then.
 - **Ludrift's settings reach every game it starts** (Steam games through their launch options, all
   others through `ludrift-run --game=…`), with custom launch options and variables as the fallback.
 - **Community game profiles** (your answer of 15 Dec 2026: the GitHub repository
@@ -99,7 +102,9 @@
   one first. Licenses (from Steam's app cache) are shown in Ludrift
   with Accept and Decline first: the agreement's text only, without the page's menus and scripts.
   The accepted ones are recorded once Steam is online, as Steam's own dialog does; if Steam's
-  installer still comes to its license step, its window stays shut and Ludrift answers it.
+  installer still comes to its license step, its window stays shut and Ludrift answers it. **Play**
+  asks the same way about a license you haven't accepted here yet (a game moved in, a newer
+  license); what you accepted is in `~/.local/share/ludrift/steam-licenses.json` until Steam has it.
   Steam's interface of December 2026 is ES modules, not webpack: Ludrift finds its install manager
   and notification store through the debugging protocol (a module's variables, via a function's
   `[[Scopes]]`) and keeps them on the page. Uninstall: Ludrift asks, then removes the game while Steam is
@@ -335,8 +340,8 @@
   - Checked with real games, file by file: a GOG game repaired, uninstalled, updated from GOG's
     older build, stopped halfway and finished; an Epic game installed, repaired, updated (from a
     pretended older version) and uninstalled; Ludrift's Cuphead repaired twice.
-- Not tried end to end yet: a Steam game with a license to accept,
-  moving your games in, the folder picker of Add library. Epic games that other launchers run (EA's)
+- Not tried end to end yet: a license accepted at Play (Steam's side was tried on a stand-in),
+  "Move them in" with real games (tried with made-up ones), the folder picker of Add library. Epic games that other launchers run (EA's)
   can't be installed.
 - **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
   from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A

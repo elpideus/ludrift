@@ -43,8 +43,8 @@ pub fn sync(steam: &Instance) -> Result<(), String> {
 }
 
 /// Makes a library's folders, its prefixes a link to the main one's. A prefix folder of its own
-/// (from a Steam the user moved in) stays.
-fn prepare(dir: &Path, main: &Path) -> Result<(), String> {
+/// (from a Steam the user moved in) stays. Never for the main one itself.
+pub fn prepare(dir: &Path, main: &Path) -> Result<(), String> {
     let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let apps = dir.join("steamapps");
     fs::create_dir_all(&apps).map_err(|e| told(&apps, e))?;

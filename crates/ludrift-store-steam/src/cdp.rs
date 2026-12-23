@@ -735,9 +735,10 @@ return 'ok';
 })()"#;
 
 /// How far Steam's download of a game is now, from its downloads store (its install record is
-/// written only every few minutes while it downloads): `{"percent", "total", "seconds", "paused"}`
-/// (the whole, as Steam's own percentage; the bytes to download; Steam's estimate of the time
-/// left), or null while Steam isn't downloading it.
+/// written only every few minutes while it downloads): `{"done", "percent", "total", "seconds",
+/// "paused"}` (the bytes downloaded, null when it has none to download; the whole, as Steam's own
+/// percentage, a whole number; the bytes to download; Steam's estimate of the time left), or null
+/// while Steam isn't downloading it.
 pub fn progress(page: &str, app: u64) -> Result<Value, String> {
     check_app(app)?;
     eval(
@@ -749,8 +750,9 @@ const o=window.downloadsStore&&window.downloadsStore.m_DownloadOverview; if(!o) 
 for(const [,v] of (typeof o.entries==='function'?o.entries():Object.entries(o))){{
   if(!v||v.update_appid!=={app}||String(v.remote_client_id)!=='0') continue;
   const steps=v.progress||[], download=steps[2]||{{}};
-  const total=Number(download.bytes_total)||Math.max(0,...steps.map(p=>Number(p.bytes_total)||0));
-  return {{percent:Number(v.overall_percent_complete)||0,total,seconds:Number(v.overall_estimated_time_remaining_sec)||0,paused:!!v.paused}};
+  const own=Number(download.bytes_total)||0;
+  const total=own||Math.max(0,...steps.map(p=>Number(p.bytes_total)||0));
+  return {{done:own?Number(download.bytes_in_progress)||0:null,percent:Number(v.overall_percent_complete)||0,total,seconds:Number(v.overall_estimated_time_remaining_sec)||0,paused:!!v.paused}};
 }}
 return null;
 }})()"#

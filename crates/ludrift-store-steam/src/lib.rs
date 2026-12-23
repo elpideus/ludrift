@@ -770,7 +770,7 @@ impl Store for SteamStore {
         let emit = |e: ludrift_core::Event| self.events.emit(&e);
         let started = Instant::now();
         let result = loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(1));
             if let Some(p) = &private {
                 forward_notifications(p, Some(app), &emit);
             }
@@ -991,13 +991,17 @@ fn live_progress(private: &private_net::Private, app: u64) -> Option<(u64, u64)>
     live_from(&bridge(private, &["progress", &app.to_string()]).ok()?)
 }
 
-/// [`live_progress`] from the bridge's answer: Steam's percentage of the whole, in bytes to
-/// download. Never all of it: the manifest says when the game is installed.
+/// [`live_progress`] from the bridge's answer: the bytes downloaded, or while there are none to
+/// download, Steam's percentage of the whole in bytes. Only then: it's a whole number, and one of a
+/// big game's hundred parts takes half a minute. Never all of it: the manifest says when the game is
+/// installed.
 fn live_from(answer: &str) -> Option<(u64, u64)> {
     let v: serde_json::Value = serde_json::from_str(answer).ok()?;
     let total = v["total"].as_f64().filter(|t| *t >= 1.0)? as u64;
-    let percent = v["percent"].as_f64()?.clamp(0.0, 100.0);
-    let done = (total as f64 * percent / 100.0) as u64;
+    let done = match v["done"].as_f64() {
+        Some(bytes) => bytes as u64,
+        None => (total as f64 * v["percent"].as_f64()?.clamp(0.0, 100.0) / 100.0) as u64,
+    };
     Some((done.min(total - 1), total))
 }
 
@@ -1424,10 +1428,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn live_progress_is_steams_percentage() {
-        let steam = r#"{"percent":25,"total":66541325888,"seconds":819,"paused":false}"#;
+    fn live_progress_is_what_steam_downloaded() {
+        let steam = r#"{"done":35531000123,"percent":54,"total":63693194416,"seconds":1149,"paused":false}"#;
+        assert_eq!(live_from(steam), Some((35531000123, 63693194416)));
+        // nothing to download: Steam's percentage
+        let steam =
+            r#"{"done":null,"percent":25,"total":66541325888,"seconds":819,"paused":false}"#;
         assert_eq!(live_from(steam), Some((16635331472, 66541325888)));
-        let all = r#"{"percent":100,"total":1000,"seconds":0,"paused":false}"#;
+        let all = r#"{"done":1000,"percent":98,"total":1000,"seconds":0,"paused":false}"#;
         assert_eq!(
             live_from(all),
             Some((999, 1000)),

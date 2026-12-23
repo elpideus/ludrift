@@ -104,7 +104,9 @@
   The accepted ones are recorded once Steam is online, as Steam's own dialog does; if Steam's
   installer still comes to its license step, its window stays shut and Ludrift answers it. For a game
   with none left to accept, Steam's `LoadEula` fails with "No eula for app" (42): that's an empty
-  list. **Play** asks the same way about a license you haven't accepted here yet (a game moved in, a newer
+  list. How far a download is comes from
+  its interface's downloads store, in bytes (`bytes_in_progress`, new each second); its percentage is
+  a whole number. **Play** asks the same way about a license you haven't accepted here yet (a game moved in, a newer
   license); what you accepted is in `~/.local/share/ludrift/steam-licenses.json` until Steam has it.
   Steam's interface of December 2026 is ES modules, not webpack: Ludrift finds its install manager
   and notification store through the debugging protocol (a module's variables, via a function's

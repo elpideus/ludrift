@@ -74,6 +74,19 @@ pub(crate) fn row_shape(detail: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// A line of text on a card while it's on its way (a [`crate::help::note`]).
+pub(crate) fn note_shape() -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .h(px(37.))
+        .px_3()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(fade::lines(&[0.3]))
+        .into_any_element()
+}
+
 /// Sync while it's asked: the folder's row.
 fn sync_shape() -> AnyElement {
     crate::help::rows()
@@ -85,16 +98,7 @@ fn sync_shape() -> AnyElement {
 fn pictures_shape() -> AnyElement {
     crate::help::rows()
         .child(row_shape(false))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(37.))
-                .px_3()
-                .border_t_1()
-                .border_color(theme::edge())
-                .child(fade::lines(&[0.3])),
-        )
+        .child(note_shape())
         .children((0..4).map(|_| row_shape(false)))
         .into_any_element()
 }

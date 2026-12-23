@@ -8,11 +8,13 @@
 
 use crate::controls::{self, Off as _};
 use crate::data;
+use crate::fade;
 use crate::float;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
+use crate::more_settings::{note_shape, row_of, row_shape};
 use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,6 +27,7 @@ use gpui_kit::{
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What Ludrift does while a game runs (`gaming.show`), and what this PC has for it.
@@ -231,6 +234,8 @@ pub struct PrefsPanel {
     /// A library being added or removed.
     places_busy: bool,
     launchers: Launchers,
+    /// What has answered since the window opened (until then, its shape stands for it).
+    read: HashSet<&'static str>,
     /// A launcher action running (its button waits).
     launcher_busy: Option<&'static str>,
     access: Option<Access>,
@@ -287,6 +292,7 @@ impl PrefsPanel {
             gaming: None,
             places_busy: false,
             launchers: Launchers::default(),
+            read: HashSet::new(),
             launcher_busy: None,
             access: None,
             version: String::new(),
@@ -328,9 +334,12 @@ impl PrefsPanel {
             "ai.access",
             Value::Null,
             cx,
-            |this: &mut PrefsPanel, r: Result<Access, String>, _| match r {
-                Ok(a) => this.access = Some(a),
-                Err(e) => this.error = Some(e),
+            |this: &mut PrefsPanel, r: Result<Access, String>, _| {
+                this.read.insert("access");
+                match r {
+                    Ok(a) => this.access = Some(a),
+                    Err(e) => this.error = Some(e),
+                }
             },
         );
     }
@@ -341,7 +350,10 @@ impl PrefsPanel {
             "shortcuts.list",
             Value::Null,
             cx,
-            |this: &mut PrefsPanel, r: Result<data::Menu, String>, _| this.menu = r.ok(),
+            |this: &mut PrefsPanel, r: Result<data::Menu, String>, _| {
+                this.read.insert("menu");
+                this.menu = r.ok();
+            },
         );
     }
 
@@ -373,7 +385,10 @@ impl PrefsPanel {
             "gaming.show",
             Value::Null,
             cx,
-            |this: &mut PrefsPanel, r: Result<Gaming, String>, _| this.gaming = r.ok(),
+            |this: &mut PrefsPanel, r: Result<Gaming, String>, _| {
+                this.read.insert("gaming");
+                this.gaming = r.ok();
+            },
         );
     }
 
@@ -397,9 +412,12 @@ impl PrefsPanel {
             "libraries.list",
             Value::Null,
             cx,
-            |this: &mut PrefsPanel, r: Result<Vec<Place>, String>, _| match r {
-                Ok(places) => this.places = places,
-                Err(e) => this.error = Some(e),
+            |this: &mut PrefsPanel, r: Result<Vec<Place>, String>, _| {
+                this.read.insert("places");
+                match r {
+                    Ok(places) => this.places = places,
+                    Err(e) => this.error = Some(e),
+                }
             },
         );
     }
@@ -466,6 +484,7 @@ impl PrefsPanel {
                 Value::Null,
                 cx,
                 move |this: &mut PrefsPanel, r: Result<Value, String>, _| {
+                    this.read.insert(which);
                     let v = r.ok();
                     match which {
                         "steam" => this.launchers.steam = v,
@@ -522,7 +541,10 @@ impl PrefsPanel {
             "update.status",
             Value::Null,
             cx,
-            |this: &mut PrefsPanel, r: Result<UpdateStatus, String>, _| this.update = r.ok(),
+            |this: &mut PrefsPanel, r: Result<UpdateStatus, String>, _| {
+                this.read.insert("update");
+                this.update = r.ok();
+            },
         );
     }
 
@@ -584,7 +606,7 @@ impl PrefsPanel {
     /// Libraries: each games folder, its room and games, and adding one.
     fn libraries(&self, cx: &mut Context<Self>) -> Group {
         let mut names = Vec::new();
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut found: Vec<AnyElement> = Vec::new();
         for p in &self.places {
             let games = match p.games {
                 0 => t("prefs-panel-no-games").to_string(),
@@ -621,11 +643,35 @@ impl PrefsPanel {
                         this.change_places("libraries.remove", folder.clone(), cx)
                     }))
             });
-            rows.push(help::row(
-                Label::new(format!("library-{}", p.folder), p.name()).detail(detail),
-                div().children(remove),
-            ));
+            // a folder that's there opens from here
+            let name = if p.there {
+                div()
+                    .flex()
+                    .child(crate::pages::folder_link("library-folder", &p.folder).text_sm())
+                    .into_any_element()
+            } else {
+                controls::line("library-folder", p.name())
+                    .path()
+                    .text_sm()
+                    .into_any_element()
+            };
+            let detail = controls::line("library-detail", detail)
+                .text_xs()
+                .text_color(theme::text_dim())
+                .into_any_element();
+            found.push(
+                div()
+                    .id(SharedString::from(format!("library-{}", p.folder)))
+                    .child(row_of(vec![name, detail], div().children(remove)))
+                    .into_any_element(),
+            );
         }
+        let found = self
+            .read
+            .contains("places")
+            .then(|| div().flex().flex_col().children(found).into_any_element());
+        let mut rows: Vec<AnyElement> =
+            vec![fade::swap("library-rows", found, || row_shape(true)).into_any_element()];
         rows.push(help::plain(
             controls::button("add-library")
                 .small()
@@ -647,20 +693,25 @@ impl PrefsPanel {
 
     /// The application menu: a switch.
     fn application_menu(&self, cx: &mut Context<Self>) -> Option<Group> {
-        let menu = self.menu.as_ref()?;
-        let detail = match (menu.every, menu.games.len()) {
-            (true, _) => t("prefs-panel-menu-every-on").to_string(),
-            (_, 0) => t("prefs-panel-menu-none").into(),
-            (_, n) => tf("prefs-panel-menu-added", &[("count", n.into())]),
-        };
-        let row = help::row(
-            Label::new("menu-every", t("prefs-panel-menu-every"))
-                .detail(detail)
-                .help(t("prefs-panel-menu-every-help")),
-            controls::switch("menu-every")
-                .checked(menu.every)
-                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx))),
-        );
+        if self.menu.is_none() && self.read.contains("menu") {
+            return None;
+        }
+        let row = self.menu.as_ref().map(|menu| {
+            let detail = match (menu.every, menu.games.len()) {
+                (true, _) => t("prefs-panel-menu-every-on").to_string(),
+                (_, 0) => t("prefs-panel-menu-none").into(),
+                (_, n) => tf("prefs-panel-menu-added", &[("count", n.into())]),
+            };
+            let row = help::row(
+                Label::new("menu-every", t("prefs-panel-menu-every"))
+                    .detail(detail)
+                    .help(t("prefs-panel-menu-every-help")),
+                controls::switch("menu-every")
+                    .checked(menu.every)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_menu_every(*on, cx))),
+            );
+            help::rows().child(row).into_any_element()
+        });
         Some(Group::new(
             Tab::Library,
             t("prefs-panel-application-menu"),
@@ -669,18 +720,24 @@ impl PrefsPanel {
                 t("prefs-panel-menu-every"),
                 t("prefs-panel-menu-every-help"),
             ],
-            help::rows().child(row),
+            fade::swap("menu-row", row, || {
+                help::rows().child(row_shape(true)).into_any_element()
+            }),
         ))
     }
 
     /// While a game runs: a switch each, greyed out when this PC doesn't have it.
     fn while_playing(&self, cx: &mut Context<Self>) -> Option<Group> {
-        let g = self.gaming.as_ref()?;
+        let g = self.gaming.as_ref();
+        if g.is_none() && self.read.contains("gaming") {
+            return None;
+        }
+        let is = |f: fn(&Gaming) -> bool| g.is_some_and(f);
         let list = [
             (
                 "pause_downloads",
                 t("prefs-panel-pause-downloads"),
-                g.pause_downloads,
+                is(|g| g.pause_downloads),
                 true,
                 t("prefs-panel-pause-downloads-what"),
                 "",
@@ -688,24 +745,24 @@ impl PrefsPanel {
             (
                 "performance",
                 t("prefs-panel-performance"),
-                g.performance,
-                g.has_performance,
+                is(|g| g.performance),
+                is(|g| g.has_performance),
                 t("prefs-panel-performance-what"),
                 t("prefs-panel-performance-why-not"),
             ),
             (
                 "quiet",
                 t("prefs-panel-quiet"),
-                g.quiet,
-                g.has_quiet,
+                is(|g| g.quiet),
+                is(|g| g.has_quiet),
                 t("prefs-panel-quiet-what"),
                 t("prefs-panel-quiet-why-not"),
             ),
             (
                 "gamemode",
                 "GameMode",
-                g.gamemode,
-                g.has_gamemode,
+                is(|g| g.gamemode),
+                is(|g| g.has_gamemode),
                 t("prefs-panel-gamemode-what"),
                 t("prefs-panel-gamemode-why-not"),
             ),
@@ -724,12 +781,17 @@ impl PrefsPanel {
                     ),
                 )
             });
+        let rows = g.map(|_| help::rows().children(rows).into_any_element());
         Some(Group::new(
             Tab::Playing,
             t("prefs-panel-while-playing"),
             "prefs-find-playing",
             &words,
-            help::rows().children(rows),
+            fade::swap("gaming-rows", rows, || {
+                help::rows()
+                    .children((0..4).map(|_| row_shape(false)))
+                    .into_any_element()
+            }),
         ))
     }
 
@@ -738,6 +800,12 @@ impl PrefsPanel {
         let l = &self.launchers;
         let signed = |v: &Option<Value>| v.as_ref().is_some_and(|v| v["signed_in"] == true);
         let mut rows: Vec<AnyElement> = Vec::new();
+        // a launcher's row, once it has said how it stands
+        let arriving = |which: &str, row: AnyElement| {
+            let id = SharedString::from(format!("store-row-{which}"));
+            let row = self.read.contains(which).then_some(row);
+            fade::swap(id, row, || row_shape(true)).into_any_element()
+        };
 
         // Steam: Ludrift's own, out of sight; Open shows its window
         let steam_installed = l.steam.as_ref().is_some_and(|v| v["installed"] == true);
@@ -747,7 +815,7 @@ impl PrefsPanel {
             Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
             Some(_) => t("prefs-panel-signed-in").into(),
         };
-        rows.push(help::row(
+        let row = help::row(
             Label::new("store-steam", "Steam")
                 .detail(steam)
                 .help(t("prefs-panel-steam-help")),
@@ -759,7 +827,8 @@ impl PrefsPanel {
             .on_click(
                 cx.listener(|this, _, _, cx| this.launcher_action("steam", "steam.open", cx)),
             ),
-        ));
+        );
+        rows.push(arriving("steam", row));
 
         // Epic and GOG: through legendary and gogdl, no window of their own; their sites instead
         for (name, which, status, sign_out, sign_in, site, help) in [
@@ -805,7 +874,7 @@ impl PrefsPanel {
                         cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
                     )
             });
-            rows.push(help::row(
+            let row = help::row(
                 Label::new(format!("store-{which}"), name)
                     .detail(text)
                     .help(t(help)),
@@ -817,7 +886,8 @@ impl PrefsPanel {
                         .tooltip(t("prefs-panel-open-site"))
                         .on_click(move |_, _, _| crate::pages::open(site)),
                 ),
-            ));
+            );
+            rows.push(arriving(which, row));
         }
 
         // Twintail: a launcher with a window of its own
@@ -851,7 +921,7 @@ impl PrefsPanel {
             }
         };
         let twintail_busy = self.launcher_busy == Some("twintail");
-        rows.push(help::row(
+        let row = help::row(
             Label::new("store-twintail", "Twintail")
                 .detail(twintail)
                 .help(t("prefs-panel-twintail-help")),
@@ -888,7 +958,8 @@ impl PrefsPanel {
                         this.launcher_action("twintail", "twintail.open", cx)
                     })),
                 ),
-        ));
+        );
+        rows.push(arriving("twintail", row));
         rows.push(help::plain(
             controls::button("open-setup")
                 .small()
@@ -1046,14 +1117,17 @@ impl PrefsPanel {
                     .into_any_element()
             })
             .collect();
-        if let Some(a) = &self.access {
-            rows.push(help::note(
-                tf(
-                    "prefs-panel-ai-offered",
-                    &[("count", a.offered_actions.into())],
-                ),
-                theme::text_dim(),
-            ));
+        if self.access.is_some() || !self.read.contains("access") {
+            let offered = self.access.as_ref().map(|a| {
+                help::note(
+                    tf(
+                        "prefs-panel-ai-offered",
+                        &[("count", a.offered_actions.into())],
+                    ),
+                    theme::text_dim(),
+                )
+            });
+            rows.push(fade::swap("ai-offered", offered, note_shape).into_any_element());
         }
         Group::new(
             Tab::Ai,
@@ -1067,7 +1141,24 @@ impl PrefsPanel {
     /// Ludrift's own updates: where it stands, a button for what can be done (check, install,
     /// restart into the new version), and how it updates.
     fn updates(&self, cx: &mut Context<Self>) -> Option<Group> {
-        let u = self.update.as_ref()?;
+        let mut words = vec![t("prefs-panel-updates-label")];
+        words.extend(
+            UPDATE_MODES
+                .iter()
+                .flat_map(|&(_, name, meaning)| [t(name), t(meaning)]),
+        );
+        let group = |rows: Option<AnyElement>| {
+            Group::new(
+                Tab::About,
+                t("prefs-panel-updates"),
+                "prefs-find-updates",
+                &words,
+                fade::swap("update-rows", rows, updates_shape),
+            )
+        };
+        let Some(u) = self.update.as_ref() else {
+            return (!self.read.contains("update")).then(|| group(None));
+        };
         let latest = u
             .latest
             .as_ref()
@@ -1131,14 +1222,11 @@ impl PrefsPanel {
                 .on_click(move |_, _, _| crate::pages::open(&page))
         });
         let label = Label::new("updates-state", t("prefs-panel-updates-label")).detail(detail);
-        let mut words = vec![t("prefs-panel-updates-label")];
         let mut rows: Vec<AnyElement> = vec![help::row(
             label,
             div().flex().gap_1().children(notes).child(button),
         )];
         for &(value, name, meaning) in &UPDATE_MODES {
-            words.push(t(name));
-            words.push(t(meaning));
             let on = u.mode == value;
             rows.push(
                 div()
@@ -1161,24 +1249,49 @@ impl PrefsPanel {
                     .into_any_element(),
             );
         }
-        Some(Group::new(
-            Tab::About,
-            t("prefs-panel-updates"),
-            "prefs-find-updates",
-            &words,
-            help::rows().children(rows),
-        ))
+        Some(group(Some(
+            help::rows().children(rows).into_any_element(),
+        )))
     }
 
     fn about(&self) -> Group {
         let prefs = ludrift_core::prefs::path().display().to_string();
+        let name = |id: &'static str, label: &'static str| {
+            div()
+                .flex()
+                .child(Label::new(id, label))
+                .into_any_element()
+        };
+        let under = |id: &'static str, text: String| {
+            controls::line(id, text)
+                .text_xs()
+                .text_color(theme::text_dim())
+        };
+        let version = (!self.version.is_empty())
+            .then(|| under("about-version-line", self.version.clone()).into_any_element());
+        let version = fade::swap("about-version-swap", version, || {
+            div()
+                .flex()
+                .items_center()
+                .h(px(20.))
+                .child(fade::bone().w(px(36.)).h(px(11.)).rounded_sm())
+                .into_any_element()
+        });
         let rows = help::rows()
-            .child(help::row(
-                Label::new("about-version", t("prefs-panel-version")).detail(self.version.clone()),
+            .child(row_of(
+                vec![
+                    name("about-version", t("prefs-panel-version")),
+                    version.into_any_element(),
+                ],
                 div(),
             ))
-            .child(help::row(
-                Label::new("about-prefs", t("prefs-panel-preferences")).detail(prefs.clone()),
+            .child(row_of(
+                vec![
+                    name("about-prefs", t("prefs-panel-preferences")),
+                    under("about-prefs-path", crate::libraries::shown(&prefs))
+                        .path()
+                        .into_any_element(),
+                ],
                 controls::button("about-prefs-copy")
                     .ghost()
                     .small()
@@ -1295,6 +1408,26 @@ impl PrefsPanel {
         }
         cx.notify();
     }
+}
+
+/// The updates group while it's asked: where Ludrift stands, then the three modes.
+fn updates_shape() -> AnyElement {
+    let mode = || {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(px(61.))
+            .px_3()
+            .border_t_1()
+            .border_color(theme::edge())
+            .child(fade::bone().size(px(14.)).flex_none().rounded_full())
+            .child(div().flex_1().child(fade::lines(&[0.2, 0.45])))
+    };
+    help::rows()
+        .child(row_shape(true))
+        .children((0..UPDATE_MODES.len()).map(|_| mode()))
+        .into_any_element()
 }
 
 /// A button that opens a store's own window.

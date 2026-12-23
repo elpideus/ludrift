@@ -530,13 +530,19 @@ fn shape() -> AnyElement {
                     .h(px(22.))
                     .child(fade::bone().h(px(12.)).w(px(name)).rounded_sm()),
             )
-            .child(div().flex().flex_wrap().gap_2().children((0..tiles).map(|_| {
-                fade::bone()
-                    .w(px(TILE_W))
-                    .h(px(TILE_H))
-                    .flex_none()
-                    .rounded_lg()
-            })))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children((0..tiles).map(|_| {
+                        fade::bone()
+                            .w(px(TILE_W))
+                            .h(px(TILE_H))
+                            .flex_none()
+                            .rounded_lg()
+                    })),
+            )
     };
     column()
         .child(game(96., 8))

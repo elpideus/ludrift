@@ -24,8 +24,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, FontFeatures, FontWeight, IntoElement,
-    PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde_json::{Value, json};
@@ -905,11 +905,13 @@ impl Hands {
                                             },
                                         )
                                         .text_sm()
-                                        .text_color(if running {
-                                            theme::accent()
-                                        } else {
-                                            theme::text_dim()
-                                        }),
+                                        .text_color(
+                                            if running {
+                                                theme::accent()
+                                            } else {
+                                                theme::text_dim()
+                                            },
+                                        ),
                                     ),
                             )
                             .child(

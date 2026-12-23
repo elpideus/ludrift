@@ -39,7 +39,12 @@ impl Store for Pretend {
             name: format!("Game {id}"),
             ..Default::default()
         };
-        Ok(vec![game("one"), game("two")])
+        let gone = LOG.lock().unwrap().iter().any(|l| l == "three goes");
+        let three = StoreGame {
+            installed: !gone,
+            ..game("three")
+        };
+        Ok(vec![game("one"), game("two"), three])
     }
     fn launch(&self, _: &str) -> Result<LaunchCommand, String> {
         Ok(LaunchCommand::new("/bin/true"))
@@ -65,11 +70,17 @@ impl Store for Pretend {
                 return Err(STOPPED.into());
             }
             if *FINISH.lock().unwrap() == Some(n) {
+                // all of it came: it's the end only once this returns
+                progress.at(1_000_000, 1_000_000);
                 log(format!("{id} is done"));
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+    fn uninstall(&self, id: &str) -> Result<(), String> {
+        log(format!("{id} goes"));
+        Ok(())
     }
 }
 
@@ -134,6 +145,10 @@ fn games_download_one_at_a_time() {
     let told = Arc::new(Mutex::new(Vec::<String>::new()));
     let heard = told.clone();
     engine.subscribe("downloads.progress", move |e| {
+        // whoever follows it takes this for its end
+        let n = |k: &str| e.data[k].as_u64().unwrap();
+        let ends = n("total") > 0 && n("done") >= n("total");
+        assert_eq!(ends, e.data["ok"].is_boolean(), "{}", e.data);
         let line = format!("{} {}", e.data["name"], e.data["what"]).replace('"', "");
         let mut told = heard.lock().unwrap();
         if told.last() != Some(&line) {
@@ -142,9 +157,13 @@ fn games_download_one_at_a_time() {
     });
     assert!(line::keep().is_empty());
 
-    // the second waits for the first
+    // an uninstall doesn't wait for hours: the download gives way, and goes on after it
     let one = install(&engine, "Game one");
     did(&["one begins at 0"]);
+    call(&engine, "game.uninstall", json!({ "game": "Game three" })).unwrap();
+    did(&["one stops", "three goes", "one begins at 1"]);
+
+    // the second waits for the first
     let two = install(&engine, "Game two");
     did(&[]);
     let places = line::places();

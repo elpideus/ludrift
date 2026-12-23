@@ -635,6 +635,17 @@ pub fn update(page: &str, app: u64) -> Result<(), String> {
     .map(|_| ())
 }
 
+/// Has Steam go on with a download it paused, as the button in its Downloads does.
+pub fn resume(page: &str, app: u64) -> Result<(), String> {
+    check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
+    eval(
+        page,
+        &format!("(()=>{{SteamClient.Downloads.ResumeAppUpdate({app},\"0\");return 'ok'}})()"),
+    )
+    .map(|_| ())
+}
+
 /// Whether Steam says the game runs (its interface's list of running apps).
 pub fn running(page: &str, app: u64) -> Result<bool, String> {
     check_app(app)?;

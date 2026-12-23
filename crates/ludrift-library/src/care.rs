@@ -163,6 +163,44 @@ impl Drop for Hold {
 static STORES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static STORE_FREE: Condvar = Condvar::new();
 
+/// The stores an uninstall waits for. It takes seconds, and a download hours: the download gives way,
+/// and goes on after it.
+static AHEAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Asks a store's downloads to give way, until it's dropped.
+struct Ahead(String);
+
+impl Ahead {
+    fn of(store: &str) -> Ahead {
+        let mut ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+        ahead.push(store.to_string());
+        Ahead(store.to_string())
+    }
+
+    fn any(store: &str) -> bool {
+        let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+        ahead.iter().any(|s| s == store)
+    }
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        let mut ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = ahead.iter().position(|s| *s == self.0) {
+            ahead.remove(i);
+        }
+    }
+}
+
+/// Does something short with a store's tool, ahead of its downloads.
+fn ahead<T>(store: &str, short: impl FnOnce() -> T) -> T {
+    let _ahead = Ahead::of(store);
+    let from = Instant::now();
+    // a move doesn't give way: then the store says it's busy
+    let _turn = Turn::of(store, &|| from.elapsed() > Duration::from_secs(120), || ());
+    short()
+}
+
 /// A store's turn, until it's dropped.
 struct Turn(String);
 
@@ -230,15 +268,18 @@ enum Why {
 struct Pause {
     /// Its place in the line, when it stands in it.
     item: Option<Item>,
+    /// The store whose tool it uses.
+    store: String,
     /// It's asked often: looked up once a second.
     looked: Cell<(Option<Instant>, Option<Wait>)>,
     look: fn() -> Option<Wait>,
 }
 
 impl Pause {
-    fn of(work: Work, item: Option<Item>) -> Pause {
+    fn of(work: Work, item: Option<Item>, store: &str) -> Pause {
         Pause {
             item,
+            store: store.into(),
             looked: Cell::new((None, None)),
             look: match work {
                 Work::Uninstall => || None,
@@ -254,7 +295,7 @@ impl Pause {
             if line::paused(item) {
                 return Some(Why::Asked);
             }
-            if !line::turn(item) {
+            if !line::turn(item) || Ahead::any(&self.store) {
                 return Some(Why::Turn);
             }
         }
@@ -363,6 +404,8 @@ pub fn work(
     let far = Cell::new((0, 0));
     let fast = Cell::new(Speeds::default());
     let at = |done: u64, total: u64| {
+        // all of it is there, but it isn't done yet: its end is told below, and only that
+        let done = if total > 0 { done.min(total - 1) } else { done };
         far.set((done, total));
         let Speeds { network, disk } = fast.get();
         cx.emit(Event::new(
@@ -409,7 +452,8 @@ pub fn work(
             },
         )
     });
-    let pause = Pause::of(work, place.as_ref().map(|p| p.0));
+    let pause = Pause::of(work, place.as_ref().map(|p| p.0), &copy.store);
+    let first = (work == Work::Uninstall).then(|| Ahead::of(&copy.store));
     let turn = |stop: &dyn Fn() -> bool| Turn::of(&copy.store, stop, || waits(Why::Turn));
     let result = if work == Work::Move {
         // it can't go on from what it has: it waits where it is, between two pieces of a file
@@ -427,6 +471,7 @@ pub fn work(
             run(cx, s, &copy, work, &library, &progress)
         })
     };
+    drop(first);
     drop(place);
     if result.is_ok() && work == Work::Install {
         folders::remember(&library);
@@ -436,7 +481,8 @@ pub fn work(
         let _ = cx.call("library.refresh", serde_json::Value::Null);
     }
     // stopped, and the user wants nothing kept: deleted while the game is still held
-    let discarded = (hold.discarding() && result.is_err()).then(|| s.discard(&copy.store_id));
+    let discarded = (hold.discarding() && result.is_err())
+        .then(|| ahead(&copy.store, || s.discard(&copy.store_id)));
     // finished either way, and the library knows: it leaves Downloads, "Done" only when it worked
     cx.emit(Event::new(
         "downloads.progress",
@@ -513,7 +559,7 @@ pub fn discard(cx: &Context, game: i64, name: &str) -> Result<Left, String> {
         .into_iter()
         .find(|c| c.store == left.store)
         .ok_or_else(|| format!("{name} isn't in {} now.", left.store))?;
-    s.discard(&copy.store_id)?;
+    ahead(&left.store, || s.discard(&copy.store_id))?;
     Ok(left)
 }
 
@@ -685,6 +731,7 @@ mod tests {
         static PLAYS: AtomicBool = AtomicBool::new(false);
         let pause = || Pause {
             item: None,
+            store: "pretend".into(),
             looked: Cell::new((None, None)),
             look: || PLAYS.load(Ordering::Relaxed).then_some(Wait::Game),
         };
@@ -751,6 +798,7 @@ mod tests {
             std::thread::spawn(move || {
                 let pause = Pause {
                     item: Some(item),
+                    store: "pretend".into(),
                     looked: Cell::new((None, None)),
                     look: || None,
                 };

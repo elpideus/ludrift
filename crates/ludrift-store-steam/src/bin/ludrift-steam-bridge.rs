@@ -64,6 +64,7 @@ fn main() {
             .and_then(|p| cdp::verify_state(&p))
             .map(|v| v.to_string()),
         ["update", a] => app(a).and_then(|a| cdp::update(&page()?, a).map(|_| "ok".to_string())),
+        ["resume", a] => app(a).and_then(|a| cdp::resume(&page()?, a).map(|_| "ok".to_string())),
         ["stop", a] => app(a).and_then(|a| cdp::stop(&page()?, a).map(|_| "ok".to_string())),
         ["running", a] => app(a)
             .and_then(|a| cdp::running(&page()?, a))

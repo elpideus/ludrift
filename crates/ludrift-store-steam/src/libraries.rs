@@ -101,12 +101,36 @@ pub fn remove_game(root: &Path, app: u64) -> Result<(), String> {
         fs::remove_dir_all(&folder).map_err(|e| told(&folder, e))?;
     }
     let id = app.to_string();
-    for rest in ["downloading", "shadercache", "workshop/content"] {
+    for rest in ["shadercache", "workshop/content"] {
         let _ = fs::remove_dir_all(apps.join(rest).join(&id));
     }
+    remove_download(&apps, app);
     let _ = fs::remove_file(workshop(&apps, app));
     let file = apps.join(manifest(app));
     fs::remove_file(&file).map_err(|e| told(&file, e))
+}
+
+/// Deletes what Steam downloaded of a game and didn't put in place yet, with its record of which
+/// pieces are there: a record that stays makes the next install leave them out, and fail at the end.
+fn remove_download(apps: &Path, app: u64) {
+    let downloading = apps.join("downloading");
+    let _ = fs::remove_dir_all(downloading.join(app.to_string()));
+    // one for each depot: state_<app>_<depot>.patch
+    let ours = format!("state_{app}_");
+    for e in fs::read_dir(downloading).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Before a first install into `apps`: a record of pieces that aren't there (Ludrift before 0.3.3 left
+/// it when it deleted them) goes.
+pub fn forget_lost_download(apps: &Path, app: u64) {
+    let there = apps.join("downloading").join(app.to_string());
+    if files::size(&there).unwrap_or(0) == 0 {
+        remove_download(apps, app);
+    }
 }
 
 /// Steam's record of a game's workshop files.
@@ -181,7 +205,7 @@ pub fn move_game(from: &Path, to: &Path, app: u64, progress: &Progress) -> Resul
     fs::remove_file(&old).map_err(|e| format!("{}: {e}", old.display()))?;
     let _ = fs::remove_file(workshop(from, app));
     let _ = fs::remove_dir_all(from.join("shadercache").join(&id));
-    let _ = fs::remove_dir_all(downloading);
+    remove_download(from, app);
     moved.into_iter().try_for_each(Moved::finish)
 }
 
@@ -340,10 +364,36 @@ mod tests {
         )
         .unwrap();
         installed(&other.join("steamapps"));
+        let downloading = other.join("steamapps/downloading");
+        fs::create_dir_all(downloading.join("268910")).unwrap();
+        for record in ["state_268910_268911.patch", "state_2689_2690.patch"] {
+            fs::write(downloading.join(record), "pieces").unwrap();
+        }
         assert_eq!(apps_of(&root, APP), Some(other.join("steamapps")));
         remove_game(&root, APP).unwrap();
+        // what was downloaded goes with Steam's record of it; another game's stays
+        assert!(!downloading.join("268910").exists());
+        assert!(!downloading.join("state_268910_268911.patch").exists());
+        assert!(downloading.join("state_2689_2690.patch").exists());
         assert!(!other.join("steamapps/common/Cuphead").exists());
         assert!(!other.join("steamapps/workshop/content/268910").exists());
         assert!(apps_of(&root, APP).is_none() && remove_game(&root, APP).is_err());
+    }
+
+    #[test]
+    fn a_record_of_pieces_that_are_gone_is_forgotten() {
+        let d = tempfile::tempdir().unwrap();
+        let downloading = d.path().join("downloading");
+        let record = downloading.join("state_268910_268911.patch");
+        fs::create_dir_all(downloading.join("268910")).unwrap();
+        fs::write(&record, "pieces").unwrap();
+        // they're there: Steam goes on from them
+        fs::write(downloading.join("268910/part"), "half").unwrap();
+        forget_lost_download(d.path(), APP);
+        assert!(record.exists() && downloading.join("268910/part").exists());
+        fs::remove_file(downloading.join("268910/part")).unwrap();
+        forget_lost_download(d.path(), APP);
+        assert!(!record.exists());
+        forget_lost_download(&d.path().join("none"), APP);
     }
 }

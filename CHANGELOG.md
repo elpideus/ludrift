@@ -12,6 +12,11 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   speed and a graph of the last minute. What's finished has a Play button.
 - **Downloads go on when Ludrift opens again**, in the same order. What was paused stays paused.
 - The "At the same time" setting is gone: it's always one.
+- **An uninstall no longer waits for a download.** The download gives way for a moment, then goes on.
+- **A Steam download that Steam paused goes on.** When it found damaged files, Ludrift showed the game as
+  installed and waited for ever. It has Steam repair them now, and says what's wrong when that fails.
+- **Deleting what a stopped Steam install downloaded deletes all of it.** Steam's record of it stayed, and the
+  next install of that game failed at the end.
 - **Install takes a game from its store** when you also added it with your own installer.
 - **Uninstalling your own game can remove it from the library too**, with a box to tick.
 - **Steam games with no license to accept install again.** Ludrift took Steam's "no license" for a failure.

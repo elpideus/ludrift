@@ -2,6 +2,7 @@
 //! the pointer rests on it (gone once the pointer leaves), and an (i) button that pins the same tip
 //! open until it's clicked again. Rows sit on cards, a thin line between them.
 
+use crate::controls;
 use crate::theme;
 use gpui_kit::component::Icon;
 use gpui_kit::{
@@ -249,11 +250,12 @@ impl RenderOnce for Label {
                     })),
             )
             .children(self.detail.map(|d| {
-                div()
+                let path = d.starts_with('/');
+                let line = controls::line("detail", d)
                     .text_xs()
-                    .text_color(theme::text_dim())
-                    .truncate()
-                    .child(d)
+                    .text_color(theme::text_dim());
+                // a path keeps both its ends
+                if path { line.path() } else { line }
             }));
         // the pinned tip is open: no second one while resting on the name
         match self.help.filter(|_| !open) {
@@ -576,7 +578,7 @@ pub fn tab(
             label,
         );
     }
-    tab.child(div().flex_1().min_w_0().text_sm().truncate().child(label))
+    tab.child(controls::line("label", label).flex_1().text_sm())
         .when(count > 0, |d| d.child(self::count(count)))
 }
 

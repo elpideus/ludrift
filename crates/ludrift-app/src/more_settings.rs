@@ -244,23 +244,13 @@ impl Render for SyncSettings {
                     .flex()
                     .child(Label::new(name, name).help(t("more-settings-sync-about")));
                 let path = f.display().to_string();
-                // there: it opens from here
-                let place = if f.is_dir() {
-                    div()
-                        .flex()
-                        .child(
-                            crate::pages::folder_link("sync-folder", &path)
-                                .text_color(theme::text_dim()),
-                        )
-                        .into_any_element()
-                } else {
-                    controls::line("sync-folder", crate::libraries::shown(&path))
-                        .path()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .into_any_element()
-                };
-                row_of(vec![name.into_any_element(), place], control)
+                let place = div().flex().child(
+                    crate::pages::folder_link("sync-folder", &path).text_color(theme::text_dim()),
+                );
+                row_of(
+                    vec![name.into_any_element(), place.into_any_element()],
+                    control,
+                )
             }
         };
         let rows = list

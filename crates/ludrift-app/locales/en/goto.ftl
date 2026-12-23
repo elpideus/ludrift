@@ -4,3 +4,4 @@ goto-stores = Sign in
 goto-setup = Set up launchers
 goto-compatibility = Proton builds
 goto-ai = AI settings
+goto-downloads = Download settings

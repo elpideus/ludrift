@@ -27,6 +27,8 @@ pub struct Looks {
     pub compact: bool,
     /// How the library column shows games.
     pub library: LibraryView,
+    /// Where the windows over the page (Settings, Downloads…) were put, and their sizes.
+    pub windows: std::collections::BTreeMap<String, crate::float::Place>,
 }
 
 /// How the library column shows games: kept between starts.
@@ -176,6 +178,7 @@ mod tests {
             motion: Motion::Less,
             compact: false,
             library: LibraryView::default(),
+            windows: Default::default(),
         })
         .unwrap();
         assert!(
@@ -190,6 +193,13 @@ mod tests {
         assert!(text.contains("share = 0.26\n"), "{text}");
         assert_eq!(LibraryView::rounded(0.333_333_34), 0.3333);
         let share = |t: &str| toml::from_str::<Looks>(t).unwrap().library.share();
+        // a window's place comes back; what's left out is as the first time
+        let kept = "[windows.settings]\nwidth = 900.0\nheight = 600.0\nx = -0.5\n";
+        let kept: Looks = toml::from_str(kept).unwrap();
+        assert_eq!(kept.windows["settings"].x, -0.5);
+        assert!(!kept.windows["settings"].maximized);
+        let again = toml::to_string(&kept).unwrap();
+        assert_eq!(toml::from_str::<Looks>(&again).unwrap(), kept);
         assert_eq!(share("[library]\nshare = 0.4"), 0.4);
         assert_eq!(share("[library]\nshare = 7.0"), crate::theme::LIBRARY_SHARE);
         assert_eq!(

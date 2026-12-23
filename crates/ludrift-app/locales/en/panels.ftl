@@ -8,5 +8,4 @@ panels-stats-soon = Playtime charts, achievements. Not built yet.
 panels-continue = Continue
 panels-continue-hint = Press it when you're done with the installer.
 panels-nothing-downloading = Nothing downloading.
-panels-finished = Done: { $name }
 panels-close = Close

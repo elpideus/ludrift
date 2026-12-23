@@ -1,16 +1,15 @@
-//! A game's settings, in a floating panel over its page (never a page of its own: your round 1
-//! answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
+//! A game's settings, in a window over its page (never a page of its own: your round 1 answer). Built from `settings view`, so it shows exactly what the terminal and AI assistants see,
 //! and every change goes through `settings set` and `settings reset` like theirs.
 
 use crate::data::{self, GameInfo};
-use crate::drag;
+use crate::float;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
+use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
@@ -24,10 +23,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-/// The width of the settings panel, floating (less when the window is narrower).
-const WIDTH: f32 = 800.;
-/// The tabs' column.
-const SIDEBAR: f32 = 196.;
 /// The least room a setting's name gets beside its value; a value that leaves less goes under it.
 const LABEL_MIN: f32 = 240.;
 
@@ -212,7 +207,6 @@ pub struct GameSettings {
     saving: bool,
     /// The text boxes, by setting, with the value last put in each.
     texts: HashMap<String, (Entity<InputState>, String)>,
-    position: drag::Position,
     /// In a window of its own (it fills it), not floating in Ludrift's.
     pub popped: bool,
     /// Only what differs from Ludrift's defaults (the Changed tab).
@@ -222,6 +216,8 @@ pub struct GameSettings {
     /// The search box (made on the first draw: an input needs the window), and what's in it.
     search: Option<Entity<InputState>>,
     query: String,
+    /// Scrolls the tab's settings.
+    body: gpui_kit::ScrollHandle,
     /// What the last Share, preset or update did.
     note: Option<SharedString>,
     /// A preset's name, or whether to delete it, while it's asked.
@@ -233,12 +229,6 @@ pub struct GameSettings {
 
 impl EventEmitter<DismissEvent> for GameSettings {}
 impl EventEmitter<crate::prefs_panel::PopOut> for GameSettings {}
-
-impl drag::Movable for GameSettings {
-    fn position(&mut self) -> &mut drag::Position {
-        &mut self.position
-    }
-}
 
 impl GameSettings {
     /// Under Compatibility: what players change to make the game run, on ProtonDB (a Steam game).
@@ -336,12 +326,12 @@ impl GameSettings {
             error: None,
             saving: false,
             texts: HashMap::new(),
-            position: drag::Position::default(),
             popped: false,
             changed_only: false,
             tab: None,
             search: None,
             query: String::new(),
+            body: gpui_kit::ScrollHandle::new(),
             note: None,
             asking: None,
             fetching: None,
@@ -1255,95 +1245,57 @@ fn choice_item(
 
 impl Render for GameSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let width = px(WIDTH).min(viewport.width - px(32.));
-        let at = drag::place(&self.position, f32::from(width), window);
-        let header = div()
-            .id("game-settings-header")
-            .cursor_grab()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(self.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(match &self.page {
-                                Some(p) if p.key.is_none() => {
-                                    t("game-settings-defaults").to_string()
-                                }
-                                Some(p) => match (&p.profile_name, p.profile_version) {
-                                    (Some(profile), Some(version)) => tf(
-                                        "game-settings-profile",
-                                        &[
-                                            ("profile", profile.as_str().into()),
-                                            ("version", version.into()),
-                                        ],
-                                    ),
-                                    _ => t("game-settings-no-profile").into(),
-                                },
-                                None => t("game-settings-loading").into(),
-                            }),
-                    ),
-            )
-            .when(self.saving, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(t("game-settings-saving")),
-                )
-            })
-            // undo the last change (a settings file exists once something was changed)
-            .when(self.page.as_ref().is_some_and(|p| p.key.is_some()), |d| {
-                d.child(
-                    Button::new("game-settings-undo")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Undo2)
-                        .tooltip(t("game-settings-undo"))
-                        .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-                )
-            })
-            .when(!self.popped, |d| {
-                d.child(
-                    Button::new("game-settings-pop-out")
-                        .ghost()
-                        .small()
-                        .icon(gpui_kit::component::Icon::new(
-                            gpui_kit::assets::IconName::ExternalLink,
-                        ))
-                        .tooltip(t("prefs-panel-pop-out"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut))),
-                )
-            })
-            .child(
-                Button::new("game-settings-close")
+        let shape = help::shape(float::room(Panel::Game, self.popped, window, cx).0);
+        let under = match &self.page {
+            Some(p) if p.key.is_none() => t("game-settings-defaults").to_string(),
+            Some(p) => match (&p.profile_name, p.profile_version) {
+                (Some(profile), Some(version)) => tf(
+                    "game-settings-profile",
+                    &[
+                        ("profile", profile.as_str().into()),
+                        ("version", version.into()),
+                    ],
+                ),
+                _ => t("game-settings-no-profile").into(),
+            },
+            None => t("game-settings-loading").into(),
+        };
+        let saving = self.saving.then(|| {
+            div()
+                .pr_2()
+                .text_xs()
+                .text_color(theme::text_dim())
+                .child(t("game-settings-saving"))
+                .into_any_element()
+        });
+        // undo the last change (a settings file exists once something was changed)
+        let undo = self
+            .page
+            .as_ref()
+            .is_some_and(|p| p.key.is_some())
+            .then(|| {
+                Button::new("game-settings-undo")
                     .ghost()
                     .small()
-                    .icon(IconName::Close)
-                    .tooltip(t("game-settings-close"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.popped {
-                            window.remove_window();
-                        } else {
-                            cx.emit(DismissEvent)
-                        }
-                    })),
-            );
+                    .icon(IconName::Undo2)
+                    .tooltip(t("game-settings-undo"))
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
+                    .into_any_element()
+            });
+        let bar = float::Bar::new(
+            Panel::Game,
+            gpui_kit::assets::IconName::SlidersHorizontal,
+            self.name.clone(),
+            self.popped,
+        )
+        .under(under)
+        .extra(saving)
+        .extra(undo)
+        .draw(
+            cx.listener(|_, _, _, cx| cx.emit(crate::prefs_panel::PopOut)),
+            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
+        );
 
         let tools = self.tools(cx);
         // a preset's name, or whether to delete it, asked under the Preset button
@@ -1541,13 +1493,7 @@ impl Render for GameSettings {
             .as_ref()
             .map_or(0, |p| p.settings.iter().filter(|s| changed(s)).count());
 
-        let mut sidebar = div()
-            .w(px(SIDEBAR))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(help::search_box(&search));
+        let mut tabs: Vec<AnyElement> = Vec::new();
         for g in &groups {
             let n = page.as_ref().map_or(0, |p| {
                 p.settings
@@ -1557,41 +1503,51 @@ impl Render for GameSettings {
             });
             let found = !searching || shown.iter().any(|(s, _)| s.id == g.id);
             let id = g.id.clone();
-            sidebar = sidebar.child(
+            tabs.push(
                 help::tab(
                     format!("gs-tab-{}", g.id),
                     group_icon(&g.id),
                     g.title.clone(),
                     !searching && !self.changed_only && tab.as_deref() == Some(g.id.as_str()),
                     found,
-                    (n > 0).then(|| help::count(n)),
+                    n,
+                    shape.narrow,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_tab(Some(id.clone()), window, cx)
-                })),
+                }))
+                .into_any_element(),
             );
         }
         if !groups.is_empty() {
-            sidebar = sidebar
-                .child(div().my_1().h(px(1.)).bg(theme::edge()))
-                .child(
-                    help::tab(
-                        "gs-tab-changed",
-                        gpui_kit::assets::IconName::Undo2,
-                        t("game-settings-changed-tab"),
-                        !searching && self.changed_only,
-                        !searching || changed_count > 0,
-                        (changed_count > 0).then(|| help::count(changed_count)),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx))),
-                );
+            tabs.push(
+                div()
+                    .flex_none()
+                    .my_1()
+                    .h(px(1.))
+                    .bg(theme::edge())
+                    .into_any_element(),
+            );
+            tabs.push(
+                help::tab(
+                    "gs-tab-changed",
+                    gpui_kit::assets::IconName::Undo2,
+                    t("game-settings-changed-tab"),
+                    !searching && self.changed_only,
+                    !searching || changed_count > 0,
+                    changed_count,
+                    shape.narrow,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.show_tab(None, window, cx)))
+                .into_any_element(),
+            );
         }
 
         let mut body: Vec<AnyElement> = Vec::new();
         if searching || self.changed_only {
             // several groups: each under its heading
             if !searching {
-                body.push(title(t("game-settings-changed-tab")));
+                body.push(help::title(t("game-settings-changed-tab")));
             }
             for (g, settings) in &shown {
                 let rows: Vec<AnyElement> =
@@ -1615,7 +1571,7 @@ impl Render for GameSettings {
                 );
             }
         } else if let Some((g, settings)) = shown.first() {
-            body.push(title(&g.title));
+            body.push(help::title(g.title.clone()));
             let rows: Vec<AnyElement> = settings.iter().map(|s| self.row(s, window, cx)).collect();
             body.push(
                 help::card()
@@ -1627,61 +1583,35 @@ impl Render for GameSettings {
             }
         }
 
-        let header = drag::handle(header, gpui_kit::point(px(16.), px(16.)), cx);
-        let root = div()
-            .map(|d| match self.popped {
-                // its own window: it fills it
-                true => d.size_full(),
-                false => d
-                    .absolute()
-                    .left(at.x.max(px(16.)))
-                    .top(px(16.))
-                    .bottom(px(16.))
-                    .w(width)
-                    .rounded_2xl()
-                    .border_1()
-                    .border_color(theme::edge())
-                    .shadow_lg(),
-            })
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(theme::flyout())
-            .font_family(theme::ui_font())
-            .text_color(theme::text())
-            .occlude()
-            .child(header)
-            .children(tools)
-            .children(asking)
-            .children(top)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap_4()
-                    .child(sidebar)
-                    .child(
+        let over: Vec<AnyElement> = tools.into_iter().chain(asking.map(|a| a.into_any_element())).chain(top).collect();
+        float::filled(
+            bar,
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(!over.is_empty(), |d| {
+                    d.child(
                         div()
-                            .id("game-settings-body")
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .child(div().flex().flex_col().gap_4().pr_3().pb_2().children(body)),
-                    ),
-            );
-        drag::follow(root, true, cx)
+                            .flex_none()
+                            .px_4()
+                            .pt_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(over),
+                    )
+                })
+                .child(help::window_body(
+                    "game-settings-body",
+                    shape,
+                    &search,
+                    tabs,
+                    &self.body,
+                    body,
+                )),
+        )
     }
 }
 
-/// The heading over a tab's settings.
-fn title(text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .px_1()
-        .text_xl()
-        .font_weight(FontWeight::BOLD)
-        .child(text.into())
-        .into_any_element()
-}

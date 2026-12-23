@@ -284,18 +284,198 @@ pub fn group(title: impl Into<SharedString>, rows: impl IntoElement) -> AnyEleme
         .into_any_element()
 }
 
-/// A tab down the left side of a settings panel: a bar when chosen, its icon, its name, and
-/// something small at the end (a count). `found`: a search found something in it (else it fades).
+/// How a settings window lays itself out at its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    /// Too narrow for the tabs' names: their icons only, the search box over the settings.
+    pub narrow: bool,
+    /// What the settings get, beside the tabs.
+    pub body: f32,
+}
+
+/// The tabs' column, with their names and without.
+const SIDEBAR: f32 = 196.;
+const SIDEBAR_NARROW: f32 = 40.;
+/// Around the tabs and the settings, and between them.
+const PAD: f32 = 16.;
+/// Two columns of settings from this wide.
+const TWO_FROM: f32 = 940.;
+/// The widest one column of settings gets: a name and its value stay close enough to read as one.
+const WIDEST: f32 = 900.;
+
+/// The shape for a window `width` wide.
+pub fn shape(width: f32) -> Shape {
+    let narrow = width < 700.;
+    let side = if narrow { SIDEBAR_NARROW } else { SIDEBAR };
+    Shape {
+        narrow,
+        body: (width - side - 3. * PAD).max(0.),
+    }
+}
+
+/// A settings window under its title bar: the tabs, and what the tab holds, which scrolls. The
+/// search box is over the tabs, or over the settings where the tabs are only icons.
+pub fn window_body(
+    id: &'static str,
+    shape: Shape,
+    search: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    tabs: Vec<AnyElement>,
+    scroll: &gpui_kit::ScrollHandle,
+    body: Vec<AnyElement>,
+) -> AnyElement {
+    use gpui_kit::component::scroll::ScrollableElement as _;
+    let side = if shape.narrow {
+        SIDEBAR_NARROW
+    } else {
+        SIDEBAR
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap(px(PAD))
+        .pl(px(PAD))
+        .pt_3()
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-tabs")))
+                .w(px(side))
+                .flex_none()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .pb_3()
+                .when(!shape.narrow, |d| d.child(search_box(search)))
+                .children(tabs),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(shape.narrow, |d| {
+                    d.child(div().pr(px(PAD)).child(search_box(search)))
+                })
+                .child(
+                    div()
+                        .id(id)
+                        .flex_1()
+                        .min_h_0()
+                        .track_scroll(scroll)
+                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .pr(px(PAD))
+                        .pb_4()
+                        .children(body),
+                ),
+        )
+        .into_any_element()
+}
+
+/// In something a message sent the user to: once drawn, `scroll` shows it (once: `wanted` says it's
+/// still to be done).
+pub fn reveal(
+    wanted: &std::rc::Rc<std::cell::Cell<bool>>,
+    scroll: &gpui_kit::ScrollHandle,
+) -> impl IntoElement + use<> {
+    let (wanted, scroll) = (wanted.clone(), scroll.clone());
+    gpui_kit::canvas(
+        move |at, window, _| {
+            if !wanted.get() || at.size.height <= px(0.) {
+                return;
+            }
+            wanted.set(false);
+            let view = scroll.bounds();
+            if at.top() < view.top() || at.bottom() > view.bottom() {
+                let mut offset = scroll.offset();
+                offset.y -= at.top() - view.top() - px(8.);
+                offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The heading over a tab's settings.
+pub fn title(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .flex_none()
+        .px_1()
+        .text_xl()
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
+        .into_any_element()
+}
+
+/// Which of two columns each group goes in, by how long the groups are (their settings, a heading
+/// counting as one): in order, always under the shorter column.
+fn split(lengths: &[usize]) -> Vec<bool> {
+    let (mut left, mut right) = (0, 0);
+    lengths
+        .iter()
+        .map(|n| {
+            let second = left > right;
+            *(if second { &mut right } else { &mut left }) += n + 1;
+            second
+        })
+        .collect()
+}
+
+/// Groups of settings, each with how many it holds: one under the other, or in two columns where
+/// there's room.
+pub fn flow(groups: Vec<(usize, AnyElement)>, width: f32) -> AnyElement {
+    let column = || div().flex_1().min_w_0().flex().flex_col().gap_4();
+    if width < TWO_FROM || groups.len() < 2 {
+        return column()
+            .max_w(px(WIDEST))
+            .children(groups.into_iter().map(|(_, g)| g))
+            .into_any_element();
+    }
+    let sides = split(&groups.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+    let (mut left, mut right) = (column(), column());
+    for ((_, group), second) in groups.into_iter().zip(sides) {
+        if second {
+            right = right.child(group);
+        } else {
+            left = left.child(group);
+        }
+    }
+    div()
+        .flex()
+        .items_start()
+        .gap_4()
+        .child(left)
+        .child(right)
+        .into_any_element()
+}
+
+/// A tab of a settings window: a bar when chosen, its icon, its name, and how many of its settings
+/// are changed. `found`: a search found something in it (else it fades). `narrow`: its icon only,
+/// the name shows on resting on it.
 pub fn tab(
     id: impl Into<SharedString>,
     icon: gpui_kit::assets::IconName,
     label: impl Into<SharedString>,
     on: bool,
     found: bool,
-    end: Option<AnyElement>,
+    count: usize,
+    narrow: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
+    let label = label.into();
+    let tab = div()
         .id(ElementId::from(id.into()))
+        .relative()
+        .flex_none()
         .flex()
         .items_center()
         .gap_2()
@@ -318,16 +498,25 @@ pub fn tab(
             theme::accent()
         } else {
             theme::text_dim()
-        }))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .truncate()
-                .child(label.into()),
-        )
-        .children(end)
+        }));
+    if narrow {
+        return hover(
+            tab.when(count > 0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(6.))
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(theme::accent()),
+                )
+            }),
+            label,
+        );
+    }
+    tab.child(div().flex_1().min_w_0().text_sm().truncate().child(label))
+        .when(count > 0, |d| d.child(self::count(count)))
 }
 
 /// A small count at a tab's end.
@@ -372,6 +561,26 @@ pub fn matches(query: &str, words: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_shows_what_its_width_allows() {
+        // the least a settings window gets: icons for tabs, and the settings keep their room
+        let least = crate::float::least_size(crate::shell::Panel::Settings).0;
+        let s = super::shape(least);
+        assert!(s.narrow && s.body >= 380., "{s:?}");
+        let first = crate::float::first_size(crate::shell::Panel::Settings).0;
+        assert!(!super::shape(first).narrow);
+    }
+
+    #[test]
+    fn groups_fill_two_columns_evenly() {
+        // the long one keeps the left column to itself until the right one has caught up
+        assert_eq!(
+            super::split(&[8, 2, 3, 2, 1]),
+            [false, true, true, true, false]
+        );
+        assert_eq!(super::split(&[3]), [false]);
+    }
+
     #[test]
     fn every_word_must_be_found() {
         assert!(super::matches("", "anything"));

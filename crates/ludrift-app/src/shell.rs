@@ -1,8 +1,8 @@
 //! The frame of the window: the rail on the left, the page area, and floating panels on top.
 //!
 //! The rail's items are either **pages**, which replace the page area (Library, Store, Clips), or
-//! **panels**, which float over it (Stats, Downloads, Settings). Only one panel of each kind is open
-//! at a time. See SPEC.md section 7.
+//! **panels**, windows over it that move and resize ([`crate::float`]: Stats, Downloads, Settings).
+//! One is open at a time. See SPEC.md section 7.
 
 use crate::asks::Asks;
 use crate::data::Library;
@@ -13,11 +13,12 @@ use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{keys, pages, panels, theme, watch};
+use crate::{downloads_view, float, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Icon, IconName, IndexPath, Sizable as _};
 use gpui_kit::{
@@ -126,7 +127,7 @@ pub enum Page {
     Clips,
 }
 
-/// A floating panel, over the page.
+/// What a window over the page holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Stats,
@@ -191,7 +192,7 @@ pub struct Shell {
     /// Long jobs and their progress.
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
-    links: Entity<crate::downloads::Links>,
+    pub(crate) links: Entity<crate::downloads::Links>,
     /// The dialog over everything, while one of these is open: adding a download, a game's
     /// installers.
     dialog: Option<(gpui_kit::AnyView, Subscription)>,
@@ -245,6 +246,8 @@ impl Shell {
         // pictures and site icons from the web, kept for the whole program
         crate::remote::init(library.read(cx).engine().clone(), cx);
         crate::remote::follow(cx);
+        // where the windows over the page were put
+        crate::float::init(cx);
         // messages that ask for a setting open Settings there
         crate::goto::init(cx.entity().downgrade(), cx);
         let jobs = jobs::follow(&library.read(cx).engine().clone(), cx);
@@ -1302,14 +1305,27 @@ impl Shell {
         let ringed = focus
             .as_ref()
             .is_some_and(|f| f.is_focused(window) && window.last_input_was_keyboard());
-        // something downloading, or a notification not looked at yet: a dot
+        // what downloads now: how fast, and how far it is
+        let now = (item == RailItem::Downloads)
+            .then(|| downloads_view::now(self.jobs.read(cx), self.links.read(cx)))
+            .flatten();
+        // a download that waits, or a notification not looked at yet: a dot
         let busy = match item {
             RailItem::Downloads => {
-                !self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy()
+                now.is_none()
+                    && (!self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy())
             }
             RailItem::Notifications => self.notices.read(cx).unread() > 0,
             _ => false,
         };
+        let label = now
+            .as_ref()
+            .and_then(|n| match (n.speed, n.far) {
+                (Some(speed), _) => Some(downloads_view::per_second(speed)),
+                (None, Some(far)) => Some(format!("{}%", (far * 100.).floor())),
+                _ => None,
+            })
+            .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;
         div()
             .id(item.id())
@@ -1360,9 +1376,21 @@ impl Shell {
                     })
                     // one line: a long word is a little smaller instead
                     .whitespace_nowrap()
-                    .when(item.label().chars().count() > 10, |d| d.text_size(px(10.)))
-                    .child(item.label()),
+                    .when(label.chars().count() > 10, |d| d.text_size(px(10.)))
+                    .child(label),
             )
+            .children(now.map(|n| {
+                div()
+                    .absolute()
+                    .bottom(px(1.))
+                    .left(px(12.))
+                    .right(px(12.))
+                    .child(downloads_view::bar(
+                        n.far.unwrap_or(0.),
+                        3.,
+                        theme::accent(),
+                    ))
+            }))
             .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)))
     }
 
@@ -1674,62 +1702,42 @@ impl Shell {
         cx.notify();
     }
 
-    /// Downloads, Stats or Alerts, floating in this window or (`popped`) filling a window of its own.
+    /// What the window of Downloads, Stats or Alerts holds: over the page, or (`popped`) in a window of
+    /// its own.
     pub(crate) fn panel_element(
         &mut self,
         p: Panel,
         popped: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        if p == Panel::Notifications {
-            return Some(self.notifications_panel(popped, cx).into_any_element());
+        match p {
+            Panel::Notifications => Some(self.notifications_panel(popped, cx).into_any_element()),
+            Panel::Downloads => Some(self.downloads_window(popped, window, cx)),
+            Panel::Stats => {
+                let bar = float::Bar::new(p, Lucide::ChartColumn, panels::title(p), popped).draw(
+                    cx.listener(move |this, _, _, cx| this.pop_out_panel(p, cx)),
+                    cx.listener(|this, _, _, cx| this.close_panel(cx)),
+                    cx,
+                );
+                Some(
+                    float::filled(
+                        bar,
+                        panels::nothing(Lucide::ChartColumn, t("panels-stats-soon")),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Panel::Game | Panel::Settings => None,
         }
-        if matches!(p, Panel::Game | Panel::Settings) {
-            return None;
-        }
-        Some(
-            panels::floating(
-                p,
-                self.jobs.read(cx),
-                (p == Panel::Downloads).then(|| {
-                    Button::new("add-download")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Plus)
-                        .tooltip(t("shell-add-download"))
-                        .on_click(cx.listener(|this, _, window, cx| this.add_download(window, cx)))
-                }),
-                if p == Panel::Downloads {
-                    let engine = self.library.read(cx).engine();
-                    crate::downloads::rows(self.links.read(cx), engine)
-                        .into_iter()
-                        .chain(self.updates(cx))
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                {
-                    let library = self.library.clone();
-                    std::rc::Rc::new(move |name: &str, press, cx: &mut gpui_kit::App| {
-                        library.update(cx, |l, cx| {
-                            let game = l.games.iter().find(|g| g.name == name).map(|g| g.id);
-                            match (game, press) {
-                                (Some(id), panels::Press::Stop) => l.cancel(id, cx),
-                                (Some(id), panels::Press::Continue) => l.installer_done(id, cx),
-                                (None, _) => {}
-                            }
-                        })
-                    })
-                },
-                popped,
-                cx.listener(move |this, _, _, cx| this.pop_out_panel(p, cx)),
-                cx.listener(move |this, _, _, cx| {
-                    this.panel = None;
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
-        )
+    }
+
+    /// Closes the window over the page.
+    pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        self.prefs = None;
+        self.game_settings = None;
+        cx.notify();
     }
 
     /// Puts Downloads, Stats or Alerts in a window of its own.
@@ -1769,76 +1777,6 @@ impl Shell {
             },
         )
         .detach();
-    }
-
-    /// The installed games that have an update, in the Downloads panel: each on its own, or all.
-    fn updates(&self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
-        let library = self.library.read(cx);
-        let jobs = self.jobs.read(cx);
-        let waiting: Vec<(i64, String)> = library
-            .games
-            .iter()
-            .filter(|g| g.installed && g.update.is_some())
-            .filter(|g| {
-                jobs.get(&g.name).is_none()
-                    && library.play.of(g.id, None) == crate::play::State::Idle
-            })
-            .map(|g| (g.id, g.name.clone()))
-            .collect();
-        if waiting.is_empty() {
-            return None;
-        }
-        let all: Vec<i64> = waiting.iter().map(|(id, _)| *id).collect();
-        let model = self.library.clone();
-        let update = |ids: Vec<i64>| {
-            let model = model.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                model.update(cx, |l, cx| ids.iter().for_each(|id| l.update(*id, cx)))
-            }
-        };
-        let rows = waiting.into_iter().map(|(id, name)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(
-                    Button::new(("update", id as usize))
-                        .ghost()
-                        .small()
-                        .label(t("shell-update"))
-                        .on_click(update(vec![id])),
-                )
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .child(t("shell-updates")),
-                        )
-                        .when(all.len() > 1, |d| {
-                            d.child(
-                                Button::new("update-all")
-                                    .small()
-                                    .label(t("shell-update-all"))
-                                    .on_click(update(all.clone())),
-                            )
-                        }),
-                )
-                .children(rows)
-                .into_any_element(),
-        )
     }
 
     /// Ludrift's notifications, newest first: each opens its game; Clear empties the list. Looking at
@@ -1917,53 +1855,43 @@ impl Shell {
             .collect();
         let empty = rows.is_empty();
         let clearer = notices.clone();
-        panels::frame(popped)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child(t("shell-notifications")),
-                    )
-                    .when(!empty, |d| {
-                        d.child(
-                            Button::new("notices-clear")
-                                .ghost()
-                                .small()
-                                .label(t("shell-clear"))
-                                .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx))),
-                        )
-                    })
-                    .children(panels::header_buttons(
-                        popped,
-                        cx.listener(|this, _, _, cx| this.pop_out_panel(Panel::Notifications, cx)),
-                        cx.listener(|this, _, _, cx| {
-                            this.panel = None;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(if empty {
-                div()
-                    .text_sm()
-                    .text_color(theme::text_dim())
-                    .child(t("shell-nothing-yet"))
-                    .into_any_element()
+        let bar = float::Bar::new(
+            Panel::Notifications,
+            Lucide::Bell,
+            t("shell-notifications"),
+            popped,
+        )
+        .extra((!empty).then(|| {
+            Button::new("notices-clear")
+                .ghost()
+                .small()
+                .label(t("shell-clear"))
+                .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx)))
+                .into_any_element()
+        }))
+        .draw(
+            cx.listener(|this, _, _, cx| this.pop_out_panel(Panel::Notifications, cx)),
+            cx.listener(|this, _, _, cx| this.close_panel(cx)),
+            cx,
+        );
+        float::filled(
+            bar,
+            if empty {
+                panels::nothing(Lucide::Bell, t("shell-nothing-yet"))
             } else {
                 div()
                     .id("notices")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .overflow_y_scroll()
+                    .p_3()
                     .children(rows)
                     .into_any_element()
-            })
+            },
+        )
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2039,13 +1967,17 @@ impl Render for Shell {
             }
         };
         self.clip_players.borrow_mut().sweep();
-        let panel = match self.panel {
+        let held = match self.panel {
             Some(Panel::Game) => self.game_settings(cx).map(|p| p.into_any_element()),
             Some(Panel::Settings) => Some(self.prefs(cx).into_any_element()),
-            Some(p) => self.panel_element(p, false, cx),
+            Some(p) => self.panel_element(p, false, window, cx),
             None => None,
         };
-        div()
+        let panel = self
+            .panel
+            .zip(held)
+            .map(|(p, held)| float::window(p, held, window, cx).into_any_element());
+        let root = div()
             .track_focus(&self.focus)
             .key_context(keys::SHELL)
             .on_action(cx.listener(Self::toggle_palette))
@@ -2097,7 +2029,8 @@ impl Render for Shell {
             .children(crate::libraries::question(self, cx))
             .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
             .children(self.question(cx))
-            .children(self.approval(cx))
+            .children(self.approval(cx));
+        float::follow(root, cx)
     }
 }
 

@@ -5,8 +5,9 @@
 use crate::i18n::t;
 use gpui_kit::{AppContext as _, Context, Entity};
 use ludrift_core::Engine;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a button and a line in Downloads say for what is done ([`Job::doing`]): "Updating",
 /// "Checking files"…
@@ -86,9 +87,9 @@ impl Job {
     }
 
     /// Work on a game's files, that the user can stop.
-    pub fn can_stop(&self) -> bool {
+    pub fn stoppable(doing: &str) -> bool {
         matches!(
-            self.what.as_str(),
+            doing,
             "install" | "setup" | "installer" | "update" | "repair" | "move" | "wait" | "paused"
         )
     }
@@ -105,6 +106,11 @@ impl Job {
         }
     }
 
+    /// It tells how far it is in bytes (some tell files, or parts of a hundred): it has a speed.
+    pub fn moves_bytes(&self) -> bool {
+        self.total >= 1 << 20 && matches!(self.doing(), "install" | "update" | "move" | "download")
+    }
+
     /// 0.0 to 1.0 (0 when the total isn't known).
     pub fn fraction(&self) -> f32 {
         if self.total == 0 {
@@ -115,11 +121,92 @@ impl Job {
     }
 }
 
+/// How fast something downloads, lately: for its speed, and the line in Downloads.
+#[derive(Clone, Debug, Default)]
+pub struct Trace {
+    /// How far it was, lately (newest last): the speed is taken over these.
+    seen: VecDeque<(Instant, u64)>,
+    /// Bytes a second, one for each second, newest last.
+    pub rates: VecDeque<f32>,
+    /// The fastest of them all.
+    pub peak: f32,
+    /// When the last one was taken.
+    taken: Option<Instant>,
+}
+
+impl Trace {
+    /// How many seconds the line in Downloads covers.
+    pub const SECONDS: usize = 90;
+    /// The speed is an average over this long: stores tell how far they are in jumps.
+    const OVER: Duration = Duration::from_secs(5);
+
+    /// It got this far.
+    pub fn at(&mut self, now: Instant, done: u64) {
+        // another step of the work (checking, then downloading) counts from the start again
+        if self.seen.back().is_some_and(|(_, d)| done < *d) {
+            self.seen.clear();
+        }
+        if self.seen.back().is_none_or(|(_, d)| *d != done) {
+            self.seen.push_back((now, done));
+        }
+        // one from before the time looked at stays, to measure from
+        while self
+            .seen
+            .get(1)
+            .is_some_and(|(t, _)| now.duration_since(*t) >= Self::OVER)
+        {
+            self.seen.pop_front();
+        }
+    }
+
+    /// Bytes a second now; it falls to nothing when nothing comes.
+    fn now(&self, now: Instant) -> f32 {
+        let (Some((start, from)), Some((last, to))) = (self.seen.front(), self.seen.back()) else {
+            return 0.;
+        };
+        let quiet = now.duration_since(*last);
+        if quiet >= Self::OVER {
+            return 0.;
+        }
+        let over = now.duration_since(*start).max(Duration::from_millis(900));
+        (to - from) as f32 / over.as_secs_f32()
+    }
+
+    /// Takes the speed of this second, when it's time. Whether it did.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        self.keep(now, self.now(now))
+    }
+
+    /// Keeps a speed told by whoever downloads, when it's time. Whether it did.
+    pub fn keep(&mut self, now: Instant, rate: f32) -> bool {
+        if self
+            .taken
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(950))
+        {
+            return false;
+        }
+        self.taken = Some(now);
+        self.rates.push_back(rate);
+        if self.rates.len() > Self::SECONDS {
+            self.rates.pop_front();
+        }
+        self.peak = self.peak.max(rate);
+        true
+    }
+
+    /// The latest speed, once there is one.
+    pub fn speed(&self) -> Option<f32> {
+        self.rates.back().copied().filter(|r| *r >= 1.)
+    }
+}
+
 #[derive(Default)]
 pub struct Jobs {
     pub running: Vec<Job>,
     /// The latest finished jobs' names, newest first (this session).
     pub finished: Vec<String>,
+    /// How fast those that tell bytes go, by name.
+    traces: HashMap<String, Trace>,
 }
 
 impl Jobs {
@@ -127,13 +214,40 @@ impl Jobs {
         self.running.iter().find(|j| j.name == name)
     }
 
-    fn update(&mut self, job: Job) {
+    /// How fast it goes, when it tells bytes.
+    pub fn trace(&self, name: &str) -> Option<&Trace> {
+        self.traces.get(name)
+    }
+
+    /// Takes the speeds of this second. Whether anything changed.
+    fn tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for t in self.traces.values_mut() {
+            changed |= t.tick(now);
+        }
+        changed
+    }
+
+    fn update(&mut self, job: Job, now: Instant) {
         let finished = job.failed || (job.total > 0 && job.done >= job.total);
-        let was_running = self.running.iter().any(|j| j.name == job.name);
-        self.running.retain(|j| j.name != job.name);
+        let place = self.running.iter().position(|j| j.name == job.name);
+        let was_running = place.is_some();
+        if finished || !job.moves_bytes() {
+            self.traces.remove(&job.name);
+        } else {
+            let trace = self.traces.entry(job.name.clone()).or_default();
+            trace.at(now, job.done);
+        }
+        // each keeps its place in the list while it runs
         if !finished {
-            self.running.push(job);
-        } else if was_running && !job.failed {
+            match place {
+                Some(i) => self.running[i] = job,
+                None => self.running.push(job),
+            }
+            return;
+        }
+        self.running.retain(|j| j.name != job.name);
+        if was_running && !job.failed {
             self.finished.retain(|n| n != &job.name);
             self.finished.insert(0, job.name);
             self.finished.truncate(10);
@@ -171,17 +285,16 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
                 .timer(Duration::from_millis(200))
                 .await;
             let news: Vec<Job> = rx.try_iter().collect();
-            if news.is_empty() {
-                if model.upgrade().is_none() {
-                    break;
-                }
-                continue;
-            }
+            let now = cx.background_executor().now();
             let alive = model.update(cx, |j, cx| {
+                let mut changed = !news.is_empty();
                 for job in news {
-                    j.update(job);
+                    j.update(job, now);
                 }
-                cx.notify();
+                changed |= j.tick(now);
+                if changed {
+                    cx.notify();
+                }
             });
             if alive.is_err() {
                 break;
@@ -196,10 +309,63 @@ pub fn follow<V: 'static>(engine: &Arc<Engine>, cx: &mut Context<V>) -> Entity<J
 mod tests {
     use super::*;
 
+    impl Jobs {
+        fn take(&mut self, job: Job) {
+            self.update(job, Instant::now());
+        }
+    }
+
+    #[test]
+    fn a_speed_is_what_came_lately() {
+        let start = Instant::now();
+        let at = |s: f32| start + Duration::from_secs_f32(s);
+        const MB: u64 = 1 << 20;
+        let mut t = Trace::default();
+        // 10 MB a second, told four times a second
+        for i in 0..40u64 {
+            t.at(at(i as f32 / 4.), i * 10 * MB / 4);
+            t.tick(at(i as f32 / 4.));
+        }
+        assert_eq!(t.rates.len(), 10);
+        let speed = t.speed().unwrap() / MB as f32;
+        assert!((9. ..11.).contains(&speed), "{speed}");
+        // nothing comes any more: it falls, then there's none
+        t.tick(at(12.));
+        assert!(t.speed().unwrap() < speed * MB as f32);
+        t.tick(at(16.));
+        assert_eq!(t.speed(), None);
+        // the fastest stays
+        assert!(t.peak >= speed * MB as f32);
+        // the next step of the work starts from nothing again: no speed below zero
+        t.at(at(17.), 0);
+        t.at(at(18.), 5 * MB);
+        t.tick(at(18.));
+        assert!((4. ..6.).contains(&(t.speed().unwrap() / MB as f32)));
+    }
+
+    #[test]
+    fn only_work_that_tells_bytes_has_a_speed() {
+        let job = |what: &str, total| Job {
+            name: "Cuphead".into(),
+            what: what.into(),
+            done: 0,
+            total,
+            why: String::new(),
+            wait: serde_json::Value::Null,
+            failed: false,
+        };
+        assert!(job("install", 4 << 30).moves_bytes());
+        assert!(job("", 500 << 20).moves_bytes());
+        // a check tells files, the first start of a game parts of a hundred
+        assert!(!job("repair", 40_000).moves_bytes());
+        assert!(!job("prepare", 100).moves_bytes());
+        assert!(!job("install", 0).moves_bytes());
+    }
+
     #[test]
     fn a_job_runs_until_done() {
         let mut j = Jobs::default();
-        j.update(Job {
+        j.take(Job {
             name: "GE-Proton10-26".into(),
             what: String::new(),
             done: 10,
@@ -209,7 +375,7 @@ mod tests {
             failed: false,
         });
         assert_eq!(j.get("GE-Proton10-26").unwrap().fraction(), 0.1);
-        j.update(Job {
+        j.take(Job {
             name: "GE-Proton10-26".into(),
             what: String::new(),
             done: 100,
@@ -234,8 +400,8 @@ mod tests {
             failed,
         };
         let mut j = Jobs::default();
-        j.update(job(0, false));
-        j.update(job(1, true));
+        j.take(job(0, false));
+        j.take(job(1, true));
         assert!(j.running.is_empty());
         assert!(j.finished.is_empty());
     }

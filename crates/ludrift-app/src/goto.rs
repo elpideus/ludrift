@@ -20,6 +20,8 @@ pub enum Goto {
     Setup,
     /// Settings → Compatibility: the Proton builds.
     Compatibility,
+    /// Settings → Downloads: the speed, the hours, the folder.
+    Downloads,
     /// Settings → AI.
     Ai,
 }
@@ -31,6 +33,7 @@ impl Goto {
             Goto::SteamGridDb => (Tab::Library, "more-settings-pictures-title"),
             Goto::Stores => (Tab::Stores, "prefs-panel-launchers"),
             Goto::Compatibility => (Tab::Compatibility, "prefs-panel-compatibility"),
+            Goto::Downloads => (Tab::Downloads, "prefs-panel-downloads"),
             Goto::Ai => (Tab::Ai, "prefs-panel-ai"),
             Goto::Setup => return None,
         })
@@ -43,6 +46,7 @@ impl Goto {
             Goto::Stores => "goto-stores",
             Goto::Setup => "goto-setup",
             Goto::Compatibility => "goto-compatibility",
+            Goto::Downloads => "goto-downloads",
             Goto::Ai => "goto-ai",
         })
     }

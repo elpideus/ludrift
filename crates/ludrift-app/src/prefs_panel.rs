@@ -1,5 +1,5 @@
-//! Ludrift's own settings, in a floating panel (the rail's Settings): tabs down the left side, a
-//! search over every setting above them, and the settings of the chosen tab on cards. The tabs:
+//! Ludrift's own settings, in a window over the page (the rail's Settings): tabs down the left side,
+//! a search over every setting above them, and the settings of the chosen tab on cards. The tabs:
 //! the libraries (the games folders on every drive), the application menu and pictures;
 //! downloads; what happens while a game runs; the stores (sign in or out, update, their own
 //! windows); the Proton and Wine builds; sync; community profiles; how the window looks; what AI
@@ -7,30 +7,25 @@
 //! front end.
 
 use crate::data;
-use crate::drag;
+use crate::float;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
+use crate::shell::Panel;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight, IntoElement,
+    AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, IntoElement,
     ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-/// The panel's width, floating (less when the window is narrower).
-pub const WIDTH: f32 = 820.;
-/// The tabs' column.
-const SIDEBAR: f32 = 196.;
 
 /// What Ludrift does while a game runs (`gaming.show`), and what this PC has for it.
 #[derive(Clone, Debug, Deserialize)]
@@ -176,6 +171,8 @@ struct Group {
     title: SharedString,
     words: String,
     rows: AnyElement,
+    /// About how many rows it has, to balance two columns of groups.
+    length: usize,
 }
 
 impl Group {
@@ -198,7 +195,14 @@ impl Group {
             title: SharedString::from(title.to_string()),
             words: all,
             rows: rows.into_any_element(),
+            length: words.len().max(3),
         }
+    }
+
+    /// A long one (a list of builds, of sources).
+    fn long(mut self, rows: usize) -> Group {
+        self.length = rows;
+        self
     }
 }
 
@@ -235,7 +239,6 @@ pub struct PrefsPanel {
     update: Option<UpdateStatus>,
     update_busy: Option<&'static str>,
     error: Option<String>,
-    position: drag::Position,
     /// Settings → Compatibility: the Proton builds.
     proton: Entity<crate::proton_builds::ProtonBuilds>,
     proton_sources: Entity<crate::proton_builds::ProtonSources>,
@@ -248,15 +251,11 @@ pub struct PrefsPanel {
     pub popped: bool,
     /// A group a message sent the user to: its heading, lit for a moment.
     lit: Option<SharedString>,
+    /// The lit group is still to be scrolled to.
+    reveal: std::rc::Rc<std::cell::Cell<bool>>,
     /// Scrolls the tab's groups (to the lit one).
     body: gpui_kit::ScrollHandle,
     _subscriptions: Vec<Subscription>,
-}
-
-impl drag::Movable for PrefsPanel {
-    fn position(&mut self) -> &mut drag::Position {
-        &mut self.position
-    }
 }
 
 impl EventEmitter<DismissEvent> for PrefsPanel {}
@@ -294,13 +293,13 @@ impl PrefsPanel {
             update: None,
             update_busy: None,
             error: None,
-            position: drag::Position::default(),
             proton,
             proton_sources,
             tab: Tab::Library,
             search: None,
             query: String::new(),
             lit: None,
+            reveal: Default::default(),
             body: gpui_kit::ScrollHandle::new(),
             popped: false,
             _subscriptions: subscriptions,
@@ -932,7 +931,8 @@ impl PrefsPanel {
                 "prefs-find-compatibility",
                 &more,
                 self.proton_sources.clone(),
-            ),
+            )
+            .long(8),
         ]
     }
 
@@ -1268,6 +1268,7 @@ impl PrefsPanel {
         self.show_tab(tab, window, cx);
         let title = SharedString::from(t(group).to_string());
         self.lit = Some(title.clone());
+        self.reveal.set(true);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(2400))
@@ -1309,9 +1310,7 @@ fn open_button(id: &'static str, tip: &'static str, disabled: bool) -> Button {
 
 impl Render for PrefsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let width = px(WIDTH).min(viewport.width - px(32.));
-        let at = drag::place(&self.position, f32::from(width), window);
+        let shape = help::shape(float::room(Panel::Settings, self.popped, window, cx).0);
         let search = self.search_box(window, cx);
         let searching = !self.query.is_empty();
         let groups = self.groups(cx);
@@ -1323,56 +1322,21 @@ impl Render for PrefsPanel {
             })
             .collect();
 
-        let header = drag::handle(
-            div()
-                .id("prefs-header")
-                .flex()
-                .items_center()
-                .gap_1()
-                .cursor_grab()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_lg()
-                        .font_weight(FontWeight::BOLD)
-                        .child(t("prefs-panel-title")),
-                )
-                .when(!self.popped, |d| {
-                    d.child(
-                        Button::new("prefs-pop-out")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
-                            .tooltip(t("prefs-panel-pop-out"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PopOut))),
-                    )
-                })
-                .child(
-                    Button::new("prefs-close")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Close)
-                        .tooltip(t("prefs-panel-close"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if this.popped {
-                                window.remove_window();
-                            } else {
-                                cx.emit(DismissEvent)
-                            }
-                        })),
-                ),
-            gpui_kit::point(px(16.), px(16.)),
+        let bar = float::Bar::new(
+            Panel::Settings,
+            gpui_kit::assets::IconName::Settings,
+            t("prefs-panel-title"),
+            self.popped,
+        )
+        .draw(
+            cx.listener(|_, _, _, cx| cx.emit(PopOut)),
+            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
             cx,
         );
 
-        let sidebar = div()
-            .w(px(SIDEBAR))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(help::search_box(&search))
-            .children(Tab::ALL.into_iter().map(|tab| {
+        let tabs = Tab::ALL
+            .into_iter()
+            .map(|tab| {
                 let found = !searching || shown.iter().any(|g| g.tab == tab);
                 help::tab(
                     format!("prefs-tab-{tab:?}"),
@@ -1380,12 +1344,27 @@ impl Render for PrefsPanel {
                     tab.label(),
                     !searching && self.tab == tab,
                     found,
-                    None,
+                    0,
+                    shape.narrow,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
-            }));
+                .into_any_element()
+            })
+            .collect();
 
         let mut body: Vec<AnyElement> = Vec::new();
+        if let Some(e) = self.error.clone() {
+            body.push(
+                div()
+                    .p_2()
+                    .rounded_lg()
+                    .bg(theme::card())
+                    .text_xs()
+                    .text_color(theme::danger())
+                    .child(e)
+                    .into_any_element(),
+            );
+        }
         if searching {
             if shown.is_empty() {
                 body.push(
@@ -1402,112 +1381,58 @@ impl Render for PrefsPanel {
                         .into_any_element(),
                 );
             }
-            let mut last = None;
+            // each tab's name over its groups
+            let mut by_tab: Vec<(Tab, Vec<(usize, AnyElement)>)> = Vec::new();
             for g in shown {
-                // each tab's name over its groups
-                if last != Some(g.tab) {
-                    last = Some(g.tab);
-                    body.push(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_1()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(Icon::new(g.tab.icon()).size(px(14.)))
-                            .child(g.tab.label())
-                            .into_any_element(),
-                    );
+                if by_tab.last().is_none_or(|(tab, _)| *tab != g.tab) {
+                    by_tab.push((g.tab, Vec::new()));
                 }
-                body.push(help::group(g.title, g.rows));
+                if let Some((_, groups)) = by_tab.last_mut() {
+                    groups.push((g.length, help::group(g.title, g.rows)));
+                }
+            }
+            for (tab, groups) in by_tab {
+                body.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_1()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(Icon::new(tab.icon()).size(px(14.)))
+                        .child(tab.label())
+                        .into_any_element(),
+                );
+                body.push(help::flow(groups, shape.body));
             }
         } else {
-            body.push(
-                div()
-                    .px_1()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.tab.label())
-                    .into_any_element(),
-            );
-            for g in shown {
-                let lit = self.lit.as_ref() == Some(&g.title);
-                if lit {
-                    // after the heading of the tab
-                    self.body.scroll_to_item(body.len());
-                }
-                let group = help::group(g.title, g.rows);
-                body.push(if lit {
-                    div()
-                        .rounded_xl()
-                        .p_1()
-                        .border_2()
-                        .border_color(theme::accent())
-                        .child(group)
-                        .into_any_element()
-                } else {
-                    group
-                });
-            }
+            body.push(help::title(self.tab.label()));
+            let groups: Vec<(usize, AnyElement)> = shown
+                .into_iter()
+                .map(|g| {
+                    let lit = self.lit.as_ref() == Some(&g.title);
+                    let group = help::group(g.title, g.rows);
+                    let group = match lit {
+                        true => div()
+                            .rounded_xl()
+                            .p_1()
+                            .border_2()
+                            .border_color(theme::accent())
+                            .relative()
+                            .child(help::reveal(&self.reveal, &self.body))
+                            .child(group)
+                            .into_any_element(),
+                        false => group,
+                    };
+                    (g.length, group)
+                })
+                .collect();
+            body.push(help::flow(groups, shape.body));
         }
-
-        let root = div()
-            .map(|d| match self.popped {
-                // its own window: it fills it
-                true => d.size_full(),
-                false => d
-                    .absolute()
-                    .left(at.x.max(px(16.)))
-                    .top(px(16.))
-                    .bottom(px(16.))
-                    .w(width)
-                    .rounded_2xl()
-                    .border_1()
-                    .border_color(theme::edge())
-                    .shadow_lg(),
-            })
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(theme::flyout())
-            .font_family(theme::ui_font())
-            .text_color(theme::text())
-            .occlude()
-            .child(header)
-            .children(self.error.clone().map(|e| {
-                div()
-                    .p_2()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .text_xs()
-                    .text_color(theme::danger())
-                    .child(e)
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap_4()
-                    .child(sidebar)
-                    .child(
-                        div()
-                            .id("prefs-body")
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .track_scroll(&self.body)
-                            .overflow_y_scrollbar()
-                            .flex()
-                            .flex_col()
-                            .gap_5()
-                            .pr_3()
-                            .pb_2()
-                            .children(body),
-                    ),
-            );
-        drag::follow(root, true, cx)
+        float::filled(
+            bar,
+            help::window_body("prefs-body", shape, &search, tabs, &self.body, body),
+        )
     }
 }

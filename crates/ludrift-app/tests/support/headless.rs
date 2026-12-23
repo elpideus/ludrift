@@ -89,6 +89,8 @@ pub struct View {
     pub keys: &'static [&'static str],
     /// Seconds to let the network answer before the picture (0: the usual second).
     pub wait: f32,
+    /// A game downloads, and has for a minute (its speeds).
+    pub speeds: bool,
     /// The stores are being asked for new games (the library column's mark).
     pub checking: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
@@ -271,6 +273,22 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             })
         });
         cx.run_until_parked();
+    }
+    if view.speeds {
+        // most of a minute of a game downloading, on the window's own clock
+        let mut done = 9u64 << 30;
+        for second in 0..70u64 {
+            done += (38 + (second * 7) % 23 + (second / 9) % 3 * 9) << 20;
+            engine.emit(&ludrift_core::Event::new(
+                "downloads.progress",
+                serde_json::json!({ "name": "Syberia", "what": "install", "done": done,
+                    "total": 24u64 << 30 }),
+            ));
+            for _ in 0..4 {
+                cx.advance_clock(Duration::from_millis(250));
+                cx.run_until_parked();
+            }
+        }
     }
     if view.leftover {
         cx.update(|cx| {

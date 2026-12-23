@@ -50,7 +50,7 @@ impl Render for PanelWindow {
             .update(cx, |s, cx| {
                 // the question that's asked of a download: Stop, on an install
                 let asks = s.library.read(cx).confirm_cancel.is_some();
-                s.panel_element(panel, true, cx)
+                s.panel_element(panel, true, window, cx)
                     .map(|p| (p, asks.then(|| s.confirm(cx)).flatten()))
             })
             .ok()

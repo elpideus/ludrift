@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [updates] [pretend] [choosing|moving|linked] [checking]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [updates] [pretend] [choosing|moving|linked] [checking] [speeds]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -16,6 +16,9 @@
 //! that adds a game.
 //! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
+//!
+//! Settings, a game's settings, Downloads, Alerts and Stats open where `window.toml` in
+//! `LUDRIFT_CONFIG_DIR` says (`[windows.downloads]`: width, height, x, y, maximized).
 //!
 //! It reads the real library; set `LUDRIFT_LIBRARY` to use another database file.
 
@@ -76,6 +79,7 @@ fn main() {
         moving: has("moving"),
         linked: has("linked"),
         checking: has("checking"),
+        speeds: has("speeds"),
         store_id: None,
         // leaked: the picture is taken once, then the program ends
         compare: std::env::var("SHOT_COMPARE")

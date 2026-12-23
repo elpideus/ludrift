@@ -1239,6 +1239,22 @@ impl Library {
         );
     }
 
+    /// Pauses a game's install, update or repair (`downloads.pause`), or goes on with it
+    /// (`downloads.resume`).
+    pub fn in_line(&mut self, id: i64, action: &'static str, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "item": format!("game:{id}") });
+        self.call(
+            action,
+            game,
+            cx,
+            move |this, result: Result<Value, String>, _| {
+                if let Err(e) = result {
+                    this.notice = Some(e);
+                }
+            },
+        );
+    }
+
     /// Stops what is being done to a game's files; with `discard`, what an install downloaded is
     /// deleted.
     pub fn stop_work(&mut self, id: i64, discard: bool, cx: &mut Context<Self>) {
@@ -1754,6 +1770,16 @@ pub fn store_label(id: &str) -> String {
     }
 }
 
+/// Whether an action can take as long as the user likes: it stands in the line of downloads, or waits
+/// for its turn with the game's store. Those get a thread of their own: the window has as many as the
+/// processor has cores, and a few paused games would leave it none to load anything with.
+fn waits(action: &str) -> bool {
+    matches!(
+        action,
+        "game.install" | "game.update" | "game.repair" | "game.move" | "game.uninstall"
+    )
+}
+
 /// Runs an action off the UI thread for any view or model, then hands its typed result to `done`
 /// on the UI thread (and redraws the view).
 pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
@@ -1764,16 +1790,21 @@ pub fn call<V: 'static, T: DeserializeOwned + Send + 'static>(
     done: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
 ) {
     let engine = engine.clone();
+    let ask = move || {
+        engine
+            .call(Caller::Window, action, input)
+            .map_err(|e| e.to_string())
+            .and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()))
+    };
     cx.spawn(async move |this, cx| {
-        let result = cx
-            .background_executor()
-            .spawn(async move {
-                engine
-                    .call(Caller::Window, action, input)
-                    .map_err(|e| e.to_string())
-                    .and_then(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string()))
-            })
-            .await;
+        let result = if waits(action) {
+            let (tell, told) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || tell.send(ask()));
+            told.await
+                .unwrap_or_else(|_| Err(format!("{action} ended without an answer")))
+        } else {
+            cx.background_executor().spawn(async move { ask() }).await
+        };
         this.update(cx, |this, cx| {
             done(this, result, cx);
             cx.notify();

@@ -133,7 +133,7 @@ pub fn file_name(name: &str) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// Its turn comes (a few run at once), or downloads wait as a whole.
+    /// Its turn comes (one runs at a time), or downloads wait as a whole.
     #[default]
     Waiting,
     Running,
@@ -220,8 +220,6 @@ pub struct Settings {
     pub connections: u8,
     /// All downloads together, in KiB a second; 0: as fast as it goes.
     pub limit: u64,
-    /// How many run at the same time.
-    pub at_once: u8,
     /// Torrents go on sending once they're complete, until they've sent as much as they got.
     pub seed: bool,
 }
@@ -232,7 +230,6 @@ impl Default for Settings {
             folder: None,
             connections: 16,
             limit: 0,
-            at_once: 3,
             seed: false,
         }
     }

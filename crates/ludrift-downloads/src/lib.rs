@@ -14,6 +14,7 @@ pub mod item;
 pub mod manager;
 
 use item::{Item, Settings, Source, State};
+use ludrift_core::line;
 use ludrift_core::prefs::Prefs;
 use ludrift_core::waiting::{self, Hours};
 use ludrift_core::{ActionError, Context, Module, ModuleInfo, NoInput, Registrar, Safety, action};
@@ -44,6 +45,34 @@ struct AddInput {
 struct WhichInput {
     /// The download's number, as `downloads list` shows it. Left out: all of them.
     id: Option<u64>,
+    /// Or its place in the line, as `downloads line` shows it: `game:5`, `link:3`.
+    item: Option<String>,
+}
+
+impl WhichInput {
+    fn item(&self) -> Result<Option<line::Item>, String> {
+        match &self.item {
+            Some(i) => place(i).map(Some),
+            None => Ok(self.id.map(line::Item::Link)),
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlaceInput {
+    /// What to put elsewhere, as `downloads line` shows it: `game:5`, `link:3`.
+    item: String,
+    /// The one it goes before. Left out: behind all of them.
+    before: Option<String>,
+}
+
+/// Something that stands in the line.
+fn place(text: &str) -> Result<line::Item, String> {
+    let item = line::Item::try_from(text.to_string())?;
+    line::has(item)
+        .then_some(item)
+        .ok_or_else(|| format!("{item} isn't in the line."))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -76,8 +105,6 @@ struct SettingsInput {
     /// All downloads together, in KiB a second; 0: as fast as it goes. (The stores' installs aren't
     /// counted.)
     limit: Option<u64>,
-    /// How many run at the same time, 1 to 16.
-    at_once: Option<u8>,
     /// Torrents go on sending once they're complete, until they've sent as much as they got.
     seed: Option<bool>,
     /// Only download between these hours, "23:30-07:00"; empty: at any time. For the stores' installs
@@ -224,7 +251,6 @@ fn settings_view() -> Value {
         "folder": s.folder(),
         "connections": s.connections,
         "limit": s.limit,
-        "at_once": s.at_once,
         "seed": s.seed,
         "hours": hours,
         "has_aria2": aria2::Aria2::installed().is_some(),
@@ -241,9 +267,6 @@ fn set(i: SettingsInput) -> Result<Value, String> {
     }
     if let Some(c) = i.connections {
         s.connections = c.clamp(1, 16);
-    }
-    if let Some(n) = i.at_once {
-        s.at_once = n.clamp(1, 16);
     }
     s.limit = i.limit.unwrap_or(s.limit);
     s.seed = i.seed.unwrap_or(s.seed);
@@ -278,6 +301,54 @@ fn each(id: Option<u64>, f: impl Fn(&mut Item)) -> Result<usize, String> {
             .map(f)
             .count()),
     })
+}
+
+/// Pauses one of the line, or all of it. A link's own state says so too: it's kept with the link.
+fn pause_in_line(cx: &Context, which: &WhichInput) -> Result<usize, String> {
+    let item = which.item()?;
+    let n = match item {
+        Some(line::Item::Link(id)) => each(Some(id), pause)?,
+        Some(_) => 1,
+        None => {
+            each(None, pause)?;
+            line::places().len()
+        }
+    };
+    match item {
+        Some(i) => line::pause(i),
+        None => line::pause_all(),
+    }
+    manager::wake();
+    line::tell(cx.engine());
+    Ok(n)
+}
+
+/// Goes on with one of the line now, before the others; or with all of it, in its order.
+fn resume_in_line(cx: &Context, which: &WhichInput) -> Result<usize, String> {
+    let item = which.item()?;
+    let n = match item {
+        Some(line::Item::Link(id)) => {
+            let n = each(Some(id), resume)?;
+            // a failed one left the line
+            manager::with(|l| {
+                manager::stand(&l.items);
+                Ok(())
+            })?;
+            n
+        }
+        Some(_) => 1,
+        None => {
+            each(None, resume)?;
+            line::places().len()
+        }
+    };
+    match item {
+        Some(i) => line::first(i),
+        None => line::resume_all(),
+    }
+    manager::wake();
+    line::tell(cx.engine());
+    Ok(n)
 }
 
 fn pause(i: &mut Item) {
@@ -327,22 +398,41 @@ impl Module for DownloadsModule {
         ));
         r.action(action(
             "downloads.pause",
-            "Pauses a download, or all of them. What there is stays.",
+            "Pauses a download (a link, or a game's install, update or repair), or all of them. What there is stays. When it's the one at work, the others don't go on either, until it's resumed or another is.",
             Safety::Changes,
-            |_, i: WhichInput| {
-                each(i.id, pause)
+            |cx, i: WhichInput| {
+                pause_in_line(cx, &i)
                     .map(|n| json!({ "paused": n }))
                     .map_err(failed)
             },
         ));
         r.action(action(
             "downloads.resume",
-            "Goes on with a paused or failed download, or with all paused ones.",
+            "Goes on with a paused, waiting or failed download now, before the others; or with all paused ones, in their order.",
             Safety::Changes,
-            |_, i: WhichInput| {
-                each(i.id, resume)
+            |cx, i: WhichInput| {
+                resume_in_line(cx, &i)
                     .map(|n| json!({ "resumed": n }))
                     .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "downloads.line",
+            "Shows the line everything that downloads stands in, games and links: its order, which one works now, which are paused. One works at a time.",
+            Safety::Reads,
+            |_, _: NoInput| Ok(line::view()),
+        ));
+        r.action(action(
+            "downloads.place",
+            "Puts a download elsewhere in the line: before another, or behind all of them.",
+            Safety::Changes,
+            |cx, i: PlaceInput| {
+                let item = place(&i.item).map_err(failed)?;
+                let before = i.before.as_deref().map(place).transpose().map_err(failed)?;
+                line::place(item, before);
+                manager::wake();
+                line::tell(cx.engine());
+                Ok(line::view())
             },
         ));
         r.action(action(
@@ -387,7 +477,7 @@ impl Module for DownloadsModule {
         ));
         r.action(action(
             "downloads.settings",
-            "Shows the download settings: the folder, connections, speed limit, how many at once, sending torrents on, the hours.",
+            "Shows the download settings: the folder, connections, speed limit, sending torrents on, the hours.",
             Safety::Reads,
             |_, _: NoInput| Ok(settings_view()),
         ));

@@ -1032,7 +1032,7 @@ pub(crate) fn hero_of(
             let art_height = (width / ART_RATIO).max(banner);
             (
                 (s.height_pct / 100. * art_height).clamp(48., banner * 0.62),
-                (s.width_pct / 100. * width).clamp(120., width * 0.7),
+                (s.width_pct / 100. * width).clamp(120., (width * 0.7).max(120.)),
             )
         }
         None => (110., 360.),
@@ -1163,6 +1163,9 @@ fn play_bar(
                     State::Working("installer", _) => b
                         .label(t("pages-continue"))
                         .tooltip(t("pages-continue-hint")),
+                    State::Working("paused", _) => {
+                        b.icon(IconName::Play).label(t("downloads-resume"))
+                    }
                     State::Working(what, Some(f)) => b
                         .label(format!(
                             "{} {}%",
@@ -1186,6 +1189,7 @@ fn play_bar(
                         }
                         this.library.update(cx, |l, cx| match state {
                             State::Working("installer", _) => l.installer_done(id, cx),
+                            State::Working("paused", _) => l.in_line(id, "downloads.resume", cx),
                             State::Idle if installed => l.launch(id, cx),
                             State::Idle => l.install(id, cx),
                             State::Running(_) => {
@@ -1235,6 +1239,21 @@ fn play_bar(
                         .tooltip(tf("pages-newer-version", &[("version", version.into())]))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.update(cx, |l, cx| l.update(id, cx));
+                        })),
+                )
+            },
+        )
+        .when(
+            matches!(state, State::Working(what, _) if crate::jobs::Job::pausable(what)),
+            |d| {
+                d.child(
+                    Button::new("pause")
+                        .ghost()
+                        .icon(IconName::Pause)
+                        .tooltip(t("downloads-pause"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.library
+                                .update(cx, |l, cx| l.in_line(id, "downloads.pause", cx));
                         })),
                 )
             },

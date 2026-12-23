@@ -103,6 +103,10 @@ pub struct View {
     pub saves: bool,
     /// A game downloads, and has for a minute (its speeds).
     pub speeds: bool,
+    /// The user paused what downloads.
+    pub paused: bool,
+    /// A Proton build comes at the same time, and two games are done.
+    pub beside: bool,
     /// The stores are being asked for new games (the library column's mark).
     pub checking: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
@@ -159,11 +163,18 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if view.downloading {
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": "Warframe", "what": "update", "done": 42, "total": 100 }),
+            match view.speeds {
+                // the other one works: this one has its turn after it
+                true => serde_json::json!({ "name": "Warframe", "what": "wait", "of": "update",
+                    "done": 0, "total": 0 }),
+                false => serde_json::json!({ "name": "Warframe", "what": "update", "done": 42,
+                    "total": 100 }),
+            },
         ));
         engine.emit(&ludrift_core::Event::new(
             "downloads.progress",
-            serde_json::json!({ "name": "Syberia", "what": "paused", "done": 7, "total": 10,
+            serde_json::json!({ "name": "Syberia", "what": "paused", "of": "install",
+                "done": 7u64 << 30, "total": 10u64 << 30,
                 "why": "It goes on when the game is closed.", "wait": { "kind": "game" } }),
         ));
     }
@@ -229,17 +240,45 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             });
         }
     }
+    // the line they stand in
+    if view.downloading || view.links || view.speeds {
+        let (games, links) = (["Syberia", "Warframe"], ["link:5", "link:4"]);
+        let mut items: Vec<serde_json::Value> = Vec::new();
+        for (n, name) in games.into_iter().enumerate() {
+            if view.downloading || (view.speeds && n == 0) {
+                items.push(
+                    serde_json::json!({ "item": format!("game:{}", n + 2), "name": name,
+                    "paused": view.paused && n == 0 }),
+                );
+            }
+        }
+        for (n, item) in links.into_iter().enumerate().filter(|_| view.links) {
+            items.push(serde_json::json!({ "item": item, "name": "", "paused": n == 1 }));
+        }
+        let now = (!view.paused).then(|| items[0]["item"].clone());
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.line",
+            serde_json::json!({ "items": items, "held": view.paused, "now": now }),
+        ));
+    }
     if view.links {
+        let first = match view.speeds || view.downloading {
+            true => ("waiting", 0),
+            false => ("running", 41),
+        };
         let link = |id: u64, name: &str, state: &str, done: u64, speed: u64| {
             serde_json::json!({ "id": id, "name": name, "state": state, "done": done << 20,
                 "total": 795u64 << 20, "speed": speed << 20, "folder": "/home/you/Downloads",
                 "file": format!("/home/you/Downloads/{name}"),
+                "finished": (state == "done").then(|| std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()) - id * 4000),
                 "why": (state == "failed").then_some("The server doesn't have this file.") })
         };
         engine.emit(&ludrift_core::Event::new(
             "downloads.changed",
             serde_json::json!({ "waits": null, "items": [
-                link(5, "debian-13.8.0-amd64-netinst.iso", "running", 340, 41),
+                link(5, "debian-13.8.0-amd64-netinst.iso", first.0, 340, first.1),
                 link(4, "Big Buck Bunny", "paused", 120, 0),
                 link(3, "setup_alone_in_the_dark_3_1.0_cs_(28191).exe", "done", 795, 0),
                 link(2, "mod_pack.zip", "failed", 0, 0),
@@ -298,17 +337,51 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         // most of a minute of a game downloading, on the window's own clock
         let mut done = 9u64 << 30;
         for second in 0..70u64 {
-            done += (38 + (second * 7) % 23 + (second / 9) % 3 * 9) << 20;
+            // (it stalls once, as they do)
+            let rate = match second {
+                44..49 => 6 + second % 3,
+                _ => 38 + (second * 7) % 23 + (second / 9) % 3 * 9,
+            };
+            done += rate << 20;
             engine.emit(&ludrift_core::Event::new(
                 "downloads.progress",
                 serde_json::json!({ "name": "Syberia", "what": "install", "done": done,
-                    "total": 24u64 << 30 }),
+                    "total": 24u64 << 30, "speed": rate << 20, "disk": (rate + rate / 3) << 20 }),
             ));
             for _ in 0..4 {
                 cx.advance_clock(Duration::from_millis(250));
                 cx.run_until_parked();
             }
         }
+    }
+    if view.beside {
+        let tell = |v: serde_json::Value| {
+            engine.emit(&ludrift_core::Event::new("downloads.progress", v));
+            cx.advance_clock(Duration::from_millis(250));
+            cx.run_until_parked();
+        };
+        tell(
+            serde_json::json!({ "name": "GE-Proton10-26", "what": "", "done": 210u64 << 20,
+            "total": 480u64 << 20 }),
+        );
+        for (name, what) in [("Wuthering Waves", "update"), ("SilverPalace", "install")] {
+            tell(
+                serde_json::json!({ "name": name, "what": what, "done": 1u64 << 30,
+                "total": 31u64 << 30 }),
+            );
+            tell(
+                serde_json::json!({ "name": name, "what": what, "done": 1, "total": 1, "ok": true }),
+            );
+        }
+    }
+    if view.paused {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Syberia", "what": "paused", "of": "install",
+                "done": 12u64 << 30, "total": 24u64 << 30 }),
+        ));
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.leftover {
         cx.update(|cx| {

@@ -1378,6 +1378,7 @@ impl Shell {
         let busy = match item {
             RailItem::Downloads => {
                 now.is_none()
+                    && !self.jobs.read(cx).line.held
                     && (!self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy())
             }
             RailItem::Notifications => self.notices.read(cx).unread() > 0,
@@ -1389,6 +1390,11 @@ impl Shell {
                 (Some(speed), _) => Some(downloads_view::per_second(speed)),
                 (None, Some(far)) => Some(format!("{}%", (far * 100.).floor())),
                 _ => None,
+            })
+            // nothing goes on because the user paused it
+            .or_else(|| {
+                (item == RailItem::Downloads && self.jobs.read(cx).line.held)
+                    .then(|| t("jobs-paused-plain").to_string())
             })
             .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;

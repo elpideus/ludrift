@@ -794,7 +794,7 @@ impl Store for SteamStore {
             }
             let live = private.as_ref().and_then(|p| live_progress(p, app));
             match (state, live) {
-                (_, Some((done, total))) => progress.at(done, total),
+                (_, Some(live)) => live.tell(progress),
                 (Some(d), None) => progress.at(d.downloaded, d.to_download),
                 (None, None) if started.elapsed() > Duration::from_secs(15 * 60) => {
                     break Err(format!("Steam didn't start installing {name}."));
@@ -975,9 +975,10 @@ impl SteamStore {
                 }
                 Some(d) => {
                     quiet = Instant::now();
-                    let (done, total) =
-                        live_progress(private, app).unwrap_or((d.downloaded, d.to_download));
-                    progress.at(done, total);
+                    match live_progress(private, app) {
+                        Some(live) => live.tell(progress),
+                        None => progress.at(d.downloaded, d.to_download),
+                    }
                 }
                 None => return Err("Steam lost track of the game.".into()),
             }
@@ -985,9 +986,24 @@ impl SteamStore {
     }
 }
 
-/// How far Steam's download of `app` is now (done, total), from Steam's downloads store: the
-/// manifest lags minutes behind while it downloads. None while Steam isn't downloading it.
-fn live_progress(private: &private_net::Private, app: u64) -> Option<(u64, u64)> {
+/// How far and how fast Steam's download of a game is.
+#[derive(Debug, PartialEq)]
+struct Live {
+    done: u64,
+    total: u64,
+    speeds: ludrift_core::Speeds,
+}
+
+impl Live {
+    fn tell(&self, progress: &ludrift_core::Progress) {
+        progress.speeds(self.speeds);
+        progress.at(self.done, self.total);
+    }
+}
+
+/// How far Steam's download of `app` is now, from Steam's downloads store: the manifest lags minutes
+/// behind while it downloads. None while Steam isn't downloading it.
+fn live_progress(private: &private_net::Private, app: u64) -> Option<Live> {
     live_from(&bridge(private, &["progress", &app.to_string()]).ok()?)
 }
 
@@ -995,14 +1011,22 @@ fn live_progress(private: &private_net::Private, app: u64) -> Option<(u64, u64)>
 /// download, Steam's percentage of the whole in bytes. Only then: it's a whole number, and one of a
 /// big game's hundred parts takes half a minute. Never all of it: the manifest says when the game is
 /// installed.
-fn live_from(answer: &str) -> Option<(u64, u64)> {
+fn live_from(answer: &str) -> Option<Live> {
     let v: serde_json::Value = serde_json::from_str(answer).ok()?;
     let total = v["total"].as_f64().filter(|t| *t >= 1.0)? as u64;
     let done = match v["done"].as_f64() {
         Some(bytes) => bytes as u64,
         None => (total as f64 * v["percent"].as_f64()?.clamp(0.0, 100.0) / 100.0) as u64,
     };
-    Some((done.min(total - 1), total))
+    let speed = |k: &str| v[k].as_f64().map(|n| n as u64);
+    Some(Live {
+        done: done.min(total - 1),
+        total,
+        speeds: ludrift_core::Speeds {
+            network: speed("network"),
+            disk: speed("disk"),
+        },
+    })
 }
 
 /// Where a game's download stands, from its manifest.
@@ -1429,20 +1453,26 @@ mod tests {
 
     #[test]
     fn live_progress_is_what_steam_downloaded() {
-        let steam = r#"{"done":35531000123,"percent":54,"total":63693194416,"seconds":1149,"paused":false}"#;
-        assert_eq!(live_from(steam), Some((35531000123, 63693194416)));
+        let far = |answer: &str| live_from(answer).map(|l| (l.done, l.total));
+        let steam = r#"{"done":35531000123,"percent":54,"total":63693194416,"seconds":1149,"paused":false,"network":24500000,"disk":61000000}"#;
+        assert_eq!(far(steam), Some((35531000123, 63693194416)));
+        let speeds = live_from(steam).unwrap().speeds;
+        assert_eq!(
+            (speeds.network, speeds.disk),
+            (Some(24500000), Some(61000000))
+        );
         // nothing to download: Steam's percentage
         let steam =
             r#"{"done":null,"percent":25,"total":66541325888,"seconds":819,"paused":false}"#;
-        assert_eq!(live_from(steam), Some((16635331472, 66541325888)));
+        assert_eq!(far(steam), Some((16635331472, 66541325888)));
         let all = r#"{"done":1000,"percent":98,"total":1000,"seconds":0,"paused":false}"#;
         assert_eq!(
-            live_from(all),
+            far(all),
             Some((999, 1000)),
             "done only when the manifest says so"
         );
-        assert_eq!(live_from("null"), None);
-        assert_eq!(live_from(r#"{"percent":3,"total":0}"#), None);
+        assert_eq!(far("null"), None);
+        assert_eq!(far(r#"{"percent":3,"total":0}"#), None);
     }
 
     #[test]

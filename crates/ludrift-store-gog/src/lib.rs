@@ -600,6 +600,7 @@ fn download(
     }
     let (mut total, mut last, mut problem) = (0u64, String::new(), None::<String>);
     let status = ludrift_core::runner::follow(&mut command, &|| progress.stopped(), |line| {
+        progress.line(line);
         match download_line(line) {
             Some(DownloadLine::Size(n)) => total = n,
             Some(DownloadLine::Percent(p)) => {

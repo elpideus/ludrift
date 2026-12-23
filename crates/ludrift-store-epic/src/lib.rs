@@ -188,6 +188,7 @@ fn download(args: &[&str], progress: &ludrift_core::Progress) -> Result<String, 
             .env("LEGENDARY_CONFIG_PATH", config_dir()),
         &|| progress.stopped(),
         |line| {
+            progress.line(line);
             match install_line(line) {
                 Some(InstallLine::Size(n)) => total = n,
                 // the total isn't known yet (or files are checked): tell it in parts of 100 000

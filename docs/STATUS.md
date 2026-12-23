@@ -522,6 +522,14 @@
   The pictures to choose from can be narrowed (style, size, still or animated, language, and the adult,
   joke and flashing ones left out until asked for), sorted, paged as you scroll and seen larger. Its
   answers were read for real; the language filter, the newest first and later pages only with kept ones.
+- **Other versions of a game** (`versions list`, `plan`, `switch`, `hold`, `delete`; the Versions tab of a
+  game's settings): Steam's branches, with a password too, and any of its builds by its manifests; GOG's
+  builds and branches; the versions an Epic game had here. The new one is built beside the game and
+  changes places with it in one step, saves and added files come along, and the one before can be kept.
+  A game can stay on its version, and its files can be left unchecked. A Steam that knows a newer build
+  is told, while it's closed, that the one here is the newest: else it updates before every start.
+  Tested offline, and planned on copies of Steam's real data (Battlefield 1 back to an older build:
+  305 files, 4.1 GB of 87). **Not tried yet against Steam, GOG or Epic themselves.**
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.

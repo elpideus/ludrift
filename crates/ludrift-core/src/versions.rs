@@ -105,6 +105,10 @@ pub struct Listed {
     pub builds: Vec<Build>,
     pub depots: Vec<Depot>,
     pub can: Can,
+    /// There are branches the list leaves out: a password shows them.
+    pub hidden: bool,
+    /// The builds' dates are when they came here: the store doesn't tell when they came out.
+    pub since: bool,
     /// When the store's list was brought up to date last (Unix seconds; 0: now).
     pub as_of: u64,
     /// The store's list couldn't be had, and why.
@@ -200,6 +204,14 @@ pub struct Kept {
     pub record: serde_json::Value,
 }
 
+impl Kept {
+    /// What was written in the game's folder after this, came after this version (nanoseconds since
+    /// 1970). The whole second counts: the other version's own files were written in it too.
+    pub fn since(&self) -> u128 {
+        u128::from(self.at + 1) * 1_000_000_000
+    }
+}
+
 /// What Ludrift knows about a game's versions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -277,6 +289,8 @@ pub struct After {
     pub told: Option<Build>,
     /// The build that's there now.
     pub now: Build,
+    /// The store's own record of it, where its tool keeps one ([`crate::trade`]).
+    pub record: serde_json::Value,
     pub kept: Option<Kept>,
     /// The kept version that was brought back.
     pub taken: Option<String>,
@@ -558,7 +572,7 @@ mod tests {
             told: Some(build("3", &[])),
             now: build("1", &[]),
             kept: Some(kept),
-            taken: None,
+            ..Default::default()
         };
         after.clone().apply(&mut r);
         after.apply(&mut r);

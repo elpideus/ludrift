@@ -33,6 +33,7 @@ pub mod rich;
 pub mod runner;
 pub mod store;
 pub mod text;
+pub mod trade;
 pub mod versions;
 pub mod waiting;
 

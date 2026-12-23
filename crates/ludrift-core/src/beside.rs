@@ -263,7 +263,7 @@ impl Beside {
             return Err("That name is taken.".into());
         }
         let bytes = own_bytes(&self.next(), &self.game);
-        let _ = fs::remove_file(from.join("note.json"));
+        only_files(&from);
         fs::rename(&from, &to).map_err(|e| told(&from, e))?;
         Ok(bytes)
     }
@@ -313,7 +313,7 @@ impl Beside {
     /// The old version, now where the new one was built, gets its name or goes.
     fn finish(&self, j: &Journal) {
         let place = self.place("next");
-        let _ = fs::remove_file(place.join("note.json"));
+        only_files(&place);
         let done = match &j.keep {
             Some(name) => fs::rename(&place, self.place(name)),
             None => fs::remove_dir_all(&place),
@@ -355,6 +355,20 @@ impl Beside {
     pub fn clear(&self) {
         let _ = fs::remove_dir_all(&self.room);
         self.tidy();
+    }
+}
+
+/// Of the place a version was built in, only its files stay: the note, and what a store's tool kept
+/// beside them, go.
+fn only_files(place: &Path) {
+    for e in fs::read_dir(place).into_iter().flatten().flatten() {
+        if e.file_name() == FILES {
+            continue;
+        }
+        let _ = match e.file_type() {
+            Ok(t) if t.is_dir() => fs::remove_dir_all(e.path()),
+            _ => fs::remove_file(e.path()),
+        };
     }
 }
 

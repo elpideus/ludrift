@@ -493,6 +493,8 @@ impl Versions for SteamStore {
                 manifests: true,
             },
             as_of,
+            hidden: false,
+            since: false,
             problem: builds
                 .is_none()
                 .then(|| "Steam hasn't told this game's builds yet.".to_string()),
@@ -831,7 +833,7 @@ impl SteamStore {
         let changed = changes(&g.has, &now, &taken.build);
         let known = lists(&self.root, &changed);
         let overlay = known.as_ref().and_then(|(a, b)| Overlay::new(a, b).ok());
-        let since = u128::from(taken.at) * 1_000_000_000;
+        let since = taken.since();
         // the player's: written since it was put aside, and neither build's own
         let mine = |at: &Path, when: u128| {
             g.record.is_players(when, since) && !overlay.as_ref().is_some_and(|o| o.knows(at))

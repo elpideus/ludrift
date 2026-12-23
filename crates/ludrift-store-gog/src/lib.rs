@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod dlc;
 mod setup;
+mod versions;
 
 const CLIENT_ID: &str = "46899977096215655";
 const CLIENT_SECRET: &str = "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9";
@@ -515,26 +516,18 @@ pub fn build_of(dir: &Path, id: u64) -> Option<String> {
     v["buildId"].as_str().map(str::to_string)
 }
 
-/// The newest public build GOG has of a game: its id and version name.
-fn newest_build(id: u64) -> Option<(String, String)> {
-    let text = agent()
-        .get(format!(
-            "https://content-system.gog.com/products/{id}/os/windows/builds?generation=2"
-        ))
-        .call()
-        .ok()?
-        .body_mut()
-        .read_to_string()
-        .ok()?;
-    newest_of(&serde_json::from_str(&text).ok()?)
+/// The newest build GOG has of a game on a branch (empty: the one everybody gets): its id and version
+/// name.
+fn newest_build(id: u64, branch: &str) -> Option<(String, String)> {
+    newest_of(&versions::fetch(id, None).ok()?, branch)
 }
 
-/// The newest build in GOG's list that isn't a test branch's.
-pub fn newest_of(builds: &Value) -> Option<(String, String)> {
+/// The newest build of a branch in GOG's list. `None`: it isn't there (it may need its password).
+pub fn newest_of(builds: &Value, branch: &str) -> Option<(String, String)> {
     let b = builds["items"]
         .as_array()?
         .iter()
-        .find(|b| b["branch"].is_null())?;
+        .find(|b| b["branch"].as_str().unwrap_or("") == branch)?;
     Some((
         b["build_id"].as_str()?.to_string(),
         b["version_name"].as_str().unwrap_or("").trim().to_string(),
@@ -579,6 +572,18 @@ fn download(
     path: &Path,
     progress: &ludrift_core::Progress,
 ) -> Result<(), String> {
+    download_to(what, id, path, &gogdl_dir(), &[], progress)
+}
+
+/// The same with gogdl's records in the folder `config`, and more words for it.
+fn download_to(
+    what: &str,
+    id: &str,
+    path: &Path,
+    config: &Path,
+    more: &[&str],
+    progress: &ludrift_core::Progress,
+) -> Result<(), String> {
     let auth = gogdl_auth()?;
     let gogdl = ludrift_runtimes::tools::ensure(
         &ludrift_runtimes::runtimes_dir(),
@@ -586,11 +591,12 @@ fn download(
     )?;
     let mut command = std::process::Command::new(gogdl);
     command
-        .env("GOGDL_CONFIG_PATH", gogdl_dir())
+        .env("GOGDL_CONFIG_PATH", config)
         .arg("--auth-config-path")
         .arg(&auth)
         .args([what, id, "--platform", "windows", "--lang", "en-US"])
         .arg("--with-dlcs")
+        .args(more)
         .arg("--path")
         .arg(path);
     // an installed game's support files: where gogdl put them. Not told, its repair looks for them
@@ -679,7 +685,8 @@ impl Store for GogStore {
             .filter_map(|id| {
                 let mut game = game_of(id, &product(id)?, here.get(&id).cloned())?;
                 if let Some(dir) = &game.install_dir {
-                    game.update = update_for(build_of(dir, id), newest_build(id));
+                    let branch = versions::branch(&game.id, dir);
+                    game.update = update_for(build_of(dir, id), newest_build(id, &branch));
                 }
                 Some(game)
             })
@@ -718,9 +725,21 @@ impl Store for GogStore {
         let gid = valid(id)?;
         let dir = folder_of(gid)?;
         let before = build_of(&dir, gid);
-        download("update", id, &dir, progress)?;
+        let branch = versions::branch(id, &dir);
+        let newest = newest_build(gid, &branch);
+        let more = match branch.as_str() {
+            "" => Vec::new(),
+            // not in the list, gogdl would take the game back to the branch everybody gets
+            b if newest.is_none() => {
+                return Err(format!(
+                    "“{b}” isn't in GOG's list now, or it needs its password: choose it again in Versions."
+                ));
+            }
+            b => vec!["--branch", b],
+        };
+        download_to("update", id, &dir, &gogdl_dir(), &more, progress)?;
         // gogdl can stop on a problem and still end well
-        match (before, build_of(&dir, gid), newest_build(gid)) {
+        match (before, build_of(&dir, gid), newest) {
             (Some(old), Some(now), Some((newest, _))) if now == old && now != newest => {
                 Err("gogdl ended, but the game is still the old version.".into())
             }
@@ -740,6 +759,10 @@ impl Store for GogStore {
         download(if known { "repair" } else { "update" }, id, &dir, progress)?;
         setup::again(&dir);
         Ok(())
+    }
+
+    fn versions(&self) -> Option<&dyn ludrift_core::versions::Versions> {
+        Some(self)
     }
 
     /// The game is where its folder is: nothing else keeps its place.
@@ -1045,7 +1068,7 @@ mod tests {
             { "build_id": "7", "branch": null, "version_name": "1.4 " },
             { "build_id": "5", "branch": null, "version_name": "1.3" },
         ]});
-        let newest = newest_of(&builds);
+        let newest = newest_of(&builds, "");
         assert_eq!(newest, Some(("7".into(), "1.4".into())));
         assert_eq!(
             update_for(Some("5".into()), newest.clone()).as_deref(),

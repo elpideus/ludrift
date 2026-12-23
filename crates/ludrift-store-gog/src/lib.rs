@@ -756,7 +756,14 @@ impl Store for GogStore {
             .join("heroic_gogdl/manifests")
             .join(id)
             .is_file();
-        download(if known { "repair" } else { "update" }, id, &dir, progress)?;
+        if known {
+            download("repair", id, &dir, progress)?;
+        } else {
+            // the same build again, not the newest one
+            let words = versions::the_same(id, &dir)?;
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            download_to("update", id, &dir, &gogdl_dir(), &words, progress)?;
+        }
         setup::again(&dir);
         Ok(())
     }

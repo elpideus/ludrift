@@ -72,6 +72,12 @@ fn has(config: &Path, id: &str) -> Option<Has> {
     })
 }
 
+/// An installed game's folder.
+fn folder(id: &str) -> Result<PathBuf, String> {
+    plain(id)?;
+    Ok(has(&config_dir(), id).ok_or("It isn't installed.")?.folder)
+}
+
 impl Has {
     fn build(&self) -> Build {
         Build {
@@ -327,6 +333,15 @@ impl Versions for EpicStore {
             }
             Ok((to, placed(&records(&own, next), &has.folder)))
         })
+    }
+
+    fn left(&self, id: &str) -> Option<u64> {
+        Beside::of(&folder(id).ok()?).ok()?.left()
+    }
+
+    fn discard(&self, id: &str) -> Result<(), String> {
+        Beside::of(&folder(id)?)?.drop_next();
+        Ok(())
     }
 
     fn mend(&self, id: &str) -> Result<(), String> {

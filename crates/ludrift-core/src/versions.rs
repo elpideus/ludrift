@@ -32,6 +32,16 @@ pub struct Build {
 }
 
 impl Build {
+    /// What to call it in a sentence: "version 1.63", "build 7415221".
+    pub fn called(&self) -> String {
+        match (self.name.as_str(), self.id.as_str()) {
+            ("", "") => "the version you chose".into(),
+            ("", id) if id.bytes().all(|b| b.is_ascii_digit()) => format!("build {id}"),
+            ("", id) => format!("version {id}"),
+            (name, _) => format!("version {name}"),
+        }
+    }
+
     /// The same files: by the store's name for it, else by its parts.
     pub fn same(&self, other: &Build) -> bool {
         match (self.parts.is_empty(), other.parts.is_empty()) {
@@ -186,6 +196,19 @@ pub trait Versions: Send + Sync {
     fn date(&self, _id: &str, _build: &Build) -> u64 {
         0
     }
+    /// Whether the files of a game that stays on its version can be checked against that version.
+    /// (Steam only checks against the newest one, and puts that in place.)
+    fn checks_held(&self) -> bool {
+        true
+    }
+    /// What a stopped or failed change left for the next try, in bytes. `None`: nothing.
+    fn left(&self, _id: &str) -> Option<u64> {
+        None
+    }
+    /// Deletes that. The game itself isn't touched.
+    fn discard(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A version kept beside a game.
@@ -321,11 +344,6 @@ pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-/// A free name for a version put aside now.
-pub fn kept_name() -> String {
-    format!("v{}", unix_now())
 }
 
 /// The records' folder.
@@ -536,6 +554,18 @@ mod tests {
         assert!(!a.same(&build("", &[(10, "a")])));
         assert!(build("v2", &[]).same(&build("v2", &[])));
         assert!(!build("", &[]).same(&build("", &[])));
+    }
+
+    #[test]
+    fn what_a_build_is_called() {
+        assert_eq!(build("7415221", &[]).called(), "build 7415221");
+        assert_eq!(build("++Prime-CL-5", &[]).called(), "version ++Prime-CL-5");
+        assert_eq!(build("", &[(1, "a")]).called(), "the version you chose");
+        let named = Build {
+            name: "1.63".into(),
+            ..build("7", &[])
+        };
+        assert_eq!(named.called(), "version 1.63");
     }
 
     #[test]

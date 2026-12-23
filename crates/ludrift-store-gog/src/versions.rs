@@ -103,6 +103,31 @@ pub fn branch(id: &str, dir: &Path) -> String {
     build.map_or_else(String::new, |b| branch_of(&versions::record(STORE, id), &b))
 }
 
+/// What to tell gogdl so that it takes the build that's there again. A game that doesn't stay on its
+/// version can as well have the newest one.
+pub fn the_same(id: &str, dir: &Path) -> Result<Vec<String>, String> {
+    let gid = valid_id(id)?;
+    let r = versions::record(STORE, id);
+    let build = build_of(dir, gid).filter(|_| r.stay);
+    match build {
+        Some(b) => words_for(&builds_from(&fetch(gid, None)?), &b),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// `--build` and `--branch` for a build in GOG's list. For one that isn't there gogdl would take the
+/// newest, without a word.
+fn words_for(all: &[Build], build: &str) -> Result<Vec<String>, String> {
+    let b = all.iter().find(|b| b.id == build).ok_or(
+        "It stays on its version, but GOG doesn't list that one now: its files can't be put right.",
+    )?;
+    let mut words = vec!["--build".to_string(), b.id.clone()];
+    if !b.branch.is_empty() {
+        words.extend(["--branch".to_string(), b.branch.clone()]);
+    }
+    Ok(words)
+}
+
 /// gogdl's own record of an install, in a folder of its settings.
 fn record_file(config: &Path, id: &str) -> PathBuf {
     config.join("heroic_gogdl/manifests").join(id)
@@ -297,10 +322,8 @@ impl Versions for GogStore {
             if !record_file(&own, id).is_file() {
                 write_record(&own, id, &trade.record)?;
             }
-            let mut more = vec!["--build", to.id.as_str()];
-            if !to.branch.is_empty() {
-                more.extend(["--branch", to.branch.as_str()]);
-            }
+            let words = words_for(std::slice::from_ref(&to), &to.id)?;
+            let mut more: Vec<&str> = words.iter().map(String::as_str).collect();
             if let Some(p) = &wanted.password {
                 more.extend(["--password", p.as_str()]);
             }
@@ -311,6 +334,17 @@ impl Versions for GogStore {
             }
             Ok((to.clone(), read_record(&own, id)))
         })
+    }
+
+    fn left(&self, id: &str) -> Option<u64> {
+        Beside::of(&folder_of(valid_id(id).ok()?).ok()?)
+            .ok()?
+            .left()
+    }
+
+    fn discard(&self, id: &str) -> Result<(), String> {
+        Beside::of(&folder_of(valid_id(id)?)?)?.drop_next();
+        Ok(())
     }
 
     fn mend(&self, id: &str) -> Result<(), String> {
@@ -410,6 +444,15 @@ mod tests {
         assert!(of(Target::Build("3091".into())).is_err());
         assert!(of(Target::Branch("press".into())).is_err());
         assert!(of(Target::Parts(Default::default())).is_err());
+    }
+
+    #[test]
+    fn gogdl_is_told_the_build() {
+        let all = builds_from(&list());
+        assert_eq!(words_for(&all, "55").unwrap(), ["--build", "55"]);
+        let beta = ["--build", "56", "--branch", "beta"];
+        assert_eq!(words_for(&all, "56").unwrap(), beta);
+        assert!(words_for(&all, "3091").is_err());
     }
 
     #[test]

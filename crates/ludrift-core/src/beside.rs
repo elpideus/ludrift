@@ -209,6 +209,12 @@ impl Beside {
         self.tidy();
     }
 
+    /// What a version that was begun takes, in bytes. `None`: there's none.
+    pub fn left(&self) -> Option<u64> {
+        let next = self.next();
+        next.is_dir().then(|| own_bytes(&next, &self.game))
+    }
+
     /// Removes the place when nothing is in it.
     fn tidy(&self) {
         let _ = fs::remove_dir(&self.room);
@@ -220,6 +226,16 @@ impl Beside {
     /// Where a version kept under this name is.
     pub fn kept(&self, name: &str) -> PathBuf {
         self.place(name)
+    }
+
+    /// A free name for a version put aside now.
+    pub fn new_name(&self) -> String {
+        let now = format!("v{}", now() / 1_000_000_000);
+        (2..)
+            .map(|n| format!("{now}-{n}"))
+            .find(|n| !self.place(n).exists())
+            .filter(|_| self.place(&now).exists())
+            .unwrap_or(now)
     }
 
     /// Makes a kept version the new one. Where copies share what's the same it's copied, so the kept

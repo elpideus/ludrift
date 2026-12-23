@@ -216,13 +216,24 @@ pub fn unchecked(app: u64) -> bool {
 /// Before Ludrift's Steam starts: the record of every game that stays on its build says it's the
 /// newest. One that doesn't stay any more says what it is again. Steam must be closed.
 pub fn hold_all(steam: &Instance) {
+    let root = steam.root();
     for id in versions::known(STORE) {
+        // a change of version that was cut off is ended first: Steam sees only whole ones
         if let Ok(app) = app_id(&id)
-            && let Err(e) = hold(&steam.root(), app)
+            && let Err(e) = mend(&root, app).and_then(|()| hold(&root, app))
         {
             eprintln!("ludrift: a held Steam game ({app}): {e}");
         }
     }
+}
+
+/// Ends a change of version that was cut off. Steam must be closed.
+fn mend(root: &Path, app: u64) -> Result<(), String> {
+    // it isn't installed: there's nothing to end
+    let Ok(g) = Game::of(root, app) else {
+        return Ok(());
+    };
+    Beside::of(&g.folder()?)?.mend(&|then| write_down(root, app, then))
 }
 
 fn hold(root: &Path, app: u64) -> Result<(), String> {
@@ -573,9 +584,30 @@ impl Versions for SteamStore {
         }
     }
 
+    fn checks_held(&self) -> bool {
+        false
+    }
+
+    fn left(&self, id: &str) -> Option<u64> {
+        let app = app_id(id).ok()?;
+        let folder = Game::of(&self.root, app).ok()?.folder().ok()?;
+        let begun = Beside::of(&folder).ok()?.left();
+        let got = depots::left(&self.root, app);
+        let got = got.iter().filter_map(|f| files::size(f).ok());
+        begun.into_iter().chain(got).reduce(|a, b| a + b)
+    }
+
+    fn discard(&self, id: &str) -> Result<(), String> {
+        let app = app_id(id)?;
+        Beside::of(&Game::of(&self.root, app)?.folder()?)?.drop_next();
+        for f in depots::left(&self.root, app) {
+            std::fs::remove_dir_all(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+        Ok(())
+    }
+
     fn mend(&self, id: &str) -> Result<(), String> {
-        let g = Game::of(&self.root, app_id(id)?)?;
-        Beside::of(&g.folder()?)?.mend(&|then| self.write_down(g.app, then))
+        mend(&self.root, app_id(id)?)
     }
 }
 
@@ -611,32 +643,31 @@ fn most(changes: &[Change], builds: Option<&AppBuilds>) -> Option<u64> {
     changes.iter().map(of).sum()
 }
 
+/// Once another build is in place (Steam is closed): Steam's record and Ludrift's say so. Both or
+/// none.
+fn write_down(root: &Path, app: u64, then: serde_json::Value) -> Result<(), String> {
+    let mut after: After = serde_json::from_value(then).map_err(|e| e.to_string())?;
+    let g = Game::of(root, app)?;
+    let builds = ludrift_steam::app_builds(root, app);
+    // without its list, what Steam has now is the newest one known
+    let has = truth(&Record::default(), &g.has);
+    let (text, on, told) = claimed(&g.text, &after.now, after.stay, Some(&has), builds.as_ref())
+        .ok_or("Steam's record of it can't be read.")?;
+    (after.on, after.told) = (on, told);
+    after.now = shown(after.now);
+    let acf = file(&g.apps, app);
+    put(&acf, &text)?;
+    libraries::remove_download(&g.apps, app);
+    versions::change(STORE, &app.to_string(), |r| after.apply(r)).inspect_err(|_| {
+        let _ = put(&acf, &g.text);
+    })
+}
+
 impl SteamStore {
     fn is_newest(&self, g: &Game, builds: Option<&AppBuilds>, b: &Build) -> bool {
         builds
             .and_then(|all| newest(all, &b.branch, &g.has))
             .is_some_and(|n| n.same(b))
-    }
-
-    /// Once another build is in place (Steam is closed): Steam's record and Ludrift's say so. Both or
-    /// none.
-    fn write_down(&self, app: u64, then: serde_json::Value) -> Result<(), String> {
-        let mut after: After = serde_json::from_value(then).map_err(|e| e.to_string())?;
-        let g = Game::of(&self.root, app)?;
-        let builds = ludrift_steam::app_builds(&self.root, app);
-        // without its list, what Steam has now is the newest one known
-        let has = truth(&Record::default(), &g.has);
-        let (text, on, told) =
-            claimed(&g.text, &after.now, after.stay, Some(&has), builds.as_ref())
-                .ok_or("Steam's record of it can't be read.")?;
-        (after.on, after.told) = (on, told);
-        after.now = shown(after.now);
-        let acf = file(&g.apps, app);
-        put(&acf, &text)?;
-        libraries::remove_download(&g.apps, app);
-        versions::change(STORE, &app.to_string(), |r| after.apply(r)).inspect_err(|_| {
-            let _ = put(&acf, &g.text);
-        })
     }
 
     /// Another build, laid over a copy of the game. The game stays on what it has from the start:
@@ -867,7 +898,7 @@ impl SteamStore {
         let name = after.kept.as_ref().map(|k| k.name.clone());
         let then = serde_json::to_value(after).map_err(|e| e.to_string())?;
         beside.swap(name.as_deref(), mine, then, &|then| {
-            self.write_down(g.app, then)
+            write_down(&self.root, g.app, then)
         })
     }
 
@@ -1014,7 +1045,7 @@ impl SteamStore {
 
 /// The game's version as it is now, for when it's put aside.
 fn kept(beside: &Beside, build: Build, bytes: u64) -> Kept {
-    let name = versions::kept_name();
+    let name = beside.new_name();
     Kept {
         folder: beside.kept(&name),
         name,

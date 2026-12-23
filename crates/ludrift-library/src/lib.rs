@@ -28,6 +28,7 @@ pub mod shared;
 mod sound;
 pub mod sync;
 pub mod umu;
+mod versions;
 pub mod ways;
 mod window;
 
@@ -1176,6 +1177,7 @@ impl Module for LibraryModule {
                 care::work(cx, id, g.store.as_deref(), care::Work::Repair, None).map_err(failed)
             },
         ));
+        versions::register(r);
         r.action(action(
             "game.move",
             "Moves an installed game to another of Ludrift's libraries (copied, checked, then removed from the old place).",
@@ -1290,7 +1292,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.cancel",
-            "Stops installing, updating or repairing a game. What was downloaded stays: doing it again goes on from there (game.discard deletes it). With discard, what an install downloaded is deleted.",
+            "Stops installing, updating or repairing a game, or changing its version. What was downloaded stays: doing it again goes on from there (game.discard deletes it). With discard, what an install or a change of version downloaded is deleted.",
             Safety::Changes,
             |_, g: CancelInput| {
                 let (id, name) = with_game(&g.game, |conn, id| {
@@ -1302,7 +1304,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.work",
-            "What is being done to a game's files now: install, update, repair, move, uninstall (null: nothing), and whether an installer of your own does it.",
+            "What is being done to a game's files now: install, update, repair, switch (another version), move, uninstall (null: nothing), and whether an installer of your own does it.",
             Safety::Reads,
             |_, g: GameRef| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;

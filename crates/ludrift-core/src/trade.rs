@@ -78,7 +78,7 @@ impl Trade<'_> {
     }
 
     fn kept(&self) -> Kept {
-        let name = versions::kept_name();
+        let name = self.beside.new_name();
         Kept {
             folder: self.beside.kept(&name),
             name,

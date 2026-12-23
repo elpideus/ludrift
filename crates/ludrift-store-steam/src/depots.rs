@@ -86,11 +86,24 @@ fn unpacked(log: &str, app: u64) -> Option<u64> {
 /// Where Steam puts a depot it downloaded this way. (The first part is the folder of its program,
 /// which has changed over the years.)
 pub fn folder(root: &Path, app: u64, depot: u64) -> Option<PathBuf> {
+    left(root, app)
+        .into_iter()
+        .map(|a| a.join(format!("depot_{depot}")))
+        .find(|f| is_folder(f))
+}
+
+/// Everything downloaded this way for a game and not used yet.
+pub fn left(root: &Path, app: u64) -> Vec<PathBuf> {
     ["steamrt64", "", "ubuntu12_32"]
         .iter()
         .map(|p| root.join(p).join("steamapps/content"))
-        .map(|c| c.join(format!("app_{app}/depot_{depot}")))
-        .find(|f| std::fs::symlink_metadata(f).is_ok_and(|m| m.is_dir()))
+        .map(|c| c.join(format!("app_{app}")))
+        .filter(|f| is_folder(f))
+        .collect()
+}
+
+fn is_folder(f: &Path) -> bool {
+    std::fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
 }
 
 /// Deletes what was downloaded, once it's used.

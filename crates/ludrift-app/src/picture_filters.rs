@@ -211,6 +211,12 @@ impl Wanted {
             || self.tastes.moving == Moving::Animated
     }
 
+    /// Whether what's found has every language there is: neither a style nor a size leaves some out.
+    /// (The language asked for doesn't: the answer names the others.)
+    pub fn every_language(&self) -> bool {
+        self.narrow.style.is_none() && self.narrow.size.is_none()
+    }
+
     /// Lets everything through again; the order stays.
     pub fn clear(&mut self) {
         self.narrow = Narrow {
@@ -355,10 +361,10 @@ mod tests {
             (&input["order"], &input["page"]),
             (&json!("newest"), &json!(2))
         );
-        assert!(w.narrows());
+        assert!(w.narrows() && !w.every_language());
         // clearing lets all of them through; the order and what was added stay
         w.clear();
-        assert!(!w.narrows());
+        assert!(!w.narrows() && w.every_language());
         assert!(w.narrow.newest && w.tastes.jokes && w.tastes.moving == Moving::Both);
         w.tastes.moving = Moving::Animated;
         assert!(w.narrows());

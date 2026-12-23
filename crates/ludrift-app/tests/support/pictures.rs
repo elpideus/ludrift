@@ -138,6 +138,7 @@ pub fn rehearse(dialog: &str, cx: &mut App) {
                     "hero": { "from": "store", "picture": "/nonexistent/hero.jpg" },
                     "logo": { "from": "store", "picture": null },
                     "icon": { "from": "steamgriddb", "picture": dir.path().join("icon-0.png") } })),
+                ("art.settings", _) => Ok(json!({ "steamgriddb_key": state != "-no-key" })),
                 ("art.options", "-loading") => return None,
                 ("art.options", "-no-key") => {
                     Err("Give a SteamGridDB key in Settings first.".to_string())

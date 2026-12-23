@@ -10,6 +10,7 @@ use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::pick;
 use crate::fade;
+use crate::goto::{self, Goto};
 use crate::help;
 use crate::i18n::{t, tf};
 use crate::keys::CloseTop;
@@ -54,7 +55,9 @@ const KEPT: usize = 120;
 /// First frames of animated pictures read at once.
 const AT_ONCE: usize = 3;
 /// How long an answer may take before the list it replaces is dimmed.
-const SLOW: Duration = Duration::from_millis(250);
+const SLOW: Duration = Duration::from_millis(400);
+/// How often it's looked whether a key was given, while there's none.
+const KEY_LOOK: Duration = Duration::from_secs(2);
 
 /// A picture to choose from (`art.options`).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -81,6 +84,12 @@ struct Page {
     more: bool,
     languages: Vec<String>,
     every_language: bool,
+}
+
+/// Whether a SteamGridDB key is set (`art.settings`).
+#[derive(Deserialize)]
+struct KeySet {
+    steamgriddb_key: bool,
 }
 
 /// A game's picture of a kind as it's shown now (`art.shown`).
@@ -144,6 +153,20 @@ struct List {
     every_language: bool,
 }
 
+impl List {
+    /// Keeps the languages a page tells of; the last one read of all the pictures completes them.
+    fn learn(&mut self, page: &Page) {
+        self.languages.extend(page.languages.iter().cloned());
+        let all = self.asked.as_ref().is_some_and(Wanted::every_language);
+        self.every_language |= all && (page.every_language || !page.more);
+    }
+
+    /// Whether SteamGridDB wants a key, or another one.
+    fn wants_key(&self) -> bool {
+        matches!(&self.found, Some(Err(e)) if goto::fix_for(e) == Some(Goto::SteamGridDb))
+    }
+}
+
 /// A menu that stays open while something in it changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
@@ -171,6 +194,8 @@ pub struct Pictures {
     lists: [List; 4],
     now: HashMap<String, Now>,
     error: Option<String>,
+    /// There's no SteamGridDB key: it's looked for one now and then.
+    keyless: bool,
     /// What's being changed: a picture's address, or "" for the rest.
     busy: Option<String>,
     menu: Option<Menu>,
@@ -407,6 +432,7 @@ impl Pictures {
             lists: [list(), list(), list(), list()],
             now: HashMap::new(),
             error: None,
+            keyless: false,
             busy: None,
             menu: None,
             larger: None,
@@ -487,10 +513,11 @@ impl Pictures {
         self.refresh(cx);
     }
 
-    /// Asks for the kind's pictures when they aren't the ones wanted.
+    /// Asks for the kind's pictures when they aren't the ones wanted, or didn't come.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let list = self.list();
-        if list.asked.as_ref() != Some(&list.wanted) {
+        let failed = matches!(list.found, Some(Err(_)));
+        if failed || list.asked.as_ref() != Some(&list.wanted) {
             self.ask(cx);
         }
         cx.notify();
@@ -515,8 +542,7 @@ impl Pictures {
             "art.options",
             input,
             cx,
-            move |this, r: Result<Page, String>, _| {
-                let shown = this.kind == kind;
+            move |this, r: Result<Page, String>, cx| {
                 let list = &mut this.lists[kind as usize];
                 if list.question != question {
                     return;
@@ -524,15 +550,16 @@ impl Pictures {
                 list.waiting = false;
                 list.slow = false;
                 list.found = Some(r.map(|page| {
-                    list.languages.extend(page.languages.iter().cloned());
-                    list.every_language |= page.every_language;
+                    list.learn(&page);
                     let mut found = Found::default();
                     found.add(page);
                     found
                 }));
-                if shown {
-                    this.larger = None;
-                    this.playing = None;
+                if list.wants_key() && !this.keyless {
+                    this.await_key(cx);
+                }
+                if this.kind == kind {
+                    this.close_larger(cx);
                     this.scroll.set_offset(point(px(0.), px(0.)));
                 }
             },
@@ -549,6 +576,28 @@ impl Pictures {
             .ok();
         })
         .detach();
+    }
+
+    /// Without a key, looks for one until there is: it's given in Settings, elsewhere in the window.
+    fn await_key(&mut self, cx: &mut Context<Self>) {
+        self.call(
+            "art.settings",
+            json!({}),
+            cx,
+            |this, r: Result<KeySet, String>, cx| {
+                let given = r.map_or(true, |s| s.steamgriddb_key);
+                if !given {
+                    this.keyless = true;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(KEY_LOOK).await;
+                        this.update(cx, |this, cx| this.await_key(cx)).ok();
+                    })
+                    .detach();
+                } else if std::mem::take(&mut this.keyless) {
+                    this.refresh(cx);
+                }
+            },
+        );
     }
 
     /// Asks for the kind's next page, unless it's on its way.
@@ -573,12 +622,12 @@ impl Pictures {
                     return;
                 }
                 list.turning = false;
-                match (r, &mut list.found) {
-                    (Ok(page), Some(Ok(found))) => {
-                        list.languages.extend(page.languages.iter().cloned());
-                        found.add(page);
-                        list.every_language |=
-                            !found.more && list.wanted.narrow == Default::default();
+                match (r, matches!(list.found, Some(Ok(_)))) {
+                    (Ok(page), true) => {
+                        list.learn(&page);
+                        if let Some(Ok(found)) = &mut list.found {
+                            found.add(page);
+                        }
                     }
                     (Err(e), _) => list.stuck = Some(e),
                     _ => {}
@@ -594,7 +643,12 @@ impl Pictures {
         if list.every_language {
             return;
         }
-        let mut input = list.wanted.input(game, kind, 0);
+        // of all the pictures, not only of those a filter lets through
+        let all = Wanted {
+            narrow: Default::default(),
+            tastes: list.wanted.tastes,
+        };
+        let mut input = all.input(game, kind, 0);
         input["whole"] = true.into();
         input["limit"] = 1.into();
         self.call(
@@ -621,6 +675,8 @@ impl Pictures {
             // a taste is the same for every kind and every game
             for list in &mut self.lists {
                 list.wanted.tastes = tastes;
+                // more pictures may bring more languages
+                list.every_language = false;
             }
             let mut looks = Looks::load();
             looks.pictures = tastes;
@@ -1464,10 +1520,21 @@ impl Pictures {
     fn trouble(&self, why: &str, high: f32, cx: &mut Context<Self>) -> AnyElement {
         let mut lines = vec![dim(why.to_string()).into_any_element()];
         let mut buttons = Vec::new();
-        match crate::goto::fix_button("pictures-fix", why) {
+        let again = || {
+            controls::button("pictures-again")
+                .outline()
+                .small()
+                .label(t("pictures-again"))
+                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                .into_any_element()
+        };
+        match goto::fix_button("pictures-fix", why) {
             Some(fix) => {
                 buttons.push(fix.into_any_element());
-                if crate::goto::fix_for(why) == Some(crate::goto::Goto::SteamGridDb) {
+                if !self.keyless {
+                    // (without a key it goes on by itself once there's one)
+                    buttons.push(again());
+                } else {
                     lines.push(dim(t("pictures-key-where")).into_any_element());
                     buttons.push(
                         controls::button("pictures-key-get")
@@ -1484,17 +1551,7 @@ impl Pictures {
                     );
                 }
             }
-            None => buttons.push(
-                controls::button("pictures-again")
-                    .outline()
-                    .small()
-                    .label(t("pictures-again"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ask(cx);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ),
+            None => buttons.push(again()),
         }
         Self::instead(lines, buttons, high)
     }
@@ -1799,8 +1856,7 @@ impl Render for Pictures {
         let size = window.viewport_size();
         let (wide, high) = (f32::from(size.width), f32::from(size.height));
         // without a key there's nothing to narrow
-        let keyless = matches!(&self.list().found, Some(Err(e))
-            if crate::goto::fix_for(e) == Some(crate::goto::Goto::SteamGridDb));
+        let keyless = self.list().wants_key();
         let filters = (!keyless).then(|| self.filters(cx));
         let tabs = self.tabs(cx);
         let status = self.status();
@@ -1874,6 +1930,7 @@ impl Render for Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::HeadlessAppContext;
 
     fn page(urls: &[&str], page: usize, total: usize, more: bool) -> Page {
         Page {
@@ -1943,6 +2000,100 @@ mod tests {
         let urls: Vec<&str> = found.pictures.iter().map(|p| p.url.as_str()).collect();
         assert_eq!(urls, ["a", "b", "c", "d"]);
         assert_eq!((found.page, found.count()), (1, 4));
+    }
+
+    /// The view with no window, and answers in SteamGridDB's place: 120 pictures named after their
+    /// style, once a key was given.
+    fn asked(given: bool) -> (HeadlessAppContext, Entity<Pictures>, Rc<Cell<bool>>) {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(crate::assets::Assets), || Ok(None));
+        let key = Rc::new(Cell::new(given));
+        let has = key.clone();
+        let view = cx.update(|cx| {
+            rehearse(
+                move |action, input| {
+                    Some(match action {
+                        "art.settings" => Ok(json!({ "steamgriddb_key": has.get() })),
+                        "art.options" if has.get() => {
+                            let page = input["page"].as_u64().unwrap_or(0) as usize;
+                            let style = input["styles"][0].as_str().unwrap_or("any");
+                            let named = |n| json!({ "url": format!("{style}-{n}") });
+                            let language = ["en", "it", "ru"][page];
+                            let here = page * 50..(page * 50 + 50).min(120);
+                            Ok(json!({ "pictures": here.map(named).collect::<Vec<_>>(),
+                                "page": page, "total": 120, "more": page < 2,
+                                "languages": [language] }))
+                        }
+                        "art.options" => Err("Give a SteamGridDB key in Settings first.".into()),
+                        _ => Ok(json!({})),
+                    })
+                },
+                cx,
+            );
+            let engine = Arc::new(Engine::builder().build().unwrap());
+            cx.new(|cx| Pictures::embedded(engine, 1, "Cuphead".into(), cx))
+        });
+        cx.run_until_parked();
+        (cx, view, key)
+    }
+
+    #[test]
+    fn the_last_filter_chosen_is_the_one_that_counts() {
+        let (mut cx, view, _) = asked(true);
+        view.update(&mut cx, |p, cx| {
+            assert_eq!(p.pictures()[0].url, "any-0");
+            p.narrow(|w| w.narrow.style = Some("blurred"), cx);
+            p.narrow(|w| w.narrow.style = Some("material"), cx);
+            // the old ones stay until the new ones are here
+            assert_eq!(p.pictures()[0].url, "any-0");
+        });
+        cx.run_until_parked();
+        view.update(&mut cx, |p, cx| {
+            assert_eq!(p.pictures()[0].url, "material-0");
+            assert!(!p.list().waiting && !p.list().every_language);
+            // another kind has filters of its own
+            p.show(Kind::Hero, cx);
+            assert_eq!(p.list().wanted.narrow, Default::default());
+            p.show(Kind::Cover, cx);
+            p.clear(cx);
+        });
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| assert_eq!(p.pictures()[0].url, "any-0"));
+    }
+
+    #[test]
+    fn pages_come_one_at_a_time_until_the_last() {
+        let (mut cx, view, _) = asked(true);
+        for count in [100, 120, 120] {
+            view.update(&mut cx, |p, cx| {
+                p.turn(cx);
+                p.turn(cx);
+            });
+            cx.run_until_parked();
+            view.update(&mut cx, |p, _| assert_eq!(p.pictures().len(), count));
+        }
+        // each page told of another language: that's all of them
+        view.update(&mut cx, |p, _| {
+            assert_eq!(p.list().languages.len(), 3);
+            assert!(p.list().every_language);
+        });
+    }
+
+    #[test]
+    fn a_key_given_meanwhile_brings_the_pictures() {
+        let (mut cx, view, key) = asked(false);
+        view.update(&mut cx, |p, _| assert!(p.keyless && p.list().wants_key()));
+        cx.advance_clock(KEY_LOOK);
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| assert!(p.keyless));
+        key.set(true);
+        cx.advance_clock(KEY_LOOK);
+        cx.run_until_parked();
+        view.update(&mut cx, |p, _| {
+            assert!(!p.keyless);
+            assert_eq!(p.pictures().len(), 50);
+        });
     }
 
     #[test]

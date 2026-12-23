@@ -16,16 +16,16 @@ pub struct Logs {
 }
 
 /// A log, and how long it was.
-struct From(PathBuf, u64);
+pub(crate) struct From(PathBuf, u64);
 
 impl From {
-    fn now(file: PathBuf) -> From {
+    pub(crate) fn now(file: PathBuf) -> From {
         let long = std::fs::metadata(&file).map_or(0, |m| m.len());
         From(file, long)
     }
 
     /// What was written since. A shorter log is a new one: Steam puts full ones aside.
-    fn since(&self) -> String {
+    pub(crate) fn since(&self) -> String {
         let all = std::fs::read(&self.0).unwrap_or_default();
         let new = all.get(self.1 as usize..).unwrap_or(&all);
         String::from_utf8_lossy(new).into_owned()

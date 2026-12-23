@@ -14,6 +14,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod versions;
+
 /// Epic's login page; it ends on a page showing `{"authorizationCode": "…"}`.
 pub const SIGN_IN_URL: &str = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode";
 
@@ -180,12 +182,21 @@ fn plain(id: &str) -> Result<(), String> {
 /// last problem it named: it goes on past many (a damaged file it then repairs) and can also end well
 /// after giving up, so whoever calls this looks at the result. A critical one is a failure.
 fn download(args: &[&str], progress: &ludrift_core::Progress) -> Result<String, String> {
+    download_in(&config_dir(), args, progress)
+}
+
+/// The same with legendary's settings in another folder.
+fn download_in(
+    config: &Path,
+    args: &[&str],
+    progress: &ludrift_core::Progress,
+) -> Result<String, String> {
     let (mut total, mut last) = (0u64, String::new());
     let (mut problem, mut fatal) = (None::<String>, false);
     let status = ludrift_core::runner::follow(
         std::process::Command::new(legendary()?)
             .args(args)
-            .env("LEGENDARY_CONFIG_PATH", config_dir()),
+            .env("LEGENDARY_CONFIG_PATH", config),
         &|| progress.stopped(),
         |line| {
             progress.line(line);
@@ -611,6 +622,10 @@ impl Store for EpicStore {
         valid(id)?;
         installed_version(id)?.ok_or("It isn't installed.")?;
         download(&["repair", id, "-y", "--skip-sdl"], progress).map(|_| ())
+    }
+
+    fn versions(&self) -> Option<&dyn ludrift_core::versions::Versions> {
+        Some(self)
     }
 
     /// Ludrift moves the folder; legendary only writes down the new place.

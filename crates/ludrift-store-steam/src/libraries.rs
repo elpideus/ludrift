@@ -112,7 +112,7 @@ pub fn remove_game(root: &Path, app: u64) -> Result<(), String> {
 
 /// Deletes what Steam downloaded of a game and didn't put in place yet, with its record of which
 /// pieces are there: a record that stays makes the next install leave them out, and fail at the end.
-fn remove_download(apps: &Path, app: u64) {
+pub(crate) fn remove_download(apps: &Path, app: u64) {
     let downloading = apps.join("downloading");
     let _ = fs::remove_dir_all(downloading.join(app.to_string()));
     // one for each depot: state_<app>_<depot>.patch

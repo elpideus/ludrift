@@ -646,6 +646,90 @@ pub fn resume(page: &str, app: u64) -> Result<(), String> {
     .map(|_| ())
 }
 
+/// Puts a game on one of its branches (empty: the one everybody gets), as "Betas" in its properties
+/// does. Steam writes it into the game's record, and wants to update it then.
+pub fn join(page: &str, app: u64, branch: &str) -> Result<(), String> {
+    check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
+    // as JSON: nothing else gets into the call
+    let branch = serde_json::to_string(branch).map_err(|e| e.to_string())?;
+    let js = format!(
+        r#"(async()=>{{
+{LICENSES}
+if(typeof SteamClient.Apps.JoinAppContentBeta!=='function') return 'Steam changed: it has no way to join a branch';
+try{{ await SteamClient.Apps.JoinAppContentBeta({app},{branch}); }}catch(e){{ return told(e); }}
+return 'ok';
+}})()"#
+    );
+    match eval(page, &js)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(format!("Steam's branches: {why}")),
+        None => Err("Steam's branches: no answer.".into()),
+    }
+}
+
+/// The same for a branch with a password: it says which one that opens.
+pub fn join_with_password(page: &str, app: u64, password: &str) -> Result<String, String> {
+    check_app(app)?;
+    wait_online(page, Duration::from_secs(90))?;
+    let password = serde_json::to_string(password.trim()).map_err(|e| e.to_string())?;
+    let js = format!(
+        r#"(async()=>{{
+{LICENSES}
+if(typeof SteamClient.Apps.JoinAppContentBetaByPassword!=='function') return {{why:'Steam changed: it has no way to join a branch with a password'}};
+try{{
+  const r=await SteamClient.Apps.JoinAppContentBetaByPassword({app},{password});
+  return {{name:String(r&&r.strName||'')}};
+}}catch(e){{ return {{why:told(e)}}; }}
+}})()"#
+    );
+    let v = eval(page, &js)?;
+    match (v["name"].as_str(), v["why"].as_str()) {
+        (Some(""), _) => Err("The password opens no branch of this game.".into()),
+        (Some(name), _) => Ok(name.to_string()),
+        (_, Some(why)) => Err(format!("Steam's branches: {why}")),
+        _ => Err("Steam's branches: no answer.".into()),
+    }
+}
+
+/// Gives Steam's console a command. What it answers is in Steam's console log.
+pub fn console(page: &str, command: &str) -> Result<(), String> {
+    wait_online(page, Duration::from_secs(90))?;
+    let command = serde_json::to_string(command).map_err(|e| e.to_string())?;
+    let js = format!(
+        "(()=>{{const c=SteamClient.Console; if(!c||typeof c.ExecCommand!=='function') return 'Steam changed: it has no console'; c.ExecCommand({command}); return 'ok'}})()"
+    );
+    match eval(page, &js)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(why.to_string()),
+        None => Err("Steam's console gave no answer.".into()),
+    }
+}
+
+/// Whether Steam means to update a game before it starts it. Steam hears of new builds a moment after
+/// it's online: it's watched for a few seconds. Offline, it doesn't.
+pub fn wants_update(page: &str, app: u64) -> Result<bool, String> {
+    check_app(app)?;
+    if wait_online(page, Duration::from_secs(30)).is_err() {
+        return Ok(false);
+    }
+    // the states of its interface that are about an update: one is needed, waits, runs or is paused
+    let js = format!(
+        r#"(async()=>{{
+const about=new Set([6,7,18,19,20,21,22,23,24,25,38,39]);
+for(let i=0;i<12;i++){{
+  try{{
+    const a=window.appStore.GetAppOverviewByAppID({app}), l=a&&a.GetPerClientData('local');
+    if(l&&about.has(l.display_status)) return true;
+  }}catch(e){{}}
+  await new Promise(r=>setTimeout(r,500));
+}}
+return false;
+}})()"#
+    );
+    Ok(eval(page, &js)?.as_bool().unwrap_or(false))
+}
+
 /// Whether Steam says the game runs (its interface's list of running apps).
 pub fn running(page: &str, app: u64) -> Result<bool, String> {
     check_app(app)?;

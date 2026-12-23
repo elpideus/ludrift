@@ -36,7 +36,8 @@ pub fn refresh(conn: &Connection, stores: &[Arc<dyn Store>]) -> Result<Vec<Store
     for store in stores {
         let id = store.id();
         match store.games() {
-            Ok(games) => {
+            Ok(mut games) => {
+                crate::versions::look(store.as_ref(), &mut games);
                 let new = save_store_games(conn, id, &games).map_err(sql)?;
                 reports.push(StoreReport {
                     store: id.into(),

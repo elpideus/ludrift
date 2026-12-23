@@ -1295,6 +1295,7 @@ fn finished_job(f: &Finished, library: &Library, hands: &Hands) -> Row {
         "install" | "setup" | "installer" => t("downloads-installed"),
         "update" => t("downloads-updated"),
         "repair" => t("downloads-checked"),
+        "switch" => t("downloads-switched"),
         "move" => t("downloads-moved"),
         "uninstall" => t("downloads-uninstalled"),
         _ => t("downloads-done"),

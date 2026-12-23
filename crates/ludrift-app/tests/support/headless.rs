@@ -94,7 +94,9 @@ pub struct View {
     /// or the one that adds a game:
     /// "add-game", with a file "add-game:/path/Setup.exe"; "installing" or "installing-muted": the
     /// same with an installer at work. "pictures-tab" is the pictures as a tab of the game's
-    /// settings, alone in the window; both have more states ([`pictures`]).
+    /// settings, alone in the window; both have more states ([`pictures`]). "versions", with ":steam",
+    /// ":gog", ":epic", ":password", ":working", ":none" or ":loading": the Versions tab of a pretend
+    /// game's settings by itself (alone: of the game `game` of the library).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -143,6 +145,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         shell::init(cx);
         ludrift_app::float::rehearse(view.kept, view.saves, cx);
     });
+    if let Some(which) = view.dialog.and_then(|d| d.strip_prefix("versions")) {
+        return versions(&mut cx, engine, &view, which.trim_start_matches(':'));
+    }
     let library = cx.update(|cx| shell::library_model(engine.clone(), view.empty, cx));
     let games = library.clone();
     cx.update(|cx| library.update(cx, |l, _| l.layout = view.layout));
@@ -763,6 +768,90 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             .find(|w| w.window_id() != window.window_id())
             .ok_or("no window of its own")?;
         return cx.capture_screenshot(other).map_err(|e| e.to_string());
+    }
+    cx.capture_screenshot(window.into())
+        .map_err(|e| e.to_string())
+}
+
+/// The Versions tab on the ground its window gives it.
+struct Tab(gpui_kit::Entity<ludrift_app::versions::Versions>);
+
+impl gpui_kit::Render for Tab {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+        };
+        use gpui_kit::{Styled as _, div};
+        div()
+            .id("tab")
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(16.))
+            .bg(theme::flyout())
+            .font_family(theme::ui_font())
+            .text_color(theme::text())
+            .child(self.0.clone())
+    }
+}
+
+/// The Versions tab by itself: of a game of the library, or as `versions.json` says it is.
+fn versions(
+    cx: &mut HeadlessAppContext,
+    engine: Arc<ludrift_core::Engine>,
+    view: &View,
+    which: &str,
+) -> Result<RgbaImage, String> {
+    use ludrift_app::versions::Versions;
+    let told: serde_json::Value =
+        serde_json::from_str(include_str!("versions.json")).map_err(|e| e.to_string())?;
+    let game = view.game.filter(|_| which.is_empty()).and_then(|name| {
+        let input = serde_json::json!({ "game": name });
+        let info = engine.call(Caller::Window, "game.info", input).ok()?;
+        info["id"].as_i64()
+    });
+    let mut tab = None;
+    let window = cx
+        .open_window(size(px(view.size.0), px(view.size.1)), |window, cx| {
+            let v = cx.new(|cx| Versions::new(engine.clone(), game.unwrap_or(-1), cx));
+            tab = Some(v.clone());
+            let host = cx.new(|_| Tab(v));
+            cx.new(|cx| Root::new(host, window, cx))
+        })
+        .map_err(|e| e.to_string())?;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    if which == "loading" {
+        return cx
+            .capture_screenshot(window.into())
+            .map_err(|e| e.to_string());
+    }
+    for _ in 0..20.max((view.wait * 20.) as usize) {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Some(v) = tab.filter(|_| !which.is_empty()) {
+        let mut case = told[which].clone();
+        if let Some(other) = case["list"].as_str() {
+            case["list"] = told[other]["list"].clone();
+        }
+        cx.update(|cx| v.update(cx, |v, cx| v.rehearse(&case, cx)));
+        cx.run_until_parked();
+    }
+    if let Some(((x, y), down)) = view.scroll {
+        use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point};
+        let event = PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())

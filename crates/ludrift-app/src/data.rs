@@ -1779,7 +1779,12 @@ pub fn store_label(id: &str) -> String {
 fn waits(action: &str) -> bool {
     matches!(
         action,
-        "game.install" | "game.update" | "game.repair" | "game.move" | "game.uninstall"
+        "game.install"
+            | "game.update"
+            | "game.repair"
+            | "versions.switch"
+            | "game.move"
+            | "game.uninstall"
     )
 }
 

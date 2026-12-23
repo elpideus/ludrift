@@ -346,7 +346,7 @@ pub fn clone_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Res
 }
 
 /// Everything written reaches the drive before the original may go.
-fn settle(folder: &Path) -> Result<(), String> {
+pub fn settle(folder: &Path) -> Result<(), String> {
     use std::os::fd::AsRawFd;
     let f = File::open(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     // SAFETY: syncfs only takes an open descriptor

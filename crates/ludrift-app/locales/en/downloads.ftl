@@ -7,6 +7,7 @@ downloads-done = Done
 downloads-installed = Installed
 downloads-updated = Updated
 downloads-checked = Files checked
+downloads-switched = Version changed
 downloads-moved = Moved
 downloads-uninstalled = Uninstalled
 downloads-kind-link = Download

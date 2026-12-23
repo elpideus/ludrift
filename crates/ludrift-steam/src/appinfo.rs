@@ -10,6 +10,7 @@
 //! an app is in the one its id's hash names ([`shard_of`]), and each file has its own index and
 //! string table ([`parse_shard`]). Steam turns the one file into these and removes it.
 
+use crate::Vdf;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -179,14 +180,26 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// One app's key-value tree, as the cache holds it: its bytes, whether its keys are numbers, and
+/// the strings they stand for.
+type Entry<'a> = (&'a [u8], bool, &'a [&'a str]);
+
 /// Reads a whole one-file cache: app id → name and type. Apps without a name are left out.
 #[cfg(test)]
 fn parse(data: &[u8]) -> Result<BTreeMap<u32, AppInfo>, String> {
-    parse_some(data, |_| true)
+    let mut apps = BTreeMap::new();
+    parse_some(data, |_| true, &mut |id, e| {
+        keep(&mut apps, id, read_entry(e))
+    })?;
+    Ok(apps)
 }
 
-/// Reads the apps `want` picks; the others are skipped unread.
-fn parse_some(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, AppInfo>, String> {
+/// Hands `each` the apps `want` picks; the others are skipped unread.
+fn parse_some(
+    data: &[u8],
+    want: impl Fn(u32) -> bool,
+    each: &mut dyn FnMut(u32, Entry),
+) -> Result<(), String> {
     let mut r = Reader { data, at: 0 };
     let magic = r.u32().ok_or("appinfo.vdf is empty")?;
     if magic != V28 && magic != V29 {
@@ -204,7 +217,6 @@ fn parse_some(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, A
     } else {
         Vec::new()
     };
-    let mut apps = BTreeMap::new();
     while let Some(id) = r.u32() {
         if id == 0 {
             break;
@@ -223,10 +235,10 @@ fn parse_some(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, A
         let body = data
             .get(start + header..start + size)
             .ok_or("appinfo.vdf: cut short")?;
-        keep(&mut apps, id, read_entry(body, magic == V29, &strings));
+        each(id, (body, magic == V29, &strings));
         r.at = start + size;
     }
-    Ok(apps)
+    Ok(())
 }
 
 /// Adds an app that has a name, with its licenses that have an id.
@@ -248,13 +260,17 @@ fn shard_of(id: u32) -> u32 {
     h & 0xFF
 }
 
-/// Reads one file of a v42 cache, the apps `want` picks; the others are skipped unread.
+/// Reads one file of a v42 cache: hands `each` the apps `want` picks; the others are skipped unread.
 ///
 /// A header of eleven numbers (magic, universe, the file's number, how many files there are, its
 /// apps, the index's size, the strings' count and size, the data's size, two checksums), the index
 /// (per app: id, where its data starts in the data and its size, the size of a summary that
 /// follows), the keys' strings, then the data: per app a hash and its key-value tree.
-fn parse_shard(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, AppInfo>, String> {
+fn parse_shard(
+    data: &[u8],
+    want: impl Fn(u32) -> bool,
+    each: &mut dyn FnMut(u32, Entry),
+) -> Result<(), String> {
     const CUT: &str = "appinfo: a file is cut short";
     let mut r = Reader { data, at: 0 };
     let mut number = || r.u32().ok_or(CUT);
@@ -280,7 +296,6 @@ fn parse_shard(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, 
         data: data.get(..strings_at).ok_or(CUT)?,
         at: index_at,
     };
-    let mut apps = BTreeMap::new();
     for _ in 0..count {
         let mut field = || index.u32().ok_or(CUT);
         let (id, offset, size, summary) = (field()?, field()?, field()?, field()?);
@@ -293,9 +308,9 @@ fn parse_shard(data: &[u8], want: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, 
         let body = data
             .get(start + 20..start.checked_add(size as usize).ok_or(CUT)?)
             .ok_or(CUT)?;
-        keep(&mut apps, id, read_entry(body, true, &strings));
+        each(id, (body, true, &strings));
     }
-    Ok(apps)
+    Ok(())
 }
 
 /// Where a Steam install keeps its app cache: the one file of v29 and before, or the 256 files of
@@ -328,32 +343,36 @@ impl Cache {
 
     /// The apps it knows; `only`: just these (only the files that can hold them are read).
     fn apps(&self, only: Option<&[u32]>) -> Result<BTreeMap<u32, AppInfo>, String> {
+        let mut apps = BTreeMap::new();
+        self.each(only, &mut |id, e| keep(&mut apps, id, read_entry(e)))?;
+        Ok(apps)
+    }
+
+    /// Hands `each` those apps' trees.
+    fn each(&self, only: Option<&[u32]>, each: &mut dyn FnMut(u32, Entry)) -> Result<(), String> {
         let want = |id: u32| only.is_none_or(|ids| ids.contains(&id));
         let read =
             |file: &Path| std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()));
         match self {
-            Cache::One(file) => parse_some(&read(file)?, want),
+            Cache::One(file) => parse_some(&read(file)?, want, each),
             Cache::Shards(dir) => {
                 let files: BTreeSet<u32> = match only {
                     Some(ids) => ids.iter().map(|&id| shard_of(id)).collect(),
                     None => (0..SHARDS).collect(),
                 };
                 // a file Steam is writing just now is left out, not the whole cache
-                let (mut apps, mut problem, mut any) = (BTreeMap::new(), None, false);
+                let (mut problem, mut any) = (None, false);
                 for n in files {
                     match read(&dir.join(format!("appinfo_{n:02x}.vdf")))
-                        .and_then(|data| parse_shard(&data, want))
+                        .and_then(|data| parse_shard(&data, want, each))
                     {
-                        Ok(some) => {
-                            apps.extend(some);
-                            any = true;
-                        }
+                        Ok(()) => any = true,
                         Err(e) => problem = Some(e),
                     }
                 }
                 match problem {
                     Some(e) if !any => Err(e),
-                    _ => Ok(apps),
+                    _ => Ok(()),
                 }
             }
         }
@@ -361,7 +380,7 @@ impl Cache {
 }
 
 /// The name and type in one app's key-value tree (`appinfo/common/name`, `…/type`).
-fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
+fn read_entry((body, numbered_keys, strings): Entry) -> AppInfo {
     let mut r = Reader { data: body, at: 0 };
     let mut path: Vec<String> = Vec::new();
     let mut info = AppInfo::default();
@@ -499,6 +518,159 @@ fn read_entry(body: &[u8], numbered_keys: bool, strings: &[&str]) -> AppInfo {
         }
     }
     info
+}
+
+/// One app's key-value tree, whole: numbers as text.
+fn read_tree((body, numbered_keys, strings): Entry) -> Vdf {
+    fn map(
+        r: &mut Reader,
+        numbered_keys: bool,
+        strings: &[&str],
+        deep: usize,
+    ) -> Vec<(String, Vdf)> {
+        let mut out = Vec::new();
+        while let Some(kind) = r.u8().filter(|k| *k != 0x08) {
+            let key = match numbered_keys {
+                true => r
+                    .u32()
+                    .map(|i| strings.get(i as usize).copied().unwrap_or("")),
+                false => r.cstr(),
+            };
+            let Some(key) = key.map(str::to_string) else {
+                break;
+            };
+            let four = |r: &mut Reader| r.u32().map(|n| n as i32);
+            let value = match kind {
+                0x00 if deep < 64 => Some(Vdf::Map(map(r, numbered_keys, strings, deep + 1))),
+                0x01 => r.cstr().map(|s| Vdf::Str(s.to_string())),
+                0x02 => four(r).map(|n| Vdf::Str(n.to_string())),
+                0x03 => four(r).map(|n| Vdf::Str(f32::from_bits(n as u32).to_string())),
+                0x04 | 0x06 => four(r).map(|_| Vdf::Str(String::new())),
+                0x07 | 0x0a => r.i64().map(|n| Vdf::Str((n as u64).to_string())),
+                _ => None,
+            };
+            match value {
+                Some(v) => out.push((key, v)),
+                None => break,
+            }
+        }
+        out
+    }
+    let mut r = Reader { data: body, at: 0 };
+    Vdf::Map(map(&mut r, numbered_keys, strings, 0))
+}
+
+/// The builds Steam has of an app, by branch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppBuilds {
+    /// "public" first, then the test ones and the old versions its maker offers.
+    pub branches: Vec<BranchBuild>,
+    /// What each of its depots is on each branch.
+    pub depots: BTreeMap<u64, Vec<DepotBuild>>,
+}
+
+/// A branch, and the build it's at (`depots/branches/<name>`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BranchBuild {
+    pub name: String,
+    pub build: String,
+    /// When it got that build (Unix seconds; 0: not told).
+    pub date: u64,
+    /// In its maker's words; may be empty.
+    pub about: String,
+    pub password: bool,
+}
+
+/// A depot's files on one branch (`depots/<depot>/manifests/<branch>`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DepotBuild {
+    pub branch: String,
+    pub manifest: String,
+    /// On the drive, and to download, in bytes (0: not told).
+    pub size: u64,
+    pub download: u64,
+}
+
+impl AppBuilds {
+    pub fn branch(&self, name: &str) -> Option<&BranchBuild> {
+        self.branches
+            .iter()
+            .find(|b| b.name.eq_ignore_ascii_case(name))
+    }
+
+    /// A depot on a branch; a branch that doesn't name it has the public one.
+    pub fn depot(&self, depot: u64, branch: &str) -> Option<&DepotBuild> {
+        let on = self.depots.get(&depot)?;
+        let of = |name: &str| on.iter().find(|d| d.branch.eq_ignore_ascii_case(name));
+        of(branch).or_else(|| of("public"))
+    }
+}
+
+fn builds_from(tree: &Vdf) -> AppBuilds {
+    let mut out = AppBuilds::default();
+    let Some(depots) = tree.path(&["appinfo", "depots"]) else {
+        return out;
+    };
+    let text = |v: &Vdf, k: &str| v.get(k).and_then(Vdf::str).unwrap_or("").trim().to_string();
+    let number = |v: &Vdf, k: &str| text(v, k).parse::<u64>().unwrap_or(0);
+    for (key, v) in depots.entries() {
+        if key.eq_ignore_ascii_case("branches") {
+            out.branches = v
+                .entries()
+                .iter()
+                .map(|(name, b)| BranchBuild {
+                    name: name.clone(),
+                    build: text(b, "buildid"),
+                    date: number(b, "timeupdated"),
+                    about: text(b, "description"),
+                    password: number(b, "pwdrequired") != 0,
+                })
+                .filter(|b| !b.build.is_empty() || b.password)
+                .collect();
+            // the public one first, then the ones changed last
+            out.branches
+                .sort_by_key(|b| (b.name != "public", std::cmp::Reverse(b.date)));
+            continue;
+        }
+        let Ok(depot) = key.parse::<u64>() else {
+            continue;
+        };
+        let on: Vec<DepotBuild> = v
+            .get("manifests")
+            .into_iter()
+            .flat_map(Vdf::entries)
+            .map(|(branch, m)| DepotBuild {
+                branch: branch.clone(),
+                // before 2022, the number alone
+                manifest: m.str().map_or_else(|| text(m, "gid"), str::to_string),
+                size: number(m, "size"),
+                download: number(m, "download"),
+            })
+            .filter(|d| !d.manifest.is_empty())
+            .collect();
+        if !on.is_empty() {
+            out.depots.insert(depot, on);
+        }
+    }
+    out
+}
+
+/// When Steam last wrote its app cache: how old what it says may be.
+pub fn app_cache_at(steam_root: &Path) -> Option<std::time::SystemTime> {
+    let cache = Cache::of(steam_root)?;
+    std::fs::metadata(cache.path()).ok()?.modified().ok()
+}
+
+/// The builds of an app, as the app cache has them: Steam brings it up to date each time it runs.
+pub fn app_builds(steam_root: &Path, id: u64) -> Option<AppBuilds> {
+    let id = u32::try_from(id).ok()?;
+    let mut found = None;
+    Cache::of(steam_root)?
+        .each(Some(&[id]), &mut |_, e| {
+            found = Some(builds_from(&read_tree(e)))
+        })
+        .ok()?;
+    found
 }
 
 /// What the app cache says about one app (only its entry is read).
@@ -727,7 +899,7 @@ mod tests {
             vec![8],
         ]
         .concat();
-        let info = read_entry(&body, false, &[]);
+        let info = read_entry((&body, false, &[]));
         assert_eq!(info.name, "Game");
         assert_eq!(info.launch.len(), 2);
         let first = &info.launch[0];
@@ -739,6 +911,91 @@ mod tests {
         assert_eq!(first.systems, "windows");
         assert_eq!(info.launch[1].kind, "editor");
         assert_eq!(info.launch[1].branches, "staging");
+    }
+
+    #[test]
+    fn branches_and_their_depots_are_read() {
+        // as Steam writes them: a list in text, numbers as text
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let number = |k: &str, v: i32| [&[2u8][..], k.as_bytes(), &[0], &v.to_le_bytes()].concat();
+        let manifest = |branch: &str, gid: &str, size: &str| {
+            map(
+                branch,
+                vec![text("gid", gid), text("size", size), text("download", "40")],
+            )
+        };
+        let depots = vec![
+            text("baselanguages", "english,italian"),
+            map(
+                "1001",
+                vec![
+                    map("config", vec![text("oslist", "windows")]),
+                    map(
+                        "manifests",
+                        vec![
+                            manifest("public", "111", "100"),
+                            manifest("beta", "112", "120"),
+                        ],
+                    ),
+                ],
+            ),
+            // not on the branch: it has the public one
+            map("1002", vec![map("manifests", vec![text("public", "222")])]),
+            // another app's
+            map("228980", vec![text("depotfromapp", "228980")]),
+            map(
+                "branches",
+                vec![
+                    map(
+                        "old",
+                        vec![text("buildid", "5"), text("timeupdated", "1500000000")],
+                    ),
+                    map(
+                        "beta",
+                        vec![
+                            text("buildid", "9"),
+                            text("description", "Next patch"),
+                            number("pwdrequired", 1),
+                            text("timeupdated", "1700000000"),
+                        ],
+                    ),
+                    map(
+                        "public",
+                        vec![text("buildid", "8"), text("timeupdated", "1600000000")],
+                    ),
+                ],
+            ),
+        ];
+        let body = [
+            map(
+                "appinfo",
+                vec![
+                    map("common", vec![text("name", "Game")]),
+                    map("depots", depots),
+                ],
+            ),
+            vec![8],
+        ]
+        .concat();
+        let b = builds_from(&read_tree((&body, false, &[])));
+        let names: Vec<_> = b.branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["public", "beta", "old"]);
+        let beta = b.branch("beta").unwrap();
+        assert_eq!((beta.build.as_str(), beta.password), ("9", true));
+        assert_eq!(
+            (beta.about.as_str(), beta.date),
+            ("Next patch", 1_700_000_000)
+        );
+        assert_eq!(b.depot(1001, "beta").unwrap().manifest, "112");
+        assert_eq!(b.depot(1001, "beta").unwrap().size, 120);
+        assert_eq!(b.depot(1002, "beta").unwrap().manifest, "222");
+        assert_eq!(b.depot(228980, "public"), None);
+        // cut short: what came before
+        let cut = builds_from(&read_tree((&body[..body.len() / 2], false, &[])));
+        assert!(cut.branches.is_empty());
     }
 
     #[test]
@@ -764,7 +1021,7 @@ mod tests {
             ],
         );
         let body = [map("appinfo", vec![common]), vec![8]].concat();
-        let info = read_entry(&body, false, &[]);
+        let info = read_entry((&body, false, &[]));
         assert_eq!(
             info.logo,
             Some(LogoSpot {
@@ -807,7 +1064,7 @@ mod tests {
                     depots,
                 ],
             );
-            read_entry(&[body, vec![8]].concat(), false, &[])
+            read_entry((&[body, vec![8]].concat(), false, &[]))
         };
         let one = game(number("listofdlc", 1117850));
         assert_eq!(one.dlc, [1117850]);
@@ -828,7 +1085,7 @@ mod tests {
                 ],
             )],
         );
-        let dlc = read_entry(&[dlc, vec![8]].concat(), false, &[]);
+        let dlc = read_entry((&[dlc, vec![8]].concat(), false, &[]));
         assert_eq!((dlc.kind.as_str(), dlc.parent), ("dlc", Some(268910)));
     }
 
@@ -890,6 +1147,16 @@ mod tests {
         [out, index, table, data].concat()
     }
 
+    /// The apps of one file of the split cache.
+    fn shard_apps(
+        data: &[u8],
+        want: impl Fn(u32) -> bool,
+    ) -> Result<BTreeMap<u32, AppInfo>, String> {
+        let mut apps = BTreeMap::new();
+        parse_shard(data, want, &mut |id, e| keep(&mut apps, id, read_entry(e)))?;
+        Ok(apps)
+    }
+
     #[test]
     fn apps_go_in_the_file_their_id_names() {
         // Steam's own: app 292000 is in appinfo_4a.vdf
@@ -900,15 +1167,15 @@ mod tests {
     #[test]
     fn the_split_cache_is_read() {
         let data = shard(0x4a, &[(292000, "Game A", "Game"), (7, "Tool B", "Tool")]);
-        let apps = parse_shard(&data, |_| true).unwrap();
+        let apps = shard_apps(&data, |_| true).unwrap();
         assert_eq!(apps[&292000].name, "Game A");
         assert_eq!(apps[&7].kind, "tool");
-        let one = parse_shard(&data, |id| id == 7).unwrap();
+        let one = shard_apps(&data, |id| id == 7).unwrap();
         assert_eq!(one.keys().collect::<Vec<_>>(), [&7]);
         // an empty file, as Steam writes one
-        assert!(parse_shard(&shard(0xa7, &[]), |_| true).unwrap().is_empty());
-        assert!(parse_shard(&data[..data.len() - 3], |_| true).is_err());
-        assert!(parse_shard(&file(&[(620, "Portal 2", "Game")]), |_| true).is_err());
+        assert!(shard_apps(&shard(0xa7, &[]), |_| true).unwrap().is_empty());
+        assert!(shard_apps(&data[..data.len() - 3], |_| true).is_err());
+        assert!(shard_apps(&file(&[(620, "Portal 2", "Game")]), |_| true).is_err());
     }
 
     #[test]
@@ -954,6 +1221,7 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert_eq!(app_info(d.path(), 440).unwrap().name, "Team Fortress 2");
+        assert_eq!(app_cache_at(d.path()), Some(later));
     }
 
     #[test]

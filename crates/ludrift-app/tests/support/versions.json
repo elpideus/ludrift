@@ -1,0 +1,90 @@
+{
+  "steam": {
+    "list": {
+      "game": "Tidewater", "store": "steam", "unsupported": null, "stay": true, "unchecked": false,
+      "left": null,
+      "kept": [{ "name": "v1766000000", "bytes": 1503238553, "at": 1766000000, "folder": "/games",
+        "build": { "id": "9216001", "date": 1763900000, "parts": { "1002": "6522350665639726079" } } }],
+      "now": { "id": "7415221", "date": 1636800000, "parts": { "1002": "9024089880317800404" } },
+      "newest": { "id": "9216001", "date": 1763900000, "parts": { "1002": "6522350665639726079" } },
+      "branches": [
+        { "name": "", "about": "", "build": "9216001", "date": 1763900000, "password": false },
+        { "name": "beta", "about": "Next patch, for testing", "build": "9220044", "date": 1764900000, "password": false },
+        { "name": "previous", "about": "1.61, for mods that need it", "build": "8800123", "date": 1700900000, "password": false },
+        { "name": "internal-qa", "about": "", "build": "9220107", "date": 1765000000, "password": true }
+      ],
+      "builds": [
+        { "id": "7415221", "date": 1636800000, "parts": { "1002": "9024089880317800404" } },
+        { "id": "9216001", "date": 1763900000, "parts": { "1002": "6522350665639726079" } },
+        { "id": "8800123", "date": 1700900000, "parts": { "1002": "3322350665639726079" } },
+        { "id": "", "date": 1620900000, "parts": { "1002": "1122350665639726079" } }
+      ],
+      "depots": [
+        { "id": 1002, "manifest": "9024089880317800404", "bytes": 56371445760, "dlc": null, "page": "https://steamdb.info/depot/1002/manifests/" },
+        { "id": 1003, "manifest": "8024089880317800404", "bytes": 1288490188, "dlc": null, "page": "https://steamdb.info/depot/1003/manifests/" },
+        { "id": 1010, "manifest": "7024089880317800404", "bytes": 734003200, "dlc": 1009, "page": "https://steamdb.info/depot/1010/manifests/" }
+      ],
+      "notes": "https://steamdb.info/app/1001/patchnotes/",
+      "can": { "branches": true, "passwords": true, "builds": true, "lists": false, "manifests": true },
+      "hidden": false, "since": false, "as_of": 1766000000, "problem": null
+    },
+    "ask": { "row": "build-2-8800123", "title": "Build 8800123", "plan": { "download": 2254857830,
+      "files": 134, "keeping": 1503238553, "free": 85899345920, "holds": true } }
+  },
+  "gog": {
+    "list": {
+      "game": "Tidewater", "store": "gog", "unsupported": null, "stay": false, "unchecked": true,
+      "left": 12884901888, "kept": [],
+      "now": { "id": "58112233445566778", "name": "1.63 Hotfix", "date": 1763900000 },
+      "newest": { "id": "58112233445566778", "name": "1.63 Hotfix", "date": 1763900000 },
+      "branches": [
+        { "name": "", "about": "1.63 Hotfix", "build": "58112233445566778", "date": 1763900000, "password": false },
+        { "name": "Old engine", "about": "1.31", "build": "55112233445566778", "date": 1600000000, "password": false }
+      ],
+      "builds": [
+        { "id": "58112233445566778", "name": "1.63 Hotfix", "date": 1763900000 },
+        { "id": "58112233445566700", "name": "1.63", "date": 1763000000 },
+        { "id": "58112233445566600", "name": "1.62", "date": 1752000000 },
+        { "id": "55112233445566778", "name": "1.31", "branch": "Old engine", "date": 1600000000 },
+        { "id": "58112233445566500", "name": "1.61", "date": 1742000000 },
+        { "id": "58112233445566400", "name": "1.60", "date": 1732000000 },
+        { "id": "58112233445566300", "name": "1.52", "date": 1722000000 },
+        { "id": "58112233445566200", "name": "1.51", "date": 1712000000 },
+        { "id": "58112233445566100", "name": "1.50", "date": 1702000000 }
+      ],
+      "depots": [], "notes": "",
+      "can": { "branches": true, "passwords": true, "builds": true, "lists": true, "manifests": false },
+      "hidden": true, "since": false, "as_of": 0, "problem": null
+    },
+    "ask": { "row": "branch-Old engine", "title": "Old engine", "plan": { "free": 85899345920 } }
+  },
+  "epic": {
+    "list": {
+      "game": "Tidewater", "store": "epic", "unsupported": null, "stay": false, "unchecked": false,
+      "left": null, "kept": [],
+      "now": { "id": "++Prime+Update61-CL-537503-Shipping-Windows-Store", "date": 1763900000 },
+      "newest": { "id": "++Prime+Update62-CL-541110-Shipping-Windows-Store" },
+      "branches": [],
+      "builds": [
+        { "id": "++Prime+Update61-CL-537503-Shipping-Windows-Store", "date": 1763900000 },
+        { "id": "++Prime+Update61-CL-537086-Shipping-Windows-Store", "date": 1753900000 }
+      ],
+      "depots": [], "notes": "",
+      "can": { "branches": false, "passwords": false, "builds": true, "lists": false, "manifests": false },
+      "hidden": false, "since": true, "as_of": 0, "problem": null
+    },
+    "ask": null
+  },
+  "password": {
+    "list": "steam",
+    "ask": { "row": "branch-internal-qa", "title": "internal-qa" }
+  },
+  "working": {
+    "list": "steam",
+    "working": "switch"
+  },
+  "none": {
+    "list": { "game": "Tidewater", "store": "twintail", "unsupported": "twintail" },
+    "ask": null
+  }
+}

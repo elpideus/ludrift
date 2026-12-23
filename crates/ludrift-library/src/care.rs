@@ -1,4 +1,5 @@
-//! Looking after games on disk: installing, updating, checking and repairing, uninstalling. One
+//! Looking after games on disk: installing, updating, checking and repairing, changing the version,
+//! uninstalling. One
 //! thing at a time per game, and never while it's being played. Each shows in Downloads while it
 //! runs (event `downloads.progress`) and tells how it ended, window open or not.
 //!
@@ -9,6 +10,7 @@
 
 use crate::launch;
 use crate::model::Copy;
+use crate::versions::{self, Switch};
 use crate::{db, folders, queries};
 use ludrift_core::line::{self, Item, Place};
 use ludrift_core::waiting::{self, Wait};
@@ -27,6 +29,8 @@ pub enum Work {
     Install,
     Update,
     Repair,
+    /// Another version is put in its place ([`crate::versions`]).
+    Switch,
     Move,
     Uninstall,
 }
@@ -38,6 +42,7 @@ impl Work {
             Work::Install => "installed",
             Work::Update => "updated",
             Work::Repair => "repaired",
+            Work::Switch => "changed to another version",
             Work::Move => "moved",
             Work::Uninstall => "uninstalled",
         }
@@ -49,6 +54,7 @@ impl Work {
             Work::Install => Some("game.install"),
             Work::Update => Some("game.update"),
             Work::Repair => Some("game.repair"),
+            Work::Switch => Some("versions.switch"),
             Work::Move | Work::Uninstall => None,
         }
     }
@@ -60,7 +66,7 @@ enum Stop {
     No,
     /// It stays: doing it again goes on from there.
     Keep,
-    /// An install's is deleted.
+    /// An install's, or another version's, is deleted.
     Discard,
 }
 
@@ -122,7 +128,7 @@ impl Hold {
             .is_some_and(|b| b.stop != Stop::No)
     }
 
-    /// The user stopped an install and wants nothing of it kept.
+    /// The user stopped it and wants nothing of it kept.
     fn discarding(&self) -> bool {
         busy_games()
             .get(&self.0)
@@ -137,13 +143,13 @@ pub fn doing(game: i64) -> Option<(Work, bool)> {
 }
 
 /// Stops what is being done to a game. What was downloaded stays, so it can go on later; with
-/// `discard`, what an install downloaded is deleted.
+/// `discard`, what an install or a change of version downloaded is deleted.
 pub fn stop(game: i64, name: &str, discard: bool) -> Result<(), String> {
     match busy_games().get_mut(&game) {
         Some(b) if b.work == Work::Uninstall => Err(format!("{name} is being uninstalled.")),
         Some(b) => {
             b.stop = match (discard, b.work) {
-                (true, Work::Install) => Stop::Discard,
+                (true, Work::Install | Work::Switch) => Stop::Discard,
                 _ => Stop::Keep,
             };
             Ok(())
@@ -360,6 +366,9 @@ pub struct Done {
     pub game: String,
     pub store: String,
     pub done: Work,
+    /// After a change of version: whether the game stays on the one it has now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stays: Option<bool>,
 }
 
 /// Does one piece of work on a game's copy: in `store`, or the one that fits (the installed copy; to
@@ -371,6 +380,27 @@ pub fn work(
     store: Option<&str>,
     work: Work,
     to: Option<&str>,
+) -> Result<Done, String> {
+    does(cx, game, store, work, to, None)
+}
+
+/// Puts another version of a store's game in its place.
+pub(crate) fn switch(
+    cx: &Context,
+    game: i64,
+    store: &str,
+    change: &Switch,
+) -> Result<Done, String> {
+    does(cx, game, Some(store), Work::Switch, None, Some(change))
+}
+
+fn does(
+    cx: &Context,
+    game: i64,
+    store: Option<&str>,
+    work: Work,
+    to: Option<&str>,
+    change: Option<&Switch>,
 ) -> Result<Done, String> {
     let (name, copy) = pick(game, store, work)?;
     let library = folders::choose(to)?;
@@ -385,6 +415,7 @@ pub fn work(
             game: name,
             store: copy.store,
             done: work,
+            stays: None,
         });
     }
     if work == Work::Move
@@ -395,11 +426,12 @@ pub fn work(
     {
         return Err(format!("{name} is already in {}.", library.display()));
     }
-    let hold = Hold::on(game, &name, work)?;
     let s = cx
         .engine()
         .store(&copy.store)
         .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
+    versions::allows(&name, &copy, s.as_ref(), work)?;
+    let hold = Hold::on(game, &name, work)?;
     // how far it is, for while it waits
     let far = Cell::new((0, 0));
     let fast = Cell::new(Speeds::default());
@@ -442,6 +474,9 @@ pub fn work(
         if let Some(to) = to {
             input["to"] = to.into();
         }
+        if let Some(change) = change {
+            input = change.again.clone();
+        }
         InLine::new(
             cx,
             Place {
@@ -460,7 +495,8 @@ pub fn work(
         turn(&stopped).map_or(Err(STOPPED.into()), |_turn| {
             let stop = || !pause.wait(&stopped, waits) || stopped();
             at(0, 0);
-            run(cx, s, &copy, work, &library, &Progress::new(&at, &stop))
+            let progress = Progress::new(&at, &stop);
+            run(cx, s, &copy, work, &library, change, &progress)
         })
     } else {
         giving_way(&pause, &stopped, &waits, |stop| {
@@ -468,7 +504,7 @@ pub fn work(
             fast.set(Speeds::default());
             at(far.get().0, far.get().1);
             let progress = Progress::new(&at, stop).with_speeds(&speeds);
-            run(cx, s, &copy, work, &library, &progress)
+            run(cx, s, &copy, work, &library, change, &progress)
         })
     };
     drop(first);
@@ -481,8 +517,12 @@ pub fn work(
         let _ = cx.call("library.refresh", serde_json::Value::Null);
     }
     // stopped, and the user wants nothing kept: deleted while the game is still held
-    let discarded = (hold.discarding() && result.is_err())
-        .then(|| ahead(&copy.store, || s.discard(&copy.store_id)));
+    let discarded = (hold.discarding() && result.is_err()).then(|| {
+        ahead(&copy.store, || match (work, s.versions()) {
+            (Work::Switch, Some(v)) => v.discard(&copy.store_id),
+            _ => s.discard(&copy.store_id),
+        })
+    });
     // finished either way, and the library knows: it leaves Downloads, "Done" only when it worked
     cx.emit(Event::new(
         "downloads.progress",
@@ -502,6 +542,7 @@ pub fn work(
     result?;
     Ok(Done {
         game: name,
+        stays: (work == Work::Switch).then(|| versions::arrived(&copy).1),
         store: copy.store,
         done: work,
     })
@@ -569,16 +610,32 @@ fn run(
     copy: &Copy,
     work: Work,
     library: &Path,
+    change: Option<&Switch>,
     progress: &Progress,
 ) -> Result<(), String> {
     let id = &copy.store_id;
-    match work {
+    if work != Work::Install {
+        versions::mend(s.as_ref(), id)?;
+    }
+    let done = versions::noting_writes(copy, work, || match work {
         Work::Install => s.install(id, library, progress, &|q| launch::ask(cx, q)),
         Work::Update => s.update(id, progress),
         Work::Repair => s.repair(id, progress),
+        Work::Switch => match (s.versions(), change) {
+            (Some(v), Some(change)) => v.switch(id, &change.wanted, progress),
+            _ => Err("It has no other versions to choose from.".into()),
+        },
         Work::Move => s.move_to(id, library, progress),
         Work::Uninstall => s.uninstall(id),
+    });
+    if done.is_ok() && s.versions().is_some() {
+        match work {
+            Work::Uninstall => versions::forget(copy),
+            Work::Move => versions::moved(copy),
+            _ => {}
+        }
     }
+    done
 }
 
 pub(crate) fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), String> {
@@ -631,6 +688,7 @@ pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &R
         (Err(why), Work::Install) => (format!("{name} isn't installed"), why.clone()),
         (Err(why), Work::Update) => (format!("{name} isn't updated"), why.clone()),
         (Err(why), Work::Repair) => (format!("{name} isn't repaired"), why.clone()),
+        (Err(why), Work::Switch) => (format!("{name} is still on its version"), why.clone()),
         (Err(why), Work::Move) => (format!("{name} isn't moved"), why.clone()),
         (Ok(()), Work::Move) => (name.to_string(), "Moved.".into()),
         (Ok(()), Work::Install) if copy.store == "custom" => {
@@ -638,6 +696,7 @@ pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &R
         }
         (Ok(()), Work::Install) => (name.to_string(), "Download complete.".into()),
         (Ok(()), Work::Update) => (name.to_string(), "Updated.".into()),
+        (Ok(()), Work::Switch) => (name.to_string(), versions::arrived(copy).0),
         (Ok(()), Work::Repair) => (
             name.to_string(),
             "Its files are checked, and damaged ones replaced.".into(),

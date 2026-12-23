@@ -573,18 +573,14 @@ impl Bar {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
+                        controls::line("title", self.title)
                             .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(self.title),
+                            .font_weight(FontWeight::BOLD),
                     )
                     .children(self.under.map(|u| {
-                        div()
+                        controls::line("under", u)
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .truncate()
-                            .child(u)
                     })),
             )
             .when(!popped, |d| {

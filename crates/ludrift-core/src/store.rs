@@ -506,6 +506,11 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
+    /// What it does about its games' other versions ([`crate::versions`]). `None`: its games have
+    /// the one version it gives.
+    fn versions(&self) -> Option<&dyn crate::versions::Versions> {
+        None
+    }
     /// What a stopped or failed install left of a game that isn't installed: the next install goes
     /// on from it. `None`: nothing is left, or the store can't tell.
     fn leftover(&self, _id: &str) -> Option<Leftover> {

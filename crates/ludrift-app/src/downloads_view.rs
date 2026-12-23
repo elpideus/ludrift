@@ -8,6 +8,7 @@
 use crate::controls;
 use crate::data::{self, Library};
 use crate::downloads::{self, Link, act, left};
+use crate::fade;
 use crate::float;
 use crate::goto::{self, Goto};
 use crate::help;
@@ -23,12 +24,12 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, FontFeatures, FontWeight, IntoElement,
-    ObjectFit, PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div, img,
+    PathBuilder, Pixels, Render, Rgba, SharedString, Window, canvas, div,
     linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Where a download stands.
@@ -478,11 +479,9 @@ fn picture(file: Option<&String>, icon: Lucide, width: f32, height: f32) -> AnyE
         .rounded_md()
         .overflow_hidden()
         .child(match file {
-            Some(f) => img(PathBuf::from(f))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
+            Some(f) => fade::picture("picture", Some(f.clone()))
                 .rounded_md()
-                .with_fallback(tile)
+                .or(tile())
                 .into_any_element(),
             None => tile(),
         })
@@ -752,10 +751,10 @@ impl Hands {
                 .overflow_hidden()
                 .when(rests, |d| d.opacity(0.45))
                 .child(
-                    img(PathBuf::from(wide))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .rounded_tl(px(ROUND)),
+                    fade::picture("wide", Some(wide.clone()))
+                        .rounded_tl(px(ROUND))
+                        // (the card shows through where it can't be read)
+                        .or(div()),
                 ),
             // nothing to show of a file: its kind, large and quiet
             None => div()
@@ -893,25 +892,24 @@ impl Hands {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div()
+                                        controls::line("name", i.name.clone())
                                             .text_lg()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .truncate()
-                                            .child(i.name.clone()),
+                                            .font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .truncate()
-                                            .text_color(if running {
-                                                theme::accent()
-                                            } else {
-                                                theme::text_dim()
-                                            })
-                                            .child(match &i.why {
+                                        controls::line(
+                                            "doing",
+                                            match &i.why {
                                                 Some(why) => format!("{} · {why}", i.doing),
                                                 None => i.doing.to_string(),
-                                            }),
+                                            },
+                                        )
+                                        .text_sm()
+                                        .text_color(if running {
+                                            theme::accent()
+                                        } else {
+                                            theme::text_dim()
+                                        }),
                                     ),
                             )
                             .child(
@@ -1051,19 +1049,15 @@ impl Row {
                     .flex_col()
                     .gap_0p5()
                     .child(
-                        div()
+                        controls::line("name", self.name)
                             .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(self.name),
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
-                        div()
+                        controls::line("under", self.under.0)
                             .text_xs()
                             .font_features(tabular())
-                            .text_color(self.under.1)
-                            .truncate()
-                            .child(self.under.0),
+                            .text_color(self.under.1),
                     )
                     .children(self.bar.map(|b| b.mt_1())),
             )

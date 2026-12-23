@@ -15,6 +15,11 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **An uninstall no longer waits for a download.** The download gives way for a moment, then goes on.
 - **A Steam download that Steam paused goes on.** When it found damaged files, Ludrift showed the game as
   installed and waited for ever. It has Steam repair them now, and says what's wrong when that fails.
+- **All files are checked after a damaged Steam download**, before the game counts as installed. Some damaged
+  files looked whole, and the game closed right after its start.
+- **Steam's own window no longer keeps games from starting.** Closed, that Steam stayed in the background, and
+  Play said it was busy. Ludrift closes it now, unless a game runs in it or it's downloading one: then it
+  says which.
 - **Deleting what a stopped Steam install downloaded deletes all of it.** Steam's record of it stayed, and the
   next install of that game failed at the end.
 - **Install takes a game from its store** when you also added it with your own installer.

@@ -3,6 +3,7 @@ game-settings-defaults = Defaults. Saved on first change.
 game-settings-profile = Community profile: { $profile }, version { $version }
 game-settings-no-profile = No community profile.
 game-settings-loading = Loading…
+game-settings-unread = Its settings can't be read
 game-settings-saving = Saving…
 game-settings-undo = Undo the last change
 

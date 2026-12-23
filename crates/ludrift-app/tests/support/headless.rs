@@ -45,8 +45,9 @@ pub struct View {
     pub links: bool,
     /// A pretend game has several ways to start.
     pub ways: bool,
-    /// The dialog of the selected game's ways to start is open.
-    pub managing: bool,
+    /// The selected game's settings are open at this tab: "general", "pictures", "versions", "files",
+    /// one of the engine's ("compat", "graphics"…) or "changed".
+    pub tab: Option<&'static str>,
     /// The dialog that adds a download is open.
     pub adding: bool,
     /// The installers of this GOG game are offered (uses the network and the sign-in).
@@ -65,7 +66,7 @@ pub struct View {
     /// "Uninstall?" is asked for the selected pretend game, which leaves 3 GB: its prefix alone, or
     /// one this other game uses too.
     pub uninstalling: Option<&'static str>,
-    /// The game being uninstalled is one of your own.
+    /// The selected pretend game is one of your own.
     pub own: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
@@ -87,13 +88,11 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
-    /// A panel in a window of its own ("settings", "downloads" or "alerts"): the picture is of
-    /// that window.
+    /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
+    /// the picture is of that window.
     pub popped: Option<&'static str>,
-    /// A dialog of the selected pretend game: "pictures" or "backups"; "info", of the selected game;
-    /// or the one that adds a game:
-    /// "add-game", with a file "add-game:/path/Setup.exe"; "installing" or "installing-muted": the
-    /// same with an installer at work.
+    /// The dialog that adds a game: "add-game", with a file "add-game:/path/Setup.exe"; "installing"
+    /// or "installing-muted": the same with an installer at work.
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -335,14 +334,20 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     l.checking = 1;
                 }
                 // its settings open (an Epic game's: its settings file is made on the first change)
-                if view.panel == Some(Panel::Game) {
+                if view.panel == Some(Panel::Game) || view.tab.is_some() {
                     let id = view.select.unwrap_or(1);
                     let name = ["Cuphead", "Syberia", "Warframe"][(id as usize - 1).min(2)];
+                    let here = !view.leftover;
+                    let store = if view.own { "custom" } else { "epic" };
+                    let folder = "/home/you/Games/Cuphead";
+                    let program = format!("{folder}/Cuphead.exe");
                     l.info = serde_json::from_value(serde_json::json!({ "id": id, "name": name,
-                        "stores": ["epic"], "installed": true, "playtime_minutes": 41,
-                        "copies": [{ "store": "epic",
+                        "stores": [store], "installed": here, "playtime_minutes": 41,
+                        "own": view.own.then(|| serde_json::json!({ "program": program })),
+                        "copies": [{ "store": store,
                             "store_id": view.store_id.map_or(name.to_lowercase(), String::from),
-                            "installed": true, "install_dir": null, "size_bytes": null }] }))
+                            "installed": here, "size_bytes": here.then_some(4_044_947_883u64),
+                            "install_dir": here.then_some(folder) }] }))
                     .ok();
                 }
                 cx.notify();
@@ -446,17 +451,17 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
-    if view.managing
-        && let Some(shell) = &shell_entity
-    {
-        let id = cx.update(|cx| games.read(cx).selected).unwrap_or(1);
-        cx.update_window(window.into(), |_, window, cx| {
-            shell.update(cx, |s, cx| s.ways(id, "Cuphead".into(), None, window, cx))
-        })
-        .map_err(|e| e.to_string())?;
-        for _ in 0..4 {
+    if let (Some(tab), Some(shell)) = (view.tab, &shell_entity) {
+        cx.update(|cx| shell.update(cx, |s, cx| s.game_settings_at(tab, cx)));
+        // its settings and what's in the tab come from the engine (or are still on their way)
+        let rounds = match std::env::var_os("SHOT_LOADING") {
+            Some(_) => 0,
+            None => 12.max((view.wait * 1000. / 300.) as usize),
+        };
+        for _ in 0..rounds {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
         }
     }
     if view.updates {
@@ -571,18 +576,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if let (Some(d), Some(shell)) = (view.dialog, &shell_entity) {
         cx.update_window(window.into(), |_, w, cx| {
             shell.update(cx, |s, cx| match d {
-                "pictures" => s.pictures(1, "Cuphead".into(), cx),
-                "info" => {
-                    let l = games.read(cx);
-                    let (id, name) = (l.current().unwrap_or(1), l.current_name());
-                    s.game_info(id, name.unwrap_or_default(), w, cx)
-                }
-                "add-game" => s.add_game(None, w, cx),
-                d if d.starts_with("add-game:") => {
-                    s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx)
-                }
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
-                _ => s.backups(1, "Cuphead".into(), cx),
+                d => s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx),
             })
         })
         .map_err(|e| e.to_string())?;
@@ -718,6 +713,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             shell.update(cx, |s, cx| match which {
                 "downloads" => s.pop_out_panel(Panel::Downloads, cx),
                 "alerts" => s.pop_out_panel(Panel::Notifications, cx),
+                "game" => s.pop_out_game(cx),
                 _ => s.pop_out_settings(cx),
             })
         })

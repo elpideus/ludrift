@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [choosing|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [choosing|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -13,9 +13,11 @@
 //! SHOT_SCROLL=x,y,pixels scrolls down at a point (logical pixels) before the picture.
 //! SHOT_THEN_SCROLL=x,y,pixels scrolls again after the click and the keys.
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
-//! SHOT_DIALOG=pictures|backups|info opens that dialog of the selected game; add-game[:/a/file] the one
-//! that adds a game.
-//! SHOT_POPPED=settings|downloads|alerts draws that panel in a window of its own.
+//! SHOT_TAB=general|pictures|versions|files|compat|graphics|…|changed opens the selected game's
+//! settings at that tab (of a pretend game: `own`, one of your own; `leftover`, not installed).
+//! SHOT_DIALOG=add-game[:/a/file] opens the dialog that adds a game.
+//! SHOT_POPPED=settings|downloads|alerts|game draws that panel in a window of its own (game: with
+//! SHOT_TAB).
 //! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
 //!
@@ -73,7 +75,9 @@ fn main() {
         downloading: has("downloading"),
         links: has("links"),
         ways: has("ways"),
-        managing: has("managing"),
+        tab: std::env::var("SHOT_TAB")
+            .ok()
+            .map(|t| &*Box::leak(t.into_boxed_str())),
         adding: has("adding"),
         installers: has("installers").then_some(("Alone in the Dark 3", "1207660973")),
         failed: has("failed"),

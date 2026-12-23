@@ -857,26 +857,18 @@ fn downloads_are_paused_and_put_elsewhere_by_hand() {
 
 #[test]
 fn ways_to_start_show() {
-    let view = |ways, managing| View {
+    let view = |ways| View {
         empty: true,
         pretend: true,
         ways,
-        managing,
         ..View::default()
     };
-    let (Ok(one), Ok(several), Ok(dialog)) = (
-        draw(view(false, false)),
-        draw(view(true, false)),
-        draw(view(true, true)),
-    ) else {
+    let (Ok(one), Ok(several)) = (draw(view(false)), draw(view(true))) else {
         eprintln!("skipped: no headless renderer here");
         return;
     };
     // the arrow is there only with more than one way to start
     assert_ne!(one.as_raw(), several.as_raw());
-    // the dialog darkens the window around it
-    assert_eq!(hex(&several, 4, 4), DARK_GROUND);
-    assert_ne!(hex(&dialog, 4, 4), DARK_GROUND);
 }
 
 #[test]

@@ -434,7 +434,7 @@ fn in_prefix(
         .envs(&env)
         .envs(&umu.env)
         .env(MARK, game.to_string())
-        .env(sound::NOT_KEPT.0, sound::NOT_KEPT.1)
+        .envs(sound::NOT_KEPT)
         .env("PROTON_VERB", "waitforexitandrun")
         // Proton's helper for playing menus with a gamepad reads every window: slow, and not needed
         .env("PROTON_USE_XALIA", "0");

@@ -195,12 +195,10 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                 .hover(|s| s.bg(theme::hover()))
                 .child(crate::panels::radio(on))
                 .child(
-                    div()
+                    controls::line("folder", p.name())
+                        .path()
                         .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .truncate()
-                        .child(p.name()),
+                        .text_sm(),
                 )
                 .child(
                     div()

@@ -4,8 +4,9 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## 0.3.2 - 2026-12-23
 
-- **Repacks install with their own window**, with the folder, language and parts picked in Ludrift. Their
-  script needs that window: without it they stopped early.
+- **Repacks install by themselves.** Ludrift shows the languages and parts each one offers, then
+  installs it with nothing on screen and shows how far it is. "Use its own installer" still opens its
+  window. The programs it offers at the end (a check of the files, a website) aren't started.
 - **A game counts as installed only when it's there.** An installer that stops early is told, with its
   error, and what it left is deleted.
 - **What starts a game is what its installer says**, never the tools that come with it.

@@ -37,7 +37,6 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
     let files = inno.file_entries().iter();
     if repack::is_one(files.filter_map(|f| f.destination())) {
         look.repack = true;
-        look.by_itself = false;
     }
     let offered = inno.run_entries().iter();
     look.starts = starts(
@@ -194,6 +193,10 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
     // Ludrift makes the shortcuts: icons in a prefix are seen by nobody
     look.parts
         .retain(|p| !(p.kind == PartKind::Task && is_shortcut(&p.id)));
+    if look.repack {
+        look.parts
+            .retain(|p| p.fixed || !repack::is_runtime(&p.name));
+    }
     Some(look)
 }
 
@@ -477,7 +480,12 @@ pub fn choices(look: &Look, choices: &Choices) -> Vec<String> {
     }
     // no icon on a desktop nobody sees
     let mut tasks = vec!["!desktopicon".to_string()];
-    if let Some(on) = &choices.parts {
+    // a repack's own choice has runtimes that aren't shown, as they're there already
+    let usual = look.repack.then(|| {
+        let on = look.parts.iter().filter(|p| p.on);
+        on.map(|p| p.id.clone()).collect()
+    });
+    if let Some(on) = choices.parts.as_ref().or(usual.as_ref()) {
         let now = |p: &Part| if p.fixed { p.on } else { on.contains(&p.id) };
         let of = |kind: PartKind| {
             let shown = look.parts.iter().filter(move |p| p.shows_in(language));

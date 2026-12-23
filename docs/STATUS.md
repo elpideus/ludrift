@@ -272,11 +272,16 @@
   (language, parts, license and library asked in Ludrift, "Use its own installer" for its window),
   others with their own window and a Continue button (in the dialog, in Downloads, on the game's page).
   A repack (an Inno Setup installer whose script unpacks archives beside it, told by ISDone and unarc
-  among its files) always has its window, with the folder, language and parts given to it: run without
-  it, Battlefield 1's stopped with error 253 and only its tools unpacked. An install is whole when what
-  the installer's shortcuts start is there; a repack closed early is checked against its own list of
-  files. Adding an uninstalled game again brings the same one back. (No repack was run to the end here:
-  only read.)
+  among its files) runs by itself too, with `/SILENT` on a screen nobody sees (`screen.rs`: Xvfb, else
+  Gamescope's headless backend; with neither, only Setup's progress window shows). Every page is
+  skipped, whatever it is; languages, parts and tasks are told by name; a checkbox its script draws keeps
+  its default. It's done once Setup's own log says so: what it offers after that waits for someone. Three
+  minutes of doing nothing is a question nobody sees, and is told. Parts that only bring Visual C++ or
+  DirectX aren't shown: every prefix has them. An install is whole when what the installer's shortcuts
+  start is there, and a repack's own list of files. Adding an uninstalled game again brings the same one
+  back. (Wine's `Graphics=null` hangs Inno Setup under dwproton. Tried with an ordinary Inno Setup
+  installer; no repack was run here, only read. Hidden with `/VERYSILENT` and no screen, one
+  stopped with error 253, whose cause isn't known: the install log has Setup's log and Wine's errors now.)
   The game goes to `PC_Games/Custom/<Game>`, or stays in its prefix when its installer has its own
   mind. What starts it is found from the shortcuts it made, its name and its files; with several,
   Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its

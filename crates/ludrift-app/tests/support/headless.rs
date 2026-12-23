@@ -63,6 +63,8 @@ pub struct View {
     /// "Uninstall?" is asked for the selected pretend game, which leaves 3 GB: its prefix alone, or
     /// one this other game uses too.
     pub uninstalling: Option<&'static str>,
+    /// The game being uninstalled is one of your own.
+    pub own: bool,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// The window's size (logical pixels); (0, 0): Ludrift's own first size.
@@ -415,6 +417,16 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 let id = l.selected.unwrap_or(1);
+                if view.own {
+                    // pretend games have no details of their own
+                    l.info = serde_json::from_value(serde_json::json!({
+                        "id": id, "name": "Cuphead", "added": 0, "last_played": null,
+                        "rating": null,
+                        "copies": [{ "store": "custom", "installed": true }],
+                        "own": { "folder": "/games/Cuphead" },
+                    }))
+                    .ok();
+                }
                 l.confirm_uninstall = Some(id);
                 l.rest = Some((
                     id,

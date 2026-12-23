@@ -77,7 +77,7 @@ pub struct Part {
     pub level: u32,
     /// The installer turns it on by itself.
     pub on: bool,
-    /// It can't be turned off.
+    /// It stays as it is: the installer lets nobody change it.
     pub fixed: bool,
     /// Only one of those beside it can be on.
     pub one_of: bool,

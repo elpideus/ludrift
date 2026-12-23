@@ -353,7 +353,7 @@ impl AddGame {
         self.on = look
             .parts
             .iter()
-            .filter(|p| p.on || p.fixed)
+            .filter(|p| p.on)
             .map(|p| p.id.clone())
             .collect();
         self.own_window = false;

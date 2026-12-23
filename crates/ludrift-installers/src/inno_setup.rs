@@ -107,27 +107,56 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
             ..part.clone()
         })
     };
-    let of_type = inno.type_entries().first().and_then(|t| t.name());
-    let shown = shown_in(
-        inno.components().iter().map(|c| (c.name(), c.languages())),
-        &ids,
+    // the kinds of install it offers: Setup starts from the first, and goes over to the custom one
+    // once it's told what to install. Without a custom one nothing of it can be chosen.
+    let types = inno.type_entries();
+    let type_in = |language: Option<&usize>, custom: bool| {
+        let language = language
+            .and_then(|l| ids.get(*l))
+            .map_or("", String::as_str);
+        types
+            .iter()
+            .filter(|t| t.is_custom() || !custom)
+            .find(|t| is_for(t.languages().unwrap_or_default(), language))
+            .and_then(|t| t.name())
+    };
+    let components: &[_] = if types.is_empty() || types.iter().any(|t| t.is_custom()) {
+        inno.components()
+    } else {
+        &[]
+    };
+    let shown = shown_in(components.iter().map(|c| (c.name(), c.languages())), &ids);
+    let ticks = ticks(
+        &components
+            .iter()
+            .zip(&shown)
+            .map(|(c, shown)| {
+                let language = shown.iter().find(|l| **l == first).or(shown.first());
+                let fixed = c.flags().bits() & component::FIXED != 0;
+                Tick {
+                    name: c.name().unwrap_or_default().to_lowercase(),
+                    shown,
+                    on: type_in(language, fixed)
+                        .is_some_and(|t| is_of_type(c.types().unwrap_or_default(), t)),
+                    bare: !c.used(),
+                }
+            })
+            .collect::<Vec<_>>(),
     );
-    for (c, shown) in inno.components().iter().zip(shown) {
+    for ((c, shown), on) in components.iter().zip(&shown).zip(ticks) {
         let Some(id) = c.name() else { continue };
-        let fixed = c.flags().bits() & component::FIXED != 0;
-        let types = c.types().unwrap_or_default();
         let part = Part {
             id: format!("component:{id}"),
             kind: PartKind::Component,
             name: String::new(),
             languages: Vec::new(),
             level: c.level(),
-            on: fixed || types.split_whitespace().any(|t| Some(t) == of_type),
-            fixed,
+            on,
+            fixed: c.flags().bits() & component::FIXED != 0,
             one_of: c.flags().bits() & component::EXCLUSIVE != 0,
             size_bytes: c.size(),
         };
-        look.parts.extend(named(part, &shown, c.description()));
+        look.parts.extend(named(part, shown, c.description()));
     }
     let shown = shown_in(inno.tasks().iter().map(|t| (t.name(), t.languages())), &ids);
     for (t, shown) in inno.tasks().iter().zip(shown) {
@@ -149,6 +178,41 @@ pub fn look(file: &Path, bytes: &[u8]) -> Option<Look> {
     look.parts
         .retain(|p| !(p.kind == PartKind::Task && is_shortcut(&p.id)));
     Some(look)
+}
+
+/// Whether a component is of a type: its types are written with commas between them.
+fn is_of_type(types: &str, wanted: &str) -> bool {
+    types
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .any(|t| t.eq_ignore_ascii_case(wanted))
+}
+
+/// A component as Setup first ticks it.
+struct Tick<'a> {
+    /// In lower case; `main\\help` is under `main`.
+    name: String,
+    /// The places of the languages it shows in.
+    shown: &'a [usize],
+    /// The type of the install has it.
+    on: bool,
+    /// It has nothing of its own to install, only what's under it.
+    bare: bool,
+}
+
+/// Which components are on, as Setup's list has them: one with something on under it is on too, and
+/// one with nothing of its own goes off when all that's under it is off.
+fn ticks(all: &[Tick]) -> Vec<bool> {
+    let mut on: Vec<bool> = all.iter().map(|t| t.on).collect();
+    for (n, t) in all.iter().enumerate().rev() {
+        let mut under = all.iter().zip(&on).filter(|(u, _)| {
+            u.name.rsplit_once('\\').is_some_and(|(p, _)| p == t.name)
+                && (u.shown.iter().any(|l| t.shown.contains(l)))
+        });
+        let some = under.clone().next().is_some();
+        let now = under.any(|(_, on)| *on) || (t.on && !(some && t.bare));
+        on[n] = now;
+    }
+    on
 }
 
 /// For each part (its name, and the languages it's for as the installer writes them), the places of
@@ -360,8 +424,8 @@ fn fill_in(text: &str, message: &dyn Fn(&str) -> Option<String>) -> Option<Strin
     )
 }
 
-/// The arguments for the user's choices. What's as the installer has it isn't told: it knows best
-/// what goes with this Windows.
+/// The arguments for the user's choices. Once the user has chosen, what to install is told in full:
+/// just what was ticked is installed. Of the tasks only those changed are told.
 pub fn choices(look: &Look, choices: &Choices) -> Vec<String> {
     let mut args = Vec::new();
     let language = choices
@@ -375,13 +439,13 @@ pub fn choices(look: &Look, choices: &Choices) -> Vec<String> {
     // no icon on a desktop nobody sees
     let mut tasks = vec!["!desktopicon".to_string()];
     if let Some(on) = &choices.parts {
-        let now = |p: &Part| p.fixed || on.contains(&p.id);
+        let now = |p: &Part| if p.fixed { p.on } else { on.contains(&p.id) };
         let of = |kind: PartKind| {
             let shown = look.parts.iter().filter(move |p| p.shows_in(language));
             shown.filter(move |p| p.kind == kind)
         };
         let bare = |p: &Part| p.id.split_once(':').map_or("", |(_, i)| i).to_string();
-        if of(PartKind::Component).any(|p| now(p) != p.on) {
+        if of(PartKind::Component).next().is_some() {
             let list: Vec<_> = of(PartKind::Component)
                 .filter(|p| now(p))
                 .map(bare)
@@ -464,6 +528,39 @@ mod tests {
     }
 
     #[test]
+    fn parts_are_ticked_as_setup_does() {
+        assert!(is_of_type("full,custom", "custom"));
+        assert!(is_of_type("full compact", "Full"));
+        assert!(!is_of_type("full,custom", "cust"));
+        assert!(!is_of_type("", "full"));
+        let tick = |name: &str, shown: &'static [usize], on, bare| Tick {
+            name: name.into(),
+            shown,
+            on,
+            bare,
+        };
+        let all = [
+            // on for what's under it
+            tick("game", &[0, 1], false, false),
+            tick("game\\maps", &[0, 1], false, false),
+            tick("game\\maps\\big", &[0, 1], true, false),
+            // nothing of its own, and nothing on under it
+            tick("extras", &[0, 1], true, true),
+            tick("extras\\art", &[0, 1], false, false),
+            // nothing under it: it's as its type has it
+            tick("directx", &[0, 1], true, true),
+            // what's under it is of another language
+            tick("voices", &[0], false, false),
+            tick("voices", &[1], false, false),
+            tick("voices\\ru", &[1], true, false),
+        ];
+        assert_eq!(
+            ticks(&all),
+            [true, true, true, false, false, true, false, true, true]
+        );
+    }
+
+    #[test]
     fn only_the_languages_parts_are_told() {
         let mut l = Look::new(Path::new("/x.exe"), Kind::Inno, "X".into());
         l.languages = ["en", "ru"]
@@ -502,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn only_changed_choices_are_told() {
+    fn choices_are_told() {
         let mut l = Look::new(Path::new("/x.exe"), Kind::Inno, "X".into());
         let part = |id: &str, kind, on, fixed| Part {
             id: id.into(),
@@ -538,8 +635,11 @@ mod tests {
         };
         assert_eq!(told(None, None), ["/LANG=it", "/MERGETASKS=!desktopicon"]);
         let same = vec!["component:main", "component:main\\maps", "task:codec"];
-        // a language it hasn't isn't told
-        assert_eq!(told(Some(same), Some("fr")), ["/MERGETASKS=!desktopicon"]);
+        // what's ticked is told even when it's as the installer has it; a language it hasn't isn't
+        assert_eq!(
+            told(Some(same), Some("fr")),
+            ["/COMPONENTS=main,main\\maps", "/MERGETASKS=!desktopicon"]
+        );
         assert_eq!(
             told(Some(vec!["component:music", "task:dx"]), None),
             [

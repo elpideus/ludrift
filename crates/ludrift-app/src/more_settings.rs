@@ -4,21 +4,109 @@
 
 use crate::controls::{self, Off as _};
 use crate::data;
-use crate::downloads::{error_note, pick, setting, short};
+use crate::downloads::{error_note, pick, setting};
+use crate::fade;
+use crate::help::Label;
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Window,
-    div, prelude::*, px,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
+    Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// A settings row as [`crate::help::row`] lays it out, with its words built by hand: for a line
+/// under the name that a label can't make (a folder to open, a path cut in the middle).
+pub(crate) fn row_of(what: Vec<AnyElement>, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_h(px(48.))
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .children(what),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(control),
+        )
+        .into_any_element()
+}
+
+/// A settings row while it's on its way: its name, a line under it when it has one, its control.
+pub(crate) fn row_shape(detail: bool) -> AnyElement {
+    let (high, words): (f32, &[f32]) = if detail {
+        (61., &[0.25, 0.4])
+    } else {
+        (48., &[0.25])
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(high))
+        .px_3()
+        .border_t_1()
+        .border_color(theme::edge())
+        .child(div().flex_1().child(fade::lines(words)))
+        .child(fade::bone().w(px(56.)).h(px(24.)).flex_none())
+        .into_any_element()
+}
+
+/// Sync while it's asked: the folder's row.
+fn sync_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(true))
+        .into_any_element()
+}
+
+/// Pictures while they're asked: the key, the line over the kinds, the four of them.
+fn pictures_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(false))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(37.))
+                .px_3()
+                .border_t_1()
+                .border_color(theme::edge())
+                .child(fade::lines(&[0.3])),
+        )
+        .children((0..4).map(|_| row_shape(false)))
+        .into_any_element()
+}
+
+/// Game profiles while they're asked: the three rows.
+fn profiles_shape() -> AnyElement {
+    crate::help::rows()
+        .child(row_shape(true))
+        .child(row_shape(false))
+        .child(row_shape(false))
+        .into_any_element()
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -85,11 +173,12 @@ impl Render for SyncSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(status) = self.status.clone() else {
-            return list.children(error_note(self.error.as_ref()));
-        };
-        let about = match &status.folder {
-            Some(f) => short(f),
-            None => t("more-settings-sync-off").into(),
+            // no answer yet: its shape; a failed one: why
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("sync-rows", failed, sync_shape).into_any_element();
         };
         let choose = controls::button("sync-choose")
             .ghost()
@@ -138,14 +227,44 @@ impl Render for SyncSettings {
                 )
             }
         });
-        list.child(setting(
-            t("more-settings-sync-folder"),
-            about,
-            t("more-settings-sync-about"),
-            control,
-        ))
-        .children(others.map(|o| crate::help::note(o, theme::text_dim())))
-        .children(error_note(self.error.as_ref()))
+        let folder = match &status.folder {
+            None => setting(
+                t("more-settings-sync-folder"),
+                t("more-settings-sync-off"),
+                t("more-settings-sync-about"),
+                control,
+            ),
+            Some(f) => {
+                let name = t("more-settings-sync-folder");
+                let name = div()
+                    .flex()
+                    .child(Label::new(name, name).help(t("more-settings-sync-about")));
+                let path = f.display().to_string();
+                // there: it opens from here
+                let place = if f.is_dir() {
+                    div()
+                        .flex()
+                        .child(
+                            crate::pages::folder_link("sync-folder", &path)
+                                .text_color(theme::text_dim()),
+                        )
+                        .into_any_element()
+                } else {
+                    controls::line("sync-folder", crate::libraries::shown(&path))
+                        .path()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .into_any_element()
+                };
+                row_of(vec![name.into_any_element(), place], control)
+            }
+        };
+        let rows = list
+            .child(folder)
+            .children(others.map(|o| crate::help::note(o, theme::text_dim())))
+            .children(error_note(self.error.as_ref()))
+            .into_any_element();
+        fade::swap("sync-rows", Some(rows), sync_shape).into_any_element()
     }
 }
 
@@ -238,7 +357,11 @@ impl Render for PictureSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(art) = self.art.clone() else {
-            return list.children(error_note(self.error.as_ref()));
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("picture-rows", failed, pictures_shape).into_any_element();
         };
         let key = self
             .key
@@ -304,7 +427,8 @@ impl Render for PictureSettings {
                     ),
             )
         });
-        list.child(key_row)
+        let rows = list
+            .child(key_row)
             .child(crate::help::note(
                 t("more-settings-first"),
                 theme::text_dim(),
@@ -329,6 +453,8 @@ impl Render for PictureSettings {
                     .map(|n| crate::help::note(t(n), theme::text_dim())),
             )
             .children(error_note(self.error.as_ref()))
+            .into_any_element();
+        fade::swap("picture-rows", Some(rows), pictures_shape).into_any_element()
     }
 }
 
@@ -445,7 +571,11 @@ impl Render for ProfileSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(l) = self.list.clone() else {
-            return list.children(error_note(self.error.as_ref()));
+            let failed = self.error.is_some().then(|| {
+                list.children(error_note(self.error.as_ref()))
+                    .into_any_element()
+            });
+            return fade::swap("profile-rows", failed, profiles_shape).into_any_element();
         };
         let state = match l.updated {
             Some(at) => tf(
@@ -465,7 +595,7 @@ impl Render for ProfileSettings {
             None => t("more-settings-profiles-never").into(),
         };
         let repository = l.repository.clone();
-        list.child(setting(
+        let rows = list.child(setting(
             t("more-settings-profiles"),
             state,
             "",
@@ -511,5 +641,7 @@ impl Render for ProfileSettings {
                 .map(|n| crate::help::note(n, theme::text_dim())),
         )
         .children(error_note(self.error.as_ref()))
+        .into_any_element();
+        fade::swap("profile-rows", Some(rows), profiles_shape).into_any_element()
     }
 }

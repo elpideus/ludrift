@@ -76,6 +76,8 @@ struct Item {
     drive: bool,
     /// Its place in the line ([`jobs::Line`]): `game:5`. None: it doesn't stand there.
     place: Option<String>,
+    /// It never does: a move or an uninstall that waits for its store.
+    aside: bool,
     /// The game it's for, with its pictures: the wide one and its cover.
     game: Option<i64>,
     wide: Option<String>,
@@ -115,6 +117,7 @@ impl Item {
             trace,
             drive: matches!(j.doing(), "setup" | "move"),
             place: place.map(|p| p.item.clone()),
+            aside: matches!(j.of.as_str(), "move" | "uninstall"),
             game: game.map(|g| g.id),
             wide: game.and_then(|g| g.art.hero.clone()),
             cover: game.and_then(|g| g.art.cover.clone()),
@@ -158,6 +161,7 @@ impl Item {
             trace: trace.cloned().unwrap_or_default(),
             drive: false,
             place: (!over).then(|| format!("link:{}", l.id)),
+            aside: false,
             game: None,
             wide: None,
             cover: None,
@@ -217,6 +221,9 @@ impl Item {
             State::Waiting | State::Paused => {
                 if let (State::Waiting, Some(kind)) = (self.state, self.kind) {
                     parts = vec![kind.to_string()];
+                    if self.aside {
+                        parts.push(self.doing.to_string());
+                    }
                 }
                 parts.extend(match (self.percent(), whole) {
                     (_, whole) if self.done == 0 => whole,
@@ -289,7 +296,7 @@ fn sort(all: Vec<Item>, line: &jobs::Line) -> Sorted {
             State::Failed => out.failed.push(i),
             State::Done | State::Sending => out.done.push(i),
             // (one just asked for has its place a moment later)
-            _ if i.place.is_some() || i.state != State::Running => out.next.push(i),
+            _ if i.place.is_some() || (i.state != State::Running && !i.aside) => out.next.push(i),
             _ => out.beside.push(i),
         }
     }
@@ -302,9 +309,15 @@ fn sort(all: Vec<Item>, line: &jobs::Line) -> Sorted {
         .position(|i| i.place.is_some() && i.place.as_deref() == first);
     out.first = match place {
         Some(i) => Some(out.next.remove(i)),
-        None if !out.beside.is_empty() => Some(out.beside.remove(0)),
-        None if !out.next.is_empty() => Some(out.next.remove(0)),
-        None => None,
+        None => {
+            // an uninstall has nothing to show large
+            let shows = |i: &Item| !i.aside && !matches!(i.from, From::Job("uninstall"));
+            match out.beside.iter().position(shows) {
+                Some(i) => Some(out.beside.remove(i)),
+                None if !out.next.is_empty() => Some(out.next.remove(0)),
+                None => None,
+            }
+        }
     };
     // held, though it isn't the one that was paused: that one is gone
     if let Some(i) = out.first.as_mut().filter(|i| i.place.is_some())
@@ -1436,5 +1449,31 @@ mod tests {
             (s.first.unwrap().name.as_str(), names(&s.beside)),
             ("3", vec!["7".into()])
         );
+    }
+
+    #[test]
+    fn an_uninstall_that_waits_says_so_beside_the_line() {
+        let engine = Arc::new(ludrift_core::Engine::builder().build().unwrap());
+        let library = Library::empty(engine);
+        let job = |what: &str, of: &str| {
+            let job = Job {
+                name: "Syberia".into(),
+                what: what.into(),
+                of: of.into(),
+                ..Job::default()
+            };
+            Item::of_job(&job, &Jobs::default(), &library)
+        };
+        for (what, says) in [
+            ("wait", "Uninstall · Waiting"),
+            ("uninstall", "Uninstalling"),
+        ] {
+            let s = sort(vec![job(what, "uninstall")], &jobs::Line::default());
+            assert!(s.first.is_none() && s.next.is_empty(), "{what}");
+            assert_eq!(s.beside[0].line(), says);
+        }
+        // an install that waits is what's next
+        let s = sort(vec![job("wait", "install")], &jobs::Line::default());
+        assert_eq!(s.first.unwrap().line(), "Install");
     }
 }

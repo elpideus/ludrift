@@ -192,7 +192,11 @@
     `downloads place`.
   - The line is kept (`state/line.json`): closing Ludrift stops what downloads, the next start goes on
     with it in the same order, and what was paused stays so.
-  - Tests: a pretend store of two games (`ludrift-library/tests/line.rs`), links against a local server
+  - An uninstall doesn't stand in the line: the download of its store gives way for the seconds it takes.
+  - A download Steam pauses by itself (`stuck.rs`: damaged files, a full drive) is asked to go on, up to
+    three times, then its reason is told. A Steam left running by a Ludrift that ended is closed first.
+    Not yet seen with a real one: found on a game whose record outlived its files.
+  - Tests: a pretend store of three games (`ludrift-library/tests/line.rs`), links against a local server
     (`ludrift-downloads/tests/engine.rs`), the page's Pause button and dragging. Not yet paused with a
     real Steam, Epic or GOG download.
 - **Store comparison** (`prices compare`): a Prices card on the game page and the Store's game pages:

@@ -17,6 +17,7 @@ mod licenses;
 pub mod notes;
 pub mod private_net;
 mod storefront;
+mod stuck;
 pub mod ways;
 
 use instance::Instance;
@@ -203,7 +204,7 @@ fn remove_proton(app: u64) -> Result<serde_json::Value, String> {
     if !found.is_tool() || !found.install_dir.join("proton").is_file() {
         return Err(format!("{} isn't a Proton build.", found.name));
     }
-    if steam.running() {
+    if steam.in_use() {
         return Err("Ludrift's Steam is busy (a game or a download): try again after it.".into());
     }
     libraries::remove_game(&steam.root(), app)?;
@@ -735,7 +736,7 @@ impl Store for SteamStore {
         let mut private = None;
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
         let underway = download_state(&steam.root(), app).is_some();
-        if steam.running() {
+        if steam.in_use() {
             // Steam runs for a game or its own window: Ludrift can't drive its installer now, and
             // never shows Steam
             if !underway {
@@ -748,6 +749,7 @@ impl Store for SteamStore {
             let s = hidden::Session::new()?;
             let started = if !underway {
                 let folder = libraries::folder_of(&steam, library);
+                libraries::forget_lost_download(&folder.join("steamapps"), app);
                 start_install(&steam, &s, app, &name, &folder, ask, &stop).map(Some)
             } else if private_net::available() && bridge_path().is_some() {
                 start_private(&steam, &s, false, &stop).map(Some)
@@ -769,6 +771,7 @@ impl Store for SteamStore {
         }
         let emit = |e: ludrift_core::Event| self.events.emit(&e);
         let started = Instant::now();
+        let mut stuck = stuck::Stuck::default();
         let result = loop {
             std::thread::sleep(Duration::from_secs(1));
             if let Some(p) = &private {
@@ -793,6 +796,11 @@ impl Store for SteamStore {
                 ));
             }
             let live = private.as_ref().and_then(|p| live_progress(p, app));
+            if let Some(d) = &state
+                && let Err(why) = unstick(&mut stuck, d, live.is_some(), private.as_ref(), app)
+            {
+                break Err(why);
+            }
             match (state, live) {
                 (_, Some(live)) => live.tell(progress),
                 (Some(d), None) => progress.at(d.downloaded, d.to_download),
@@ -855,7 +863,7 @@ impl Store for SteamStore {
     fn uninstall(&self, id: &str) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if steam.running() {
+        if steam.in_use() {
             return Err(
                 "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
             );
@@ -884,7 +892,7 @@ impl Store for SteamStore {
             return Err("Steam has nothing of it to delete.".into());
         }
         let steam = Instance::ludrift();
-        if steam.running() {
+        if steam.in_use() {
             return Err(
                 "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
             );
@@ -902,7 +910,7 @@ impl Store for SteamStore {
     ) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if steam.running() {
+        if steam.in_use() {
             return Err(
                 "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
             );
@@ -928,7 +936,7 @@ impl SteamStore {
         work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
     ) -> Result<(), String> {
         let steam = Instance::ludrift();
-        if steam.running() {
+        if steam.in_use() {
             return Err(
                 "Ludrift's Steam is busy (a game or a download): try again after it.".into(),
             );
@@ -958,6 +966,7 @@ impl SteamStore {
     ) -> Result<(), String> {
         use std::time::{Duration, Instant};
         let mut quiet = Instant::now();
+        let mut stuck = stuck::Stuck::default();
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if progress.stopped() {
@@ -975,7 +984,9 @@ impl SteamStore {
                 }
                 Some(d) => {
                     quiet = Instant::now();
-                    match live_progress(private, app) {
+                    let live = live_progress(private, app);
+                    unstick(&mut stuck, &d, live.is_some(), Some(private), app)?;
+                    match live {
                         Some(live) => live.tell(progress),
                         None => progress.at(d.downloaded, d.to_download),
                     }
@@ -984,6 +995,31 @@ impl SteamStore {
             }
         }
     }
+}
+
+/// Has Steam go on with a download it paused by itself (see [`stuck`]); an error when that doesn't
+/// help. `private`: the Steam Ludrift can ask, when it can.
+fn unstick(
+    stuck: &mut stuck::Stuck,
+    d: &Download,
+    moving: bool,
+    private: Option<&private_net::Private>,
+    app: u64,
+) -> Result<(), String> {
+    match stuck.see(d, moving, std::time::Instant::now()) {
+        stuck::Step::Wait => {}
+        stuck::Step::GoOn(n) => {
+            if let Some(p) = private {
+                // where its own button doesn't help, it's put in Steam's list anew
+                let ask = if n == 1 { "resume" } else { "update" };
+                if let Err(e) = bridge(p, &[ask, &app.to_string()]) {
+                    eprintln!("ludrift: Steam's paused download: {e}");
+                }
+            }
+        }
+        stuck::Step::Failed(why) => return Err(why),
+    }
+    Ok(())
 }
 
 /// How far and how fast Steam's download of a game is.
@@ -1002,7 +1038,7 @@ impl Live {
 }
 
 /// How far Steam's download of `app` is now, from Steam's downloads store: the manifest lags minutes
-/// behind while it downloads. None while Steam isn't downloading it.
+/// behind while it downloads. None while Steam isn't downloading it, or has it paused.
 fn live_progress(private: &private_net::Private, app: u64) -> Option<Live> {
     live_from(&bridge(private, &["progress", &app.to_string()]).ok()?)
 }
@@ -1013,6 +1049,9 @@ fn live_progress(private: &private_net::Private, app: u64) -> Option<Live> {
 /// installed.
 fn live_from(answer: &str) -> Option<Live> {
     let v: serde_json::Value = serde_json::from_str(answer).ok()?;
+    if v["paused"] == true {
+        return None;
+    }
     let total = v["total"].as_f64().filter(|t| *t >= 1.0)? as u64;
     let done = match v["done"].as_f64() {
         Some(bytes) => bytes as u64,
@@ -1036,6 +1075,10 @@ struct Download {
     to_download: u64,
     /// Fully installed.
     done: bool,
+    /// Steam paused it, and doesn't go on by itself.
+    paused: bool,
+    /// Why it last stopped, as Steam numbers it (0: nothing went wrong).
+    error: u64,
 }
 
 /// A game's download state in a Steam: `None` until its manifest exists.
@@ -1079,6 +1122,9 @@ fn parse_download(text: &str) -> Download {
         done: flags & 4 != 0
             && flags & (2 | 1024) == 0
             && num("BytesToDownload") == num("BytesDownloaded"),
+        // 512: paused, 256: running
+        paused: flags & 512 != 0 && flags & 256 == 0,
+        error: num("UpdateResult"),
     }
 }
 
@@ -1220,6 +1266,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
             .iter()
             .any(|s| s.store == "steam" && Some(s.pid) != play_session.as_ref().map(|p| p.pid));
     let asked = Instant::now();
+    steam.close_left_behind();
     while steam.running() {
         if stop_asked() {
             phase(Phase::Ending);
@@ -1457,6 +1504,10 @@ mod tests {
         let steam = r#"{"done":35531000123,"percent":54,"total":63693194416,"seconds":1149,"paused":false,"network":24500000,"disk":61000000}"#;
         assert_eq!(far(steam), Some((35531000123, 63693194416)));
         let speeds = live_from(steam).unwrap().speeds;
+        // paused by Steam: it isn't downloading
+        let paused = steam.replace("\"paused\":false", "\"paused\":true");
+        assert_ne!(paused, steam);
+        assert_eq!(live_from(&paused), None);
         assert_eq!(
             (speeds.network, speeds.disk),
             (Some(24500000), Some(61000000))
@@ -1580,9 +1631,15 @@ mod tests {
             Download {
                 downloaded: 250,
                 to_download: 1000,
-                done: false
+                done: false,
+                paused: false,
+                error: 0,
             }
         );
+        // all of it came, and Steam found damaged files as it put them in place: it isn't installed
+        let paused = "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"1538\"\n\t\"UpdateResult\"\t\t\"31\"\n\t\"BytesToDownload\"\t\t\"1000\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n}\n";
+        let paused = parse_download(paused);
+        assert!(paused.paused && !paused.done && paused.error == 31);
         let done = "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n\t\"BytesToDownload\"\t\t\"1000\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n}\n";
         assert!(parse_download(done).done);
     }

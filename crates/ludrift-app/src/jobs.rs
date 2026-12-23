@@ -37,6 +37,8 @@ pub fn kind(of: &str) -> Option<&'static str> {
         "install" => t("jobs-kind-install"),
         "update" => t("jobs-kind-update"),
         "repair" => t("jobs-kind-repair"),
+        "move" => t("jobs-kind-move"),
+        "uninstall" => t("jobs-kind-uninstall"),
         _ => return None,
     })
 }

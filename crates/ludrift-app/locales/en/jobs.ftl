@@ -22,3 +22,5 @@ jobs-goes-on-at = It goes on at { $time }.
 jobs-kind-install = Install
 jobs-kind-update = Update
 jobs-kind-repair = Check files
+jobs-kind-move = Move
+jobs-kind-uninstall = Uninstall

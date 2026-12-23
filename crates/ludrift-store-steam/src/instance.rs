@@ -58,6 +58,23 @@ impl Instance {
         ludrift_steam::steam_running(&self.root())
     }
 
+    /// Whether something has it: a download, a game, its own window. One that a Ludrift left running
+    /// when it ended (it crashed, or was closed under it) serves nobody: it's closed first.
+    pub fn in_use(&self) -> bool {
+        self.close_left_behind();
+        self.running()
+    }
+
+    /// Closes it when the Ludrift that started it is gone, unless a game runs in it.
+    pub fn close_left_behind(&self) {
+        if self.running()
+            && self.running_app().is_none()
+            && left_behind(Path::new("/proc"), &self.steam_sh())
+        {
+            self.shutdown_and_wait();
+        }
+    }
+
     /// The game it says is running.
     pub fn running_app(&self) -> Option<u64> {
         ludrift_steam::running_app(&self.home)
@@ -328,6 +345,37 @@ fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     subdirs.iter().find_map(|d| find_file(d, name, depth - 1))
 }
 
+/// Whether the Steam started by `steam_sh` has outlived the Ludrift that started it: the private
+/// bus it was given is named after that one's process ([`crate::hidden::Session`]).
+fn left_behind(proc: &Path, steam_sh: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let started_by = |pid: &Path| -> Option<u32> {
+        // `bash …/steam.sh -silent …`
+        let line = std::fs::read(pid.join("cmdline")).ok()?;
+        line.split(|b| *b == 0)
+            .take(2)
+            .any(|a| a == steam_sh.as_os_str().as_bytes())
+            .then_some(())?;
+        let vars = std::fs::read(pid.join("environ")).ok()?;
+        let bus = vars
+            .split(|b| *b == 0)
+            .find_map(|v| v.strip_prefix(b"DBUS_SESSION_BUS_ADDRESS="))?;
+        let bus = String::from_utf8_lossy(bus);
+        let (owner, _) = bus.split_once("/ludrift/steam-")?.1.split_once('-')?;
+        owner.parse().ok()
+    };
+    let lives = |pid: u32| {
+        std::fs::read_to_string(proc.join(pid.to_string()).join("comm"))
+            .is_ok_and(|name| name.starts_with("ludrift"))
+    };
+    std::fs::read_dir(proc)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find_map(|e| started_by(&e.path()))
+        .is_some_and(|owner| !lives(owner))
+}
+
 /// The crash reporters running from the Steam in `root`: the processes under `proc` whose program
 /// is `steamerrorreporter` inside it.
 fn crash_reporters(proc: &Path, root: &Path) -> Vec<u32> {
@@ -364,6 +412,44 @@ mod tests {
         assert_eq!(crash_reporters(&proc, &ours), vec![10]);
         assert!(crash_reporters(&dir.join("none"), &ours).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_steam_whose_ludrift_is_gone_is_left_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let (proc, sh) = (d.path().join("proc"), d.path().join("ours/steam.sh"));
+        let process = |pid: u32, name: &str, line: &str, env: &str| {
+            let p = proc.join(pid.to_string());
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("comm"), format!("{name}\n")).unwrap();
+            std::fs::write(p.join("cmdline"), line.replace(' ', "\0")).unwrap();
+            std::fs::write(p.join("environ"), env.replace(' ', "\0")).unwrap();
+        };
+        let bus = |owner: u32| {
+            format!(
+                "HOME=/h DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/ludrift/steam-{owner}-0/dbus-x,guid=1 A=b"
+            )
+        };
+        // none runs, or another Steam does
+        assert!(!left_behind(&proc, &sh));
+        process(20, "bash", "bash /theirs/steam.sh -silent", &bus(9));
+        assert!(!left_behind(&proc, &sh));
+        // ours, with its Ludrift
+        process(10, "ludrift-gui", "ludrift-gui", "");
+        let ours = format!("bash {} -silent", sh.display());
+        process(30, "bash", &ours, &bus(10));
+        assert!(!left_behind(&proc, &sh));
+        // that one ended, and its number went to another program
+        process(10, "firefox", "firefox", "");
+        assert!(left_behind(&proc, &sh));
+        // one that isn't on a bus of Ludrift's isn't judged
+        process(
+            30,
+            "bash",
+            &ours,
+            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus",
+        );
+        assert!(!left_behind(&proc, &sh));
     }
 
     #[test]

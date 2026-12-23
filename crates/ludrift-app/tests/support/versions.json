@@ -1,5 +1,11 @@
 {
   "steam": {
+    "updates": [
+      { "id": "9216001", "date": 1763900000, "page": "https://example.com" },
+      { "id": "8800123", "date": 1748900000, "page": "https://example.com" },
+      { "id": "8101934", "date": 1712900000, "page": "https://example.com" },
+      { "id": "7415221", "date": 1636800000, "page": "https://example.com" }
+    ],
     "list": {
       "game": "Tidewater", "store": "steam", "unsupported": null, "stay": true, "unchecked": false,
       "left": null,

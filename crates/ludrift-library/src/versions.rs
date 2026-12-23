@@ -31,6 +31,15 @@ struct ListInput {
     password: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GameInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The store copy, for a game owned on several stores.
+    store: Option<String>,
+}
+
 /// Which version. One of newest, branch, build, manifest and kept.
 #[derive(Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -225,6 +234,17 @@ fn list(cx: &Context, i: &ListInput) -> Result<Shown, String> {
     out.left = v.left(id);
     out.kept = r.kept.into_iter().map(shown).collect();
     Ok(out)
+}
+
+fn updates(cx: &Context, i: &GameInput) -> Result<Value, String> {
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let game = queries::find(&conn, &i.game)?;
+    let (name, copy, store) = of(cx, game, i.store.as_deref())?;
+    let all = match store.versions() {
+        Some(v) => v.updates(&copy.store_id)?,
+        None => Vec::new(),
+    };
+    Ok(json!({ "game": name, "updates": all }))
 }
 
 fn shown(k: known::Kept) -> Kept {
@@ -465,6 +485,12 @@ pub(crate) fn register(r: &mut Registrar) {
         "An installed game's versions: the build it has, its branches, older builds, the ones kept beside it, whether it stays on its version, and what its store can do about them (it may use the network).",
         Safety::Reads,
         |cx, i: ListInput| list(cx, &i).map_err(failed),
+    ));
+    r.action(action(
+        "versions.updates",
+        "The updates an installed Steam game had, the newest first: each build's number, its day, and the page on SteamDB that has its manifests for versions.switch (it uses the network, once a day for a game).",
+        Safety::Reads,
+        |cx, i: GameInput| updates(cx, &i).map_err(failed),
     ));
     r.action(action(
         "versions.plan",

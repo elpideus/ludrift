@@ -127,6 +127,18 @@ pub struct Listed {
     pub problem: Option<String>,
 }
 
+/// An update a game had, as a list of them for people tells it: its number and its day, not its
+/// manifests.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Update {
+    /// The build's number.
+    pub id: String,
+    /// When it came out (Unix seconds; 0: not known).
+    pub date: u64,
+    /// The page that has its manifests, and what changed.
+    pub page: String,
+}
+
 /// Which version is wanted.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -180,6 +192,11 @@ pub trait Versions: Send + Sync {
     fn now(&self, id: &str) -> Option<Build>;
     /// What there is. `password`: a branch's, whose builds are wanted too.
     fn list(&self, id: &str, password: Option<&str>) -> Result<Listed, String>;
+    /// The updates the game had, the newest first, where the store itself doesn't list its builds
+    /// and somebody else does. May use the network.
+    fn updates(&self, _id: &str) -> Result<Vec<Update>, String> {
+        Ok(Vec::new())
+    }
     /// What a change comes to. Nothing is changed.
     fn plan(&self, id: &str, wanted: &Wanted) -> Result<Plan, String>;
     /// Puts another version in the game's place, telling its progress. Stopped or failed, the game

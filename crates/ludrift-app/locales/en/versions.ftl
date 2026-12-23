@@ -60,6 +60,9 @@ versions-depot-page = Its manifests on SteamDB
 versions-manifest = Manifest number or link
 versions-manifest-none = Depot { $id }: there's no manifest number in that.
 
+versions-updates = Past updates
+versions-updates-about = From SteamDB. Each one's page there has the manifest numbers to paste above.
+
 # What a change comes to, before it's begun.
 versions-ask = Switch to { $build }
 versions-ask-same = That's the build it has.

@@ -1,6 +1,7 @@
 //! A game's versions, in its settings: which build it's on, the others there are (its branches, older
 //! builds, any by its number), and what is held: the version it stays on, and its files
-//! (`versions.list`, `versions.plan`, `versions.switch`, `versions.hold`, `versions.delete`).
+//! (`versions.list`, `versions.updates`, `versions.plan`, `versions.switch`, `versions.hold`,
+//! `versions.delete`).
 
 use crate::controls::{self, Off as _};
 use crate::data::{self, date, size};
@@ -17,7 +18,7 @@ use gpui_kit::{
     Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
-use ludrift_core::versions::{Branch, Build, Depot, Listed, Plan, pasted};
+use ludrift_core::versions::{Branch, Build, Depot, Listed, Plan, Update, pasted};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
@@ -102,6 +103,10 @@ pub struct Versions {
     game: i64,
     /// `None`: it's being looked up.
     list: Option<Result<List, String>>,
+    /// The updates the game had, from elsewhere than its store: asked for once the list shows that
+    /// they're of use. `None`: they're on their way.
+    updates: Option<Vec<Update>>,
+    updates_asked: bool,
     asking: Option<Ask>,
     /// What is done to the game's files now ("switch", "update"…).
     working: Option<String>,
@@ -266,6 +271,8 @@ impl Versions {
             engine,
             game,
             list: None,
+            updates: None,
+            updates_asked: false,
             asking: None,
             working: None,
             said: None,
@@ -287,6 +294,9 @@ impl Versions {
     /// one that needs a password); `working`: what is done to the game's files.
     pub fn rehearse(&mut self, all: &Value, cx: &mut Context<Self>) {
         self.list = Some(List::read(all["list"].clone()));
+        // (without any in the picture's words: still on their way)
+        self.updates = Vec::deserialize(&all["updates"]).ok();
+        self.updates_asked = true;
         self.working = all["working"].as_str().map(str::to_string);
         let ask = &all["ask"];
         let text = |k: &str| ask[k].as_str().unwrap_or_default().to_string();
@@ -325,8 +335,29 @@ impl Versions {
             "versions.list",
             self.input(more),
             cx,
-            |this: &mut Versions, r: Result<Value, String>, _| {
+            |this: &mut Versions, r: Result<Value, String>, cx| {
                 this.list = Some(r.and_then(List::read));
+                this.load_updates(cx);
+            },
+        );
+    }
+
+    /// Asks for the past updates, once, for a game whose builds go by their manifests. Without an
+    /// answer there's just no list of them.
+    fn load_updates(&mut self, cx: &mut Context<Self>) {
+        let of_use = matches!(&self.list, Some(Ok(l)) if l.of.can.manifests);
+        if self.updates_asked || !of_use {
+            return;
+        }
+        self.updates_asked = true;
+        data::call(
+            &self.engine,
+            "versions.updates",
+            self.input(json!({})),
+            cx,
+            |this: &mut Versions, r: Result<Value, String>, _| {
+                let all = r.ok().and_then(|v| Vec::deserialize(&v["updates"]).ok());
+                this.updates = Some(all.unwrap_or_default());
             },
         );
     }
@@ -873,6 +904,9 @@ impl Versions {
             _ if empty && l.of.problem.is_none() => Some(t("versions-builds-none")),
             _ => None,
         };
+        if list.is_empty() && said.is_none() {
+            return None;
+        }
         let rows = rows
             .children(more.then(|| self.more("builds", list.len(), cx)))
             .children(said.map(dim));
@@ -1009,6 +1043,31 @@ impl Versions {
         Some(help::group(t("versions-other"), rows))
     }
 
+    /// The updates the game had, each with the page that has its manifests.
+    fn past(&mut self, l: &List, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !l.of.can.manifests || self.updates.as_ref().is_some_and(|u| u.is_empty()) {
+            return None;
+        }
+        let rows = self.updates.clone().map(|all| {
+            let (some, more) = self.some("updates", &all);
+            help::rows()
+                .child(dim(t("versions-updates-about")))
+                .children(some.iter().map(|u| update_row(u, l)))
+                .children(more.then(|| self.more("updates", all.len(), cx)))
+                .into_any_element()
+        });
+        let bones = || {
+            let widths = [120., 130., 110.];
+            help::rows()
+                .children(widths.map(|w| row_bone(w, true)))
+                .into_any_element()
+        };
+        Some(help::group(
+            t("versions-updates"),
+            fade::swap("versions-updates", rows, bones),
+        ))
+    }
+
     fn depot(&mut self, d: &Depot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Entry::Vacant(place) = self.manifests.entry(d.id) {
             let (state, sub) = Self::field(t("versions-manifest"), false, |_, _| {}, window, cx);
@@ -1064,6 +1123,34 @@ impl Versions {
                 })),
         )
     }
+}
+
+/// A past update: its day and its number, and its page.
+fn update_row(u: &Update, l: &List) -> AnyElement {
+    let is = |b: &Option<Build>| b.as_ref().is_some_and(|b| b.id == u.id);
+    let on = is(&l.of.now);
+    let tag = match (on, is(&l.of.newest)) {
+        (true, _) => Some(t("versions-tag-now")),
+        (false, true) => Some(t("versions-tag-newest")),
+        _ => None,
+    };
+    let number = tf("versions-build", &[("id", u.id.as_str().into())]);
+    let (title, detail) = match u.date {
+        0 => (number, String::new()),
+        at => (date(at as i64), number),
+    };
+    let page = u.page.clone();
+    help::row(
+        Label::new(SharedString::from(format!("update-{}", u.id)), title)
+            .detail(detail)
+            .badge(tag, on),
+        controls::button(SharedString::from(format!("update-{}-page", u.id)))
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::ExternalLink))
+            .tooltip(t("versions-depot-page"))
+            .on_click(move |_, _, _| crate::pages::open(&page)),
+    )
 }
 
 /// When a store's list was brought up to date, when that's more than a day ago.
@@ -1124,6 +1211,7 @@ impl Render for Versions {
                     .children(self.branches(&l, window, cx))
                     .children(self.builds(&l, window, cx))
                     .children(self.other(&l, window, cx))
+                    .children(self.past(&l, cx))
                     .into_any_element(),
             },
         });

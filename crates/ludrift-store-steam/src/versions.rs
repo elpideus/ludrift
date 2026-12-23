@@ -26,7 +26,8 @@ use crate::private_net::Private;
 use crate::{SteamStore, app_id, bridge, bridge_with, libraries, stuck};
 use ludrift_core::beside::{self, Beside};
 use ludrift_core::versions::{
-    self, After, Branch, Build, Can, Depot, Kept, Listed, Plan, Record, Target, Versions, Wanted,
+    self, After, Branch, Build, Can, Depot, Kept, Listed, Plan, Record, Target, Update, Versions,
+    Wanted,
 };
 use ludrift_core::{Progress, files};
 use ludrift_steam::{AppBuilds, DepotFiles, Installed, Told, depot_files, installed_build};
@@ -370,7 +371,15 @@ fn way(
             if head(&g.has.branch).is_some_and(|h| h.parts == to.parts) {
                 return way(g, builds, &newest_of(wanted));
             }
-            let named = g.record.seen.iter().find(|b| b.parts == to.parts).cloned();
+            // one the game had here, or a branch has now, has a name
+            let on_branch = || {
+                let named = builds?.branches.iter().map(|b| b.name.as_str());
+                let named = named.map(|n| if n == "public" { "" } else { n });
+                named.filter_map(head).find(|b| b.parts == to.parts)
+            };
+            let seen = g.record.seen.iter().find(|b| b.parts == to.parts);
+            let named = seen.filter(|b| !b.id.is_empty()).cloned();
+            let named = named.or_else(on_branch).or_else(|| seen.cloned());
             to = named.unwrap_or(Build {
                 id: String::new(),
                 name: String::new(),
@@ -515,13 +524,19 @@ impl Versions for SteamStore {
         })
     }
 
+    fn updates(&self, id: &str) -> Result<Vec<Update>, String> {
+        let folder = ludrift_core::dirs::cache().join("steam/updates");
+        crate::feed::updates(app_id(id)?, &folder)
+    }
+
     fn plan(&self, id: &str, wanted: &Wanted) -> Result<Plan, String> {
         let app = app_id(id)?;
         let g = Game::of(&self.root, app)?;
         g.whole()?;
         let builds = ludrift_steam::app_builds(&self.root, app);
         let (way, to) = way(&g, builds.as_ref(), wanted)?;
-        let now = shown(g.truth());
+        let mut now = shown(g.truth());
+        now.date = date_of(&self.root, builds.as_ref(), &now);
         let folder = g.folder()?;
         let mut plan = Plan {
             from: Some(now.clone()),
@@ -597,7 +612,9 @@ impl Versions for SteamStore {
         let begun = Beside::of(&folder).ok()?.left();
         let got = depots::left(&self.root, app);
         let got = got.iter().filter_map(|f| files::size(f).ok());
-        begun.into_iter().chain(got).reduce(|a, b| a + b)
+        let all = begun.into_iter().chain(got).reduce(|a, b| a + b);
+        // (empty folders are nothing to go on from)
+        all.filter(|bytes| *bytes > 0)
     }
 
     fn discard(&self, id: &str) -> Result<(), String> {
@@ -667,6 +684,16 @@ fn write_down(root: &Path, app: u64, then: serde_json::Value) -> Result<(), Stri
 }
 
 impl SteamStore {
+    /// A build with its date, as far as it's known here.
+    fn dated(&self, mut b: Build, app: u64) -> Build {
+        b.date = date_of(
+            &self.root,
+            ludrift_steam::app_builds(&self.root, app).as_ref(),
+            &b,
+        );
+        b
+    }
+
     fn is_newest(&self, g: &Game, builds: Option<&AppBuilds>, b: &Build) -> bool {
         builds
             .and_then(|all| newest(all, &b.branch, &g.has))
@@ -758,6 +785,7 @@ impl SteamStore {
                 }
                 // so that the next try fetches it again
                 let _ = std::fs::remove_file(&at);
+                depots::forget(&self.root, g.app, get.depot);
                 return Err(format!(
                     "{} didn't come as it should: the game is as it was. Try again.",
                     get.file.path
@@ -775,7 +803,7 @@ impl SteamStore {
                 let after = After {
                     stay: true,
                     now: to,
-                    kept: keep.then(|| kept(beside, shown(now), bytes)),
+                    kept: keep.then(|| kept(beside, self.dated(shown(now), g.app), bytes)),
                     ..Default::default()
                 };
                 // what was written since the copy was begun
@@ -876,7 +904,7 @@ impl SteamStore {
         let after = After {
             stay,
             now: taken.build,
-            kept: keep.then(|| kept(beside, shown(now), beside.own_bytes())),
+            kept: keep.then(|| kept(beside, self.dated(shown(now), g.app), beside.own_bytes())),
             taken: Some(taken.name),
             ..Default::default()
         };
@@ -1305,6 +1333,9 @@ mod tests {
         assert_eq!(of(parts(1002, "28")).unwrap(), (Way::Lay, Some(eight())));
         let (how, other) = of(parts(1002, "25")).unwrap();
         assert_eq!((how, other.unwrap().id.as_str()), (Way::Lay, ""));
+        // or a branch's, though the game never had it here
+        let (how, beta) = of(parts(1002, "212")).unwrap();
+        assert_eq!((how, beta.unwrap().id.as_str()), (Way::Lay, "12"));
         assert_eq!(of(parts(1002, "29")).unwrap().0, Way::There);
         assert!(of(parts(7, "1")).is_err());
         // one that's kept is taken, whichever way it's named

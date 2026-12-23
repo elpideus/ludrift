@@ -106,14 +106,29 @@ fn is_folder(f: &Path) -> bool {
     std::fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
 }
 
-/// Deletes what was downloaded, once it's used.
+/// Deletes what was downloaded, once it's used, with Steam's record of which pieces are there.
 pub fn clean(root: &Path, app: u64, depot: u64) {
-    while let Some(f) = folder(root, app, depot) {
-        if std::fs::remove_dir_all(&f).is_err() {
-            return;
+    for all in left(root, app) {
+        let of = all.join(format!("depot_{depot}"));
+        if is_folder(&of) && std::fs::remove_dir_all(&of).is_err() {
+            continue;
         }
         // the app's folder, when that was all in it
-        let _ = f.parent().map(std::fs::remove_dir);
+        let _ = std::fs::remove_file(state(&all, app, depot));
+        let _ = std::fs::remove_dir(&all);
+    }
+}
+
+/// Steam's record of a depot's pieces it has. It believes that record, not the files: without them
+/// it says it's done and downloads nothing.
+fn state(all: &Path, app: u64, depot: u64) -> PathBuf {
+    all.join(format!("state_{app}_{depot}.patch"))
+}
+
+/// Has Steam look again at which files of a depot are there.
+pub fn forget(root: &Path, app: u64, depot: u64) {
+    for all in left(root, app) {
+        let _ = std::fs::remove_file(state(&all, app, depot));
     }
 }
 
@@ -125,6 +140,11 @@ pub fn download(
     w: &Wanted,
     progress: &Progress,
 ) -> Result<PathBuf, String> {
+    // a record whose files are gone (a download by hand, cleaned up by hand)
+    let any = |f: PathBuf| std::fs::read_dir(f).is_ok_and(|mut d| d.next().is_some());
+    if !folder(root, app, w.depot).is_some_and(any) {
+        forget(root, app, w.depot);
+    }
     let console = Log::now(root.join("logs/console_log.txt"));
     let content = Log::now(root.join("logs/content_log.txt"));
     bridge(private, &["console", &w.command(app)])?;
@@ -289,8 +309,15 @@ mod tests {
         assert_eq!(folder(d.path(), 1, 2), None);
         std::fs::create_dir_all(at.join("Data")).unwrap();
         std::fs::write(at.join("Data/A.pak"), "x").unwrap();
+        // Steam's record of its pieces stays beside it
+        std::fs::write(at.with_file_name("state_1_2.patch"), "x").unwrap();
         assert_eq!(folder(d.path(), 1, 2), Some(at.clone()));
         assert_eq!(file(&at, "data/a.pak"), at.join("Data/A.pak"));
+        // another depot's record stays when one is looked at again
+        let other = at.with_file_name("state_1_3.patch");
+        std::fs::write(&other, "x").unwrap();
+        forget(d.path(), 1, 3);
+        assert!(!other.exists() && at.with_file_name("state_1_2.patch").exists());
         clean(d.path(), 1, 2);
         assert_eq!(folder(d.path(), 1, 2), None);
         assert!(d.path().join("steamrt64/steamapps/content").is_dir());

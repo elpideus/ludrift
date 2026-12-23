@@ -11,6 +11,7 @@ mod depots;
 mod details;
 mod dlc;
 mod end;
+mod feed;
 pub mod hidden;
 pub mod instance;
 pub mod libraries;

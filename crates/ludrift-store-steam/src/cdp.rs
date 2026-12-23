@@ -7,8 +7,10 @@
 //! port exists nowhere else. These calls run in Ludrift's bridge program, inside that network.
 
 use serde_json::{Value, json};
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tungstenite::protocol::WebSocketConfig;
 
 pub const PORT: u16 = 8080;
 const FLAG: &str = ".cef-enable-remote-debugging";
@@ -60,6 +62,28 @@ fn shared_context_first(mut pages: Vec<(String, String, String)>) -> Vec<(String
     pages
 }
 
+/// How long Steam may take to accept a connection.
+const ACCEPTS: Duration = Duration::from_secs(10);
+
+type Socket = tungstenite::WebSocket<TcpStream>;
+
+/// Connects to one of Steam's pages. Steam that just died can still take a connection (a program it
+/// started holds its port) and then never says a word: `accepts` is all it gets.
+fn connect(page: &str, config: WebSocketConfig, accepts: Duration) -> Result<Socket, String> {
+    let host = page.strip_prefix("ws://").and_then(|p| p.split('/').next());
+    let at: Option<SocketAddr> = host.and_then(|h| h.parse().ok());
+    let at = at.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], PORT)));
+    let failed = |e: String| format!("Steam's interface: {e}");
+    let stream = TcpStream::connect_timeout(&at, accepts).map_err(|e| failed(e.to_string()))?;
+    stream
+        .set_read_timeout(Some(accepts))
+        .and_then(|()| stream.set_write_timeout(Some(accepts)))
+        .map_err(|e| failed(e.to_string()))?;
+    tungstenite::client::client_with_config(page, stream, Some(config))
+        .map(|(ws, _)| ws)
+        .map_err(|e| failed(e.to_string()))
+}
+
 /// Runs JavaScript in one of Steam's pages and gives its result (promises are awaited, up to two
 /// minutes: an install waits for Steam's installer).
 pub fn eval(page: &str, expression: &str) -> Result<Value, String> {
@@ -68,10 +92,8 @@ pub fn eval(page: &str, expression: &str) -> Result<Value, String> {
 
 fn eval_within(page: &str, expression: &str, limit: Duration) -> Result<Value, String> {
     use tungstenite::Message;
-    let (mut ws, _) = tungstenite::connect(page).map_err(|e| format!("Steam's interface: {e}"))?;
-    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
-        let _ = s.set_read_timeout(Some(limit));
-    }
+    let mut ws = connect(page, WebSocketConfig::default(), ACCEPTS)?;
+    let _ = ws.get_ref().set_read_timeout(Some(limit));
     let request = json!({
         "id": 1,
         "method": "Runtime.evaluate",
@@ -96,21 +118,18 @@ fn eval_within(page: &str, expression: &str, limit: Duration) -> Result<Value, S
 
 /// One debugging session with a Steam page, for calls that build on each other.
 struct Session {
-    ws: tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    ws: Socket,
     id: u64,
 }
 
 impl Session {
     fn open(page: &str, limit: Duration) -> Result<Session, String> {
         // a module's variables come as one large answer
-        let config = tungstenite::protocol::WebSocketConfig::default()
+        let config = WebSocketConfig::default()
             .max_message_size(Some(512 << 20))
             .max_frame_size(Some(512 << 20));
-        let (ws, _) = tungstenite::client::connect_with_config(page, Some(config), 3)
-            .map_err(|e| format!("Steam's interface: {e}"))?;
-        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
-            let _ = s.set_read_timeout(Some(limit));
-        }
+        let ws = connect(page, config, ACCEPTS)?;
+        let _ = ws.get_ref().set_read_timeout(Some(limit));
         Ok(Session { ws, id: 0 })
     }
 
@@ -871,6 +890,16 @@ fn check_app(app: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steam_that_takes_a_connection_and_says_nothing_is_given_up() {
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let page = format!("ws://{}/devtools/page/1", mute.local_addr().unwrap());
+        let began = Instant::now();
+        let limit = Duration::from_millis(200);
+        assert!(connect(&page, WebSocketConfig::default(), limit).is_err());
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn steams_shared_context_is_asked_first() {

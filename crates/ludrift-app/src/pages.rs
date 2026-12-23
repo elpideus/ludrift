@@ -316,7 +316,7 @@ fn library_column(
 
 /// No games to show yet, but some may come: the library is being read, or it is the first start and
 /// the stores haven't answered.
-fn awaited(l: &Library) -> bool {
+pub(crate) fn awaited(l: &Library) -> bool {
     l.loading || (l.error.is_none() && l.games.is_empty() && l.checking > 0)
 }
 

@@ -4,18 +4,19 @@
 
 use crate::controls::{self, Off as _};
 use crate::data;
+use crate::fade;
 use crate::i18n::{t, tf};
 use crate::jobs::Trace;
 use crate::panels::modal;
 use crate::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -343,8 +344,13 @@ impl Add {
     }
 }
 
-/// The folder a download goes in, with a button to change it.
-fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<> {
+/// The folder a download goes in, with a button to change it. `asking`: which one isn't told yet.
+fn folder_line(folder: Option<&Path>, asking: bool, change: Button) -> impl IntoElement + use<> {
+    let shown = (!asking).then(|| {
+        controls::line("folder", folder.map(short).unwrap_or_else(|| "…".into()))
+            .path()
+            .into_any_element()
+    });
     div()
         .flex()
         .items_center()
@@ -357,11 +363,9 @@ fn folder_line(folder: Option<&Path>, change: Button) -> impl IntoElement + use<
                 .child(t("downloads-folder")),
         )
         .child(
-            div()
+            fade::swap("folder-answer", shown, || fade::lines(&[0.5]))
                 .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(folder.map(short).unwrap_or_else(|| "…".into())),
+                .min_w_0(),
         )
         .child(change.ghost().small().label(t("downloads-change")))
 }
@@ -395,6 +399,7 @@ impl Render for Add {
                 Input::new(&self.link).into_any_element(),
                 folder_line(
                     self.folder.as_deref(),
+                    self.folder.is_none() && self.error.is_none(),
                     controls::button("add-folder").on_click(cx.listener(|_, _, _, cx| {
                         pick(
                             false,
@@ -655,14 +660,9 @@ impl Render for Installers {
                 .child(t("downloads-installers-about"))
                 .into_any_element(),
         ];
-        match &self.list {
-            None if self.error.is_none() => body.push(
-                div()
-                    .text_sm()
-                    .child(t("downloads-asking-gog"))
-                    .into_any_element(),
-            ),
-            Some(l) if l.is_empty() => body.push(
+        let answer = match &self.list {
+            None => None,
+            Some(l) if l.is_empty() => Some(
                 div()
                     .text_sm()
                     .child(t("downloads-no-installers"))
@@ -713,35 +713,40 @@ impl Render for Installers {
                             .into_any_element(),
                     );
                 }
-                body.push(
-                    div()
-                        .id("installers-list")
-                        .max_h(px(320.))
-                        .overflow_y_scrollbar()
-                        .child(div().flex().flex_col().gap_2().pr_3().children(rows))
-                        .into_any_element(),
-                );
-                body.push(
-                    folder_line(
-                        Some(&self.folder),
-                        controls::button("installers-folder").on_click(cx.listener(
-                            |_, _, _, cx| {
-                                pick(
-                                    false,
-                                    t("downloads-here"),
-                                    cx,
-                                    |this: &mut Installers, r, _| match r {
-                                        Ok(p) => this.folder = p,
-                                        Err(e) => this.error = Some(e),
-                                    },
-                                )
+                let rows = div()
+                    .id("installers-list")
+                    .max_h(px(320.))
+                    .overflow_y_scrollbar()
+                    .child(div().flex().flex_col().gap_2().pr_3().children(rows));
+                let folder = folder_line(
+                    Some(&self.folder),
+                    false,
+                    controls::button("installers-folder").on_click(cx.listener(|_, _, _, cx| {
+                        pick(
+                            false,
+                            t("downloads-here"),
+                            cx,
+                            |this: &mut Installers, r, _| match r {
+                                Ok(p) => this.folder = p,
+                                Err(e) => this.error = Some(e),
                             },
-                        )),
-                    )
-                    .into_any_element(),
+                        )
+                    })),
                 );
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(rows)
+                        .child(folder)
+                        .into_any_element(),
+                )
             }
-            None => {}
+        };
+        // (nothing is to come once asking went wrong)
+        if answer.is_some() || self.error.is_none() {
+            body.push(fade::swap("installers-answer", answer, installers_shape).into_any_element());
         }
         body.extend(error_line(self.error.as_ref()));
         modal(
@@ -777,12 +782,48 @@ impl Render for Installers {
     }
 }
 
+/// The installers to come: a few of them, each with its box, name and size, then the folder.
+fn installers_shape() -> AnyElement {
+    let row = |wide: f32| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(18.))
+            .child(fade::bone().size(px(16.)).flex_none().rounded_sm())
+            .child(fade::bone().h(px(11.)).w(relative(wide)).rounded_sm())
+            .child(div().flex_1())
+            .child(fade::bone().h(px(11.)).w(px(48.)).rounded_sm())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children([0.45, 0.35, 0.5].map(row)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(24.))
+                .child(fade::bone().h(px(11.)).w(relative(0.5)).rounded_sm()),
+        )
+        .into_any_element()
+}
+
 // ---- the settings ----
 
 /// The Downloads section of Ludrift's settings.
 pub struct DownloadSettings {
     engine: Arc<Engine>,
     chosen: Option<Chosen>,
+    /// They couldn't be read: nothing is to come.
+    unread: bool,
     error: Option<String>,
 }
 
@@ -836,11 +877,15 @@ impl DownloadSettings {
             "downloads.settings",
             Value::Null,
             cx,
-            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| this.chosen = r.ok(),
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
+                Ok(c) => this.chosen = Some(c),
+                Err(_) => this.unread = true,
+            },
         );
         DownloadSettings {
             engine,
             chosen: None,
+            unread: false,
             error: None,
         }
     }
@@ -924,7 +969,8 @@ impl Render for DownloadSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = crate::help::rows();
         let Some(c) = self.chosen.clone() else {
-            return list;
+            let nothing = self.unread.then(|| list.into_any_element());
+            return fade::swap("download-settings", nothing, settings_shape);
         };
         let this = cx.entity().downgrade();
         let choose = move |key: &'static str, value: Value| {
@@ -937,7 +983,8 @@ impl Render for DownloadSettings {
         let limit = limit_words(c.limit);
         let hours = c.hours.clone().unwrap_or_default();
         let hours_shown = hours_words(&hours);
-        list.children(error_note(self.error.as_ref()))
+        let rows = list
+            .children(error_note(self.error.as_ref()))
             .when(!c.has_aria2, |d| {
                 d.child(crate::help::note(
                     t("downloads-links-need-aria2"),
@@ -977,8 +1024,7 @@ impl Render for DownloadSettings {
                         .dropdown_menu(move |mut menu, _, _| {
                             for value in HOURS {
                                 menu = menu.item(
-                                    PopupMenuItem::new(hours_words(value))
-                                        .checked(value == hours)
+                                    controls::menu_choice(hours_words(value), value == hours)
                                         .on_click(choose("hours", value.into())),
                                 );
                             }
@@ -999,8 +1045,7 @@ impl Render for DownloadSettings {
                         .dropdown_menu(move |mut menu, _, _| {
                             for value in LIMITS {
                                 menu = menu.item(
-                                    PopupMenuItem::new(limit_words(value))
-                                        .checked(value == now)
+                                    controls::menu_choice(limit_words(value), value == now)
                                         .on_click(choose("limit", value.into())),
                                 );
                             }
@@ -1021,8 +1066,41 @@ impl Render for DownloadSettings {
                 controls::switch("downloads-seed").checked(c.seed).on_click(
                     cx.listener(|this, on: &bool, _, cx| this.set(json!({ "seed": on }), cx)),
                 ),
-            ))
+            ));
+        fade::swap(
+            "download-settings",
+            Some(rows.into_any_element()),
+            settings_shape,
+        )
     }
+}
+
+/// The settings to come: a row for each, the folder's with its line under the name.
+fn settings_shape() -> AnyElement {
+    crate::help::rows()
+        .children([true, false, false, false, false].map(|under| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(px(if under { 61. } else { 48. }))
+                .px_3()
+                .border_t_1()
+                .border_color(theme::edge())
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(fade::bone().h(px(11.)).w(px(96.)).rounded_sm())
+                        .when(under, |d| {
+                            d.child(fade::bone().h(px(9.)).w(px(130.)).rounded_sm())
+                        }),
+                )
+                .child(fade::bone().h(px(24.)).w(px(72.)))
+        }))
+        .into_any_element()
 }
 
 #[cfg(test)]

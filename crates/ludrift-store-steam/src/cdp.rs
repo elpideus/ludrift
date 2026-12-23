@@ -373,19 +373,29 @@ pub fn install(
     check_app(app)?;
     find_parts(page)?;
     wait_online(page, Duration::from_secs(90))?;
+    match eval(page, &install_script(app, folder, accepted)?)?.as_str() {
+        Some("ok") => Ok(()),
+        Some(why) => Err(format!("Steam's installer: {why}")),
+        None => Err("Steam's installer gave no answer.".into()),
+    }
+}
+
+/// What [`install`] has Steam's interface do: `ok`, or why not.
+fn install_script(app: u64, folder: &str, accepted: &[(String, String)]) -> Result<String, String> {
     // as JSON: nothing else gets into the call
     let folder = serde_json::to_string(folder).map_err(|e| e.to_string())?;
     let accepted = serde_json::to_string(accepted).map_err(|e| e.to_string())?;
-    let js = format!(
+    Ok(format!(
         r#"(async()=>{{
 {FIND_MANAGER}
+{LICENSES}
 if(typeof mgr.BShowDiskSettingsForInstall!=='function'||typeof mgr.GetEulaWorkflow!=='function') return 'Steam changed: no silent install';
 const I=SteamClient.Installs, F=SteamClient.InstallFolder;
 // the licenses the user accepted in Ludrift, recorded with Steam's own ids and versions
 const accepted={accepted};
 const number=v=>parseInt(v,10)||0;
 const licenses=async()=>{{
-  let list; try{{ list=await SteamClient.Apps.LoadEula({app})||[]; }}catch(e){{ return 'LoadEula: '+e; }}
+  let list; try{{ list=await toAccept({app}); }}catch(e){{ return 'its licenses: '+told(e); }}
   for(const e of list){{
     if(!accepted.some(([id,v])=>id===e.id&&number(v)===number(e.version)))
       return 'asks for a license Ludrift did not show ('+(e.name||e.id)+')';
@@ -420,7 +430,7 @@ mgr.GetEulaWorkflow=function(){{
 }};
 const undo=()=>{{ mgr.BShowDiskSettingsForInstall=ask; mgr.GetEulaWorkflow=workflow; }};
 // "0": this PC (Steam's local client id)
-const start=()=>{{ try{{ mgr.InstallApp({app},"0"); return ''; }}catch(e){{ return 'InstallApp: '+e; }} }};
+const start=()=>{{ try{{ mgr.InstallApp({app},"0"); return ''; }}catch(e){{ return 'InstallApp: '+told(e); }} }};
 err=start(); if(err){{ undo(); return err; }}
 let seen=false, inConfig=0, retries=0, licensed=false;
 const asks={{4:'a product key',6:'a password',11:'another disc',12:'a product key',13:'a sign-up'}};
@@ -456,13 +466,17 @@ for(let i=0;i<200;i++){{
 const s=await I.GetInstallManagerInfo();
 return done(seen?'ok':'no answer (state '+s.eInstallState+')');
 }})()"#
-    );
-    match eval(page, &js)?.as_str() {
-        Some("ok") => Ok(()),
-        Some(why) => Err(format!("Steam's installer: {why}")),
-        None => Err("Steam's installer gave no answer.".into()),
-    }
+    ))
 }
+
+/// `toAccept(app)`: the licenses a game still asks to accept. For one with none, or none left, Steam
+/// answers with an error (`{result: 42, message: "No eula for app"}`, EResult NoMatch): an empty list.
+/// `told(e)`: what an error of Steam's says, which is an object.
+const LICENSES: &str = r#"const told=e=>e&&typeof e==='object'?String(e.message||('error '+(e.result??'unknown'))):String(e);
+const toAccept=async app=>{
+  try{ return await SteamClient.Apps.LoadEula(app)||[]; }
+  catch(e){ if(e&&(e.result===42||/^no eula/i.test(e.message||''))) return []; throw e; }
+};"#;
 
 /// The JavaScript that finds Steam's interface manager for installs and launches into `mgr`: kept
 /// on the page by [`find_parts`], or (Steam before December 2026) in the interface's webpack
@@ -507,6 +521,7 @@ pub fn play(
     let js = format!(
         r#"(async()=>{{
 {FIND_MANAGER}
+{LICENSES}
 if(typeof mgr.BShouldHandleGameActions!=='function') return 'Steam changed: no silent launch';
 // signed in first (its cloud saves): a little while, else it starts offline as Steam would
 for(let i=0;i<60;i++){{
@@ -516,7 +531,7 @@ for(let i=0;i<60;i++){{
 // the licenses the user accepted in Ludrift
 const accepted={accepted}, number=v=>parseInt(v,10)||0;
 if(accepted.length) try{{
-  for(const e of await SteamClient.Apps.LoadEula({app})||[])
+  for(const e of await toAccept({app}))
     if(accepted.some(([id,v])=>id===e.id&&number(v)===number(e.version))) await SteamClient.Apps.MarkEulaAccepted({app},e.id,e.version);
 }}catch(e){{}}
 // this Steam's interface leaves launches to Ludrift (in its memory only, for this run of Steam)
@@ -772,6 +787,70 @@ mod tests {
             ),
         ];
         assert_eq!(shared_context_first(list)[0].0, "SharedJSContext");
+    }
+
+    /// Runs the install script in Node.js, on a Steam of its own whose `LoadEula` is `licenses`.
+    /// Gives its answer, and what it did.
+    fn install_on(licenses: &str, accepted: &[(&str, &str)]) -> (String, String) {
+        let accepted: Vec<_> = accepted
+            .iter()
+            .map(|(id, v)| (id.to_string(), v.to_string()))
+            .collect();
+        let script = install_script(268910, "/games", &accepted).unwrap();
+        let steam = format!(
+            r#"let state=0; const did=[];
+const folder={{strFolderPath:'/games',bIsDefaultFolder:true,nFolderIndex:0}};
+globalThis.window={{__ludriftParts:{{manager:{{
+  InstallApp(app){{ did.push('install '+app); state=14; }}, OnShowInstallWizard(){{}},
+  BShowDiskSettingsForInstall(){{ return true; }}, GetEulaWorkflow(){{ return null; }} }}}}}};
+globalThis.SteamClient={{
+  Apps:{{ LoadEula:async()=>{{ {licenses} }}, MarkEulaAccepted:async(app,id,v)=>did.push('accept '+id+' '+v) }},
+  InstallFolder:{{ GetInstallFolders:async()=>[folder] }},
+  Installs:{{ GetInstallManagerInfo:async()=>({{eInstallState:state,currentAppID:268910}}) }} }};
+{script}.then(r=>console.log(r+'\n'+did.join(', ')));"#
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &steam])
+            .output()
+            .expect("Node.js runs Steam's side of this test");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let (answer, did) = said
+            .split_once('\n')
+            .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (answer.to_string(), did.trim().to_string())
+    }
+
+    #[test]
+    fn a_game_with_no_license_left_to_accept_installs() {
+        let installed = |did: &str| ("ok".to_string(), did.to_string());
+        // as Steam says it, for a game without one and for one accepted before
+        let none = "throw {result:42,message:'No eula for app'}";
+        let license = [("268910_eula_0", "3")];
+        assert_eq!(install_on(none, &[]), installed("install 268910"));
+        assert_eq!(install_on(none, &license), installed("install 268910"));
+        assert_eq!(install_on("return []", &[]), installed("install 268910"));
+        let asks = "return [{id:'268910_eula_0',name:'Terms',version:3}]";
+        assert_eq!(
+            install_on(asks, &license),
+            installed("accept 268910_eula_0 3, install 268910")
+        );
+    }
+
+    #[test]
+    fn a_license_problem_is_told_in_words() {
+        let stopped = |why: &str| (why.to_string(), String::new());
+        assert_eq!(
+            install_on("return [{id:'268910_eula_0',name:'Terms',version:4}]", &[]),
+            stopped("asks for a license Ludrift did not show (Terms)")
+        );
+        assert_eq!(
+            install_on("throw {result:3,message:'No connection'}", &[]),
+            stopped("its licenses: No connection")
+        );
+        assert_eq!(
+            install_on("throw {result:16}", &[]),
+            stopped("its licenses: error 16")
+        );
     }
 
     #[test]

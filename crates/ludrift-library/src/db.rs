@@ -140,7 +140,16 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     // WAL: the window, the terminal and play-session trackers use the library at the same time
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    // (a new library becomes one once; SQLite doesn't wait for that by itself)
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while let Err(e) = conn.pragma_update(None, "journal_mode", "WAL") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy)
+            || std::time::Instant::now() > until
+        {
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     conn.pragma_update(None, "foreign_keys", true)?;
     // a change waits for its turn from its start: one that reads first and then writes would fail at
     // once when another program wrote in between

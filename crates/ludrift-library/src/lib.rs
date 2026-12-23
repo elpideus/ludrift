@@ -23,6 +23,7 @@ pub mod prefix;
 pub mod queries;
 pub mod report;
 pub mod runs;
+pub mod shared;
 pub mod sync;
 pub mod umu;
 pub mod ways;
@@ -773,13 +774,20 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "prefix.delete",
-            "Deletes a game's Wine prefix, and the saves kept in it (Ludrift's prefixes only).",
+            "Deletes a game's Wine prefix, and the saves kept in it (Ludrift's prefixes only; one another game uses too stays).",
             Safety::NeverForAi,
             |_, g: GameRef| {
-                let info = with_game(&g.game, queries::info)?;
-                let path = prefix::delete(&info).map_err(failed)?;
+                let path = with_game(&g.game, |conn, id| {
+                    prefix::delete(conn, &queries::info(conn, id)?)
+                })?;
                 Ok(serde_json::json!({ "deleted": path }))
             },
+        ));
+        r.action(action(
+            "prefix.rest",
+            "What uninstalling or removing a game would leave: its prefix, its size without the game, and the other games that use it (null: nothing).",
+            Safety::Reads,
+            |_, g: GameRef| with_game(&g.game, shared::rest),
         ));
         r.action(action(
             "art.fetch",

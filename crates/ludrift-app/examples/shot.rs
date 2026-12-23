@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [updates] [pretend] [choosing|moving|linked] [checking] [speeds]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [managing] [adding] [installers] [failed] [updates] [pretend] [choosing|moving|linked|uninstalling [shared]] [checking] [speeds]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -79,6 +79,10 @@ fn main() {
         choosing: has("choosing"),
         moving: has("moving"),
         linked: has("linked"),
+        uninstalling: match (has("uninstalling"), has("shared")) {
+            (true, shared) => Some(if shared { "Tidewater" } else { "" }),
+            _ => None,
+        },
         checking: has("checking"),
         speeds: has("speeds"),
         kept: true,

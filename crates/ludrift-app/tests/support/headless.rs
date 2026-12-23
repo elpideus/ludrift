@@ -60,6 +60,9 @@ pub struct View {
     pub moving: bool,
     /// A link asks to start the selected game.
     pub linked: bool,
+    /// "Uninstall?" is asked for the selected pretend game, which leaves 3 GB: its prefix alone, or
+    /// one this other game uses too.
+    pub uninstalling: Option<&'static str>,
     /// The Store page, comparing prices for this game (uses the network).
     pub compare: Option<&'static str>,
     /// The window's size (logical pixels); (0, 0): Ludrift's own first size.
@@ -395,6 +398,26 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     places,
                     size: view.moving.then_some(4_044_947_883),
                 });
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if let Some(other) = view.uninstalling {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let id = l.selected.unwrap_or(1);
+                l.confirm_uninstall = Some(id);
+                l.rest = Some((
+                    id,
+                    ludrift_app::data::Rest {
+                        size_bytes: 3 << 30,
+                        shared_with: (!other.is_empty())
+                            .then(|| other.into())
+                            .into_iter()
+                            .collect(),
+                    },
+                ));
                 cx.notify();
             })
         });

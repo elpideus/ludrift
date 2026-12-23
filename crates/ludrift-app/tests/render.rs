@@ -742,6 +742,33 @@ fn a_link_asks_before_it_starts_a_game() {
 }
 
 #[test]
+fn uninstall_offers_the_prefix_unless_another_game_uses_it() {
+    let draw = |other, click| {
+        draw(View {
+            empty: true,
+            pretend: true,
+            uninstalling: Some(other),
+            then_click: click,
+            ..View::default()
+        })
+    };
+    let (w, h) = WINDOW_SIZE;
+    // the checkbox: at the question's left, a little under the window's middle
+    let spot = Some((w / 2. - 182., h / 2. + 14.));
+    let (Ok(off), Ok(on), Ok(shared), Ok(still)) = (
+        draw("", None),
+        draw("", spot),
+        draw("Tidewater", None),
+        draw("Tidewater", spot),
+    ) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert!(off != on, "the checkbox can be turned on");
+    assert!(shared == still, "a shared prefix has none");
+}
+
+#[test]
 fn downloads_show_and_can_be_added() {
     let draw = |links, adding| {
         draw(View {

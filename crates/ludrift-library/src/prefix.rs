@@ -120,15 +120,33 @@ pub fn command(
     Ok(cmd)
 }
 
-/// Deletes a game's prefix (and with it, saves kept there).
-pub fn delete(info: &GameInfo) -> Result<PathBuf, String> {
-    let p = locate(info);
-    own(&p)?;
-    if !p.exists {
-        return Err(format!("{} has no prefix.", p.game));
+/// Deletes a game's prefix (and with it, saves kept there). Not one another game uses too.
+pub fn delete(conn: &rusqlite::Connection, info: &GameInfo) -> Result<PathBuf, String> {
+    let name = &info.summary.name;
+    // Ludrift's own, also when a Steam copy is installed beside
+    if info.copies.iter().all(|c| c.store == "steam") {
+        own(&locate(info))?;
     }
-    std::fs::remove_dir_all(&p.path).map_err(|e| format!("{}: {e}", p.path.display()))?;
-    Ok(p.path)
+    let path = umu::prefix_dir(name);
+    if !path.is_dir() {
+        return Err(format!("{name} has no prefix."));
+    }
+    not_running(info)?;
+    crate::care::busy(info.summary.id, name)?;
+    let others = crate::shared::others(conn, info.summary.id, &path)?;
+    if !others.is_empty() {
+        return Err(format!(
+            "{name}'s prefix stays: {} uses it too.",
+            others.join(", ")
+        ));
+    }
+    if !crate::runs::marked(&format!("WINEPREFIX={}", path.display())).is_empty() {
+        return Err(format!(
+            "{name}'s prefix stays: a program is still running in it."
+        ));
+    }
+    std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }
 
 // ------------------------------------------------------------------------------------------ backups

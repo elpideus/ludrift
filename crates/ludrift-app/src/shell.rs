@@ -16,6 +16,7 @@ use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
 use crate::{downloads_view, float, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -909,6 +910,12 @@ impl Shell {
             .map(|g| g.name.clone())
             .unwrap_or_else(|| t("shell-this-game").into());
         let left = library.leftovers.get(&id).cloned().flatten();
+        let rest = library
+            .rest
+            .clone()
+            .filter(|(of, _)| *of == id && matches!(ask, Ask::Uninstall | Ask::Remove))
+            .map(|(_, r)| r);
+        let rest_goes = library.rest_goes;
         let (title, text, yes) = match ask {
             Ask::Stop => (
                 tf("shell-stop-title", &[("game", name.into())]),
@@ -1009,6 +1016,33 @@ impl Shell {
                         .shadow_lg()
                         .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
                         .child(div().text_sm().text_color(theme::text_dim()).child(text))
+                        .children(rest.map(|r| {
+                            let dim = |text: String| {
+                                div().text_sm().text_color(theme::text_dim()).child(text)
+                            };
+                            if !r.shared_with.is_empty() {
+                                let games = r.shared_with.join(", ");
+                                return dim(tf("shell-prefix-shared", &[("games", games.into())]));
+                            }
+                            let size = crate::data::size(r.size_bytes);
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    Checkbox::new("confirm-prefix")
+                                        .label(tf("shell-delete-prefix", &[("size", size.into())]))
+                                        .checked(rest_goes)
+                                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                            let on = *on;
+                                            this.library.update(cx, |l, cx| {
+                                                l.rest_goes = on;
+                                                cx.notify();
+                                            });
+                                        })),
+                                )
+                                .child(dim(t("shell-delete-prefix-text").to_string()).pl_6())
+                        }))
                         .child(
                             div()
                                 .flex()

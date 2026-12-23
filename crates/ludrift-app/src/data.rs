@@ -255,6 +255,10 @@ pub struct Library {
     pub confirm_start: Option<i64>,
     /// "Remove this game?" is asked for one of your own.
     pub confirm_remove: Option<i64>,
+    /// What the game asked about would leave (`prefix.rest`), once it's known.
+    pub rest: Option<(i64, Rest)>,
+    /// Its prefix goes too.
+    pub rest_goes: bool,
     /// The games in the desktop's application menu; none when this Ludrift can't put any there.
     pub menu: Option<Menu>,
     /// Ludrift's libraries: the main folder and those on other drives.
@@ -436,6 +440,8 @@ impl Library {
             choice: None,
             confirm_start: None,
             confirm_remove: None,
+            rest: None,
+            rest_goes: false,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -578,6 +584,8 @@ impl Library {
             choice: None,
             confirm_start: None,
             confirm_remove: None,
+            rest: None,
+            rest_goes: false,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -1243,6 +1251,20 @@ impl Library {
 
     /// Takes one of your own games out of the library.
     pub fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
+        // the prefix first: once the game is gone, nothing tells whose it was
+        if std::mem::take(&mut self.rest_goes) {
+            let game = serde_json::json!({ "game": format!("#{id}") });
+            self.call(
+                "prefix.delete",
+                game,
+                cx,
+                move |this, result: Result<Value, String>, cx| match result {
+                    Ok(_) => this.remove(id, cx),
+                    Err(e) => this.notice = Some(e),
+                },
+            );
+            return;
+        }
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
             "game.remove",
@@ -1527,8 +1549,60 @@ impl Library {
         );
     }
 
-    /// Asks the game's store to uninstall it (the store asks to confirm).
+    /// Looks up what uninstalling or removing a game would leave, for the question about it.
+    pub fn ask_rest(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.rest = None;
+        self.rest_goes = false;
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "prefix.rest",
+            game,
+            cx,
+            move |this, result: Result<Option<Rest>, String>, _| {
+                if this.confirm_uninstall == Some(id) || this.confirm_remove == Some(id) {
+                    this.rest = result.ok().flatten().map(|r| (id, r));
+                }
+            },
+        );
+    }
+
+    /// Asks the game's store to uninstall it (the store asks to confirm). Its prefix goes after it
+    /// when that was picked.
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.rest_goes) {
+            self.notice = None;
+            self.play.working(id, Some("uninstall"));
+            let game = serde_json::json!({ "game": format!("#{id}") });
+            let prefix = game.clone();
+            self.call(
+                "game.uninstall",
+                game,
+                cx,
+                move |this, result: Result<Value, String>, cx| {
+                    if let Err(e) = result {
+                        this.play.working(id, None);
+                        this.notice = Some(e);
+                        this.reload(false, cx);
+                        return;
+                    }
+                    this.call(
+                        "prefix.delete",
+                        prefix,
+                        cx,
+                        move |this, result: Result<Value, String>, cx| {
+                            this.play.working(id, None);
+                            this.notice = Some(match result {
+                                Ok(_) => t("data-uninstalled").into(),
+                                Err(e) => e,
+                            });
+                            this.leftovers.remove(&id);
+                            this.reload(false, cx);
+                        },
+                    );
+                },
+            );
+            return;
+        }
         self.work(id, "game.uninstall", "uninstall", "data-uninstalled", cx);
     }
 
@@ -1837,6 +1911,13 @@ pub struct Leftover {
     pub store: String,
     pub folder: String,
     pub bytes: u64,
+}
+
+/// What uninstalling or removing a game would leave (`prefix.rest`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Rest {
+    pub size_bytes: u64,
+    pub shared_with: Vec<String>,
 }
 
 /// Bytes as people say them: "1.4 GB".

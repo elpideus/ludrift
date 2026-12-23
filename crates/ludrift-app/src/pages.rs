@@ -1626,6 +1626,7 @@ fn more_menu(
                             library
                                 .update(cx, |l, cx| {
                                     l.confirm_remove = Some(id);
+                                    l.ask_rest(id, cx);
                                     cx.notify();
                                 })
                                 .ok();
@@ -1642,6 +1643,7 @@ fn more_menu(
                             library
                                 .update(cx, |l, cx| {
                                     l.confirm_uninstall = Some(id);
+                                    l.ask_rest(id, cx);
                                     cx.notify();
                                 })
                                 .ok();

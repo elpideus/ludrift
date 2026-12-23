@@ -2,6 +2,11 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Uninstall and Remove can delete a game's Windows folder too**, with the saves in it: a checkbox, off,
+  tells how much it takes. One that another game uses always stays.
+
 ## 0.3.0 - 2026-12-23
 
 - **Settings, a game's settings, Downloads, Alerts and Stats open in a window in the middle of Ludrift.**

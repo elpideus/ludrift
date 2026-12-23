@@ -424,7 +424,7 @@ fn run(
     }
 }
 
-fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), String> {
+pub(crate) fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String, Copy), String> {
     let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
     let info = queries::info(&conn, game)?;
     let name = info.summary.name.clone();

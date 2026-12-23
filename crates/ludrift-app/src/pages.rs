@@ -2770,8 +2770,8 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                     .border_1()
                     .border_color(theme::edge())
                     .shadow_lg()
-                    // a click inside keeps it open
                     .cursor_default()
+                    // a click inside keeps it open
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()

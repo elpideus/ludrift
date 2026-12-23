@@ -886,8 +886,8 @@ impl Shell {
                         .border_1()
                         .border_color(theme::edge())
                         .shadow_lg()
-                        // clicks inside the palette don't close it
                         .cursor_default()
+                        // clicks inside the palette don't close it
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(command),
                 )

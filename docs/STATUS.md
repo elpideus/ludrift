@@ -287,7 +287,8 @@
   mind. What starts it is found from the shortcuts it made, its name and its files; with several,
   Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its
   folder goes, and its prefix when it was made for it. Uninstall deletes the folder the installer
-  filled; the prefix, with its saves, stays, and Install brings the game back from the same file. A new
+  filled; the prefix, with its saves, stays, and Install brings the game back from the same file, unless
+  the question's box took your copy out of the library. Install takes a store's copy before it. A new
   Windows folder keeps a game that lives in the old one. Its size is measured again each time it was
   played, as many update themselves; a program added as it is has none, as there may be more than the
   game beside it.

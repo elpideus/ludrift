@@ -742,6 +742,24 @@ fn a_link_asks_before_it_starts_a_game() {
 }
 
 #[test]
+fn uninstalling_your_own_game_offers_to_drop_it_from_the_library() {
+    let draw = |own| {
+        draw(View {
+            empty: true,
+            pretend: true,
+            uninstalling: Some(""),
+            own,
+            ..View::default()
+        })
+    };
+    let (Ok(store), Ok(own)) = (draw(false), draw(true)) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert!(store != own, "only your own games have the box");
+}
+
+#[test]
 fn uninstall_offers_the_prefix_unless_another_game_uses_it() {
     let draw = |other, click| {
         draw(View {

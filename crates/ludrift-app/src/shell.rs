@@ -925,6 +925,13 @@ impl Shell {
             .filter(|(of, _)| *of == id && matches!(ask, Ask::Uninstall | Ask::Remove))
             .map(|(_, r)| r);
         let rest_goes = library.rest_goes;
+        let entry_goes = library.entry_goes;
+        // only for your own games
+        let own = ask == Ask::Uninstall
+            && library
+                .info
+                .as_ref()
+                .is_some_and(|i| i.game.id == id && i.uninstalls_own());
         let (title, text, yes) = match ask {
             Ask::Stop => (
                 tf("shell-stop-title", &[("game", name.into())]),
@@ -1052,6 +1059,20 @@ impl Shell {
                                 )
                                 .child(dim(t("shell-delete-prefix-text").to_string()).pl_6())
                         }))
+                        .when(own, |d| {
+                            d.child(
+                                Checkbox::new("confirm-entry")
+                                    .label(t("shell-remove-too"))
+                                    .checked(entry_goes)
+                                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                        let on = *on;
+                                        this.library.update(cx, |l, cx| {
+                                            l.entry_goes = on;
+                                            cx.notify();
+                                        });
+                                    })),
+                            )
+                        })
                         .child(
                             div()
                                 .flex()

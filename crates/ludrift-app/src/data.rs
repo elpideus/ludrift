@@ -95,6 +95,9 @@ pub struct GameInfo {
     /// What it was said to be, to look its information up by (`game.known-as`).
     #[serde(default)]
     pub known_as: Option<String>,
+    /// The store asked first, when the game is in several.
+    #[serde(default)]
+    pub preferred_store: Option<String>,
 }
 
 /// Whether a game's information is looked up by its name: none of its stores has a page of it
@@ -115,6 +118,18 @@ pub struct Own {
 }
 
 impl GameInfo {
+    /// Uninstall would take your own copy: one an installer put here, and no other installed copy
+    /// is preferred (`care::pick`).
+    pub fn uninstalls_own(&self) -> bool {
+        let installed = |s: &str| self.copies.iter().any(|c| c.store == s && c.installed);
+        self.own.as_ref().is_some_and(|o| o.folder.is_some())
+            && installed("custom")
+            && !self
+                .preferred_store
+                .as_deref()
+                .is_some_and(|p| p != "custom" && installed(p))
+    }
+
     /// One of your own games that can't start: no program was chosen, or it's gone, and there's no
     /// installer to bring it back.
     pub fn needs_program(&self) -> bool {
@@ -259,6 +274,8 @@ pub struct Library {
     pub rest: Option<(i64, Rest)>,
     /// Its prefix goes too.
     pub rest_goes: bool,
+    /// "Also remove it from the library" is ticked, when uninstalling your own copy.
+    pub entry_goes: bool,
     /// The games in the desktop's application menu; none when this Ludrift can't put any there.
     pub menu: Option<Menu>,
     /// Ludrift's libraries: the main folder and those on other drives.
@@ -442,6 +459,7 @@ impl Library {
             confirm_remove: None,
             rest: None,
             rest_goes: false,
+            entry_goes: false,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -586,6 +604,7 @@ impl Library {
             confirm_remove: None,
             rest: None,
             rest_goes: false,
+            entry_goes: false,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -1553,6 +1572,7 @@ impl Library {
     pub fn ask_rest(&mut self, id: i64, cx: &mut Context<Self>) {
         self.rest = None;
         self.rest_goes = false;
+        self.entry_goes = false;
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
             "prefix.rest",
@@ -1569,41 +1589,58 @@ impl Library {
     /// Asks the game's store to uninstall it (the store asks to confirm). Its prefix goes after it
     /// when that was picked.
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.rest_goes) {
-            self.notice = None;
-            self.play.working(id, Some("uninstall"));
-            let game = serde_json::json!({ "game": format!("#{id}") });
-            let prefix = game.clone();
-            self.call(
-                "game.uninstall",
-                game,
-                cx,
-                move |this, result: Result<Value, String>, cx| {
-                    if let Err(e) = result {
-                        this.play.working(id, None);
-                        this.notice = Some(e);
-                        this.reload(false, cx);
-                        return;
-                    }
-                    this.call(
-                        "prefix.delete",
-                        prefix,
-                        cx,
-                        move |this, result: Result<Value, String>, cx| {
-                            this.play.working(id, None);
-                            this.notice = Some(match result {
-                                Ok(_) => t("data-uninstalled").into(),
-                                Err(e) => e,
-                            });
-                            this.leftovers.remove(&id);
-                            this.reload(false, cx);
-                        },
-                    );
-                },
-            );
+        let prefix_goes = std::mem::take(&mut self.rest_goes);
+        let entry_goes = std::mem::take(&mut self.entry_goes);
+        if !prefix_goes && !entry_goes {
+            self.work(id, "game.uninstall", "uninstall", "data-uninstalled", cx);
             return;
         }
-        self.work(id, "game.uninstall", "uninstall", "data-uninstalled", cx);
+        self.notice = None;
+        self.play.working(id, Some("uninstall"));
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.uninstall",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| match result {
+                Err(e) => this.uninstalled(id, Err(e), cx),
+                // the prefix first: once the entry is gone, nothing tells whose it was
+                Ok(_) if prefix_goes => {
+                    let game = serde_json::json!({ "game": format!("#{id}") });
+                    this.call(
+                        "prefix.delete",
+                        game,
+                        cx,
+                        move |this, result: Result<Value, String>, cx| match result {
+                            Ok(_) if entry_goes => this.drop_entry(id, cx),
+                            result => this.uninstalled(id, result, cx),
+                        },
+                    );
+                }
+                Ok(_) => this.drop_entry(id, cx),
+            },
+        );
+    }
+
+    /// Takes the uninstalled copy of your own out of the library too.
+    fn drop_entry(&mut self, id: i64, cx: &mut Context<Self>) {
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.remove",
+            game,
+            cx,
+            move |this, result: Result<Value, String>, cx| this.uninstalled(id, result, cx),
+        );
+    }
+
+    fn uninstalled(&mut self, id: i64, result: Result<Value, String>, cx: &mut Context<Self>) {
+        self.play.working(id, None);
+        self.notice = Some(match result {
+            Ok(_) => t("data-uninstalled").into(),
+            Err(e) => e,
+        });
+        self.leftovers.remove(&id);
+        self.reload(false, cx);
     }
 
     /// Sets a game's status, then shows the change.
@@ -1968,6 +2005,27 @@ fn shown_after(shown: usize, new: usize, looking: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_uninstall_of_your_own_copy_can_drop_it() {
+        let info = |stores: &[(&str, bool)], preferred: Option<&str>| -> GameInfo {
+            let copies: Vec<_> = stores
+                .iter()
+                .map(|(s, on)| serde_json::json!({ "store": s, "installed": on }))
+                .collect();
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "Cuphead", "added": 0, "last_played": null, "rating": null,
+                "copies": copies, "own": { "folder": "/games/Cuphead" },
+                "preferred_store": preferred,
+            }))
+            .unwrap()
+        };
+        assert!(info(&[("custom", true)], None).uninstalls_own());
+        assert!(info(&[("custom", true), ("steam", true)], None).uninstalls_own());
+        // the store's copy is the one uninstalled
+        assert!(!info(&[("custom", true), ("steam", true)], Some("steam")).uninstalls_own());
+        assert!(!info(&[("custom", false), ("steam", true)], None).uninstalls_own());
+    }
 
     #[test]
     fn trailers_dont_take_a_picture_away() {

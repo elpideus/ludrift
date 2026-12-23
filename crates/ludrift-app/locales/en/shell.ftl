@@ -28,6 +28,7 @@ shell-stop = Stop
 shell-uninstall-title = Uninstall { $game }?
 shell-uninstall-text = Its folder is deleted. Saves kept outside it, like cloud saves, stay.
 shell-uninstall = Uninstall
+shell-remove-too = Also remove your copy from the library
 # The checkbox under Uninstall and Remove: the game's Wine prefix goes too.
 shell-delete-prefix = Also delete its Windows folder ({ $size })
 shell-delete-prefix-text = Saves and settings kept there are lost.

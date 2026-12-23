@@ -6,6 +6,8 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 - **Install takes a game from its store** when you also added it with your own installer.
 - **Uninstalling your own game can remove it from the library too**, with a box to tick.
+- **Steam games with no license to accept install again.** Ludrift took Steam's "no license" for a failure.
+  One you accepted before isn't asked again either.
 - **Repacks no longer stop at 0 %.** With Proton, their unpacker can crash at the start, by chance. Ludrift
   notices within seconds and starts it again by itself.
 - **An installer that crashed or stopped going on is told**, also while its music plays.

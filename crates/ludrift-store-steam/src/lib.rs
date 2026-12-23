@@ -444,7 +444,7 @@ fn utc_text(t: std::time::SystemTime) -> String {
 
 /// Starts Ludrift's closed Steam out of sight for an install and drives Steam's own installer
 /// through its interface's debugging port, which exists only in Steam's private network. A game's
-/// licenses (from Steam's app cache) are put to the user in Ludrift first; then Steam's installer
+/// licenses (from Steam's app cache) not accepted before are put to the user in Ludrift first; then Steam's installer
 /// starts the install with no window, into `folder` (one of its library folders), and records the
 /// accepted licenses once Steam is online, so it has nothing to ask.
 fn start_install(
@@ -459,13 +459,14 @@ fn start_install(
     if !private_net::available() || bridge_path().is_none() {
         return Err("Installing Steam games needs pasta (the passt package).".into());
     }
-    let accepted = licenses::of(steam, app);
-    if !licenses::ask(name, &accepted, ask) {
+    // what was accepted before, here or in this Steam, isn't asked again
+    let (_, new) = licenses::open(steam, app);
+    if !licenses::ask(name, &new, ask) {
         return Err(format!("{name} not installed: license declined."));
     }
-    licenses::remember(steam, &accepted)?;
+    licenses::remember(steam, &new)?;
     let private = start_private(steam, session, false, stop)?;
-    let accepted = licenses::json(&accepted);
+    let accepted = licenses::json(&licenses::of(steam, app));
     let folder = folder.display().to_string();
     bridge(&private, &["install", &app.to_string(), &folder, &accepted])?;
     Ok(private)

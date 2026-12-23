@@ -447,7 +447,7 @@ pub(crate) fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String
         .iter()
         .filter(fits)
         .find(|c| Some(c.store.as_str()) == wanted)
-        .or_else(|| info.copies.iter().filter(fits).find(|_| store.is_none()))
+        .or_else(|| usual(info.copies.iter().filter(fits), work).filter(|_| store.is_none()))
         .cloned();
     match copy {
         Some(c) => Ok((name, c)),
@@ -460,6 +460,12 @@ pub(crate) fn pick(game: i64, store: Option<&str>, work: Work) -> Result<(String
         }
         None => Err(format!("{name}: no store to install it from.")),
     }
+}
+
+/// The copy meant when no store is named or preferred. An install comes from a store before one's
+/// own installer, which the game may have been added by once.
+fn usual<'a>(fitting: impl Iterator<Item = &'a Copy>, work: Work) -> Option<&'a Copy> {
+    fitting.min_by_key(|c| work == Work::Install && c.store == "custom")
 }
 
 /// How it ended, as a notification.
@@ -496,6 +502,26 @@ pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_comes_from_a_store_before_an_installer_of_ones_own() {
+        let copy = |store: &str| Copy {
+            store: store.into(),
+            store_id: format!("{store}-id"),
+            installed: false,
+            install_dir: None,
+            size_bytes: None,
+            update: None,
+            playtime_minutes: 0,
+            last_played: None,
+        };
+        // as the library lists them: by store's name
+        let both = [copy("custom"), copy("steam")];
+        let picked = |all: &[Copy], work| usual(all.iter(), work).map(|c| c.store.clone());
+        assert_eq!(picked(&both, Work::Install).as_deref(), Some("steam"));
+        assert_eq!(picked(&both[..1], Work::Install).as_deref(), Some("custom"));
+        assert_eq!(picked(&both, Work::Uninstall).as_deref(), Some("custom"));
+    }
 
     #[test]
     fn what_was_left_is_the_first_stores_that_has_some() {

@@ -2,6 +2,10 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Install takes a game from its store** when you also added it with your own installer.
+
 ## 0.3.2 - 2026-12-23
 
 - **Repacks install by themselves.** Ludrift shows the languages and parts each one offers, then

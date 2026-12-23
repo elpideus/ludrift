@@ -337,7 +337,7 @@ impl ClipsPage {
         let has_next = group.clips[c + 1..].iter().any(|x| !x.is_video());
         let meta = format!(
             "{} · {}",
-            data::date(clip.taken),
+            data::day(clip.taken),
             data::size(clip.size_bytes)
         );
         let side = |id: &'static str, icon: IconName, enabled: bool, forward: bool| {

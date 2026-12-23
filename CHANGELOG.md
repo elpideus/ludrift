@@ -37,6 +37,24 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Mute works with every Proton build.** With some, an installer's music played on.
 - **A game you uninstalled isn't taken for installed** by its installer any more.
 - **Stopping your own installer asks nothing**, also for a game you have in a store.
+- **Other versions of a game**, in its settings under Versions: a beta or another branch, a build it had before,
+  or on Steam any build by its number from SteamDB, with the game's past updates listed by date. GOG's older
+  builds too. Your saves and added files stay, and the version you leave can be kept.
+- **A game can stay on its version.** Nothing updates it then, and it still starts. Another switch leaves its
+  files unchecked, for files you changed yourself.
+- **A game's settings hold everything about it**: how it starts, its pictures, versions, folder, Windows folder,
+  backups, status, rating, notes and collections. The ⋯ menu keeps what's needed quickly.
+- **Play time can be edited**: the total, the times launched, the first and last launch, and each session. What
+  was recorded is kept, so an edit can be undone.
+- **A game's pictures can be filtered** by style, size, language, still or animated; sorted; and seen larger.
+- **The other ways to start a game are inside the Play button**, behind its arrow.
+- **The games' sidebar opens again** after it was folded.
+- **"Will it run here?" counts the free space of every library**, not just the first one's drive.
+- **Pages fill in softly.** Shapes stand where pictures and text will be, then fade into them, and pictures load
+  as they come into view.
+- **Long texts end in "…"** and show whole when pointed at. A game's folder opens with a click, and the pointer
+  is a hand on everything that can be clicked.
+- **A game ends in Ludrift when its Steam crashed.** It could show as running for many minutes more.
 
 ## 0.3.2 - 2026-12-23
 

@@ -239,8 +239,8 @@
   free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,
   unless the folder is empty or one already) and forgets one that has no games (its files stay).
   Windows drives (NTFS, FAT) are refused, saying why. With more than one library, **Install** asks
-  which one, the last used first; with one it asks nothing. All show as one library. **Move…** (⋯
-  menu) puts a game into another one: on the same drive at once, else copied, checked and only then
+  which one, the last used first; with one it asks nothing. All show as one library. **Move…** (its
+  settings, under Files) puts a game into another one: on the same drive at once, else copied, checked and only then
   removed from the old place; stopped or failed, it stays where it was. Games on a drive that isn't
   connected show as not installed until it's back; Ludrift never makes folders where it was.
   - Steam's list of libraries follows Ludrift's whenever it starts. Saves stay on the main drive: a
@@ -253,7 +253,7 @@
     nothing behind; moved, it started from the second drive with its saves; moved back, unchanged.
 - **Ludrift's own downloads** (`ludrift-downloads`, aria2 driven as the adl script did): a pasted link, a
   magnet link, a .torrent file (the + in Downloads, or `downloads add`), and a GOG game's **offline
-  installers and extras** (⋯ → Download installers…: the user's language and English, checked against
+  installers and extras** (its settings, under Files: the user's language and English, checked against
   GOG's checksums, into `Installers/<Game>`). Many connections, fewer for a server that refuses them or
   a slow line they don't help; goes on after a restart, a lost connection, a game. Pause, go on, try
   again, remove; `downloads watch` follows them in the terminal, `downloads change` sets one's
@@ -284,7 +284,7 @@
   chosen is the only one Vulkan shows the game, and the one OpenGL uses. Checked with Cuphead on both
   cards of this PC, in DXVK's own log.
 - **Games outside Ludrift.** Settings → Application menu puts every installed game in the desktop's
-  menu; or add one from its ⋯ menu. An entry starts its game through Ludrift with no window (a toast
+  menu; or add one in its settings, under General. An entry starts its game through Ludrift with no window (a toast
   says "Starting…", or why it can't), has the game's cover as its icon and "Open in Ludrift" on a
   right click; on the taskbar a Proton game of Steam's shows that icon too. Entries go when a game is
   uninstalled, come back with it, and follow Ludrift when its program moves; only files with
@@ -321,7 +321,7 @@
   on its list was there.)
   The game goes to `PC_Games/Custom/<Game>`, or stays in its prefix when its installer has its own
   mind. What starts it is found from the shortcuts it made, its name and its files; with several,
-  Ludrift asks, and ⋯ → Program… changes it. An install that fails or is stopped leaves nothing: its
+  Ludrift asks, and the game's settings change it (General). An install that fails or is stopped leaves nothing: its
   folder goes, and its prefix when it was made for it. Uninstall deletes the folder the installer
   filled; the prefix, with its saves, stays, and Install brings the game back from the same file, unless
   the question's box took your copy out of the library. Install takes a store's copy before it. A new
@@ -339,7 +339,7 @@
   PCGamingWiki knows its page; else the App Store and PCGamingWiki together, with Wikipedia's description when the App
   Store has none. No keys. Only the whole name counts, so a game it isn't sure of stays empty; an App
   Store page counts only when PCGamingWiki names the same maker or 500 people rated it (copycats).
-  About says where the text is from. ⋯ → Game info… looks it up by another name or a Steam or App
+  About says where the text is from. Its settings (General) look it up by another name or a Steam or App
   Store link, or not at all. "Will it run here?", scores, videos and prices use what was found.
   Answers are kept a week, "nothing found" a day.
   - Checked with real lookups in a throwaway library, off-screen: Silver Palace (added as
@@ -356,8 +356,8 @@
   - Checked with real searches (Silver Palace, Genshin Impact, League of Legends, Minecraft, Punishing:
     Gray Raven, Valorant, Roblox…; a made-up name finds none) and off-screen: Silver Palace's page, a
     trailer playing in it, and YouTube out of reach. Not yet seen in the installed Ludrift.
-- **Several ways to start a game** (`ways`): an arrow beside Play when a game has more than one, and ⋯ →
-  Ways to start…, which picks the one Play takes and adds your own: another program (a mod's starter, a
+- **Several ways to start a game** (`ways`): an arrow inside Play when a game has more than one, and Ways to
+  start in its settings, which picks the one Play takes and adds your own: another program (a mod's starter, a
   tool), other arguments, or both, in the same prefix and with the game's settings.
   - From the stores: Steam's launch options (the ones that fit this PC and are on the drive; Ludrift
     answers Steam's question itself), GOG's tasks (the game, its settings program, its editor).
@@ -392,7 +392,7 @@
   from the prepared one, started through umu with legendary's sign-in, stopped, uninstalled.
 - **Looking after installed games.** Ludrift asks the stores when it starts and every six hours:
   a game with a newer version gets **Update** on its page, and the Downloads panel lists them with
-  **Update all** (one game at a time). **Check and repair files** (⋯ menu) checks every
+  **Update all** (one game at a time). **Check and repair** (its settings, under Files) checks every
   file and downloads the damaged and missing ones. **Uninstall** works for Epic and GOG too. Any
   install, update or repair can be **stopped**; what was downloaded stays, and doing it again goes
   on from there. A game isn't started or changed while something is done to it, or changed while
@@ -478,9 +478,9 @@
   is tinted with it (dark enough, or light enough, to read; the buttons keep the accent), and the
   picture fades into that colour. Scrolled past the picture, the Play bar stays at the top.
 - **The window's parts** for syncing (Settings → Sync: a folder, stop, the other computers), pictures
-  (Settings → Pictures: a SteamGridDB key, the kinds that come from it first, fetch now; a game's ⋯ →
-  Change pictures…: SteamGridDB's choices, a file, the store's again) and the Windows folder (⋯ →
-  Windows folder backups…: back up, put back, make it new with saves kept). The window syncs every
+  (Settings → Pictures: a SteamGridDB key, the kinds that come from it first, fetch now; a game's
+  settings, under Pictures: SteamGridDB's choices, a file, the store's again) and the Windows folder (its
+  settings, under Files: back up, put back, make it new with saves kept). The window syncs every
   five minutes.
 - **The window by keyboard alone:** Tab and Shift+Tab go from control to control with a ring on the one
   in focus (Enter or Space presses it); in the games the arrows, Home and End choose one and Enter goes
@@ -529,7 +529,19 @@
   A game can stay on its version, and its files can be left unchecked. A Steam that knows a newer build
   is told, while it's closed, that the one here is the newest: else it updates before every start.
   Tested offline, and planned on copies of Steam's real data (Battlefield 1 back to an older build:
-  305 files, 4.1 GB of 87). **Not tried yet against Steam, GOG or Epic themselves.**
+  305 files, 4.1 GB of 87). Then on Steam itself with a small game (Just Ignore Them, 24 December): two
+  branches, an older build by its manifest twice, back to a kept version, back to the newest (every file as
+  before), saves and added files in place; held on the old build it started and stayed old. That showed two
+  faults, both mended: a second older build downloaded nothing, and a game went on "running" when its Steam
+  had died. **Not tried yet against GOG or Epic themselves**, nor a branch with a password.
+  The past updates in the tab are SteamDB's feed (`versions updates`): numbers and days, once a day for a
+  game. SteamDB has no way for programs to ask for manifests, so those are pasted from its pages.
+- **A game's settings window has everything about it** (General, Pictures, Versions, Files, then its settings
+  by group); the ⋯ menu keeps Settings, Open folder, the store page, the debug report and Uninstall.
+- **Play records can be edited** (`playtime show`, `set`, `add-session`, `change-session`, `remove-session`,
+  `put-back`, `as-recorded`): the total, launches, first and last launch, and sessions. What was recorded is
+  kept beside each edit; edits sync. Steam games have no sessions: Steam counts their time itself, and
+  doesn't tell how often they were started.
 - **One engine, many front ends.** The window serves its engine on a local socket: the terminal and an
   AI act on the same live library (AI changes need the window to approve them).
 - **The terminal** (`ludrift`): every action is a command, with completion for fish, zsh and bash.

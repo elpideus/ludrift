@@ -2052,7 +2052,13 @@ pub fn when(secs: i64) -> String {
     tf("data-when", &[("day", day.into()), ("time", time.into())])
 }
 
-/// A Unix time as a date: "13 Nov 2026".
+/// The day of a Unix time, by the clock here: when something was done on this computer.
+pub fn day(secs: i64) -> String {
+    let at = ludrift_core::local::of(secs);
+    day_words(at.day.into(), at.month.into(), at.year.into())
+}
+
+/// A Unix time as a date, by the clock in Greenwich, as stores tell their dates: "13 Nov 2026".
 pub fn date(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
@@ -2133,6 +2139,10 @@ mod tests {
         assert_eq!(count(686_177), "686,177");
         assert_eq!(count(12), "12");
         assert_eq!(date(1_796_938_342), "10 Dec 2026");
+        // by the clock here: its midnight and the last minute before it are two days
+        let midnight = ludrift_core::local::parse("2026-12-10").unwrap();
+        assert_eq!(day(midnight), "10 Dec 2026");
+        assert_eq!(day(midnight - 60), "9 Dec 2026");
     }
 
     #[test]

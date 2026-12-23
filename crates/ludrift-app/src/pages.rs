@@ -1157,13 +1157,13 @@ fn play_bar(
         (State::Running(since, look), _) => crate::play::running_for(*since, *look, now),
         // opened, but not for a minute yet
         (_, Some(at)) if game.playtime_minutes == 0 => {
-            tf("pages-last-played", &[("date", data::date(at).into())])
+            tf("pages-last-played", &[("date", data::day(at).into())])
         }
         (_, Some(at)) => tf(
             "pages-played-last",
             &[
                 ("playtime", data::playtime(game.playtime_minutes).into()),
-                ("date", data::date(at).into()),
+                ("date", data::day(at).into()),
             ],
         ),
         (_, None) => data::playtime(game.playtime_minutes),
@@ -1373,7 +1373,7 @@ fn play_bar(
         )
         .child(more_menu(game, info, library, cx.entity().downgrade()))
         .child(
-            div()
+            controls::line("play-bar-played", played)
                 .flex_1()
                 .min_w_0()
                 .text_sm()
@@ -1381,9 +1381,7 @@ fn play_bar(
                     State::Running(_, Look::Stuck | Look::Gone) => theme::warning(),
                     State::Running(..) => theme::accent(),
                     _ => theme::text_dim(),
-                })
-                .truncate()
-                .child(played),
+                }),
         )
         .children(notice.map(|n| {
             let fix = crate::goto::fix_button("notice-fix", &n);
@@ -3405,7 +3403,7 @@ fn info_card(
         if let Some(size) = info.copies.iter().find_map(|c| c.size_bytes) {
             rows.push((t("pages-size"), data::size(size)));
         }
-        folder = info.copies.iter().find_map(|c| c.install_dir.clone());
+        folder = info.folder().map(str::to_string);
         if !info.collections.is_empty() {
             rows.push((t("pages-collections"), info.collections.join(", ")));
         }

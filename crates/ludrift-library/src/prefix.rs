@@ -5,6 +5,7 @@
 use crate::model::GameInfo;
 use crate::umu;
 use ludrift_core::{Context, LaunchCommand};
+use ludrift_installers::links;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -541,6 +542,95 @@ fn games_key(key: &[u8]) -> bool {
     !first.is_empty() && !SYSTEM_KEYS.iter().any(|k| k.to_lowercase() == first)
 }
 
+/// Takes out of a prefix's list of installed programs those whose uninstaller is gone, as after
+/// Ludrift deleted a game's folder: its installer would take it for installed. Only with nothing
+/// running there: Wine writes its own over it.
+pub(crate) fn forget_gone(prefix: &Path) {
+    for name in ["system.reg", "user.reg"] {
+        let file = prefix.join(name);
+        let Ok(was) = std::fs::read(&file) else {
+            continue;
+        };
+        // what Windows keeps for itself, Microsoft's runtimes among it, isn't a game's
+        let windows_own = ["windows", "ProgramData"].map(|d| prefix.join("drive_c").join(d));
+        let kept = without_gone(&was, &|program| {
+            links::unix_path(prefix, program).is_some_and(|p| {
+                p.symlink_metadata().is_err() && !windows_own.iter().any(|d| p.starts_with(d))
+            })
+        });
+        if kept.len() == was.len() {
+            continue;
+        }
+        let new = prefix.join(format!(".{name}.new"));
+        if let Err(e) = std::fs::write(&new, kept).and_then(|()| std::fs::rename(&new, &file)) {
+            eprintln!("ludrift: {}: {e}", file.display());
+            let _ = std::fs::remove_file(&new);
+        }
+    }
+}
+
+/// A registry file without the programs whose uninstaller `is_gone`.
+fn without_gone(reg: &[u8], is_gone: &dyn Fn(&str) -> bool) -> Vec<u8> {
+    let listed = |s: &[u8]| {
+        let key = String::from_utf8_lossy(key_of(s)?).to_lowercase();
+        let (_, name) = key.split_once("\\\\currentversion\\\\uninstall\\\\")?;
+        (!name.contains("\\\\")).then(|| uninstaller(s))?
+    };
+    let kept = sections(reg)
+        .into_iter()
+        .filter(|s| !listed(s).is_some_and(|program| is_gone(&program)));
+    kept.flatten().copied().collect()
+}
+
+/// The program that uninstalls one, from its section (`"UninstallString"="\"C:\\Game\\unins000.exe\""`).
+/// None: Windows Installer does it, or it isn't told where it is.
+fn uninstaller(section: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(section);
+    let value = text.lines().find_map(|l| {
+        let (name, value) = l.split_once('=')?;
+        name.eq_ignore_ascii_case("\"UninstallString\"")
+            .then_some(value)
+    })?;
+    let value = unescaped(value.split_once('"')?.1.rsplit_once('"')?.0);
+    let program = match value.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => {
+            let end = value.to_ascii_lowercase().find(".exe")? + ".exe".len();
+            &value[..end]
+        }
+    };
+    (program.chars().nth(1) == Some(':')).then(|| program.to_string())
+}
+
+/// A text of a registry file, as it is: `\\` and `\"` for those two, `\x` and up to four digits for
+/// what isn't English.
+fn unescaped(text: &str) -> String {
+    let (mut out, mut rest) = (Vec::<u16>::new(), text.chars().peekable());
+    while let Some(c) = rest.next() {
+        let c = match c {
+            '\\' => rest.next().unwrap_or(c),
+            c => {
+                out.extend(c.encode_utf16(&mut [0; 2]).iter());
+                continue;
+            }
+        };
+        if c != 'x' {
+            out.extend(c.encode_utf16(&mut [0; 2]).iter());
+            continue;
+        }
+        let mut code = 0;
+        for _ in 0..4 {
+            let Some(digit) = rest.peek().and_then(|d| d.to_digit(16)) else {
+                break;
+            };
+            code = code * 16 + digit as u16;
+            rest.next();
+        }
+        out.push(code);
+    }
+    String::from_utf16_lossy(&out)
+}
+
 /// A new prefix's `user.reg`, with the games' keys of the old one that it hasn't.
 fn with_game_keys(new: &[u8], old: &[u8]) -> Vec<u8> {
     let has: Vec<&[u8]> = sections(new).into_iter().filter_map(key_of).collect();
@@ -574,6 +664,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dir_size(d.path()), 1000);
+    }
+
+    #[test]
+    fn what_was_deleted_isnt_installed_any_more() {
+        let d = tempfile::tempdir().unwrap();
+        let prefix = d.path().join("prefix");
+        let there = d.path().join("Caf\u{e9}/unins000.exe");
+        std::fs::create_dir_all(prefix.join("drive_c/Tool")).unwrap();
+        std::fs::write(prefix.join("drive_c/Tool/uninst.exe"), b"MZ").unwrap();
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(&there, b"MZ").unwrap();
+        let list = r"Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+        let entry = |key: &str, by: &str| {
+            format!(
+                "[{list}\\\\{key}] 1798032522\n#time=1dd92e1870c6432\n\"DisplayName\"=\"{key}\"\n\"UninstallString\"={by}\n\n"
+            )
+        };
+        let path = |p: &str| p.replace('/', r"\\").replace('\u{e9}', r"\xe9");
+        let root = path(&d.path().display().to_string());
+        let gone = [
+            entry(
+                "Gone_is1",
+                &format!(r#""\"Z:{root}\\Gone\\unins000.exe\"""#),
+            ),
+            entry("Bare", r#""C:\\Gone\\uninst.exe /S""#),
+        ];
+        let kept = [
+            entry(
+                "There_is1",
+                &format!(r#""\"Z:{}\"""#, path(&there.display().to_string())),
+            ),
+            entry("Tool", r#"str(2):"C:\\tool\\uninst.exe /S""#),
+            entry(
+                "Runtime",
+                r#""MsiExec.exe /X{0b5169e3-39da-4313-808e-1f9c0407f3bf}""#,
+            ),
+            entry(
+                "Bundle",
+                r#""\"C:\\ProgramData\\Package Cache\\{0b51}\\VC_redist.x86.exe\"  /uninstall""#,
+            ),
+            // the same words elsewhere are a game's own
+            "[Software\\\\Game] 1\n\"UninstallString\"=\"C:\\\\Gone\\\\uninst.exe\"\n\n"
+                .to_string(),
+        ];
+        let head =
+            "WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n\n";
+        let [a, b] = &gone;
+        let [w, x, y, y2, z] = &kept;
+        let reg = prefix.join("system.reg");
+        std::fs::write(&reg, [head, a, w, x, b, y, y2, z].concat()).unwrap();
+        forget_gone(&prefix);
+        let now = std::fs::read_to_string(&reg).unwrap();
+        assert_eq!(now, [head, w, x, y, y2, z].concat());
+        assert!(!prefix.join(".system.reg.new").exists());
+        // a prefix that isn't made yet
+        forget_gone(&d.path().join("nowhere"));
     }
 
     #[test]

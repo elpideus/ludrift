@@ -130,13 +130,18 @@ impl GameInfo {
                 .is_some_and(|p| p != "custom" && installed(p))
     }
 
+    /// In no store: without your own copy it isn't in the library.
+    pub fn only_own(&self) -> bool {
+        self.copies.iter().all(|c| c.store == "custom")
+    }
+
     /// One of your own games that can't start: no program was chosen, or it's gone, and there's no
     /// installer to bring it back.
     pub fn needs_program(&self) -> bool {
         self.own.as_ref().is_some_and(|o| {
             let here = self.game.installed;
             (here && o.program.is_none()) || (!here && o.installer.is_none())
-        }) && self.copies.iter().all(|c| c.store == "custom")
+        }) && self.only_own()
     }
 }
 
@@ -1213,14 +1218,11 @@ impl Library {
         if self.play.has_session(id) {
             return self.stop(id, cx);
         }
-        // your own game's installer leaves nothing to go on from
-        let own = |g: &Game| g.id == id && g.stores == ["custom"];
-        if self.games.iter().any(own) {
-            return self.stop_work(id, false, cx);
-        }
         #[derive(Deserialize)]
         struct Doing {
             work: Option<String>,
+            /// By an installer of the user's own: it leaves nothing to go on from.
+            own: bool,
         }
         let game = serde_json::json!({ "game": format!("#{id}") });
         self.call(
@@ -1228,7 +1230,7 @@ impl Library {
             game,
             cx,
             move |this, result: Result<Doing, String>, cx| match result {
-                Ok(Doing { work: Some(w) }) if w == "install" => {
+                Ok(Doing { work, own }) if !own && work.as_deref() == Some("install") => {
                     this.confirm_cancel = Some(id);
                     cx.notify();
                 }
@@ -1591,6 +1593,8 @@ impl Library {
     pub fn uninstall(&mut self, id: i64, cx: &mut Context<Self>) {
         let prefix_goes = std::mem::take(&mut self.rest_goes);
         let entry_goes = std::mem::take(&mut self.entry_goes);
+        // only when it was your own copy that went, whatever the question took it for
+        let drops = move |done: &Value| entry_goes && done["store"] == "custom";
         if !prefix_goes && !entry_goes {
             self.work(id, "game.uninstall", "uninstall", "data-uninstalled", cx);
             return;
@@ -1605,7 +1609,8 @@ impl Library {
             move |this, result: Result<Value, String>, cx| match result {
                 Err(e) => this.uninstalled(id, Err(e), cx),
                 // the prefix first: once the entry is gone, nothing tells whose it was
-                Ok(_) if prefix_goes => {
+                Ok(done) if prefix_goes => {
+                    let entry_goes = drops(&done);
                     let game = serde_json::json!({ "game": format!("#{id}") });
                     this.call(
                         "prefix.delete",
@@ -1617,7 +1622,8 @@ impl Library {
                         },
                     );
                 }
-                Ok(_) => this.drop_entry(id, cx),
+                Ok(done) if drops(&done) => this.drop_entry(id, cx),
+                done => this.uninstalled(id, done, cx),
             },
         );
     }
@@ -2021,6 +2027,8 @@ mod tests {
             .unwrap()
         };
         assert!(info(&[("custom", true)], None).uninstalls_own());
+        assert!(info(&[("custom", true)], None).only_own());
+        assert!(!info(&[("custom", true), ("steam", true)], None).only_own());
         assert!(info(&[("custom", true), ("steam", true)], None).uninstalls_own());
         // the store's copy is the one uninstalled
         assert!(!info(&[("custom", true), ("steam", true)], Some("steam")).uninstalls_own());

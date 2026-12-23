@@ -926,12 +926,12 @@ impl Shell {
             .map(|(_, r)| r);
         let rest_goes = library.rest_goes;
         let entry_goes = library.entry_goes;
-        // only for your own games
-        let own = ask == Ask::Uninstall
-            && library
-                .info
-                .as_ref()
-                .is_some_and(|i| i.game.id == id && i.uninstalls_own());
+        // only for your own games: whether it's in no store besides
+        let own = library
+            .info
+            .as_ref()
+            .filter(|i| ask == Ask::Uninstall && i.game.id == id && i.uninstalls_own())
+            .map(|i| i.only_own());
         let (title, text, yes) = match ask {
             Ask::Stop => (
                 tf("shell-stop-title", &[("game", name.into())]),
@@ -1007,6 +1007,7 @@ impl Shell {
                 });
             }
         };
+        let dim = |text: String| div().text_sm().text_color(theme::text_dim()).child(text);
         Some(
             div()
                 .absolute()
@@ -1033,9 +1034,6 @@ impl Shell {
                         .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
                         .child(div().text_sm().text_color(theme::text_dim()).child(text))
                         .children(rest.map(|r| {
-                            let dim = |text: String| {
-                                div().text_sm().text_color(theme::text_dim()).child(text)
-                            };
                             if !r.shared_with.is_empty() {
                                 let games = r.shared_with.join(", ");
                                 return dim(tf("shell-prefix-shared", &[("games", games.into())]));
@@ -1059,8 +1057,8 @@ impl Shell {
                                 )
                                 .child(dim(t("shell-delete-prefix-text").to_string()).pl_6())
                         }))
-                        .when(own, |d| {
-                            d.child(
+                        .when_some(own, |d, only| {
+                            let entry = div().flex().flex_col().gap_1().child(
                                 Checkbox::new("confirm-entry")
                                     .label(t("shell-remove-too"))
                                     .checked(entry_goes)
@@ -1071,7 +1069,10 @@ impl Shell {
                                             cx.notify();
                                         });
                                     })),
-                            )
+                            );
+                            d.child(entry.when(only, |d| {
+                                d.child(dim(t("shell-remove-too-text").to_string()).pl_6())
+                            }))
                         })
                         .child(
                             div()

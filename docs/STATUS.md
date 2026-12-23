@@ -276,7 +276,12 @@
   Gamescope's headless backend; with neither, only Setup's progress window shows). Every page is
   skipped, whatever it is; languages, parts and tasks are told by name; a checkbox its script draws keeps
   its default. It's done once Setup's own log says so: what it offers after that waits for someone. Three
-  minutes of doing nothing is a question nobody sees, and is told. Parts that only bring Visual C++ or
+  minutes of doing nothing is a question nobody sees, and is told; half a minute, once Wine told of a
+  crash. FreeArc's unpacker counts the free memory by taking it piece by piece; Proton (every build looked at: it
+  leaves out "native views") can answer yes and no in turns for the same size, by where things are in
+  memory at that start, and the count never ends: Ludrift tells it by its refusals and starts the
+  installer again, up to 12 times. What an earlier install left in the prefix's list of programs goes
+  first, once its uninstaller is gone (`prefix::forget_gone`). Parts that only bring Visual C++ or
   DirectX aren't shown: every prefix has them. An install is whole when what the installer's shortcuts
   start is there, and a repack's own list of files. Adding an uninstalled game again brings the same one
   back. An installer's music, and only that, can be muted (`sound.rs`, `installer.mute`: `pactl`, the streams of its

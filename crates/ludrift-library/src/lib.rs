@@ -1301,11 +1301,12 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.work",
-            "What is being done to a game's files now: install, update, repair, move, uninstall (null: nothing).",
+            "What is being done to a game's files now: install, update, repair, move, uninstall (null: nothing), and whether an installer of your own does it.",
             Safety::Reads,
             |_, g: GameRef| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
-                Ok(serde_json::json!({ "work": care::doing(id) }))
+                let (work, own) = care::doing(id).unzip();
+                Ok(serde_json::json!({ "work": work, "own": own == Some(true) }))
             },
         ));
         r.action(action(

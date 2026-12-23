@@ -131,6 +131,20 @@ pub(crate) fn worked(pids: &[i32]) -> std::collections::HashMap<i32, u64> {
         .collect()
 }
 
+/// How many bytes each of these read and wrote so far, on a disk or not.
+pub(crate) fn moved(pids: &[i32]) -> std::collections::HashMap<i32, u64> {
+    pids.iter()
+        .filter_map(|pid| {
+            let io = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+            let of = |what: &str| {
+                let line = io.lines().find_map(|l| l.strip_prefix(what))?;
+                line.trim().parse::<u64>().ok()
+            };
+            Some((*pid, of("rchar:")? + of("wchar:")?))
+        })
+        .collect()
+}
+
 /// The game itself among a session's processes: the biggest one in memory. A Steam game's session
 /// holds its Steam too, so with its id only the processes Steam started for the game count.
 pub fn game_process(session: u32, steam: Option<&str>) -> Option<i32> {

@@ -118,7 +118,7 @@ pub struct GameSummary {
     pub status: Status,
     pub favorite: bool,
     pub hidden: bool,
-    /// Your rating, 0 to 10 (half stars).
+    /// Your rating, out of 100.
     pub rating: Option<u8>,
     /// Unix seconds.
     pub added: i64,

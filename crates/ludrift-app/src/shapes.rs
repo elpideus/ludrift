@@ -231,7 +231,17 @@ pub fn reviews() -> AnyElement {
 }
 
 pub fn scores() -> AnyElement {
-    game_cards::card(t("store-game-scores"), Lucide::ThumbsUp)
+    game_cards::scores_card()
+        .child(score_rows())
+        .into_any_element()
+}
+
+/// The sources' scores, without their card.
+pub fn score_rows() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
         .children((0..3).map(|_| row(60., 34.)))
         .into_any_element()
 }

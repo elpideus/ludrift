@@ -385,6 +385,8 @@ pub struct Library {
     saving_share: Option<gpui_kit::Task<()>>,
     /// The library column is folded away.
     pub folded: bool,
+    /// Your rating of a game (its id) that isn't saved yet: it is, a moment after you last changed it.
+    rating: Option<(i64, Option<u8>, gpui_kit::Task<()>)>,
     /// Web pictures being fetched (or that failed: not asked again this session).
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
@@ -544,6 +546,7 @@ impl Library {
             column_share: view.share(),
             saving_share: None,
             folded: false,
+            rating: None,
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -691,6 +694,7 @@ impl Library {
             column_share: view.share(),
             saving_share: None,
             folded: false,
+            rating: None,
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -1689,6 +1693,51 @@ impl Library {
             cx,
             move |this, _: Result<Value, String>, cx| {
                 this.reload(false, cx);
+            },
+        );
+    }
+
+    /// Sets your rating of a game, out of 100 (none: clears it). It shows at once, and is saved when
+    /// it has rested: the slider's keys go one step at a time.
+    pub fn set_rating(&mut self, id: i64, rating: Option<u8>, cx: &mut Context<Self>) {
+        // another game's still waits
+        if let Some((other, theirs, _)) = self.rating.take()
+            && other != id
+        {
+            self.save_rating(other, theirs, cx);
+        }
+        let games = self.games.iter_mut().chain(&mut self.hidden);
+        for g in games.filter(|g| g.id == id) {
+            g.rating = rating;
+        }
+        let rests = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            this.update(cx, |l, cx| {
+                l.rating = None;
+                l.save_rating(id, rating, cx);
+            })
+            .ok();
+        });
+        self.rating = Some((id, rating, rests));
+        cx.notify();
+    }
+
+    fn save_rating(&mut self, id: i64, rating: Option<u8>, cx: &mut Context<Self>) {
+        let input = serde_json::json!({ "game": format!("#{id}"), "rating": rating });
+        self.call(
+            "game.rate",
+            input,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
+                if let Err(e) = result {
+                    this.notice = Some(e);
+                }
+                // changed again meanwhile: that one is saved, and listed, next
+                if this.rating.is_none() {
+                    this.reload(false, cx);
+                }
             },
         );
     }

@@ -233,7 +233,7 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
       the user added IGDB keys. Weighted by how many reviews each source has, so a store with 12 reviews
       can't outweigh one with 40,000. Example: 87% positive becomes 4.5 stars.
     - **Critic rating,** shown separately: IGDB's critic score, only when IGDB keys exist.
-    - **Your own rating,** set by you.
+    - **Your own rating,** set by you, out of 100, among the game's Scores.
   - **News carousel**, shown only when the game has news (Steam's news feed).
   - **Reviews list** in the big bottom section, Steam-style, more loading as you scroll. Sources: Steam and
     GOG (Epic has no written reviews). Filters: positive/negative, language, most helpful or newest,

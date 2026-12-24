@@ -6,7 +6,7 @@
 
 ## What works today
 
-- **Releases and updates** (since 17 Dec 2026; 0.3.2 is of 23 Dec): GitHub checks every push (format, lints,
+- **Releases and updates** (since 17 Dec 2026; 0.4.0 is of 24 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
   releases (Settings → About → Updates: automatic by default, tell me, or off), the new version
@@ -538,6 +538,8 @@
   game. SteamDB has no way for programs to ask for manifests, so those are pasted from its pages.
 - **A game's settings window has everything about it** (General, Pictures, Versions, Files, then its settings
   by group); the ⋯ menu keeps Settings, Open folder, the store page, the debug report and Uninstall.
+- **Your Rating** is out of 100, a slider in the page's Scores (`game rate`). A library's older ratings (0 to
+  10, half stars) become tens, and so do those a computer with an older Ludrift still syncs.
 - **Play records can be edited** (`playtime show`, `set`, `add-session`, `change-session`, `remove-session`,
   `put-back`, `as-recorded`): the total, launches, first and last launch, and sessions. What was recorded is
   kept beside each edit; edits sync. Steam games have no sessions: Steam counts their time itself, and

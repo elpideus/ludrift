@@ -23,6 +23,9 @@ store-game-score-players = { $source } players
 store-game-score-recent = { $source } players, last 30 days
 store-game-score-critics = { $source } critics
 store-game-score-count = { $count } reviews
+# the score you give a game yourself
+your-rating = Your Rating
+your-rating-clear = Clear
 store-game-players = Players
 store-game-playing-now = playing now
 store-game-peak-day = Peak today

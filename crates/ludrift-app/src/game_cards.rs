@@ -266,6 +266,27 @@ pub(crate) fn score_tint(score: u32) -> Rgba {
     }
 }
 
+/// A score's number out of 100, in its colour (none yet: a dash).
+pub(crate) fn score_number(score: Option<u32>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap_0p5()
+        .child(
+            div()
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .text_color(score.map_or(theme::text_dim(), score_tint))
+                .child(score.map_or("–".into(), |s| s.to_string())),
+        )
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(theme::text_dim())
+                .child("/100"),
+        )
+}
+
 /// A score as every card shows it: the number out of 100 in its colour, and a bar.
 pub(crate) fn score_mark(score: u32, wide: f32) -> gpui_kit::Div {
     let tint = score_tint(score);
@@ -275,25 +296,7 @@ pub(crate) fn score_mark(score: u32, wide: f32) -> gpui_kit::Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(tint)
-                        .child(score.to_string()),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(theme::text_dim())
-                        .child("/100"),
-                ),
-        )
+        .child(score_number(Some(score)))
         .child(
             div()
                 .w_full()
@@ -310,9 +313,14 @@ pub(crate) fn score_mark(score: u32, wide: f32) -> gpui_kit::Div {
         )
 }
 
+/// The Scores card.
+pub(crate) fn scores_card() -> gpui_kit::Div {
+    card(t("store-game-scores"), Lucide::ThumbsUp)
+}
+
 /// What players and critics think, every score out of 100: Steam's players (all time and
 /// lately), Metacritic's critics and users. A click opens the source.
-pub(crate) fn scores_card(
+pub(crate) fn scores(
     critics: Option<&data::Asked<Critics>>,
     details: Option<&GameDetails>,
     cx: &mut App,
@@ -326,18 +334,16 @@ pub(crate) fn scores_card(
         let r = details?.player_rating.as_ref()?;
         let score = hundred(r.stars as f64, 5.)?;
         return Some(
-            card(t("store-game-scores"), Lucide::ThumbsUp)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(score_mark(score, 60.))
-                        .child(note(match &r.summary {
-                            Some(s) => format!("{s} · {}", data::count(r.reviews)),
-                            None => data::count(r.reviews),
-                        })),
-                )
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .p_1p5()
+                .child(score_mark(score, 60.))
+                .child(note(match &r.summary {
+                    Some(s) => format!("{s} · {}", data::count(r.reviews)),
+                    None => data::count(r.reviews),
+                }))
                 .into_any_element(),
         );
     }
@@ -346,7 +352,10 @@ pub(crate) fn scores_card(
         Some(score_row(i, s, score, cx))
     });
     Some(
-        card(t("store-game-scores"), Lucide::ThumbsUp)
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(div().flex().flex_col().gap_1().children(rows))
             .child(note(t("store-game-scores-scale")))
             .into_any_element(),

@@ -133,6 +133,17 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE sessions ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
     ",
+    // 10: your rating out of 100, no longer 0 to 10. It syncs as `score`: a computer with an older
+    // Ludrift goes on writing `rating`, and may have sent this one a `score` already
+    "
+    UPDATE games SET rating = MIN(rating * 10, 100) WHERE rating IS NOT NULL;
+    INSERT INTO changes (key, field, value, at)
+        SELECT key, 'score', CAST(MIN(CAST(value AS INTEGER) * 10, 100) AS TEXT), at
+        FROM changes WHERE field = 'rating'
+        ON CONFLICT (key, field) DO UPDATE SET value = excluded.value, at = excluded.at
+        WHERE excluded.at > changes.at;
+    DELETE FROM changes WHERE field = 'rating';
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.
@@ -249,6 +260,54 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn ratings_of_an_older_library_become_out_of_100() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("library.db");
+        let old = Connection::open(&p).unwrap();
+        for step in &MIGRATIONS[..9] {
+            old.execute_batch(step).unwrap();
+        }
+        old.pragma_update(None, "user_version", 9).unwrap();
+        old.execute_batch(
+            "INSERT INTO games (id, name, added, rating) VALUES (1, 'A', 0, 7), (2, 'B', 0, NULL), (3, 'C', 0, 0);
+             INSERT INTO changes VALUES ('steam:1', 'rating', '7', 50), ('steam:1', 'notes', 'n', 50),
+                ('steam:2', 'rating', NULL, 60), ('steam:3', 'rating', '4', 10), ('steam:3', 'score', '73', 20),
+                ('steam:4', 'rating', '9', 30), ('steam:4', 'score', '12', 20);",
+        )
+        .unwrap();
+        drop(old);
+        let conn = open(&p).unwrap();
+        let ratings: Vec<Option<i64>> = conn
+            .prepare("SELECT rating FROM games ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(ratings, [Some(70), None, Some(0)]);
+        let changes: Vec<(String, String, Option<String>, i64)> = conn
+            .prepare("SELECT key, field, value, at FROM changes ORDER BY key, field")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let is =
+            |k: &str, f: &str, v: Option<&str>, at| (k.into(), f.into(), v.map(Into::into), at);
+        // of two for the same game, the newest
+        assert_eq!(
+            changes,
+            [
+                is("steam:1", "notes", Some("n"), 50),
+                is("steam:1", "score", Some("70"), 50),
+                is("steam:2", "score", None, 60),
+                is("steam:3", "score", Some("73"), 20),
+                is("steam:4", "score", Some("90"), 30),
+            ]
+        );
     }
 
     #[test]

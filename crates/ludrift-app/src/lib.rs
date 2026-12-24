@@ -101,6 +101,7 @@ pub mod versions;
 pub mod video;
 pub mod watch;
 pub mod ways;
+pub mod your_rating;
 
 /// The window's starting size, in logical pixels.
 pub const WINDOW_SIZE: (f32, f32) = (1320., 840.);

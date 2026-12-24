@@ -174,7 +174,8 @@ pub fn page(
         shapes::arriving(
             "card-scores",
             loads(critics.as_ref().map(Option::is_none)),
-            game_cards::scores_card(critics.as_ref(), d.as_ref(), cx),
+            game_cards::scores(critics.as_ref(), d.as_ref(), cx)
+                .map(|s| game_cards::scores_card().child(s).into_any_element()),
             shapes::scores,
         ),
         shapes::arriving(

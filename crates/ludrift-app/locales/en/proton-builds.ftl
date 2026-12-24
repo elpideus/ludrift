@@ -40,9 +40,10 @@ proton-builds-none = No builds listed.
 ## What each source's builds are for
 proton-builds-about-ge-proton = Valve's Proton with extra fixes and media codecs. A good first choice.
 proton-builds-about-umu-proton = Valve's Proton as umu-launcher ships it, with umu's game fixes.
-proton-builds-about-dw-proton = For anime games and their anti-cheats: Wuthering Waves, Arknights: Endfield.
+proton-builds-about-dw-proton = For anime games and their anti-cheats: Star Rail, Wuthering Waves, Endfield.
 proton-builds-about-proton-cachyos = CachyOS's Proton: newer Wine and performance patches.
 proton-builds-about-proton-em = FSR 4 on older AMD cards (RDNA 2 and 3), and Wine's Wayland mode.
+proton-builds-about-proton-twintail = Twintail's own Proton, for the games it installs. Honkai Impact 3rd needs one.
 proton-builds-about-proton-sarek = For older PCs and graphics cards without newer Vulkan.
 proton-builds-about-proton-sarek-async = Proton-Sarek with shaders built in the background: less stutter.
 proton-builds-about-proton-rtsp = For VRChat: plays its worlds' live streams.

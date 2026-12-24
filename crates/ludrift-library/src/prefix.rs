@@ -101,7 +101,7 @@ pub fn command(
     own(&p)?;
     // the game's own Proton build, as its launches use
     let copy = crate::launch::own_copy(info);
-    let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
+    let runtime = copy.and_then(|c| crate::launch::runtime_for(cx, c, &info.summary.name));
     let mut env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
     if let Some(c) = copy
         && let Err(e) = umu::ready(cx, c, &info.summary.name, &env, &|| false)
@@ -401,7 +401,7 @@ pub fn reset(cx: &Context, info: &GameInfo) -> Result<Backup, String> {
     }
     std::fs::rename(&p.path, &old).map_err(|e| told(&p.path, e))?;
     let copy = crate::launch::own_copy(info);
-    let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
+    let runtime = copy.and_then(|c| crate::launch::runtime_for(cx, c, &info.summary.name));
     let env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
     let made = match copy {
         Some(_) => umu::make_new(cx, &info.summary.name, &env),

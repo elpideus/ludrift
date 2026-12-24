@@ -48,6 +48,16 @@ pub struct Runtime {
     /// The source a build of Ludrift's came from (`runtimes sources`): updates come from there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<&'static str>,
+    /// The release it is, by its source's name for it, when its folder is called otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+}
+
+impl Runtime {
+    /// Whether `name` is this build: its listed name, its folder's, or its release's.
+    fn is(&self, name: &str) -> bool {
+        self.name == name || folder_of(&self.path) == name || self.release.as_deref() == Some(name)
+    }
 }
 
 /// Ludrift's own Runtimes folder.
@@ -96,6 +106,7 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
                 .and_then(|t| t.split_whitespace().nth(1).map(str::to_string));
             Some(Runtime {
                 from: removable.then(|| source_of(&path)).flatten(),
+                release: removable.then(|| release_of(&path)).flatten(),
                 name,
                 kind,
                 source,
@@ -150,6 +161,7 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
             version: None,
             removable: false,
             from: None,
+            release: None,
         });
     }
     all
@@ -267,7 +279,7 @@ pub struct Source {
 const WINE_LOGO: &str =
     "https://gitlab.winehq.org/uploads/-/system/group/avatar/10/oic_winlogo_8_256x256x32.png";
 
-pub const SOURCES: [Source; 9] = [
+pub const SOURCES: [Source; 10] = [
     Source {
         id: "ge-proton",
         name: "GE-Proton",
@@ -324,6 +336,17 @@ pub const SOURCES: [Source; 9] = [
         logo: "https://github.com/Etaash-mathamsetty.png?size=128",
     },
     Source {
+        id: "proton-twintail",
+        name: "Proton-Twintail",
+        host: Host::GitHub("TwintailTeam/proton-twintail"),
+        kind: Kind::Proton,
+        // the build for every x86-64 CPU (others: _v3/_v4, -llvm, arm64)
+        asset: |n| n.starts_with("proton-twintail") && n.ends_with("-x86_64.tar.xz"),
+        by_archive: false,
+        folder: |n| n.starts_with("proton-twintail"),
+        logo: "https://github.com/TwintailTeam.png?size=128",
+    },
+    Source {
         id: "proton-sarek",
         name: "Proton-Sarek",
         host: Host::GitHub("pythonlover02/Proton-Sarek"),
@@ -368,17 +391,29 @@ pub const SOURCES: [Source; 9] = [
 /// The source a build of Ludrift's came from: what it noted when installing it, else told by its
 /// folder's name.
 fn source_of(path: &Path) -> Option<&'static str> {
-    let noted = std::fs::read_to_string(path.join(FROM)).ok();
+    let noted = noted(path, 0);
     let folder = path.file_name()?.to_string_lossy().to_string();
     SOURCES
         .iter()
-        .find(|s| noted.as_deref().map(str::trim) == Some(s.id))
+        .find(|s| noted.as_deref() == Some(s.id))
         .or_else(|| SOURCES.iter().find(|s| (s.folder)(&folder)))
         .map(|s| s.id)
 }
 
-/// In a build Ludrift installed: the source it came from.
+/// In a build Ludrift installed: the source it came from, then the release it is.
 const FROM: &str = ".ludrift-source";
+
+/// A line of what Ludrift noted in a build when installing it.
+fn noted(path: &Path, line: usize) -> Option<String> {
+    let text = std::fs::read_to_string(path.join(FROM)).ok()?;
+    let line = text.lines().nth(line)?.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// The release a build of Ludrift's is, when its folder is called otherwise.
+fn release_of(path: &Path) -> Option<String> {
+    noted(path, 1).filter(|r| *r != folder_of(path))
+}
 
 fn is_arm(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -748,7 +783,11 @@ fn install_release(cx: &Context, release: &Release, link_steam: bool) -> Result<
     std::fs::remove_file(&archive).ok();
     let installed = result?;
     // where it came from: its updates come from there
-    std::fs::write(installed.path.join(FROM), release.source).ok();
+    std::fs::write(
+        installed.path.join(FROM),
+        format!("{}\n{}\n", release.source, release.name),
+    )
+    .ok();
     cx.emit(Event::new(
         "runtimes.changed",
         serde_json::json!({ "installed": installed.name }),
@@ -790,16 +829,16 @@ pub struct Ensured {
 
 /// Makes sure the build a game names is here: one Ludrift can use already (by its name or its
 /// folder's), else the release by that name from the source that has it, downloaded and installed
-/// (and linked into Ludrift's Steam). Asked twice at once, it's fetched once.
+/// (and linked into Ludrift's Steam). A source's id stands for its newest build here, else its newest
+/// release. Asked twice at once, it's fetched once.
 pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("say which build".into());
     }
     let here = || {
-        installed(&Prefs::load().steam_home(), &runtimes_dir())
-            .into_iter()
-            .find(|r| r.name == name || r.path.file_name().is_some_and(|f| f == name))
+        let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+        build_here(&all, name).cloned()
     };
     let ready = |r: Runtime, fetched| Ensured {
         name: r.name,
@@ -814,7 +853,13 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
     if let Some(r) = here() {
         return Ok(ready(r, false));
     }
-    let release = find_release(name)?;
+    let release = match SOURCES.iter().find(|s| s.id == name) {
+        Some(src) => available(src)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("{} has no releases", src.name))?,
+        None => find_release(name)?,
+    };
     let (path, fetched) = match installed_folder(&runtimes_dir(), &release.name, &release.archive) {
         Some(path) => (path, false),
         None => (install_release(cx, &release, true)?.path, true),
@@ -830,6 +875,15 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
             },
             |r| ready(r, fetched),
         ))
+}
+
+/// The build here that `name` means: by any of its names, else the newest of the source it's the id of.
+fn build_here<'a>(all: &'a [Runtime], name: &str) -> Option<&'a Runtime> {
+    all.iter().find(|r| r.is(name)).or_else(|| {
+        all.iter()
+            .filter(|r| r.from == Some(name))
+            .max_by(|a, b| natural(&folder_of(&a.path), &folder_of(&b.path)))
+    })
 }
 
 /// The release a game names, by its tag or its archive's name: among each source's recent ones,
@@ -970,10 +1024,13 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
         .iter()
         .filter(|r| r.from == Some(src.id) && r.removable && r.path != path)
         .collect();
-    let named: Option<BTreeMap<String, Vec<String>>> = cx
-        .call("settings.builds", Value::Null)
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok());
+    let named = builds_by(cx, "settings.builds").map(|mut named| {
+        // and the ones their stores ask for: they'd be fetched again at the next start
+        for (build, games) in builds_by(cx, "game.builds").unwrap_or_default() {
+            named.entry(build).or_default().extend(games);
+        }
+        named
+    });
     let mut prefs = Prefs::load();
     let default_moved = prefs
         .runtime
@@ -993,12 +1050,7 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
             .file_name()
             .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_default();
-        let games = named.as_ref().map(|n| {
-            n.get(&r.name)
-                .or_else(|| n.get(&folder))
-                .cloned()
-                .unwrap_or_default()
-        });
+        let games = named.as_ref().map(|n| games_of(n, r));
         match games {
             Some(g) if g.is_empty() => {
                 remove(&runtimes_dir(), &tools, &folder)?;
@@ -1023,6 +1075,27 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
         kept,
         default_moved,
     })
+}
+
+/// The builds games name, with those games, as an action tells them.
+fn builds_by(cx: &Context, action: &str) -> Option<BTreeMap<String, Vec<String>>> {
+    let told = cx.call(action, Value::Null).ok()?;
+    serde_json::from_value(told).ok()
+}
+
+/// The games that name a build, by any of its names.
+fn games_of(named: &BTreeMap<String, Vec<String>>, build: &Runtime) -> Vec<String> {
+    let mut games: Vec<String> = Vec::new();
+    for g in named
+        .iter()
+        .filter(|(n, _)| build.is(n))
+        .flat_map(|(_, g)| g)
+    {
+        if !games.contains(g) {
+            games.push(g.clone());
+        }
+    }
+    games
 }
 
 /// A build's folder's name.
@@ -1087,19 +1160,8 @@ fn removable_build(all: &[Runtime], name: &str) -> Result<Runtime, String> {
 }
 
 /// The games that name a build (their own settings or presets), by any of its names.
-fn games_naming(cx: &Context, names: &[String]) -> Vec<String> {
-    let named: std::collections::BTreeMap<String, Vec<String>> = cx
-        .call("settings.builds", Value::Null)
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
-    let mut games: Vec<String> = Vec::new();
-    for g in names.iter().filter_map(|n| named.get(n)).flatten() {
-        if !games.contains(g) {
-            games.push(g.clone());
-        }
-    }
-    games
+fn games_naming(cx: &Context, build: &Runtime) -> Vec<String> {
+    games_of(&builds_by(cx, "settings.builds").unwrap_or_default(), build)
 }
 
 /// What could take a build's place for the games that name it, before it's removed.
@@ -1119,8 +1181,6 @@ pub struct Replacements {
 pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
     let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
     let build = removable_build(&all, name)?;
-    let folder = folder_of(&build.path);
-    let names = vec![build.name.clone(), folder.clone()];
     let src = build
         .from
         .and_then(|id| SOURCES.iter().find(|s| s.id == id));
@@ -1146,11 +1206,8 @@ pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
         .filter(|(_, p)| p.as_deref() != Some(build.path.as_path()))
         .map(|(r, _)| r);
     Ok(Replacements {
-        games: games_naming(cx, &names),
-        default: Prefs::load()
-            .runtime
-            .as_ref()
-            .is_some_and(|d| names.contains(d)),
+        games: games_naming(cx, &build),
+        default: Prefs::load().runtime.as_ref().is_some_and(|d| build.is(d)),
         name: build.name,
         newer,
         newest,
@@ -1180,6 +1237,7 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
     if folder != build.name {
         names.push(folder.clone());
     }
+    names.extend(build.release.clone());
     let to = match games_to.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) if names.iter().any(|n| n == t) => {
             return Err(format!("{} can't take its own place", build.name));
@@ -1588,6 +1646,22 @@ impl Module for RuntimesModule {
             |cx, input: EnsureInput| ensure(cx, &input.name).map_err(failed),
         ));
         r.action(action(
+            "runtimes.named",
+            "Shows what a build's name stands for here (its listed name, its folder's, its release's, or a source's id for its newest): the name it's listed under, and whether it's here.",
+            Safety::Reads,
+            |_, input: EnsureInput| {
+                let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+                let here = build_here(&all, &input.name);
+                let source = SOURCES.iter().find(|s| s.id == input.name);
+                let name = match (here, source) {
+                    (Some(r), _) => r.name.as_str(),
+                    (None, Some(s)) => s.name,
+                    (None, None) => input.name.as_str(),
+                };
+                Ok(serde_json::json!({ "name": name, "here": here.is_some() }))
+            },
+        ));
+        r.action(action(
             "runtimes.remove",
             "Removes a Proton or Wine build (Ludrift's own, or Valve's Proton in Ludrift's Steam); the games that name it can get another one first.",
             Safety::NeverForAi,
@@ -1670,6 +1744,53 @@ mod tests {
     }
 
     #[test]
+    fn a_build_is_known_by_its_release_and_its_source() {
+        let d = tempfile::tempdir().unwrap();
+        let ludrift = d.path().join("Runtimes");
+        let old = "proton-twintail-10.0-20260420-slr-x86_64";
+        proton(&ludrift, old, "Proton Twintail 10");
+        proton(&ludrift, "dwproton-11.0-9-x86_64", "dwproton-11.0-9");
+        proton(&ludrift, "dwproton-11.0-20-x86_64", "dwproton-11.0-20");
+        let note = |folder: &str, text: &str| {
+            std::fs::write(ludrift.join(folder).join(FROM), text).unwrap();
+        };
+        note(old, "proton-twintail\ntwintail-10.0-20260420-slr\n");
+        // what earlier versions noted: the source alone
+        note("dwproton-11.0-20-x86_64", "dw-proton");
+        let all = installed(&d.path().join("home"), &ludrift);
+        let named = |n: &str| build_here(&all, n).map(|r| r.name.as_str());
+        for name in [
+            "Proton Twintail 10",
+            old,
+            "twintail-10.0-20260420-slr",
+            "proton-twintail",
+        ] {
+            assert_eq!(named(name), Some("Proton Twintail 10"), "{name}");
+        }
+        // a source stands for its newest here
+        assert_eq!(named("dw-proton"), Some("dwproton-11.0-20"));
+        assert_eq!(named("proton-em"), None);
+
+        // the games that name it by any of its names: an update keeps it for them
+        let games = |list: &[(&str, &str)]| -> BTreeMap<String, Vec<String>> {
+            list.iter()
+                .map(|(b, g)| (b.to_string(), vec![g.to_string()]))
+                .collect()
+        };
+        let named = games(&[
+            ("twintail-10.0-20260420-slr", "Honkai Impact 3rd"),
+            (old, "Another"),
+            // the newest of a source: any will do
+            ("dw-proton", "Honkai: Star Rail"),
+        ]);
+        let mine = |n: &str| games_of(&named, build_here(&all, n).unwrap());
+        let mut both = mine(old);
+        both.sort();
+        assert_eq!(both, ["Another", "Honkai Impact 3rd"]);
+        assert!(mine("dwproton-11.0-9-x86_64").is_empty());
+    }
+
+    #[test]
     fn a_build_going_away_offers_the_closest_newer_one() {
         use std::cmp::Ordering::*;
         assert_eq!(natural("GE-Proton10-24", "GE-Proton9-27"), Greater);
@@ -1684,6 +1805,7 @@ mod tests {
             version: None,
             removable: true,
             from: Some("ge-proton"),
+            release: None,
         };
         let gone = b("GE-Proton10-24", "ludrift");
         let (old, near, far) = (
@@ -1710,11 +1832,13 @@ mod tests {
             gone.clone(),
             Runtime {
                 from: None,
+                release: None,
                 ..b("Proton - Experimental", "valve")
             },
             Runtime {
                 removable: false,
                 from: None,
+                release: None,
                 ..b("proton-cachyos-slr", "steam-system")
             },
         ];
@@ -1733,6 +1857,7 @@ mod tests {
             version: Some(version.into()),
             removable: source == "ludrift",
             from: None,
+            release: None,
         };
         let all = vec![
             r("Proton - Experimental", "valve", "experimental-11.0"),
@@ -1814,6 +1939,19 @@ mod tests {
                 .host
                 .releases()
                 .starts_with("https://dawn.wine/api/v1/repos/")
+        );
+        // Twintail's: the one for every x86-64 CPU, among those for some
+        let asset = |cpu: &str| {
+            let name = format!("proton-twintail-11.0-20261222-slr-{cpu}.tar.xz");
+            serde_json::json!({ "name": name, "size": 1, "browser_download_url": format!("https://x/{cpu}") })
+        };
+        let assets = ["arm64", "x86_64-llvm", "x86_64_v3", "x86_64"].map(asset);
+        let tt =
+            serde_json::json!([{ "tag_name": "twintail-11.0-20261222-slr", "assets": assets }]);
+        let r = parse_releases(source("proton-twintail"), &tt, d.path());
+        assert_eq!(
+            (r[0].name.as_str(), r[0].url.as_str()),
+            ("twintail-11.0-20261222-slr", "https://x/x86_64")
         );
         // Sarek's release holds two builds, each named after its archive
         let sarek = serde_json::json!([

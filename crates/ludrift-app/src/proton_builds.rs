@@ -854,6 +854,7 @@ fn mark(source: &str, size: f32) -> AnyElement {
         "dw-proton" => ("DW", 0xc4507f),
         "proton-cachyos" => ("C", 0x16897e),
         "proton-em" => ("EM", 0xb83c3a),
+        "proton-twintail" => ("TT", 0x9a5ab8),
         "proton-sarek" => ("S", 0x3467c0),
         "proton-sarek-async" => ("SA", 0x2a86b8),
         "proton-rtsp" => ("RT", 0x3a8a47),
@@ -888,8 +889,10 @@ pub(crate) fn build_source(b: &Build) -> &str {
         ("proton-ge", "ge-proton"),
         ("umu-proton", "umu-proton"),
         ("dwproton", "dw-proton"),
+        ("dw-proton", "dw-proton"),
         ("cachyos", "proton-cachyos"),
         ("proton-em", "proton-em"),
+        ("twintail", "proton-twintail"),
         ("rtsp", "proton-rtsp"),
     ]
     .into_iter()
@@ -966,7 +969,7 @@ fn builds_shape() -> AnyElement {
 /// The sources' rows while the engine lists them (there are eight).
 fn sources_shape() -> AnyElement {
     help::rows()
-        .children((0..8).map(|_| row_shape(true, 90.)))
+        .children((0..9).map(|_| row_shape(true, 90.)))
         .into_any_element()
 }
 
@@ -1213,5 +1216,38 @@ impl ProtonSources {
 impl Render for ProtonSources {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.builds.update(cx, |b, cx| b.sources_part(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_source_says_what_its_builds_are_for() {
+        let mut engine = Engine::builder();
+        for m in ludrift_modules::modules() {
+            if m.info().id == "runtimes" {
+                engine = engine.boxed(m);
+            }
+        }
+        let engine = engine.build().unwrap();
+        let sources = engine
+            .call(
+                ludrift_core::Caller::Window,
+                "runtimes.sources",
+                Value::Null,
+            )
+            .unwrap();
+        let mut protons = 0;
+        for s in sources.as_array().unwrap() {
+            let id = s["id"].as_str().unwrap();
+            if s["kind"] == "proton" {
+                protons += 1;
+                // a message that isn't there shows its own name
+                assert!(!about(id).starts_with("proton-builds-"), "{id}");
+            }
+        }
+        assert!(protons >= 9, "{protons}");
     }
 }

@@ -99,9 +99,9 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<Stri
 const SET_UP: &str = ".ludrift-setup";
 
 /// Makes a game's prefix ready to start in: a new one is made from the prepared one (Visual C++ and
-/// DirectX are there already), then what the store wants done once runs in it. Done already, or a
-/// prefix that isn't Ludrift's: nothing happens. Where one of the two can't be, the game still
-/// starts: the error says what's missing.
+/// DirectX are there already), then what the store wants done once runs in it. Done already: nothing
+/// happens. One that isn't Ludrift's (its store set it) only gets what its store wants. Where one of
+/// the two can't be, the game still starts: the error says what's missing.
 pub fn ready(
     cx: &Context,
     copy: &Copy,
@@ -113,20 +113,22 @@ pub fn ready(
         return Ok(());
     };
     let prefixes = Prefs::load().prefixes();
-    if prefix.parent() != Some(prefixes.as_path()) {
-        return Ok(());
-    }
+    let ours = prefix.parent() == Some(prefixes.as_path());
+    let prepared = ours && !prefix.join(UNPREPARED).exists();
     let key = cx
         .engine()
         .store(&copy.store)
-        .and_then(|s| s.setup_key(&copy.store_id, !prefix.join(UNPREPARED).exists()));
+        .and_then(|s| s.setup_key(&copy.store_id, prepared));
+    if !ours && (key.is_none() || !prefix.exists()) {
+        return Ok(());
+    }
     let set_up = || {
         key.as_ref().is_none_or(|k| {
             std::fs::read_to_string(prefix.join(SET_UP)).is_ok_and(|done| done == *k)
         })
     };
     // made without (all of) the prepared prefix: made again from it once that has more
-    let unprepared = || prefix.join(UNPREPARED).is_file();
+    let unprepared = || ours && prefix.join(UNPREPARED).is_file();
     if prefix.exists() && set_up() && !unprepared() {
         return Ok(());
     }
@@ -146,7 +148,8 @@ pub fn ready(
     }
     let done = match &key {
         Some(key) if !stopped() && !set_up() => {
-            run_setup(cx, copy, name, env, stopped).and_then(|()| {
+            let prepared = ours && !unprepared();
+            run_setup(cx, copy, name, env, prepared, stopped).and_then(|()| {
                 std::fs::write(prefix.join(SET_UP), key)
                     .map_err(|e| format!("{}: {e}", prefix.display()))
             })
@@ -248,6 +251,7 @@ fn run_setup(
     copy: &Copy,
     name: &str,
     env: &BTreeMap<String, String>,
+    prepared: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     use std::io::Write as _;
@@ -263,9 +267,6 @@ fn run_setup(
             .engine()
             .store(&copy.store)
             .ok_or("its store isn't in this Ludrift")?;
-        let prepared = env
-            .get("WINEPREFIX")
-            .is_some_and(|p| !Path::new(p).join(UNPREPARED).exists());
         let steps = store.setup(&copy.store_id, prepared)?;
         let umu = umu(cx, env.get("PROTONPATH").map(String::as_str))?;
         let file = ludrift_core::dirs::state().join("logs/windows-setup.log");

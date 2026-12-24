@@ -68,6 +68,7 @@ pub fn answer(id: u64, accept: bool) -> Result<(), String> {
         .map_err(|_| "That install stopped waiting.".to_string())
 }
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -152,7 +153,7 @@ fn command_for(
         .map_err(|e| e.to_string())?;
     // a Windows program goes through umu, with the game's Proton build (its settings' choice)
     let cmd = if crate::umu::is_windows_program(&cmd.program) {
-        let runtime = chosen_runtime(cx, copy, &name).map(|r| fetched(cx, &name, r));
+        let runtime = runtime_for(cx, copy, &name);
         crate::umu::wrap(cx, &name, runtime.as_deref(), cmd)?
     } else {
         cmd
@@ -177,9 +178,38 @@ pub(crate) fn chosen_runtime(cx: &Context, copy: &Copy, name: &str) -> Option<St
         .map(str::to_string)
 }
 
+/// The build a game's store asks for: its default, before Ludrift's.
+pub(crate) fn stores_runtime(cx: &Context, copy: &Copy) -> Option<String> {
+    cx.engine().store(&copy.store)?.runtime(&copy.store_id)
+}
+
+/// The build a game starts with, fetched when it isn't here: its settings' choice, else the one its
+/// store asks for; None: the default.
+pub(crate) fn runtime_for(cx: &Context, copy: &Copy, name: &str) -> Option<String> {
+    chosen_runtime(cx, copy, name)
+        .or_else(|| stores_runtime(cx, copy))
+        .map(|r| fetched(cx, name, r))
+}
+
+/// The builds installed games' stores ask for, with those games: not where the settings pick another.
+pub(crate) fn stores_builds(
+    cx: &Context,
+    conn: &rusqlite::Connection,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let mut builds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (copy, name) in queries::installed_outside_steam(conn).map_err(|e| e.to_string())? {
+        if let Some(build) = stores_runtime(cx, &copy)
+            && chosen_runtime(cx, &copy, &name).is_none()
+        {
+            builds.entry(build).or_default().push(name);
+        }
+    }
+    Ok(builds)
+}
+
 /// The build a game names, fetched first when it isn't on this PC (a preset's), by the name it's
 /// listed under. Where it can't be fetched, the game starts with the default build.
-pub(crate) fn fetched(cx: &Context, game: &str, build: String) -> String {
+fn fetched(cx: &Context, game: &str, build: String) -> String {
     match cx.call("runtimes.ensure", serde_json::json!({ "name": build })) {
         Ok(v) => v["name"].as_str().map_or(build, str::to_string),
         Err(e) => {

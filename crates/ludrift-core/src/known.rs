@@ -1,5 +1,5 @@
 //! Which game an action is about (`game.copies`), and what's found about one that no store of the
-//! user's has a page of: one of their own, one of Twintail's or Epic's (`lookup.find`).
+//! user's has a page of: one of their own, one straight from its maker or Epic's (`lookup.find`).
 
 use crate::store::GameDetails;
 use serde::{Deserialize, Serialize};

@@ -87,17 +87,23 @@ impl Library {
 
     /// Installs a game: where, is asked only when there's a choice.
     pub fn install(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.choose(id, false, cx);
+        self.choose(id, false, false, cx);
+    }
+
+    /// Asks where to install a game, also when there's one library: Get in the Store shouldn't begin a
+    /// long download by itself.
+    pub fn ask_install(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.choose(id, false, true, cx);
     }
 
     /// Asks where to move an installed game.
     pub fn ask_move(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.choose(id, true, cx);
+        self.choose(id, true, true, cx);
     }
 
     /// Reads the libraries again (how much room there is changes), then asks which, or goes ahead
-    /// with the only one.
-    fn choose(&mut self, id: i64, moving: bool, cx: &mut Context<Self>) {
+    /// with the only one (`ask`: not without a yes).
+    fn choose(&mut self, id: i64, moving: bool, ask: bool, cx: &mut Context<Self>) {
         self.notice = None;
         let engine = self.engine().clone();
         data::call(
@@ -129,7 +135,7 @@ impl Library {
                         };
                         match moving {
                             true => this.choice = Some(choice),
-                            false => this.ask_voices(choice, cx),
+                            false => this.ask_voices(choice, ask, cx),
                         }
                     }
                     None if moving => this.notice = Some(t("libraries-none-other").into()),
@@ -140,7 +146,7 @@ impl Library {
     }
 
     /// Asks which voices there are to choose from, then the question, when there's one to ask.
-    fn ask_voices(&mut self, mut choice: Choice, cx: &mut Context<Self>) {
+    fn ask_voices(&mut self, mut choice: Choice, ask: bool, cx: &mut Context<Self>) {
         let engine = self.engine().clone();
         data::call(
             &engine,
@@ -150,7 +156,7 @@ impl Library {
             move |this: &mut Library, r: Result<voices::Answer, String>, cx| {
                 // installing says why they couldn't be read
                 choice.voices = r.unwrap_or_default().voices;
-                match choice.places.len() > 1 || !choice.voices.is_empty() {
+                match ask || choice.places.len() > 1 || !choice.voices.is_empty() {
                     true => this.choice = Some(choice),
                     false => this.install_to(choice.game, None, cx),
                 }
@@ -216,8 +222,8 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         }
         _ => t("libraries-which").to_string(),
     };
-    // with one library, only the voices are asked
-    let which = choice.moving || choice.places.len() > 1;
+    // with one library, only the voices are asked, when there are any
+    let which = choice.moving || choice.places.len() > 1 || choice.voices.is_empty();
     let rows: Vec<_> = choice
         .places
         .iter()

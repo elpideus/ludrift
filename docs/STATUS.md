@@ -14,7 +14,7 @@
   from source updates with its source.
 
 - **Ludrift's own launchers, apart from yours** (your answers of 12 Dec 2026). Ludrift never reads or
-  changes the Steam, Heroic or Twintail you have:
+  changes the Steam, Heroic or other launchers you have:
   - **Steam:** Ludrift's own in `~/Games/Ludrift/Launchers/Steam` with a private home. Install and sign
     in once from the setup. It runs silently only while one of its games runs, then closes. Every game's
     launch options get `ludrift-run` (Ludrift owns this Steam).
@@ -22,17 +22,12 @@
     account's games come from legendary; legendary prepares each launch, Ludrift starts the game.
   - **GOG:** Ludrift's own sign-in, the account's games from GOG's API, games started from their own
     files.
-  - **Twintail:** Ludrift's own copy, fetched from Twintail's releases (its Debian package unpacked
-    into `Launchers/Twintail/app`, nothing installed system-wide) with its own data folder; Install
-    and Open in the setup. Games start directly unless they need Twintail's patch, mods, the FPS
-    unlocker or an update; then through Ludrift's Twintail, closed after the game. Direct starts set
-    `UMU_USE_STEAM=1` (Proton's `steam.exe` starts the game, as Twintail does: Genshin closes with
-    "initDriver Failed: Error [4,643,0]" from umu's own starter), and what the game's manifest asks
-    for: its Proton build as the default (`game default-build`), Proton's switches, Windows
-    components, the DirectX choice. The plan for doing without Twintail: `docs/twintail-games.md`.
-    Its window needs
-    the system's webkit2gtk-4.1 and gtk3 (the setup says when they're missing). Moving games in from
-    a Twintail you have: later.
+  - **Straight from their makers** (`ludrift-store-direct`; its id is still `twintail`): HoYoverse's games,
+    with no launcher at all. They start directly with `UMU_USE_STEAM=1` (Proton's `steam.exe` starts the
+    game: Genshin closes with "initDriver Failed: Error [4,643,0]" from umu's own starter), and with what the
+    game's manifest asks for: its Proton build as the default (`game default-build`), Proton's switches,
+    Windows components, the DirectX choice. The manifests are TwintailTeam's (`game-manifests`, MIT), read
+    from GitHub. The plan: `docs/direct-games.md`.
   - **umu-launcher, legendary and gogdl** are Ludrift's own copies in `Runtimes`, fetched when first
     needed. umu keeps its files there too, not in the folder other launchers share, and gets the Linux
     runtime Ludrift's Steam already has instead of downloading it (700 MB).
@@ -227,7 +222,8 @@
   capsule, price, discount and "In library". A game's page there: its art, screenshots, description
   (with pictures and clips), price, Steam Deck rating, facts, ProtonDB, every store's price, **Open
   in Steam** (its page in Ludrift's own Steam, so a purchase lands in Ludrift's account) and **Show**
-  for a game you have. Steam's front page comes from its public store service; it may one day want
+  for a game you have. The games Ludrift gets straight from their makers have a row of their own and come
+  first in a search; their page has **Get**, which adds the game and asks where to install it. Steam's front page comes from its public store service; it may one day want
   a key.
 - **Settings and a game's settings** are tabs down the left with a search over every setting (a
   word anywhere in its name, explanation or tab), and cards of rows. A setting that needs explaining
@@ -239,7 +235,7 @@
   search for it finds the one to turn on. One only NVIDIA's or AMD's cards have carries the maker's
   logo. A list whose value can be anything (frame cap, render scale, refresh rate, vkd3d-proton's
   options) ends with Custom…, to type it. **Settings → Stores** opens the stores' own windows Ludrift hides:
-  Steam's (shown, from the running hidden Steam), Twintail's, and Epic's and GOG's sites.
+  Steam's (shown, from the running hidden Steam), and Epic's and GOG's sites.
 - **Libraries on other drives.** Settings → Libraries lists the main folder and the others with their
   free space and games, adds one (the desktop's folder picker; a `Ludrift` folder is made there,
   unless the folder is empty or one already) and forgets one that has no games (its files stay).
@@ -338,7 +334,7 @@
     themselves, with one program and with two; a Linux script; played, stopped, uninstalled, installed
     again. NSIS only by its files, never run; dropping a file and the file picker not tried by hand.
 - **Info for games no store has a page for** (`lookup find`, `game known-as`): your own games,
-  Twintail's and Epic's get their description, pictures, facts, requirements and links by name. (Epic
+  the ones from their makers and Epic's get their description, pictures, facts, requirements and links by name. (Epic
   tells Ludrift a line about some games and only the title of most: that line shows when nothing is
   found.) Steam when it has the game, also one it doesn't sell any more, which its search leaves out:
   PCGamingWiki knows its page; else the App Store and PCGamingWiki together, with Wikipedia's description when the App
@@ -476,7 +472,7 @@
   search, filters, sorting; the game page; windows over the page, moved by their title, resized by any edge
   and kept where they were, never covering all of Ludrift (game settings, Ludrift's settings
   with Libraries, While a game runs, Downloads, Application menu, Launchers (where each stands, sign
-  out, update Twintail, the setup again), AI access and Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
+  out, the setup again), AI access and Compatibility); AI approvals in a dialog; Ctrl+K palette; dark or light with the
   desktop's accent colour; the Pip L logo; a **first-start setup** (Ludrift's launchers and sign-ins,
   moving games in, main folder, a system check of what needs root only); it updates itself when the library changes elsewhere; text in the short, quiet voice.
 - **The game page** takes the colour at the bottom of its background picture: the page behind the cards
@@ -595,40 +591,23 @@
   says so in its settings ("Get it now"), lists it as "(not on this PC)", and gets it before it
   starts (Steam games too); where it can't be fetched, the game starts with the default build. The
   value rule also closes MangoHud's `exec` to profiles' own switches.
-- **Twintail's Update** (Settings, Stores): Ludrift asks GitHub for Twintail's newest release (at
-  most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
-  Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
-  with nothing to show for it).
-- **Updates of Twintail's games** (24 Dec 2026): Twintail learns of a game's newer version only when
-  it's opened, so Ludrift reads the same manifest from its project's GitHub: when the stores are read
-  (at the start, every 6 hours, Refresh) and when the game starts, at most once an hour. The answer
-  is kept in Ludrift's cache (`twintail/`); Twintail's own copy is only read, and the newer of the
-  two counts. The game shows Update as other stores' do, unless its updates are turned off in
-  Twintail. Update of a game that isn't HoYoverse's opens Twintail's window and says so: Ludrift can't
-  do those yet, so they aren't in the line of downloads. Play does the same while an update waits, through
-  `ludrift-run`, which waits for the game and quits Twintail after it. (`twintaillauncher --install=`
-  looks for no update: it starts the version that's there, with its window hidden.) Back in Ludrift's
-  window, the game is read again until the update is in. Offline, all is as it was: the last answer
-  counts, and a start waits 5 seconds for GitHub at most. Tested with made-up databases, and with
-  GitHub's own answer; not yet tried with Twintail's window and a real update.
+- **The versions of the makers' games** (24 Dec 2026) are read from TwintailTeam's manifests on GitHub: when the
+  stores are read (at the start, every 6 hours, Refresh) and when the game starts, at most once an hour. The
+  answer is kept in Ludrift's cache (`twintail/`). Offline the last answer counts, and a start waits 5 seconds
+  for GitHub at most.
 - **HoYoverse's games are Ludrift's own work** (24 Dec 2026): Genshin Impact, Star Rail, Zenless, Honkai
-  Impact 3rd and Petit Planet are installed, updated, repaired, moved and uninstalled without Twintail, in
-  the one line of downloads. `twintail.games` lists them, `twintail.add` puts one in the library (Add a
-  game does both); from there it's a game like any other. What Twintail installed is taken over as it is,
-  and what Ludrift does to it is written in Twintail's own list, so it isn't done twice (not while
-  Twintail is open). Voices: `game.voices`, `game.choose-voices` (asked with Install, later under Files).
-  A version before its release: `game.next-version`, `game.ahead`, a kind of work of its own that leaves
-  the game free to play. `game.info` tells for each copy whether Ludrift looks after it (`cared_for`). A
-  game whose update waits doesn't start: these only play their newest version. How the downloads work:
-  `crates/ludrift-sophon`; what's still Twintail's: `docs/twintail-games.md`.
-- **Twintail is closed after the games it starts** (24 Dec 2026): `twintaillauncher --install=` never
-  quits by itself, so a game that needs its patch, mods or the FPS unlocker showed as running until
-  Stop. `ludrift-run` now sees these through too, as its Twintail runner does: Twintail is quit 8
-  seconds after the game closes, also inside Gamescope; its window opens when the game closes within
-  a minute, or hasn't started after three. The game's settings in Ludrift still go around Twintail,
-  and Twintail's own settings of the game aren't written. The library tells it where the game's
-  manifest is, so this needs no `sqlite3`. Tested with a made-up Twintail and game; not yet with a
-  real one.
+  Impact 3rd and Petit Planet are installed, updated, repaired, moved and uninstalled in the one line of
+  downloads. `direct.games` lists them, `direct.add` puts one in the library (the Store page's row "Direct from
+  the makers", its search and Get do both); from there it's a game like any other. Voices: `game.voices`,
+  `game.choose-voices` (asked with Install, later under Files). A version before its release:
+  `game.next-version`, `game.ahead`, a kind of work of its own that leaves the game free to play. `game.info`
+  tells for each copy whether Ludrift looks after it (`cared_for`). A game whose update waits doesn't start:
+  these only play their newest version. How the downloads work: `crates/ludrift-sophon`.
+- **Without Twintail Launcher** (24 Dec 2026): Ludrift no longer has one. The games its own Twintail installed are
+  taken over once, at the first start, from that Twintail's list, which is only read. The ones that aren't
+  HoYoverse's start, but aren't updated or repaired yet; one that needs another program (Endfield) says so.
+  Mods and the FPS unlocker are gone until step 4 of `docs/direct-games.md`. The old `Launchers/Twintail` stays on
+  the drive.
 - **Both game pages** show what players and critics think (every score out of 100), how many
   play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
   game's DLC: owned first, then what's still to get with its price, discount or date; owned from
@@ -685,7 +664,7 @@ Two things SPEC.md section 21 asks of version 1 aren't in yet:
   they're files only the user can read.
 
 Also: deleting a stopped GOG download, IsThereAnyDeal as a third price source (question 7), moving
-games in from your own Twintail.
+games in from a Twintail Launcher of your own.
 
 Community profiles reach everyone (17 Dec 2026): the secret `LUDRIFT_PROFILES_KEY` is set on
 `elpideus/ludrift-profiles`, its checks signed the bundle, and Ludrift took its 12 profiles in after

@@ -1,4 +1,4 @@
-# Which game one without a store's page is (your own, Twintail's, Epic's), in its settings.
+# Which game one without a store's page is (your own, one straight from its maker, Epic's), in its settings.
 game-info-title = Which game it is
 # more words a search finds it by
 game-info-find-words = information wrong game link steam app store

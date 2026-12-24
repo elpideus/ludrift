@@ -1,4 +1,4 @@
-//! Stores: where games come from (Steam, Epic, GOG, Twintail…).
+//! Stores: where games come from (Steam, Epic, GOG, their makers…).
 //!
 //! A store module implements [`Store`] and registers it with [`crate::Registrar::store`]. The
 //! library module then reads every registered store through this trait, without knowing any of
@@ -395,12 +395,23 @@ pub struct Dlc {
 
 /// A store.
 pub trait Store: Send + Sync {
-    /// Lowercase id, also used in the library: `steam`, `epic`, `gog`, `twintail`.
+    /// Lowercase id, also used in the library: `steam`, `epic`, `gog`, `twintail` (games straight from
+    /// their makers).
     fn id(&self) -> &'static str;
     /// Shown to people: "Steam".
     fn name(&self) -> &'static str;
     /// The store's games: installed ones, and owned or played ones it knows about.
     fn games(&self) -> Result<Vec<StoreGame>, String>;
+    /// The games it can get for anyone, without an account, for the Store. Their pictures may ask the
+    /// network. Empty: none.
+    fn offers(&self) -> Vec<StoreItem> {
+        Vec::new()
+    }
+    /// Puts one of its [`Store::offers`] in its library, to be installed. Gives the game's id there:
+    /// that of the one that's there already, when it is.
+    fn take(&self, _game: &str) -> Result<String, String> {
+        Err(format!("{} has no games to add.", self.name()))
+    }
     /// More about one game, for its page. `Ok(None)` when the store has nothing more.
     fn details(&self, _id: &str) -> Result<Option<GameDetails>, String> {
         Ok(None)
@@ -482,11 +493,6 @@ pub trait Store: Send + Sync {
             "{} games can't be updated from Ludrift yet.",
             self.name()
         ))
-    }
-    /// Only the store's own program updates this game: [`Store::update`] opens its window and returns
-    /// at once, and the user goes on there.
-    fn updates_in_window(&self, _id: &str) -> bool {
-        false
     }
     /// Ludrift looks after this game's files: it updates, checks and moves them.
     fn cares_for(&self, _id: &str) -> bool {
@@ -585,13 +591,26 @@ pub struct Leftover {
     pub bytes: u64,
 }
 
+/// How to get a game straight from its maker ([`Store::offers`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Direct {
+    /// The store that gets it, and its id there (`twintail:hk4e_global`), for `direct.add`.
+    pub game: String,
+    /// Who makes it, and serves its files.
+    pub maker: String,
+}
+
 /// A game in a store's shop window (`storefront.*`): what its tile shows. Prices are the user's
 /// region's, as the store gives them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct StoreItem {
-    /// The Steam app id.
+    /// The Steam app id. Empty: it isn't Steam's (see `direct`).
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub app_id: String,
+    /// It comes straight from its maker, not from Steam.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct: Option<Direct>,
     pub name: String,
     /// Wide picture, about 460×215 (an https URL, like the others).
     pub header: Option<String>,

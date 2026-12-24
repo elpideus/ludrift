@@ -53,6 +53,9 @@ Every launcher is Ludrift's own and works apart from yours: its own Steam (in `L
 own sign-in), its own legendary and gogdl (its own Epic and GOG sign-ins), its own Twintail. Ludrift
 never reads or changes your Steam or Heroic.
 
+Changed on 24 Dec 2026: no Twintail any more. Ludrift gets those games from their makers itself, and offers
+them in the Store, not in "Add a game".
+
 ## 6. Community profiles: where they live
 
 Profiles (milestone 3) need a public place to download from and submit to. GSet's tools can already

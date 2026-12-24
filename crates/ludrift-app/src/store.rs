@@ -1,7 +1,8 @@
 //! The Store page: a shop window to browse. Steam's front page (featured games, then rows: top
 //! sellers, specials, most played, new releases, coming soon), its categories, a search, and each
 //! game's own page with what every store asks for it, cheapest first. Buying happens at the seller:
-//! a price opens it in the browser, and Steam's own page opens in Ludrift's Steam.
+//! a price opens it in the browser, and Steam's own page opens in Ludrift's Steam. The games Ludrift
+//! gets straight from their makers have a row of their own, and Get installs them.
 
 use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
@@ -18,7 +19,7 @@ use gpui_kit::{
     Render, Rgba, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
     prelude::*, px, relative,
 };
-use ludrift_core::{Engine, Prices, StoreCategory, StoreHome, StoreItem, StoreSection};
+use ludrift_core::{Direct, Engine, Prices, StoreCategory, StoreHome, StoreItem, StoreSection};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,6 +35,9 @@ const CARD_MIN: f32 = 220.;
 const GAP: f32 = 14.;
 /// A capsule's shape (616×353).
 const CAPSULE: f32 = 616. / 353.;
+
+/// The row of the games that come straight from their makers.
+const DIRECT: &str = "direct";
 
 /// Asks the window to show a game of the library (its page there).
 pub struct ShowInLibrary(pub i64);
@@ -65,6 +69,8 @@ pub struct StorePage {
     /// Where Back goes.
     back: Vec<View>,
     home: Asked<StoreHome>,
+    /// The games Ludrift gets straight from their makers; `None` while they come.
+    direct: Option<Vec<StoreItem>>,
     /// `None` while they come.
     categories: Option<Vec<StoreCategory>>,
     /// A category's games, by its id.
@@ -124,6 +130,7 @@ impl StorePage {
             view: View::Home,
             back: Vec::new(),
             home: None,
+            direct: None,
             categories: None,
             lists: HashMap::new(),
             results: HashMap::new(),
@@ -138,6 +145,16 @@ impl StorePage {
             _subscriptions: vec![subscription],
         };
         page.load_home(cx);
+        data::call(
+            &page.engine,
+            "direct.games",
+            json!(null),
+            cx,
+            |this: &mut StorePage, r: Result<Vec<StoreItem>, String>, cx| {
+                this.direct = Some(r.unwrap_or_default());
+                cx.notify();
+            },
+        );
         page
     }
 
@@ -288,12 +305,10 @@ impl StorePage {
             json!({ "term": name }),
             cx,
             move |this: &mut StorePage, r: Result<Vec<StoreItem>, String>, cx| {
-                let same = r.as_ref().ok().and_then(|items| {
-                    items
-                        .iter()
-                        .find(|i| !i.dlc && plain(&i.name) == plain(&name))
-                        .cloned()
-                });
+                let steam = r.unwrap_or_default();
+                let mut all = steam.iter().chain(this.direct.iter().flatten());
+                let same = all.find(|i| !i.dlc && plain(&i.name) == plain(&name));
+                let same = same.cloned();
                 match same {
                     Some(item) => this.go(View::Game(Box::new(item)), cx),
                     None => this.go(View::Prices(name.clone()), cx),
@@ -302,15 +317,59 @@ impl StorePage {
         );
     }
 
-    /// The library game of the same name: its id and whether it's installed.
-    pub(crate) fn owned(&self, name: &str, cx: &gpui_kit::App) -> Option<(i64, bool)> {
-        let name = plain(name);
-        self.library
-            .read(cx)
-            .games
-            .iter()
-            .find(|g| plain(&g.name) == name)
-            .map(|g| (g.id, g.installed))
+    /// The library game it is: its id and whether it's installed.
+    pub(crate) fn owned(&self, item: &StoreItem, cx: &gpui_kit::App) -> Option<(i64, bool)> {
+        let game =
+            (self.library.read(cx).games.iter()).find(|g| is_it(item, &g.name, &g.stores))?;
+        Some((game.id, game.installed))
+    }
+
+    /// Puts a game that comes straight from its maker in the library, shows it there, and asks where
+    /// to install it.
+    pub(crate) fn get(&mut self, direct: &Direct, cx: &mut Context<Self>) {
+        #[derive(serde::Deserialize)]
+        struct There {
+            id: i64,
+        }
+        self.opening = true;
+        self.error = None;
+        data::call(
+            &self.engine,
+            "direct.add",
+            json!({ "game": direct.game }),
+            cx,
+            |this: &mut StorePage, r: Result<There, String>, cx| {
+                this.opening = false;
+                match r {
+                    Ok(There { id }) => {
+                        cx.emit(ShowInLibrary(id));
+                        this.library.update(cx, |l, cx| {
+                            l.reload(false, cx);
+                            l.ask_install(id, cx);
+                        });
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// A row of the front page by its id.
+    fn section(&self, id: &str) -> Option<StoreSection> {
+        if id == DIRECT {
+            let items = self.direct.clone().filter(|games| !games.is_empty())?;
+            return Some(StoreSection {
+                id: DIRECT.into(),
+                title: t("store-direct").into(),
+                items,
+            });
+        }
+        match &self.home {
+            Some(Ok(h)) => h.sections.iter().find(|s| s.id == id).cloned(),
+            _ => None,
+        }
     }
 
     /// Opens a game's page in Ludrift's Steam.
@@ -339,7 +398,7 @@ impl StorePage {
     /// A game's card: its picture, its name, its price.
     fn card(&mut self, item: &StoreItem, id: ElementId, cx: &mut Context<Self>) -> AnyElement {
         let pic = item.capsule.clone().or_else(|| item.header.clone());
-        let owned = self.owned(&item.name, cx);
+        let owned = self.owned(item, cx);
         let open = item.clone();
         div()
             .id(id)
@@ -364,7 +423,7 @@ impl StorePage {
                     .overflow_hidden()
                     // (keyed by its game: a row's next page puts others in its place)
                     .child(
-                        fade::picture(SharedString::from(format!("capsule-{}", item.app_id)), pic)
+                        fade::picture(SharedString::from(format!("capsule-{}", key(item))), pic)
                             .or(no_picture(&item.name))
                             .rounded_md(),
                     )
@@ -441,7 +500,7 @@ impl StorePage {
         let item = items.get(self.feature.min(count.checked_sub(1)?))?.clone();
         let pic = item.hero.clone().or_else(|| item.capsule.clone());
         let side = item.capsule.clone().filter(|_| item.hero.is_some());
-        let owned = self.owned(&item.name, cx);
+        let owned = self.owned(&item, cx);
         let ground = theme::ground();
         let open = item.clone();
         let dots = (0..count).map(|i| {
@@ -738,9 +797,13 @@ impl StorePage {
     }
 
     fn home(&mut self, per_row: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let direct = self.section(DIRECT).map(|s| self.row(&s, per_row, cx));
         let home = match &self.home {
             None => return vec![coming("store-home", None, move || home_shape(per_row))],
-            Some(Err(e)) => return vec![message(t("store-unread-home"), &e.clone())],
+            Some(Err(e)) => {
+                let unread = message(t("store-unread-home"), &e.clone());
+                return direct.into_iter().chain([unread]).collect();
+            }
             Some(Ok(h)) => h.clone(),
         };
         let mut out = Vec::new();
@@ -753,6 +816,7 @@ impl StorePage {
             chips,
             categories_shape,
         ));
+        out.extend(direct);
         for section in &home.sections {
             out.push(self.row(section, per_row, cx));
         }
@@ -849,16 +913,10 @@ impl Render for StorePage {
         let per_row = (((width + GAP) / (CARD_MIN + GAP)).floor() as usize).clamp(2, 6);
         let body = match self.view.clone() {
             View::Home => self.home(per_row, cx),
-            View::Section(id) => {
-                let section = match &self.home {
-                    Some(Ok(h)) => h.sections.iter().find(|s| s.id == id).cloned(),
-                    _ => None,
-                };
-                match section {
-                    Some(s) => self.list(s.title, Some(Ok(s.items)), per_row, cx),
-                    None => vec![message(t("store-nothing"), "")],
-                }
-            }
+            View::Section(id) => match self.section(&id) {
+                Some(s) => self.list(s.title, Some(Ok(s.items)), per_row, cx),
+                None => vec![message(t("store-nothing"), "")],
+            },
             View::Category { id, name } => {
                 let items = self
                     .lists
@@ -869,7 +927,9 @@ impl Render for StorePage {
                 self.list(name, items, per_row, cx)
             }
             View::Search(term) => {
-                let items = self.results.get(&term).cloned().flatten();
+                let steam = self.results.get(&term).cloned().flatten();
+                let direct = found(self.direct.as_deref().unwrap_or_default(), &term);
+                let items = steam.map(|r| with(direct, r));
                 self.list(
                     tf("store-results", &[("term", term.as_str().into())]),
                     items,
@@ -1053,6 +1113,48 @@ fn no_picture(name: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// Tells one of the Store's games from the others.
+pub(crate) fn key(item: &StoreItem) -> String {
+    let direct = item.direct.as_ref().map(|d| d.game.clone());
+    direct.unwrap_or_else(|| item.app_id.clone())
+}
+
+/// Whether the library's game `name`, from `stores`, is this one. One straight from its maker is only
+/// there when that copy is: the same game on Epic is another download.
+fn is_it(item: &StoreItem, name: &str, stores: &[String]) -> bool {
+    let from = item.direct.as_ref().and_then(|d| d.game.split_once(':'));
+    plain(name) == plain(&item.name)
+        && from.is_none_or(|(store, _)| stores.iter().any(|s| s == store))
+}
+
+/// The games straight from their makers that a search finds: each word of it is in the name, or in the
+/// maker's.
+fn found(direct: &[StoreItem], term: &str) -> Vec<StoreItem> {
+    let words: Vec<String> = (term.split_whitespace().map(plain))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |i: &&StoreItem| {
+        let maker = i.direct.as_ref().map_or("", |d| &d.maker);
+        let said = plain(&format!("{}{maker}", i.name));
+        !words.is_empty() && words.iter().all(|w| said.contains(w))
+    };
+    direct.iter().filter(has).cloned().collect()
+}
+
+/// What a search found: those first, then Steam's. They're shown when Steam can't be asked, too.
+fn with(
+    direct: Vec<StoreItem>,
+    steam: Result<Vec<StoreItem>, String>,
+) -> Result<Vec<StoreItem>, String> {
+    match steam {
+        Err(e) if direct.is_empty() => Err(e),
+        steam => Ok(direct
+            .into_iter()
+            .chain(steam.unwrap_or_default())
+            .collect()),
+    }
+}
+
 /// A name as compared: lower case, letters and digits only ("DOOM: Eternal" is "doometernal").
 pub(crate) fn plain(name: &str) -> String {
     name.chars()
@@ -1085,6 +1187,7 @@ fn section_icon(id: &str) -> gpui_kit::assets::IconName {
         "most-played" => I::Flame,
         "new-releases" => I::Sparkles,
         "coming-soon" => I::CalendarClock,
+        DIRECT => I::Download,
         _ => I::Tag,
     }
 }
@@ -1134,10 +1237,18 @@ fn price_line(item: &StoreItem) -> AnyElement {
             .into_any_element();
     }
     if item.free {
-        return div()
+        let free = div()
             .text_sm()
             .text_color(theme::accent())
-            .child(t("store-free"))
+            .child(t("store-free"));
+        // whose it is, beside Steam's of the same name
+        let maker = item.direct.as_ref().map(|d| dim(d.maker.clone()));
+        return div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(free)
+            .children(maker)
             .into_any_element();
     }
     let Some(price) = item.price else {
@@ -1244,6 +1355,63 @@ fn message(title: &str, text: &str) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn direct(name: &str) -> StoreItem {
+        StoreItem {
+            name: name.into(),
+            direct: Some(Direct {
+                game: format!("twintail:{}", plain(name)),
+                maker: "HoYoverse".into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn steam(name: &str) -> StoreItem {
+        StoreItem {
+            name: name.into(),
+            app_id: "1671200".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_search_finds_the_games_from_their_makers_first() {
+        let games = ["Genshin Impact", "Honkai Impact 3rd", "Honkai: Star Rail"].map(direct);
+        let names = |term: &str| -> Vec<String> {
+            let found = found(&games, term).into_iter();
+            found.map(|g| g.name).collect()
+        };
+        assert_eq!(names("genshin"), ["Genshin Impact"]);
+        assert_eq!(names("honkai star"), ["Honkai: Star Rail"]);
+        assert_eq!(names("Impact"), ["Genshin Impact", "Honkai Impact 3rd"]);
+        assert_eq!(names("hoyoverse").len(), 3);
+        assert!(names("doom").is_empty() && names(" : ").is_empty());
+
+        let honkai = || found(&games, "honkai impact");
+        let both = with(honkai(), Ok(vec![steam("Honkai Impact 3rd")])).unwrap();
+        let apps: Vec<&str> = both.iter().map(|g| &*g.app_id).collect();
+        assert_eq!(apps, ["", "1671200"]);
+        assert_ne!(key(&both[0]), key(&both[1]));
+        assert_eq!(with(honkai(), Err("offline".into())).unwrap().len(), 1);
+        assert_eq!(
+            with(Vec::new(), Err("offline".into())),
+            Err("offline".into())
+        );
+    }
+
+    #[test]
+    fn another_stores_copy_isnt_the_makers() {
+        let stores = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (epic, both) = (stores(&["epic"]), stores(&["epic", "twintail"]));
+        let game = direct("Genshin Impact");
+        assert!(!is_it(&game, "Genshin Impact", &epic));
+        assert!(is_it(&game, "Genshin Impact", &both));
+        assert!(is_it(&steam("Genshin Impact"), "Genshin Impact", &epic));
+        assert!(!is_it(&steam("Genshin"), "Genshin Impact", &epic));
+    }
+
     #[test]
     fn names_compare_plainly() {
         assert_eq!(super::plain("DOOM: Eternal"), "doometernal");

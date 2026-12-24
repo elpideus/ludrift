@@ -1,9 +1,12 @@
-//! Games looked after in temporary folders, with a made-up server, manifest and Twintail database.
+//! Games looked after in temporary folders, with a made-up server and manifest, and a Twintail to take
+//! games over from.
 
 use super::*;
+use crate::taken;
 use ludrift_sophon::fake::{Files, Server, is, noise, write};
+use rusqlite::{Connection, params};
 use serde_json::json;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fs;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -45,7 +48,6 @@ struct World {
     server: Server,
     manifest: RefCell<Value>,
     libraries: Vec<PathBuf>,
-    twintail_runs: Cell<bool>,
 }
 
 impl World {
@@ -56,7 +58,6 @@ impl World {
             server: Server::default(),
             manifest: RefCell::default(),
             libraries: vec![d.path().join("one"), d.path().join("two")],
-            twintail_runs: Cell::new(false),
             d,
         };
         world.offers(newest, None);
@@ -105,7 +106,6 @@ impl World {
 
     fn with<T>(&self, f: impl FnOnce(&Desk) -> T) -> T {
         f(&Desk {
-            db: &self.d.path().join("data/storage.db"),
             records: &self.d.path().join("records"),
             libraries: &self.libraries,
             web: &self.server,
@@ -116,7 +116,6 @@ impl World {
                 );
                 Ok(self.manifest.borrow().clone())
             },
-            twintail_runs: &|| self.twintail_runs.get(),
         })
     }
 
@@ -130,20 +129,30 @@ impl World {
     }
 
     fn games(&self) -> Vec<StoreGame> {
-        let db = self.d.path().join("data/storage.db");
         let newest = |_: &Source| latest_of(&self.manifest.borrow());
-        let mut all = crate::games(&db, &newest).unwrap();
-        self.with(|d| d.add_to(&mut all, &newest));
-        all
+        self.with(|d| d.games(&newest))
     }
 
     fn folder(&self, library: usize) -> PathBuf {
-        self.libraries[library].join("PC_Games/Twintail/Genshin Impact")
+        self.libraries[library].join("PC_Games/Direct/Genshin Impact")
     }
 
-    /// Twintail installed the game's 1.`n`, in the first library.
+    /// Where Twintail put it.
+    fn old(&self) -> PathBuf {
+        self.libraries[0].join("PC_Games/Twintail/Genshin Impact")
+    }
+
+    fn db(&self) -> PathBuf {
+        self.d.path().join("data/storage.db")
+    }
+
+    fn take(&self) -> Result<(), String> {
+        self.with(|d| taken::take(&self.db(), d))
+    }
+
+    /// Twintail installed the game's 1.`n`, in the first library, and Ludrift took it over.
     fn by_twintail(&self, n: u32) -> &'static str {
-        let db = self.d.path().join("data/storage.db");
+        let db = self.db();
         fs::create_dir_all(db.parent().unwrap()).unwrap();
         let conn = Connection::open(&db).unwrap();
         conn.execute_batch(
@@ -152,23 +161,24 @@ impl World {
              CREATE TABLE install (id TEXT PRIMARY KEY, manifest_id TEXT, version TEXT, name TEXT,
                 directory TEXT, game_icon TEXT, game_background TEXT, ignore_updates bool,
                 use_xxmi bool, use_fps_unlock bool, runner_prefix_path TEXT, region_code TEXT,
-                graphics_api TEXT, sort_order INTEGER, last_played_time TEXT, total_playtime INTEGER);
+                graphics_api TEXT, audio_langs TEXT, last_played_time TEXT, total_playtime INTEGER);
              INSERT INTO repository VALUES ('r1', 'TwintailTeam/game-manifests');
              INSERT INTO manifest VALUES ('m1', 'r1', 'GenshinImpact (Global)', 'hk4e_global.json');",
         )
         .unwrap();
         conn.execute(
             "INSERT INTO install VALUES ('01a1-ff', 'm1', ?1, 'GenshinImpact', ?2, 'https://x/i',
-                'https://x/b', 0, 0, 0, '', 'glb_official', '', 0, '1800000000', 7200)",
-            params![format!("1.{n}"), self.folder(0).display().to_string()],
+                'https://x/b', 0, 0, 0, '/prefix', 'glb_official', '-dx11', '', '1800000000', 7200)",
+            params![format!("1.{n}"), self.old().display().to_string()],
         )
         .unwrap();
-        write(&self.folder(0), &game(n));
+        write(&self.old(), &game(n));
+        self.take().unwrap();
         "01a1-ff"
     }
 
-    fn row(&self) -> Option<Install> {
-        row(&self.d.path().join("data/storage.db"), "01a1-ff").unwrap()
+    fn own(&self, id: &str) -> Own {
+        self.with(|d| d.record(id).own.unwrap())
     }
 }
 
@@ -177,45 +187,137 @@ fn voices(of: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn twintails_game_is_updated_and_twintail_knows() {
+fn twintails_games_are_taken_over_once() {
+    let w = World::new(1);
+    // nothing to take: it's looked for again
+    w.take().unwrap();
+    assert!(!w.d.path().join("records").exists());
+    let id = w.by_twintail(0);
+    let g = w.games().remove(0);
+    assert_eq!(
+        (g.id.as_str(), &*g.name, g.installed),
+        (id, "Genshin Impact", true)
+    );
+    assert_eq!(
+        (g.playtime_minutes, g.last_played),
+        (120, Some(1_800_000_000))
+    );
+    assert_eq!(
+        (g.install_dir, g.update.as_deref()),
+        (Some(w.old()), Some("1.1"))
+    );
+    assert_eq!(g.art.hero.as_deref(), Some("https://x/b"));
+    let (i, manifest) = w.with(|d| d.install_of(id)).unwrap();
+    assert_eq!((&*i.prefix, &*i.graphics), ("/prefix", "-dx11"));
+    // Twintail had no copy of its manifest: asked for when it's needed
+    assert_eq!(manifest["paths"]["exe_filename"], "GenshinImpact.exe");
+    // already in the library: it isn't added a second time
+    assert_eq!(w.with(|d| d.add("hk4e_global")).unwrap(), id);
+
+    // what's in Twintail's list from then on changes nothing, nor is it changed
+    let list = fs::read(w.db()).unwrap();
+    w.work(|d, p| d.update(id, p)).unwrap();
+    w.with(|d| d.uninstall(id)).unwrap();
+    w.take().unwrap();
+    let g = w.games().remove(0);
+    assert_eq!(
+        (g.id.as_str(), g.installed, g.playtime_minutes),
+        (id, false, 120)
+    );
+    assert!(fs::read(w.db()).unwrap() == list);
+}
+
+#[test]
+fn a_list_that_cant_be_read_is_read_the_next_time() {
+    let w = World::new(0);
+    fs::create_dir_all(w.db().parent().unwrap()).unwrap();
+    fs::write(w.db(), "not a database, but long enough to look at").unwrap();
+    assert!(
+        w.take()
+            .unwrap_err()
+            .starts_with("Twintail's list of games")
+    );
+    fs::remove_file(w.db()).unwrap();
+    w.by_twintail(0);
+    assert_eq!(w.games().len(), 1);
+}
+
+#[test]
+fn the_voices_twintail_installed_are_updated_too() {
     let w = World::new(1);
     let id = w.by_twintail(0);
-    fs::write(w.folder(0).join("mine"), "mine").unwrap();
-    assert!(w.with(|d| d.keeps(id)));
-    assert_eq!(w.games()[0].update.as_deref(), Some("1.1"));
-    // not while Twintail could do the same
-    w.twintail_runs.set(true);
-    let e = w.work(|d, p| d.update(id, p)).unwrap_err();
-    assert!(e.starts_with("Twintail is open"), "{e}");
-    is(&w.folder(0), &game(0), &["mine"]);
-    w.twintail_runs.set(false);
-
+    // as if taken over anew, with a voice; and what was known of it before stays
+    let conn = Connection::open(w.db()).unwrap();
+    conn.execute_batch("UPDATE install SET audio_langs = 'en-us'")
+        .unwrap();
+    fs::remove_dir_all(w.d.path().join("records")).unwrap();
+    let before = Record {
+        wanted: Some(voices(&["en-us", "ja-jp"])),
+        ..Default::default()
+    };
+    w.with(|d| d.write(id, &before)).unwrap();
+    write(&w.old(), &voice(VOICE, 0));
+    w.take().unwrap();
+    assert_eq!(w.with(|d| d.record(id)).voices, ["en-us"]);
     w.work(|d, p| d.update(id, p)).unwrap();
-    is(&w.folder(0), &game(1), &["mine"]);
-    let row = w.row().unwrap();
+    let both = and(&voice(VOICE, 1), &voice(JAPANESE, 1));
+    is(&w.old(), &and(&game(1), &both), &[TOLD]);
+
     assert_eq!(
-        (row.version.as_str(), row.name.as_str()),
-        ("1.1", "GenshinImpact 1.1 (Global)")
+        known_voices("ja-jp,en-us; ko-kr"),
+        ["en-us", "ja-jp", "ko-kr"]
     );
+    assert!(known_voices("").is_empty() && known_voices("klingon").is_empty());
+}
+
+#[test]
+fn a_game_ludrift_cant_update_yet_stays_and_starts() {
+    let w = World::new(1);
+    let id = w.by_twintail(0);
+    let mut record = w.with(|d| d.record(id));
+    record.own.as_mut().unwrap().source.file = "wuwa_global.json".into();
+    w.with(|d| d.write(id, &record)).unwrap();
+    assert!(!w.with(|d| d.keeps(id)));
+    assert_eq!(w.games()[0].update, None);
+    for e in [
+        w.work(|d, p| d.update(id, p)),
+        w.work(|d, p| d.repair(id, p)),
+        w.work(|d, p| d.prepare(id, p)),
+    ] {
+        assert!(e.unwrap_err().ends_with("Genshin Impact yet."));
+    }
+    // uninstalled, it can't be installed again: it leaves
+    w.with(|d| d.uninstall(id)).unwrap();
+    assert!(!w.old().exists());
+    assert!(w.games().is_empty());
+}
+
+#[test]
+fn a_game_is_updated_and_mended() {
+    let w = World::new(1);
+    let id = w.by_twintail(0);
+    fs::write(w.old().join("mine"), "mine").unwrap();
+    assert!(w.with(|d| d.keeps(id)));
+    w.work(|d, p| d.update(id, p)).unwrap();
+    is(&w.old(), &game(1), &["mine"]);
+    assert_eq!(w.own(id).version, "1.1");
     assert_eq!((w.games().len(), &w.games()[0].update), (1, &None));
-    // nothing was chosen for it: there's nothing to remember
-    assert!(!w.d.path().join("records").exists());
 
     // damaged, and mended as the version it is
-    fs::write(w.folder(0).join("GenshinImpact.exe"), "broken").unwrap();
+    fs::write(w.old().join("GenshinImpact.exe"), "broken").unwrap();
     w.offers(2, None);
     w.work(|d, p| d.repair(id, p)).unwrap();
-    is(&w.folder(0), &game(1), &["mine"]);
+    is(&w.old(), &game(1), &["mine"]);
 }
 
 #[test]
 fn a_game_isnt_made_where_its_drive_is_missing() {
     let w = World::new(1);
     let id = w.by_twintail(0);
-    fs::remove_dir_all(w.folder(0)).unwrap();
+    fs::remove_dir_all(w.old()).unwrap();
     for there in [false, true] {
         if there {
-            fs::create_dir_all(w.folder(0)).unwrap();
+            fs::create_dir_all(w.old()).unwrap();
         }
         for e in [
             w.work(|d, p| d.update(id, p)),
@@ -228,8 +330,8 @@ fn a_game_isnt_made_where_its_drive_is_missing() {
     }
     // the whole drive: it isn't forgotten
     fs::remove_dir_all(&w.libraries[0]).unwrap();
-    w.with(|d| d.uninstall(id, None)).unwrap_err();
-    assert!(w.row().is_some());
+    w.with(|d| d.uninstall(id)).unwrap_err();
+    assert_eq!(w.own(id).version, "1.0");
 }
 
 #[test]
@@ -241,11 +343,11 @@ fn an_older_list_of_versions_changes_nothing() {
     assert!(e.contains("ends at 1.1"), "{e}");
     let e = w.work(|d, p| d.repair(id, p)).unwrap_err();
     assert!(e.contains("no list of the files of version 1.2"), "{e}");
-    is(&w.folder(0), &game(2), &[]);
+    is(&w.old(), &game(2), &[]);
 }
 
 #[test]
-fn a_game_is_installed_updated_and_uninstalled_without_twintail() {
+fn a_game_is_installed_updated_and_uninstalled() {
     let w = World::new(0);
     assert!(w.with(|d| d.add("minecraft")).is_err());
     let id = w.with(|d| d.add("hk4e_global")).unwrap();
@@ -258,7 +360,7 @@ fn a_game_is_installed_updated_and_uninstalled_without_twintail() {
     assert_eq!(g.art.icon.as_deref(), Some("https://x/icon0"));
     assert_eq!((g.art.hero, g.install_dir, g.update), (None, None, None));
     let (i, about) = w.with(|d| d.install_of(&id)).unwrap();
-    assert!(crate::own_start(&i, &about, None).is_err());
+    assert!(crate::start(&i, &about, None).is_err());
 
     w.with(|d| d.choose_voices(&id, &voices(&["en-us"])))
         .unwrap();
@@ -283,10 +385,10 @@ fn a_game_is_installed_updated_and_uninstalled_without_twintail() {
 
     // it starts from its own record, unless a newer version is out
     let (i, about) = w.with(|d| d.install_of(&id)).unwrap();
-    let cmd = crate::own_start(&i, &about, Some("1.0".into())).unwrap();
+    let cmd = crate::start(&i, &about, Some("1.0".into())).unwrap();
     assert_eq!(cmd.program, w.folder(0).join("GenshinImpact.exe"));
     assert!(cmd.is_game_process);
-    let e = crate::own_start(&i, &about, Some("1.1".into())).unwrap_err();
+    let e = crate::start(&i, &about, Some("1.1".into())).unwrap_err();
     assert!(e.starts_with("Version 1.1 is out"), "{e}");
 
     // the update brings the other voices too; the game downloaded one itself meanwhile
@@ -319,7 +421,7 @@ fn a_game_is_installed_updated_and_uninstalled_without_twintail() {
 
     // uninstalled: the player's pictures stay, and it can be installed there again
     write(&w.folder(0), &Files::from([(SHOT, b"me".to_vec())]));
-    w.with(|d| d.uninstall(&id, None)).unwrap();
+    w.with(|d| d.uninstall(&id)).unwrap();
     let shot = Files::from([(SHOT, b"me".to_vec())]);
     is(&w.folder(0), &shot, &[]);
     let g = of(&w);
@@ -378,21 +480,19 @@ fn what_a_stopped_install_left_is_deleted() {
 }
 
 #[test]
-fn twintails_game_moves_and_is_uninstalled() {
+fn a_game_moves_and_is_uninstalled() {
     let w = World::new(0);
     let id = w.by_twintail(0);
-    write(&w.folder(0), &Files::from([(SHOT, b"me".to_vec())]));
-    // already in the library: it isn't added a second time
-    assert_eq!(w.with(|d| d.add("hk4e_global")).unwrap(), id);
+    write(&w.old(), &Files::from([(SHOT, b"me".to_vec())]));
+    let shot = [SHOT];
+    // it leaves Twintail's folder when it moves
     w.work(|d, p| d.move_to(id, &w.libraries[1], p)).unwrap();
-    assert!(!w.folder(0).exists());
-    assert_eq!(w.row().unwrap().directory, w.folder(1));
+    assert!(!w.old().exists());
+    assert_eq!(w.own(id).directory, w.folder(1));
 
     let was = w.games().remove(0);
-    w.with(|d| d.uninstall(id, Some(&was))).unwrap();
-    is(&w.folder(1), &Files::new(), &[SHOT]);
-    assert!(w.row().is_none());
-    // Ludrift has it now, as it was
+    w.with(|d| d.uninstall(id)).unwrap();
+    is(&w.folder(1), &Files::new(), &shot);
     let g = w.games().remove(0);
     assert_eq!((g.id.as_str(), g.installed), (id, false));
     assert_eq!(
@@ -400,26 +500,34 @@ fn twintails_game_moves_and_is_uninstalled() {
         (was.name, 120, Some(1_800_000_000), was.art)
     );
     w.work(|d, p| d.install(id, &w.libraries[1], p)).unwrap();
-    is(&w.folder(1), &game(0), &[SHOT]);
+    is(&w.folder(1), &game(0), &shot);
     assert!(w.games()[0].installed);
+}
+
+#[test]
+fn a_game_is_installed_where_its_screenshots_are() {
+    let w = World::new(0);
+    let id = w.by_twintail(0);
+    write(&w.old(), &Files::from([(SHOT, b"me".to_vec())]));
+    w.with(|d| d.uninstall(id)).unwrap();
+    w.work(|d, p| d.install(id, &w.libraries[0], p)).unwrap();
+    is(&w.old(), &game(0), &[SHOT]);
+    assert!(!w.folder(0).exists());
 }
 
 #[test]
 fn a_game_elsewhere_isnt_deleted() {
     let w = World::new(0);
     let id = w.by_twintail(0);
-    let conn = Connection::open(w.d.path().join("data/storage.db")).unwrap();
     let elsewhere = w.d.path().join("Documents");
     write(&elsewhere, &game(0));
-    conn.execute(
-        "UPDATE install SET directory = ?1",
-        [elsewhere.display().to_string()],
-    )
-    .unwrap();
-    let e = w.with(|d| d.uninstall(id, None)).unwrap_err();
+    let mut record = w.with(|d| d.record(id));
+    record.own.as_mut().unwrap().directory = elsewhere.clone();
+    w.with(|d| d.write(id, &record)).unwrap();
+    let e = w.with(|d| d.uninstall(id)).unwrap_err();
     assert!(e.ends_with("isn't in one of Ludrift's libraries."), "{e}");
     is(&elsewhere, &game(0), &[]);
-    assert!(w.row().is_some());
+    assert_eq!(w.own(id).version, "1.0");
 }
 
 #[test]
@@ -437,19 +545,19 @@ fn a_version_is_downloaded_before_its_out() {
     assert_eq!(w.with(|d| d.ahead(id)).unwrap(), Some(("1.1".into(), true)));
     // the game is as it was, and still starts
     assert_eq!(
-        (w.row().unwrap().version.as_str(), &w.games()[0].update),
+        (w.own(id).version.as_str(), &w.games()[0].update),
         ("1.0", &None)
     );
     for (name, bytes) in game(0) {
-        assert!(fs::read(w.folder(0).join(name)).unwrap() == bytes, "{name}");
+        assert!(fs::read(w.old().join(name)).unwrap() == bytes, "{name}");
     }
     // it's out: nothing is left to download
     w.offers(1, None);
     w.server.pieces();
     w.work(|d, p| d.update(id, p)).unwrap();
     assert_eq!(w.server.pieces(), 0);
-    is(&w.folder(0), &game(1), &[]);
-    assert!(!w.d.path().join("records/01a1-ff.json").exists());
+    is(&w.old(), &game(1), &[]);
+    assert_eq!(w.with(|d| d.record(id)).ready, "");
 }
 
 #[test]

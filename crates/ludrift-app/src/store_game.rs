@@ -34,7 +34,7 @@ pub fn page(
 ) -> AnyElement {
     let header = store.update(cx, |s, cx| s.header(cx));
     let (opening, steam_error) = store.read(cx).steam_state();
-    let owned = store.read(cx).owned(&item.name, cx);
+    let owned = store.read(cx).owned(item, cx);
     let library = shell.library.read(cx);
     let details = library.details.get(&id).cloned();
     let d = details.clone().flatten();
@@ -168,7 +168,10 @@ pub fn page(
         shapes::arriving(
             "card-prices",
             loads(prices.as_ref().map(Option::is_none)),
-            pages::prices_card(prices.as_ref()).map(|c| c.into_any_element()),
+            pages::prices_card(prices.as_ref())
+                // one from its maker costs nothing: no other shop is no news
+                .filter(|_| item.direct.is_none() || sold(prices.as_ref()))
+                .map(|c| c.into_any_element()),
             shapes::prices,
         ),
         shapes::arriving(
@@ -229,7 +232,10 @@ pub fn page(
                 .min_h_0()
                 .child(
                     div()
-                        .id(SharedString::from(format!("store-game-{}", item.app_id)))
+                        .id(SharedString::from(format!(
+                            "store-game-{}",
+                            crate::store::key(item)
+                        )))
                         .size_full()
                         .track_scroll(&shell.store_scroll)
                         .overflow_y_scrollbar()
@@ -267,7 +273,13 @@ pub fn page(
         .into_any_element()
 }
 
-/// Under the banner: what it costs, and where to get it (Ludrift's Steam), or the library's copy.
+/// Whether another shop has it.
+fn sold(prices: Option<&Option<Result<ludrift_core::Prices, String>>>) -> bool {
+    matches!(prices, Some(Some(Ok(p))) if !p.offers.is_empty())
+}
+
+/// Under the banner: what it costs, and where to get it (Ludrift's Steam, or its maker), or the
+/// library's copy.
 fn buy_bar(
     item: &StoreItem,
     owned: Option<(i64, bool)>,
@@ -277,9 +289,11 @@ fn buy_bar(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let app_id = item.app_id.clone();
+    let on_steam = item.direct.is_none();
+    let weak = store.clone();
     let steam = move |b: Button| {
         let app_id = app_id.clone();
-        let store = store.clone();
+        let store = weak.clone();
         b.loading(opening)
             .off(opening)
             .tooltip(t("store-open-in-steam-tip"))
@@ -300,6 +314,17 @@ fn buy_bar(
             })
             .on_click(cx.listener(move |this, _, _, cx| this.show_in_library(id, cx)))
             .into_any_element(),
+        None if let Some(direct) = item.direct.clone() => controls::button("store-get")
+            .primary()
+            .large()
+            .icon(Icon::new(Lucide::Download))
+            .label(t("store-game-get-direct"))
+            .loading(opening)
+            .off(opening)
+            .on_click(move |_, _, cx| {
+                store.update(cx, |s, cx| s.get(&direct, cx)).ok();
+            })
+            .into_any_element(),
         None => steam(
             controls::button("store-buy")
                 .primary()
@@ -313,7 +338,7 @@ fn buy_bar(
         )
         .into_any_element(),
     };
-    let second = owned.is_some().then(|| {
+    let second = (owned.is_some() && on_steam).then(|| {
         steam(
             controls::button("store-open-steam")
                 .ghost()
@@ -343,6 +368,11 @@ fn buy_bar(
                 ),
             }
         });
+    // or where it comes from
+    let beside = lowest.or_else(|| {
+        let maker = item.direct.as_ref()?.maker.as_str();
+        Some(tf("store-game-direct", &[("maker", maker.into())]))
+    });
     div()
         .mx_4()
         .mb_4()
@@ -364,7 +394,7 @@ fn buy_bar(
                 .min_w_0()
                 .text_sm()
                 .text_color(theme::text_dim())
-                .children(lowest.map(|l| controls::line("lowest", l))),
+                .children(beside.map(|l| controls::line("lowest", l))),
         )
         .children(error.map(|e| {
             controls::line("steam-error", e)
@@ -663,6 +693,7 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut 
         ("SteamCharts", "https://steamcharts.com/app/"),
     ]
     .into_iter()
+    .filter(|_| !id.is_empty())
     .map(|(site, page)| (site.into(), site.into(), format!("{page}{id}")))
     .collect();
     if let Some(site) = d.and_then(|d| d.website.clone()) {

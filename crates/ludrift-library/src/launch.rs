@@ -508,12 +508,6 @@ pub fn track(
         let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
         queries::end_session(&conn, session)?;
     }
-    // its store's own program ran, and may have updated the game
-    let in_window = cx.engine().store(&copy.store);
-    if !cmd.is_game_process && in_window.is_some_and(|s| s.updates_in_window(&copy.store_id)) {
-        let only = serde_json::json!({ "store": copy.store });
-        let _ = cx.call("library.refresh", only);
-    }
     let failed = match &ended {
         Err(e) => Some(format!("{} can't start: {e}.", cmd.program.display())),
         Ok(_) if stopped => None,
@@ -572,7 +566,7 @@ mod tests {
         let own = |g: &crate::model::GameInfo| own_copy(g).map(|c| c.store.clone());
         let started = |g: &crate::model::GameInfo| pick_copy(g, None).ok().map(|c| c.store);
 
-        // owned on Epic, installed from Twintail
+        // owned on Epic, installed from its maker
         let g = game(&[("epic", false), ("twintail", true)], None);
         assert_eq!(own(&g).as_deref(), Some("twintail"));
         assert_eq!(own(&g), started(&g));

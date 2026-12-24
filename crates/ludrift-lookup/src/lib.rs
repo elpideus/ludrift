@@ -1,5 +1,5 @@
 //! What's known about a game that no store of the user's has a page of: one they added themselves, one
-//! of Twintail's, one of Epic's (which tells little more than its name). It's found by its name, and
+//! straight from its maker, one of Epic's (which tells little more than its name). It's found by its name, and
 //! only by its whole name: a page about another game is worse than none.
 //!
 //! - **Steam** first (`storefront.search`): when it has the game, its page tells everything. Games it

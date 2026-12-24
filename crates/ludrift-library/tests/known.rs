@@ -1,16 +1,21 @@
-//! A game no store has a page of (your own, Twintail's, Epic's): looked up by its name, or by what you say it
-//! is (`game.known-as`). One test: the folders are the process's.
+//! A game no store has a page of (your own, one straight from its maker, Epic's): looked up by its name, or by
+//! what you say it is (`game.known-as`), in the library or offered by a store (`direct.games`). One test: the
+//! folders are the process's.
 
 use ludrift_core::{
-    ActionError, Caller, Engine, GameDetails, Known, LaunchCommand, Module, ModuleInfo, News,
-    Registrar, Safety, SitePage, Store, StoreGame, action,
+    ActionError, Caller, Direct, Engine, GameDetails, Known, LaunchCommand, Module, ModuleInfo,
+    News, Registrar, Safety, SitePage, Store, StoreGame, StoreItem, action,
 };
 use ludrift_library::LibraryModule;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Steam with one game, a launcher that has no pages of its games, and Epic, which has a line about
-/// each.
+/// Steam with one game, a store that gets its games from their makers and has no pages of them, and Epic,
+/// which has a line about each.
 struct Pretend(&'static str);
+
+/// Whether the makers' second game was taken.
+static TAKEN: AtomicBool = AtomicBool::new(false);
 
 impl Store for Pretend {
     fn id(&self) -> &'static str {
@@ -23,6 +28,7 @@ impl Store for Pretend {
         let names: &[&str] = match self.0 {
             "steam" => &["Owned"],
             "epic" => &["Sold", "Bare", "Exclusive", "Offline"],
+            _ if TAKEN.load(Ordering::Relaxed) => &["Gacha", "Fresh", "Sold"],
             _ => &["Gacha"],
         };
         Ok(names
@@ -48,7 +54,10 @@ impl Store for Pretend {
             }));
         }
         if self.0 != "steam" {
-            return Ok(None);
+            return Ok((id == "2").then(|| GameDetails {
+                title: Some("Fresh".into()),
+                ..Default::default()
+            }));
         }
         Ok(Some(GameDetails {
             title: Some(format!("Steam's {id}")),
@@ -63,6 +72,30 @@ impl Store for Pretend {
             }],
             _ => Vec::new(),
         })
+    }
+    fn offers(&self) -> Vec<StoreItem> {
+        let games = match self.0 {
+            "twintail" => vec![("1", "Gacha"), ("2", "Fresh")],
+            _ => Vec::new(),
+        };
+        let item = |(id, name): (&str, &str)| StoreItem {
+            name: name.into(),
+            direct: Some(Direct {
+                game: format!("{}:{id}", self.0),
+                maker: "Maker".into(),
+            }),
+            ..Default::default()
+        };
+        games.into_iter().map(item).collect()
+    }
+    fn take(&self, game: &str) -> Result<String, String> {
+        match (self.0, game) {
+            ("twintail", "1" | "2" | "3") => {
+                TAKEN.fetch_or(game == "2", Ordering::Relaxed);
+                Ok(game.into())
+            }
+            _ => Err("no such game".into()),
+        }
     }
     fn launch(&self, _: &str) -> Result<LaunchCommand, String> {
         Ok(LaunchCommand::new("/bin/true"))
@@ -115,8 +148,8 @@ impl Module for PretendModule {
                         Some(known)
                     }
                     "Offline" => return Err(ActionError::Failed("no site answers".into())),
-                    "Sold" => Some(Known {
-                        title: "Sold".into(),
+                    "Sold" | "Fresh" => Some(Known {
+                        title: i.name.clone(),
                         on_steam: Some("7".into()),
                         ..Default::default()
                     }),
@@ -169,7 +202,7 @@ fn a_game_without_a_stores_page_is_looked_up() {
         .unwrap();
     }
 
-    // your own, by its name; Twintail's too; one nobody knows; one a store tells about
+    // your own, by its name; one from its maker too; one nobody knows; one a store tells about
     assert_eq!(
         ask("game.details", "SilverPalace")["title"],
         "Silver Palace"
@@ -227,4 +260,40 @@ fn a_game_without_a_stores_page_is_looked_up() {
         json!({ "game": "Owned", "name": "Sold" }),
     );
     assert!(refused.unwrap_err().contains("from its store"));
+
+    // offered, and not in the library yet: its page all the same
+    let offered = call(&engine, "direct.games", Value::Null).unwrap();
+    assert_eq!(offered[1]["direct"]["game"], "twintail:2");
+    assert_eq!(offered.as_array().unwrap().len(), 2);
+    assert_eq!(ask("game.details", "twintail:2")["title"], "Steam's 7");
+    let copies = ask("game.copies", "twintail:2");
+    assert_eq!(
+        (&copies["name"], &copies["on_steam"]),
+        (&json!("Fresh"), &json!("7"))
+    );
+    assert_eq!(copies["id"], Value::Null);
+    let count = || {
+        let all = call(&engine, "library.list", json!({})).unwrap();
+        all.as_array().unwrap().len()
+    };
+    let before = count();
+
+    // got: it's in the library once, however often
+    let id = ask("direct.add", "twintail:2")["id"].clone();
+    assert_eq!(ask("game.info", "Fresh")["id"], id);
+    assert_eq!(ask("direct.add", "twintail:2")["id"], id);
+    let had = ask("game.info", "Gacha")["id"].clone();
+    assert_eq!(ask("direct.add", "twintail:1")["id"], had);
+    assert_eq!(count(), before + 1);
+    assert_eq!(ask("game.info", "Fresh")["preferred_store"], Value::Null);
+
+    // Epic has it as well: one game, and what's installed is the maker's
+    ask("direct.add", "twintail:3");
+    let sold = ask("game.info", "Sold");
+    assert_eq!(sold["copies"].as_array().unwrap().len(), 2);
+    assert_eq!(sold["preferred_store"], "twintail");
+    assert_eq!(count(), before + 1);
+    for wrong in ["twintail:4", "steam:1", "nowhere:1", "Gacha"] {
+        call(&engine, "direct.add", json!({ "game": wrong })).unwrap_err();
+    }
 }

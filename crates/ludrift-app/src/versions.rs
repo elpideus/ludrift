@@ -208,7 +208,7 @@ fn none(why: &str) -> String {
     match why {
         "away" => t("versions-none-away").into(),
         "own" => t("versions-none-own").into(),
-        "twintail" => t("versions-none-twintail").into(),
+        "twintail" => t("versions-none-direct").into(),
         store => tf(
             "versions-none-store",
             &[("store", data::store_label(store).into())],

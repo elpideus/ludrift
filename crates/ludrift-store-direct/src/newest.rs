@@ -1,6 +1,6 @@
-//! The newest version of each of Twintail's games. Twintail reads them from manifests in a GitHub
-//! repository, which it pulls only when it's opened; Ludrift asks for the same file itself, and
-//! keeps the answer in its own cache. Twintail's copy is never written to.
+//! The manifests: what there is of each game, and its newest version. They're in a GitHub repository of
+//! the TwintailTeam's, who keep them up to date with the makers' servers; what a page or a start needs
+//! of one is kept in Ludrift's cache.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ pub struct Source {
 
 impl Source {
     /// Whether both are what they say, and nothing that leads elsewhere.
-    fn is_plain(&self) -> bool {
+    pub fn is_plain(&self) -> bool {
         let name = |s: &str| {
             !s.is_empty()
                 && !s.starts_with('.')
@@ -48,19 +48,27 @@ impl Source {
     }
 }
 
-/// What's known of a game's newest version, as kept in the cache.
-#[derive(Default, Serialize, Deserialize)]
-struct Known {
-    /// The last one heard of.
-    version: Option<String>,
+/// What's known of a game, as kept in the cache.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Known {
+    /// The newest version, as last heard of.
+    pub version: Option<String>,
+    /// Its wide picture; empty: it has none. `None`: an older Ludrift asked, which didn't look.
+    #[serde(default)]
+    pub hero: Option<String>,
     /// When GitHub was last asked (Unix seconds), and whether it answered.
     asked: u64,
     answered: bool,
 }
 
-/// A game's newest version: GitHub is asked at most once an hour, and what it said last counts while
-/// it can't be reached. `None`: it never answered.
+/// A game's newest version. `None`: GitHub never answered.
 pub fn of(source: &Source) -> Option<String> {
+    known(source).version
+}
+
+/// What's known of a game: GitHub is asked at most once an hour, and what it said last counts while it
+/// can't be reached.
+pub fn known(source: &Source) -> Known {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -99,16 +107,16 @@ fn look(
     source: &Source,
     now: u64,
     ask: &dyn Fn(&str) -> Result<String, String>,
-) -> Option<String> {
+) -> Known {
     if !source.is_plain() {
-        return None;
+        return Known::default();
     }
     let file = cache.join(format!("{}-{}", source.repo.replace('/', "-"), source.file));
     let mut known: Known = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let counts = if known.answered {
+    let counts = if known.answered && known.hero.is_some() {
         ASK_EVERY
     } else {
         AGAIN_AFTER
@@ -118,18 +126,21 @@ fn look(
         .checked_sub(known.asked)
         .is_some_and(|age| age < counts.as_secs())
     {
-        return known.version;
+        return known;
     }
     let answer = ask(&source.url()).and_then(|text| {
         serde_json::from_str::<serde_json::Value>(&text)
             .ok()
-            .and_then(|m| crate::latest_of(&m))
+            .and_then(|m| Some((crate::latest_of(&m)?, crate::kept::pictures(&m).1)))
             .ok_or_else(|| format!("{} names no version", source.file))
     });
     known.asked = now;
     known.answered = answer.is_ok();
     match answer {
-        Ok(version) => known.version = Some(version),
+        Ok((version, hero)) => {
+            known.version = Some(version);
+            known.hero = Some(hero.unwrap_or_default());
+        }
         Err(why) => eprintln!("ludrift: a game's newest version isn't known: {why}"),
     }
     // whole or not at all: another Ludrift may read it now
@@ -139,7 +150,7 @@ fn look(
         .map_err(std::io::Error::from)
         .and_then(|t| std::fs::write(&part, t))
         .and_then(|()| std::fs::rename(&part, &file));
-    known.version
+    known
 }
 
 #[cfg(test)]
@@ -167,7 +178,9 @@ mod tests {
                     url,
                     "https://raw.githubusercontent.com/TwintailTeam/game-manifests/main/hk4e_global.json"
                 );
-                Ok(format!(r#"{{"latest_version": "{version}"}}"#))
+                Ok(format!(
+                    r#"{{"latest_version": "{version}", "assets": {{"game_background": "https://x/{version}"}}}}"#
+                ))
             }
         };
         let offline = |_: &str| {
@@ -177,23 +190,30 @@ mod tests {
         let t = 1_800_000_000;
         let hour = ASK_EVERY.as_secs();
         // offline from the start: nothing is known, and it isn't asked at every look
-        assert_eq!(look(&cache, &genshin(), t, &offline), None);
-        assert_eq!(look(&cache, &genshin(), t + 5, &offline), None);
+        assert_eq!(look(&cache, &genshin(), t, &offline).version, None);
+        assert_eq!(look(&cache, &genshin(), t + 5, &offline).version, None);
         assert_eq!(asked.get(), 1);
         // it answers: that counts for an hour
         let t = t + AGAIN_AFTER.as_secs();
-        let v = look(&cache, &genshin(), t, &says("7.3.0"));
+        let v = look(&cache, &genshin(), t, &says("7.3.0")).version;
         assert_eq!((v.as_deref(), asked.get()), (Some("7.3.0"), 2));
-        let v = look(&cache, &genshin(), t + hour - 1, &says("7.4.0"));
+        let v = look(&cache, &genshin(), t + hour - 1, &says("7.4.0")).version;
         assert_eq!((v.as_deref(), asked.get()), (Some("7.3.0"), 2));
-        let v = look(&cache, &genshin(), t + hour, &says("7.4.0"));
+        let v = look(&cache, &genshin(), t + hour, &says("7.4.0")).version;
         assert_eq!((v.as_deref(), asked.get()), (Some("7.4.0"), 3));
         // offline again: what it said last
-        let v = look(&cache, &genshin(), t + 3 * hour, &offline);
+        let v = look(&cache, &genshin(), t + 3 * hour, &offline).version;
         assert_eq!((v.as_deref(), asked.get()), (Some("7.4.0"), 4));
         // the clock went back: asked again
-        let v = look(&cache, &genshin(), t - hour, &says("7.5.0"));
+        let v = look(&cache, &genshin(), t - hour, &says("7.5.0")).version;
         assert_eq!((v.as_deref(), asked.get()), (Some("7.5.0"), 5));
+        // its picture is the last one's
+        let t = t - hour;
+        let v = look(&cache, &genshin(), t + 5, &offline);
+        assert_eq!(
+            (v.hero.as_deref(), asked.get()),
+            (Some("https://x/7.5.0"), 5)
+        );
         // only the answer is left in the cache
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
     }
@@ -204,7 +224,7 @@ mod tests {
         let manifest = |_: &str| Ok(r#"{"latest_version": "7.3.0"}"#.to_string());
         look(d.path(), &genshin(), 1_800_000_000, &manifest);
         let page = |_: &str| Ok("<html>Sign in to this Wi-Fi</html>".to_string());
-        let v = look(d.path(), &genshin(), 1_900_000_000, &page);
+        let v = look(d.path(), &genshin(), 1_900_000_000, &page).version;
         assert_eq!(v.as_deref(), Some("7.3.0"));
     }
 
@@ -224,7 +244,7 @@ mod tests {
                 repo: repo.into(),
                 file: file.into(),
             };
-            assert_eq!(look(d.path(), &source, 1_800_000_000, &ask), None);
+            assert_eq!(look(d.path(), &source, 1_800_000_000, &ask).version, None);
         }
     }
 }

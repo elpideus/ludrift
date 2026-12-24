@@ -369,6 +369,9 @@ pub struct Done {
     /// After a change of version: whether the game stays on the one it has now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stays: Option<bool>,
+    /// The store's own program does it ("Twintail"): its window is open, and nothing is done yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<&'static str>,
 }
 
 /// Does one piece of work on a game's copy: in `store`, or the one that fits (the installed copy; to
@@ -416,6 +419,7 @@ fn does(
             store: copy.store,
             done: work,
             stays: None,
+            window: None,
         });
     }
     if work == Work::Move
@@ -432,6 +436,23 @@ fn does(
         .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
     versions::allows(&name, &copy, s.as_ref(), work)?;
     let hold = Hold::on(game, &name, work)?;
+    if work == Work::Update && s.updates_in_window() {
+        if cx.caller == ludrift_core::Caller::Ai {
+            return Err(format!(
+                "{name} is updated in {}'s window: only the user can do that.",
+                s.name()
+            ));
+        }
+        // it doesn't stand in the line: Ludrift can't tell when its download begins, nor pause it
+        s.update(&copy.store_id, &Progress::new(&|_, _| (), &|| false))?;
+        return Ok(Done {
+            game: name,
+            store: copy.store,
+            done: work,
+            stays: None,
+            window: Some(s.name()),
+        });
+    }
     // how far it is, for while it waits
     let far = Cell::new((0, 0));
     let fast = Cell::new(Speeds::default());
@@ -545,6 +566,7 @@ fn does(
         stays: (work == Work::Switch).then(|| versions::arrived(&copy).1),
         store: copy.store,
         done: work,
+        window: None,
     })
 }
 

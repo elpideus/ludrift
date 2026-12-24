@@ -293,6 +293,11 @@ impl Shell {
                     theme::apply(cx);
                 }
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.library.update(cx, |l, cx| l.back(cx));
+                }
+            }),
             cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     let text = state.read(cx).value().to_string();

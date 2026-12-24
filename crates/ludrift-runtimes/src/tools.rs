@@ -252,6 +252,15 @@ pub fn newest_release(repo: &str, suffix: &str) -> Result<(String, String), Stri
     Ok((tag, url))
 }
 
+/// A small text file's content, when it comes within `within`.
+pub fn text(url: &str, within: Duration) -> Result<String, String> {
+    agent(within)
+        .get(url)
+        .call()
+        .and_then(|mut r| r.body_mut().read_to_string())
+        .map_err(|e| format!("{url}: {e}"))
+}
+
 /// A release file's bytes (at most 256 MB).
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();

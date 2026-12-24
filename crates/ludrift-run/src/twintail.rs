@@ -26,10 +26,14 @@ const RT_BRANCH: &str = "latest-public-beta";
 /// the MangoHud setting Ludrift keeps in the install's variables while "start hidden" is on
 const HIDE: &str = "MANGOHUD_CONFIG=read_cfg,no_display";
 
+const UPDATE_THERE: &str = "Update it in TwintailLauncher, then press Play there.";
+
 pub struct Ctx<'a> {
     /// ludrift-run's state folder: the runtime download and its lock go here
     pub state: &'a Path,
     pub game: &'a str,
+    /// the update Ludrift's library knows of already: GitHub isn't asked again
+    pub update: Option<String>,
     pub log: &'a dyn Fn(&str),
 }
 
@@ -133,6 +137,7 @@ fn data_home() -> PathBuf {
 fn ttl() -> Command {
     let mut c = Command::new(ttl_path());
     c.env("XDG_DATA_HOME", data_home());
+    c.env_remove(ludrift_core::runner::TWINTAIL_UPDATE);
     c
 }
 
@@ -392,7 +397,9 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
     }
     let manifest = c.data().join("manifests").join(&repo).join(&file);
 
-    if !installed.is_empty()
+    // one of the library's keeps its variables: Ludrift starts it without them
+    if c.update.is_none()
+        && !installed.is_empty()
         && let Some(envs) = sql(
             &db,
             &format!("SELECT env_vars FROM install WHERE id = '{id}';"),
@@ -427,18 +434,24 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         } else {
             log("Twintail already open: showing its window");
             show_ttl();
-            crate::tell::tell(
-                "TwintailLauncher is already open",
-                "Press Play there to start the game.",
-            );
+            match &c.update {
+                Some(latest) => {
+                    crate::tell::tell(&format!("{} {latest} is available", c.game), UPDATE_THERE)
+                }
+                None => crate::tell::tell(
+                    "TwintailLauncher is already open",
+                    "Press Play there to start the game.",
+                ),
+            }
         }
         return ExitCode::SUCCESS;
     }
 
     // the newest version from the manifest Twintail reads (its bot updates it every 2 hours);
     // Twintail's own copy from its last start when GitHub can't be reached
-    let mut latest = String::new();
-    if t.update_check && ignore == "0" && !repo.is_empty() && !file.is_empty() {
+    let mut latest = c.update.clone().unwrap_or_default();
+    if latest.is_empty() && t.update_check && ignore == "0" && !repo.is_empty() && !file.is_empty()
+    {
         let read = |text: &str| -> Option<String> {
             serde_json::from_str::<serde_json::Value>(text).ok()?["latest_version"]
                 .as_str()
@@ -462,16 +475,14 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         locked_update_runtime(c, !t.runtime_update);
     }
 
-    let update = !latest.is_empty() && !installed.is_empty() && newer(&latest, &installed);
+    let update = c.update.is_some()
+        || !latest.is_empty() && !installed.is_empty() && newer(&latest, &installed);
     let spawned = if update {
         log(&format!(
             "update: {name} has {installed}, {latest} is out: opening Twintail's window"
         ));
         let child = ttl().spawn();
-        crate::tell::tell(
-            &format!("{} {latest} is available", c.game),
-            "Update it in TwintailLauncher, then press Play there.",
-        );
+        crate::tell::tell(&format!("{} {latest} is available", c.game), UPDATE_THERE);
         child
     } else {
         log(&format!(

@@ -332,7 +332,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     for w in &found.warnings {
         warn(paths, o.dry_run, "Ludrift", w);
     }
-    let game = found.game;
+    let mut game = found.game;
     let wrong_field = "“ludrift-run %command%” is in the shortcut’s Target. Put the game’s program there, and “ludrift-run %command%” in its Launch Options.";
 
     // a game that a script of yours starts: the script runs instead, as before
@@ -368,6 +368,13 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             append_log(paths, &format!("  note: {wrong_field}"));
         }
         return run(&p, o.dry_run);
+    }
+    // a Twintail game's update waits: Twintail's window opens for it, and is seen through
+    let update = std::env::var(ludrift_core::runner::TWINTAIL_UPDATE)
+        .ok()
+        .filter(|v| !v.is_empty());
+    if update.is_some() {
+        game.info.runner = Runner::Twintail.id().map(str::to_string);
     }
     let runner = Runner::of(&game.info);
     if args.is_empty() && runner == Runner::Command {
@@ -467,6 +474,9 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         if let Some(d) = &p.cwd {
             println!("in:      {d}");
         }
+        if let Some(v) = &update {
+            println!("update:  {v} waits: Twintail's window opens for it");
+        }
         if let Some(t) = &p.twintail {
             println!(
                 "twintail: install {}, update check {}, runtime update {}, MangoHud hidden {}, \
@@ -480,7 +490,12 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
                 t.short_run
             );
         }
-        println!("run:     {}", plan::quote(&p.argv));
+        // for an update, Twintail's window alone
+        let argv = match update {
+            Some(_) => p.argv.get(..1).unwrap_or_default(),
+            None => &p.argv,
+        };
+        println!("run:     {}", plan::quote(argv));
         return ExitCode::SUCCESS;
     }
 
@@ -550,6 +565,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             &twintail::Ctx {
                 state: &paths.state,
                 game: &game.info.name,
+                update,
                 log: &log,
             },
             t,

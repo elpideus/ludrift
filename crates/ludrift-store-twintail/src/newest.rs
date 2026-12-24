@@ -1,0 +1,203 @@
+//! The newest version of each of Twintail's games. Twintail reads them from manifests in a GitHub
+//! repository, which it pulls only when it's opened; Ludrift asks for the same file itself, and
+//! keeps the answer in its own cache. Twintail's copy is never written to.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long an answer counts, before GitHub is asked again.
+const ASK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How soon it's asked again when it didn't answer: a start looks more than once, and none of them
+/// should wait for a network that isn't there.
+const AGAIN_AFTER: Duration = Duration::from_secs(60);
+/// How long an answer may take: a game may be waiting to start.
+const WITHIN: Duration = Duration::from_secs(5);
+
+/// Where a game's manifest comes from: a GitHub repository (`TwintailTeam/game-manifests`) and the
+/// file in it (`hk4e_global.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    pub repo: String,
+    pub file: String,
+}
+
+impl Source {
+    /// Whether both are what they say, and nothing that leads elsewhere.
+    fn is_plain(&self) -> bool {
+        let name = |s: &str| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        self.repo
+            .split_once('/')
+            .is_some_and(|(owner, repo)| name(owner) && name(repo))
+            && name(&self.file)
+    }
+
+    fn url(&self) -> String {
+        format!(
+            "https://raw.githubusercontent.com/{}/main/{}",
+            self.repo, self.file
+        )
+    }
+}
+
+/// What's known of a game's newest version, as kept in the cache.
+#[derive(Default, Serialize, Deserialize)]
+struct Known {
+    /// The last one heard of.
+    version: Option<String>,
+    /// When GitHub was last asked (Unix seconds), and whether it answered.
+    asked: u64,
+    answered: bool,
+}
+
+/// A game's newest version: GitHub is asked at most once an hour, and what it said last counts while
+/// it can't be reached. `None`: it never answered.
+pub fn of(source: &Source) -> Option<String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let cache = ludrift_core::dirs::cache().join("twintail");
+    look(&cache, source, now, &|url| {
+        ludrift_runtimes::tools::text(url, WITHIN)
+    })
+}
+
+fn look(
+    cache: &Path,
+    source: &Source,
+    now: u64,
+    ask: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<String> {
+    if !source.is_plain() {
+        return None;
+    }
+    let file = cache.join(format!("{}-{}", source.repo.replace('/', "-"), source.file));
+    let mut known: Known = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let counts = if known.answered {
+        ASK_EVERY
+    } else {
+        AGAIN_AFTER
+    };
+    // asked in the future: the clock was changed since
+    if now
+        .checked_sub(known.asked)
+        .is_some_and(|age| age < counts.as_secs())
+    {
+        return known.version;
+    }
+    let answer = ask(&source.url()).and_then(|text| {
+        serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|m| crate::latest_of(&m))
+            .ok_or_else(|| format!("{} names no version", source.file))
+    });
+    known.asked = now;
+    known.answered = answer.is_ok();
+    match answer {
+        Ok(version) => known.version = Some(version),
+        Err(why) => eprintln!("ludrift: a game's newest version isn't known: {why}"),
+    }
+    // whole or not at all: another Ludrift may read it now
+    let part = file.with_extension(format!("{}.part", std::process::id()));
+    let _ = std::fs::create_dir_all(cache);
+    let _ = serde_json::to_string(&known)
+        .map_err(std::io::Error::from)
+        .and_then(|t| std::fs::write(&part, t))
+        .and_then(|()| std::fs::rename(&part, &file));
+    known.version
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn genshin() -> Source {
+        Source {
+            repo: "TwintailTeam/game-manifests".into(),
+            file: "hk4e_global.json".into(),
+        }
+    }
+
+    #[test]
+    fn github_is_asked_once_an_hour_and_its_last_answer_stays_offline() {
+        let d = tempfile::tempdir().unwrap();
+        let cache = d.path().join("cache/twintail");
+        let asked = Cell::new(0);
+        let says = |version: &'static str| {
+            let asked = &asked;
+            move |url: &str| {
+                asked.set(asked.get() + 1);
+                assert_eq!(
+                    url,
+                    "https://raw.githubusercontent.com/TwintailTeam/game-manifests/main/hk4e_global.json"
+                );
+                Ok(format!(r#"{{"latest_version": "{version}"}}"#))
+            }
+        };
+        let offline = |_: &str| {
+            asked.set(asked.get() + 1);
+            Err("offline".to_string())
+        };
+        let t = 1_800_000_000;
+        let hour = ASK_EVERY.as_secs();
+        // offline from the start: nothing is known, and it isn't asked at every look
+        assert_eq!(look(&cache, &genshin(), t, &offline), None);
+        assert_eq!(look(&cache, &genshin(), t + 5, &offline), None);
+        assert_eq!(asked.get(), 1);
+        // it answers: that counts for an hour
+        let t = t + AGAIN_AFTER.as_secs();
+        let v = look(&cache, &genshin(), t, &says("7.3.0"));
+        assert_eq!((v.as_deref(), asked.get()), (Some("7.3.0"), 2));
+        let v = look(&cache, &genshin(), t + hour - 1, &says("7.4.0"));
+        assert_eq!((v.as_deref(), asked.get()), (Some("7.3.0"), 2));
+        let v = look(&cache, &genshin(), t + hour, &says("7.4.0"));
+        assert_eq!((v.as_deref(), asked.get()), (Some("7.4.0"), 3));
+        // offline again: what it said last
+        let v = look(&cache, &genshin(), t + 3 * hour, &offline);
+        assert_eq!((v.as_deref(), asked.get()), (Some("7.4.0"), 4));
+        // the clock went back: asked again
+        let v = look(&cache, &genshin(), t - hour, &says("7.5.0"));
+        assert_eq!((v.as_deref(), asked.get()), (Some("7.5.0"), 5));
+        // only the answer is left in the cache
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_answer_that_isnt_a_manifest_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let manifest = |_: &str| Ok(r#"{"latest_version": "7.3.0"}"#.to_string());
+        look(d.path(), &genshin(), 1_800_000_000, &manifest);
+        let page = |_: &str| Ok("<html>Sign in to this Wi-Fi</html>".to_string());
+        let v = look(d.path(), &genshin(), 1_900_000_000, &page);
+        assert_eq!(v.as_deref(), Some("7.3.0"));
+    }
+
+    #[test]
+    fn only_a_repositorys_file_is_asked_for() {
+        let d = tempfile::tempdir().unwrap();
+        let ask = |url: &str| panic!("asked for {url}");
+        for (repo, file) in [
+            ("", ""),
+            ("TwintailTeam", "hk4e_global.json"),
+            ("TwintailTeam/game-manifests", "../../x.json"),
+            ("../game-manifests", "hk4e_global.json"),
+            ("a/b/c", "hk4e_global.json"),
+            ("a/b?x", "hk4e_global.json"),
+        ] {
+            let source = Source {
+                repo: repo.into(),
+                file: file.into(),
+            };
+            assert_eq!(look(d.path(), &source, 1_800_000_000, &ask), None);
+        }
+    }
+}

@@ -467,6 +467,12 @@ pub fn track(
         let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
         queries::end_session(&conn, session)?;
     }
+    // its store's own program ran, and may have updated the game
+    let in_window = cx.engine().store(&copy.store);
+    if !cmd.is_game_process && in_window.is_some_and(|s| s.updates_in_window()) {
+        let only = serde_json::json!({ "store": copy.store });
+        let _ = cx.call("library.refresh", only);
+    }
     let failed = match &ended {
         Err(e) => Some(format!("{} can't start: {e}.", cmd.program.display())),
         Ok(_) if stopped => None,

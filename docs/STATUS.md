@@ -594,6 +594,18 @@
   most once an hour, `twintail.check`); the row says "up to date", or offers "Update to <version>".
   Update fetches only when Ludrift's copy isn't the newest (it fetched the same release again,
   with nothing to show for it).
+- **Updates of Twintail's games** (24 Dec 2026): Twintail learns of a game's newer version only when
+  it's opened, so Ludrift reads the same manifest from its project's GitHub: when the stores are read
+  (at the start, every 6 hours, Refresh) and when the game starts, at most once an hour. The answer
+  is kept in Ludrift's cache (`twintail/`); Twintail's own copy is only read, and the newer of the
+  two counts. The game shows Update as other stores' do, unless its updates are turned off in
+  Twintail. Update opens Twintail's window and says so: Ludrift can't do Twintail's updates yet, so
+  they aren't in the line of downloads. Play does the same while an update waits, through
+  `ludrift-run`, which waits for the game and quits Twintail after it. (`twintaillauncher --install=`
+  looks for no update: it starts the version that's there, with its window hidden.) Back in Ludrift's
+  window, the game is read again until the update is in. Offline, all is as it was: the last answer
+  counts, and a start waits 5 seconds for GitHub at most. Tested with made-up databases, and with
+  GitHub's own answer; not yet tried with Twintail's window and a real update.
 - **Both game pages** show what players and critics think (every score out of 100), how many
   play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
   game's DLC: owned first, then what's still to get with its price, discount or date; owned from

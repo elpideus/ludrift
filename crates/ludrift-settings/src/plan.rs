@@ -484,6 +484,10 @@ pub fn build(
                     rest.push(a);
                 }
             }
+            // one of the library's: its id there is the install's
+            if install.is_empty() && info.store.as_deref() == Some("twintail") {
+                install = info.store_id.clone().unwrap_or_default();
+            }
             if install.is_empty() {
                 plan.notes.push(
                     "TwintailLauncher: the install id isn’t set (How it starts → Install id)"
@@ -953,6 +957,16 @@ mod tests {
     }
 
     fn runner_plan(runner: &str, values: &[(&str, Value)], incoming: &[&str], host: &Host) -> Plan {
+        let info = GameInfo {
+            name: "G".into(),
+            mouse_section: Some("G".into()),
+            runner: Some(runner.into()),
+            ..Default::default()
+        };
+        plan_of(info, values, incoming, host)
+    }
+
+    fn plan_of(info: GameInfo, values: &[(&str, Value)], incoming: &[&str], host: &Host) -> Plan {
         let d = tempfile::tempdir().unwrap();
         let paths = Paths {
             config: d.path().join("c"),
@@ -968,12 +982,6 @@ mod tests {
         )
         .unwrap();
         let app = AppConfig::load(&paths).unwrap();
-        let info = GameInfo {
-            name: "G".into(),
-            mouse_section: Some("G".into()),
-            runner: Some(runner.into()),
-            ..Default::default()
-        };
         let mut game = GameConfig::new(&paths, "g", info.clone());
         for (k, v) in values {
             game.set(k, Some(v.clone()));
@@ -1137,6 +1145,25 @@ mod tests {
         assert_eq!((t.exit_grace, t.game_wait, t.short_run), (12, 180, 60));
         assert!(t.update_check && t.runtime_update && t.mangohud_hidden);
         assert!(p.mouse.is_some());
+    }
+
+    /// One of the library's, sent to Twintail for its update: the install is the one it has there.
+    #[test]
+    fn twintails_own_game_brings_its_install() {
+        let install = |store: &str| {
+            let info = GameInfo {
+                name: "G".into(),
+                runner: Some("twintail".into()),
+                store: Some(store.into()),
+                store_id: Some("01a1-ff".into()),
+                ..Default::default()
+            };
+            // a program is all the command has: Twintail's own
+            let p = plan_of(info, &[], &["/bin/sh"], &Host::default());
+            p.twintail.unwrap().install
+        };
+        assert_eq!(install("twintail"), "01a1-ff");
+        assert_eq!(install("epic"), "");
     }
 
     #[test]

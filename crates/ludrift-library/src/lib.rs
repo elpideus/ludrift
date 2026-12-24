@@ -274,6 +274,13 @@ struct ReviewsInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct RefreshInput {
+    /// Only this store (`steam`, `epic`, `gog`, `twintail`).
+    store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LaunchInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -691,12 +698,21 @@ impl Module for LibraryModule {
     fn register(&self, r: &mut Registrar) {
         r.action(action(
             "library.refresh",
-            "Reads every store and brings the library up to date (changes nothing in the stores).",
+            "Reads every store, or one, and brings the library up to date (changes nothing in the stores).",
             Safety::Reads,
-            |cx, _: NoInput| {
+            |cx, i: RefreshInput| {
+                let stores = match &i.store {
+                    None => cx.engine().stores().to_vec(),
+                    Some(id) => vec![
+                        cx.engine()
+                            .store(id)
+                            .ok_or_else(|| ActionError::BadInput(format!("No store is called “{id}”.")))?
+                            .clone(),
+                    ],
+                };
                 let _checking = Checking::start(cx);
                 let conn = open()?;
-                let report = queries::refresh(&conn, cx.engine().stores()).map_err(failed)?;
+                let report = queries::refresh(&conn, &stores).map_err(failed)?;
                 changed(cx, None);
                 Ok(report)
             },

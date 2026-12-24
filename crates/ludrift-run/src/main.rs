@@ -10,7 +10,7 @@ use ludrift_settings::config::{self, AppConfig, GameConfig};
 use ludrift_settings::fixes::{self, FixContext};
 use ludrift_settings::plan::{self, Host, Plan};
 use ludrift_settings::resolve::{self, PresetWhy};
-use ludrift_settings::runner::Runner;
+use ludrift_settings::runner::{Runner, TwintailRun};
 use ludrift_settings::schema::Schema;
 use ludrift_settings::{Paths, Profiles, profile, screen};
 use std::io::{Read, Write};
@@ -403,7 +403,13 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     let (preset, why) = resolve::pick_preset(&game, profile, o.preset.as_deref());
     let values = resolve::resolve(&schema, &app, &game, profile, preset.as_deref());
     let host = Host::detect(paths);
-    let p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
+    let mut p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
+    // Twintail starts this one itself, inside the game's settings, and never quits: it's seen through
+    let by_twintail = p.twintail.is_none();
+    if by_twintail {
+        p.twintail = TwintailRun::of_library(&game.info, &args);
+    }
+    let by_twintail = by_twintail && p.twintail.is_some();
     let name = |id: &str| {
         game.preset(id)
             .map(|p| p.name.clone())
@@ -561,15 +567,23 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
                 &format!("{} {name}: {m}", ludrift_settings::clock::now_text()),
             )
         };
+        let start = match by_twintail {
+            true => command(&p),
+            false => Some(twintail::command(p.argv.get(1..).unwrap_or_default())),
+        };
+        let Some(start) = start else {
+            return ExitCode::from(1);
+        };
         return twintail::run(
             &twintail::Ctx {
                 state: &paths.state,
                 game: &game.info.name,
+                library: by_twintail || update.is_some(),
                 update,
                 log: &log,
             },
             t,
-            &p.argv,
+            start,
         );
     }
     run(&p, false)
@@ -636,9 +650,19 @@ fn run(p: &Plan, dry_run: bool) -> ExitCode {
         println!("run:     {}", plan::quote(&p.argv));
         return ExitCode::SUCCESS;
     }
-    let Some((prog, rest)) = p.argv.split_first() else {
+    let Some(mut cmd) = command(p) else {
         return ExitCode::from(1);
     };
+    let err = cmd.exec();
+    // exec only returns when it failed
+    let prog = cmd.get_program().display();
+    tell::cant_start("The game didn't start", &format!("{prog}: {err}"));
+    ExitCode::from(127)
+}
+
+/// A plan's command, in its folder and with its variables.
+fn command(p: &Plan) -> Option<Command> {
+    let (prog, rest) = p.argv.split_first()?;
     let mut cmd = Command::new(prog);
     cmd.args(rest);
     if p.desktop_env {
@@ -655,10 +679,7 @@ fn run(p: &Plan, dry_run: bool) -> ExitCode {
             _ => cmd.env(k, v),
         };
     }
-    let err = cmd.exec();
-    // exec only returns when it failed
-    tell::cant_start("The game didn't start", &format!("{prog}: {err}"));
-    ExitCode::from(127)
+    Some(cmd)
 }
 
 // ------------------------------------------------------------------------------------------ before the game

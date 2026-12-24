@@ -1163,6 +1163,33 @@ mod tests {
             p.twintail.unwrap().install
         };
         assert_eq!(install("twintail"), "01a1-ff");
+
+        // started by Twintail itself, it's waited for as the runner's defaults say
+        let of = |store: &str, args: &[&str]| {
+            let info = GameInfo {
+                store: Some(store.into()),
+                ..Default::default()
+            };
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            TwintailRun::of_library(&info, &args)
+        };
+        let command = ["/l/app/usr/bin/twintaillauncher", "--install=01a1-ff"];
+        let usual = runner_plan("twintail", &[], &command[1..], &Host::default());
+        let usual = usual.twintail.unwrap();
+        let t = of("twintail", &command).unwrap();
+        assert_eq!(t.install, usual.install);
+        assert_eq!(
+            (t.game_wait, t.exit_grace, t.short_run, t.runtime_update),
+            (
+                usual.game_wait,
+                usual.exit_grace,
+                usual.short_run,
+                usual.runtime_update
+            )
+        );
+        assert_eq!(of("epic", &command), None);
+        assert_eq!(of("twintail", &command[..1]), None);
+        assert_eq!(of("twintail", &["/g/GenshinImpact.exe"]), None);
         assert_eq!(install("epic"), "");
     }
 

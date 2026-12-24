@@ -8,6 +8,8 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   without Twintail being opened first. Update opens Twintail's window, where the update is done.
 - **An outdated Twintail game no longer starts.** Play opens Twintail's window for the update, unless you turned
   that game's updates off there.
+- **Twintail closes after the games it starts.** A game with mods, the FPS unlocker or Twintail's patch no longer
+  shows as running after you close it.
 
 ## 0.4.0 - 2026-12-24
 

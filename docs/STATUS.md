@@ -606,6 +606,14 @@
   window, the game is read again until the update is in. Offline, all is as it was: the last answer
   counts, and a start waits 5 seconds for GitHub at most. Tested with made-up databases, and with
   GitHub's own answer; not yet tried with Twintail's window and a real update.
+- **Twintail is closed after the games it starts** (24 Dec 2026): `twintaillauncher --install=` never
+  quits by itself, so a game that needs its patch, mods or the FPS unlocker showed as running until
+  Stop. `ludrift-run` now sees these through too, as its Twintail runner does: Twintail is quit 8
+  seconds after the game closes, also inside Gamescope; its window opens when the game closes within
+  a minute, or hasn't started after three. The game's settings in Ludrift still go around Twintail,
+  and Twintail's own settings of the game aren't written. The library tells it where the game's
+  manifest is, so this needs no `sqlite3`. Tested with a made-up Twintail and game; not yet with a
+  real one.
 - **Both game pages** show what players and critics think (every score out of 100), how many
   play it, videos (the library page starts on Trailers, the Store's on Before you buy) and the
   game's DLC: owned first, then what's still to get with its price, discount or date; owned from

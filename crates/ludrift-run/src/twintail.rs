@@ -11,9 +11,13 @@
 //!    playtime and cleared the Discord status by then), but keeps it open with its window shown
 //!    when the game closes within a minute (a crash, or the game asking for an update or a repair).
 //!
+//! A game of the library that only Twintail can start (its patch, its mods) is seen through the same
+//! way. Its command stays as it was: the game's settings are around Twintail, and reach the game.
+//!
 //! Twintail's database and manifests are read with sqlite3, and the network with curl, as the
 //! twintail-steam script this replaces did: the launcher stays free of libraries of its own.
 
+use ludrift_core::runner::{TWINTAIL_MANIFEST, TWINTAIL_UPDATE};
 use ludrift_settings::runner::{TwintailRun, newer, twintail};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -32,6 +36,8 @@ pub struct Ctx<'a> {
     /// ludrift-run's state folder: the runtime download and its lock go here
     pub state: &'a Path,
     pub game: &'a str,
+    /// a game of the library: Twintail's own variables for it are left as they are
+    pub library: bool,
     /// the update Ludrift's library knows of already: GitHub isn't asked again
     pub update: Option<String>,
     pub log: &'a dyn Fn(&str),
@@ -109,9 +115,12 @@ fn processes() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Twintail's own process (its name is cut to 15 characters).
+/// The name of Twintail's own process: cut to 15 characters.
+const TTL_PROCESS: &str = "twintaillaunche";
+
+/// Whether Twintail runs, whoever started it.
 fn ttl_running() -> bool {
-    processes().iter().any(|(n, _)| n == "twintaillaunche")
+    processes().iter().any(|(n, _)| n == TTL_PROCESS)
 }
 
 /// The game's process, as Twintail matches it: the start of its name.
@@ -137,7 +146,15 @@ fn data_home() -> PathBuf {
 fn ttl() -> Command {
     let mut c = Command::new(ttl_path());
     c.env("XDG_DATA_HOME", data_home());
-    c.env_remove(ludrift_core::runner::TWINTAIL_UPDATE);
+    c.env_remove(TWINTAIL_UPDATE);
+    c.env_remove(TWINTAIL_MANIFEST);
+    c
+}
+
+/// Twintail started with these arguments.
+pub fn command(args: &[String]) -> Command {
+    let mut c = ttl();
+    c.args(args);
     c
 }
 
@@ -359,8 +376,9 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
-/// Starts the game through Twintail (or its window, when there's an update) and waits it out.
-pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
+/// Starts the game through Twintail, with `start` (or opens its window, when there's an update), and
+/// waits it out.
+pub fn run(c: &Ctx, t: &TwintailRun, mut start: Command) -> ExitCode {
     let log = c.log;
     let db = c.db();
     let id = t.install.as_str();
@@ -378,15 +396,19 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
                  WHERE i.id = '{id}';"
             ),
             false,
-        )
-        .unwrap_or_default();
+        );
+        if row.is_none() {
+            log("Twintail's database can't be read (is sqlite3 installed?)");
+        }
+        let missing = row.as_deref() == Some("");
+        let row = row.unwrap_or_default();
         let mut f = row.splitn(5, '|').map(str::to_string);
         installed = f.next().unwrap_or_default();
         ignore = f.next().unwrap_or_default();
         repo = f.next().unwrap_or_default();
         file = f.next().unwrap_or_default();
         name = f.next().unwrap_or_default();
-        if row.is_empty() {
+        if missing {
             log(&format!("Twintail has no install {id}"));
         }
     } else {
@@ -395,10 +417,13 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
     if name.is_empty() {
         name = c.game.to_string();
     }
-    let manifest = c.data().join("manifests").join(&repo).join(&file);
+    // the library says where it is; sqlite3 may be missing then
+    let manifest = match std::env::var_os(TWINTAIL_MANIFEST) {
+        Some(file) => PathBuf::from(file),
+        None => c.data().join("manifests").join(&repo).join(&file),
+    };
 
-    // one of the library's keeps its variables: Ludrift starts it without them
-    if c.update.is_none()
+    if !c.library
         && !installed.is_empty()
         && let Some(envs) = sql(
             &db,
@@ -424,9 +449,12 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         }
     }
 
-    let stem = std::fs::read_to_string(&manifest)
-        .map(|m| exe_stem(&m))
-        .unwrap_or_default();
+    let stem_now = || {
+        std::fs::read_to_string(&manifest)
+            .map(|m| exe_stem(&m))
+            .unwrap_or_default()
+    };
+    let stem = stem_now();
 
     if ttl_running() {
         if game_running(&stem) {
@@ -470,8 +498,9 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         .unwrap_or_default();
     }
 
-    // before Twintail starts, so it finds the runtime up to date and leaves it alone
-    if !game_running(&stem) {
+    // before Twintail starts, so it finds the runtime up to date and leaves it alone. Without its
+    // database the runtime's place isn't known: a game of the library leaves it to Twintail then
+    if !game_running(&stem) && !(c.library && installed.is_empty()) {
         locked_update_runtime(c, !t.runtime_update);
     }
 
@@ -498,9 +527,9 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
                 &latest
             }
         ));
-        ttl().args(argv.get(1..).unwrap_or_default()).spawn()
+        start.env_remove(TWINTAIL_MANIFEST).spawn()
     };
-    let mut ttl = match spawned {
+    let ttl = match spawned {
         Ok(child) => child,
         Err(e) => {
             log(&format!("couldn't start Twintail: {e}"));
@@ -511,14 +540,31 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
             return ExitCode::from(127);
         }
     };
+    see_through(t, ttl, update, &stem_now, log);
+    ExitCode::SUCCESS
+}
 
+/// Waits for the game Twintail starts, then quits Twintail: `ttl` is it, or what it runs inside.
+/// `stem` gives the game's process name; empty while Twintail has no manifest of it yet.
+fn see_through(
+    t: &TwintailRun,
+    mut ttl: Child,
+    update: bool,
+    stem: &dyn Fn() -> String,
+    log: &dyn Fn(&str),
+) {
+    let mut name = String::new();
     let mut seen = false;
     let (mut started, mut last) = (Instant::now(), Instant::now());
     let mut waited = 0u64;
     let mut shown = false;
     loop {
         let now = Instant::now();
-        if game_running(&stem) {
+        if name.is_empty() {
+            name = stem();
+        }
+        let stem = name.as_str();
+        if game_running(stem) {
             if !seen {
                 seen = true;
                 started = now;
@@ -550,10 +596,11 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
             // no game: done once the Twintail this launch started is closed
             if !alive(&mut ttl) {
                 log("Twintail closed, no game running");
-                return ExitCode::SUCCESS;
+                return;
             }
             waited += 1;
-            if !update && !shown && waited >= t.game_wait {
+            // unknown, the game may well be running: its window isn't covered
+            if !update && !shown && !stem.is_empty() && waited >= t.game_wait {
                 log(&format!(
                     "no {stem} after {}s: showing Twintail's window",
                     t.game_wait
@@ -572,9 +619,12 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
     // quit the Twintail this launch started (an instance you opened yourself is left alone)
     if alive(&mut ttl) {
         log("quitting Twintail");
-        // SAFETY: a signal to our own child, whose pid can't have been reused (it isn't reaped)
+        // what it runs inside (Gamescope) ends after it, by itself
+        let pid = twintail_in(ttl.id()).unwrap_or(ttl.id());
+        // SAFETY: a signal to our own child, whose pid can't have been reused (it isn't reaped), or
+        // to a process that was in it a moment ago
         unsafe {
-            libc::kill(ttl.id() as libc::pid_t, libc::SIGTERM);
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
         }
         for _ in 0..5 {
             if !alive(&mut ttl) {
@@ -584,11 +634,45 @@ pub fn run(c: &Ctx, t: &TwintailRun, argv: &[String]) -> ExitCode {
         }
         if alive(&mut ttl) {
             log("Twintail ignored SIGTERM, killing it");
+            if let Some(pid) = twintail_in(ttl.id()) {
+                // SAFETY: as above
+                unsafe {
+                    libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
             let _ = ttl.kill();
             let _ = ttl.wait();
         }
     }
-    ExitCode::SUCCESS
+}
+
+/// Twintail's process among those `root` started, itself included.
+fn twintail_in(root: u32) -> Option<u32> {
+    // a process's name and its parent
+    let look = |pid: u32| -> Option<(String, u32)> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (name, rest) = stat.split_once('(')?.1.rsplit_once(") ")?;
+        let parent = rest.split(' ').nth(1)?.parse().ok()?;
+        Some((name.to_string(), parent))
+    };
+    let within = |mut pid: u32| {
+        // parents lead to 1 at last; one that ended meanwhile leads nowhere
+        while pid > 1 {
+            if pid == root {
+                return true;
+            }
+            match look(pid) {
+                Some((_, parent)) => pid = parent,
+                None => return false,
+            }
+        }
+        false
+    };
+    std::fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .find(|pid| look(*pid).is_some_and(|(n, _)| n == TTL_PROCESS) && within(*pid))
 }
 
 #[cfg(test)]
@@ -617,6 +701,70 @@ mod tests {
             "yours stays"
         );
         assert_eq!(with_mangohud_hidden("", false), None);
+    }
+
+    /// A made-up Twintail that starts a made-up game and never quits, inside something that waits for
+    /// it as Gamescope does: once the game has closed, both are gone, Twintail first.
+    #[test]
+    fn twintail_is_quit_after_its_game_also_inside_a_wrapper() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, text: &str| {
+            let file = d.path().join(name);
+            std::fs::write(&file, format!("#!/bin/sh\n{text}\n")).unwrap();
+            let run = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&file, run).unwrap();
+            file
+        };
+        // no other process has this name
+        let game = format!("Ldrft{}", std::process::id());
+        script(&game, "sleep 1.5");
+        let twintail = script(
+            "twintaillauncher",
+            &format!("\"${{0%/*}}/{game}\" &\nwhile :; do sleep 0.2; done"),
+        );
+        let wrapper = script("wrapper", "\"$1\" \"$2\"\necho ended > \"${0%/*}/ended\"");
+        let t = TwintailRun {
+            install: "01a1-ff".into(),
+            update_check: false,
+            runtime_update: false,
+            mangohud_hidden: false,
+            game_wait: 60,
+            exit_grace: 1,
+            short_run: 0,
+        };
+        let said = std::cell::RefCell::new(Vec::new());
+        // Twintail gets the game's manifest only after a while, the first time
+        let asked = std::cell::Cell::new(0);
+        let stem = || {
+            asked.set(asked.get() + 1);
+            if asked.get() > 1 {
+                game.clone()
+            } else {
+                String::new()
+            }
+        };
+        let child = Command::new(&wrapper)
+            .arg(&twintail)
+            .arg("--install=01a1-ff")
+            .spawn()
+            .unwrap();
+        let root = child.id();
+        let from = Instant::now();
+        see_through(&t, child, false, &stem, &|m| {
+            if m == "quitting Twintail" {
+                let pid = twintail_in(root).expect("it's inside the wrapper");
+                assert_ne!(pid, root);
+            }
+            said.borrow_mut().push(m.to_string());
+        });
+        assert!(from.elapsed() < Duration::from_secs(20));
+        let said = said.into_inner();
+        assert_eq!(said[0], format!("{game} started"));
+        assert_eq!(said.last().unwrap(), "quitting Twintail", "{said:?}");
+        assert_eq!(twintail_in(root), None);
+        assert!(d.path().join("ended").is_file(), "the wrapper ended itself");
+        assert_eq!(asked.get(), 2, "once it's known, it isn't read again");
     }
 
     #[test]

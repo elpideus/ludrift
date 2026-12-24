@@ -16,7 +16,8 @@
 
 use ludrift_core::{
     ActionError, Art, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
-    StoreGame, action, runner::TWINTAIL_UPDATE,
+    StoreGame, action,
+    runner::{TWINTAIL_MANIFEST, TWINTAIL_UPDATE},
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -345,26 +346,34 @@ impl Store for TwintailStore {
             return Err(format!("“{id}” isn't a Twintail install id"));
         }
         let db = database();
+        let data = db.parent().unwrap_or(&db);
+        let mut manifest = None;
         let found = install(&db, id).and_then(|i| {
+            manifest = Some(manifest_file(data, &i.source));
             let newest = match i.ignore_updates {
                 true => None,
                 false => newest::of(&i.source),
             };
-            direct(db.parent().unwrap_or(&db), &i, newest)
+            direct(data, &i, newest)
         });
-        match found {
-            Ok(Start::Directly(cmd)) => Ok(cmd),
+        let mut cmd = match found {
+            Ok(Start::Directly(cmd)) => return Ok(cmd),
             Ok(Start::Update(version)) => {
                 eprintln!("ludrift: {id}: update {version} is waiting in Twintail");
                 let mut cmd = twintail_command(&[])?;
                 cmd.env.insert(TWINTAIL_UPDATE.into(), version);
-                Ok(cmd)
+                cmd
             }
             Err(why) => {
                 eprintln!("ludrift: {id}: starting through Twintail ({why})");
-                twintail_command(&[format!("--install={id}")])
+                twintail_command(&[format!("--install={id}")])?
             }
+        };
+        if let Some(file) = manifest {
+            cmd.env
+                .insert(TWINTAIL_MANIFEST.into(), file.display().to_string());
         }
+        Ok(cmd)
     }
 
     fn updates_in_window(&self) -> bool {
@@ -437,11 +446,16 @@ fn newer(a: &str, than: &str) -> bool {
     parts(a) > parts(than)
 }
 
-/// Twintail's own copy of a game's manifest, as of its last start: `manifests/<repo>/<file>` in its
-/// folder. Only read: Twintail pulls it with git.
+/// Where Twintail keeps its own copy of a game's manifest, in its folder `data`.
+fn manifest_file(data: &Path, source: &Source) -> PathBuf {
+    data.join("manifests").join(&source.repo).join(&source.file)
+}
+
+/// Twintail's own copy of a game's manifest, as of its last start. Only read: Twintail pulls it with
+/// git.
 fn on_disk(data: &Path, source: &Source) -> Option<serde_json::Value> {
-    let file = data.join("manifests").join(&source.repo).join(&source.file);
-    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+    let text = std::fs::read_to_string(manifest_file(data, source)).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The newest version a manifest names.

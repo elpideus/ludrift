@@ -166,6 +166,27 @@ pub struct TwintailRun {
     pub short_run: u64,
 }
 
+impl TwintailRun {
+    /// For a game of the library that only Twintail can start (its patch, its mods): `args` is that
+    /// command, `twintaillauncher --install=<id>`. The library has looked for an update already, and
+    /// Twintail's own settings of the game are left as they are; the times are the runner's defaults.
+    pub fn of_library(info: &GameInfo, args: &[String]) -> Option<TwintailRun> {
+        let (program, rest) = args.split_first()?;
+        let ours = info.store.as_deref() == Some("twintail")
+            && std::path::Path::new(program).file_name()? == "twintaillauncher";
+        let install = rest.iter().find_map(|a| a.strip_prefix("--install="))?;
+        ours.then(|| TwintailRun {
+            install: install.into(),
+            update_check: false,
+            runtime_update: true,
+            mangohud_hidden: false,
+            game_wait: 180,
+            exit_grace: 8,
+            short_run: 60,
+        })
+    }
+}
+
 /// "1.2.10" is newer than "1.2.9", the way `sort -V` orders them.
 pub fn newer(a: &str, than: &str) -> bool {
     fn parts(s: &str) -> Vec<(u64, String)> {

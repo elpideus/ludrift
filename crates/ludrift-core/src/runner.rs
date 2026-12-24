@@ -11,6 +11,10 @@ use std::path::PathBuf;
 /// window for it, and ludrift-run sees it through as it does a game Twintail starts.
 pub const TWINTAIL_UPDATE: &str = "LUDRIFT_TWINTAIL_UPDATE";
 
+/// Tells ludrift-run where Twintail keeps the manifest of the game it's to start: it names the game's
+/// program, so ludrift-run knows when the game has closed.
+pub const TWINTAIL_MANIFEST: &str = "LUDRIFT_TWINTAIL_MANIFEST";
+
 /// The command that starts a game.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct LaunchCommand {

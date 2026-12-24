@@ -48,6 +48,9 @@ plays without sound.
 They use gpui's headless app with its real GPU renderer (wgpu, drawing into memory) and the real
 Linux text system, so text and colours are exactly what the window shows. They draw at 2× scale. On a
 machine without a usable GPU the render tests are skipped with a note instead of failing.
+GitHub draws them with DejaVu Sans, wider than most desktops' fonts: a line can take two there and move
+what's under it. To see that here, run the test's program in `bwrap` with only that font in
+`/usr/share/fonts` (and `~/.config/fontconfig`, `~/.local/share/fonts` empty).
 
 ## The compositor check
 

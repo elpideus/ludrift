@@ -495,8 +495,9 @@ fn a_build_the_game_names_that_isnt_here_can_be_fetched() {
 }
 
 /// Where "Wine" of "Proton / Wine" is in a game's settings while the name has its room, under the
-/// line saying the build isn't on this PC (logical pixels: left, top, right, bottom).
-const RUNTIME_NAME_END: (u32, u32, u32, u32) = (462, 309, 501, 324);
+/// line saying the build isn't on this PC (logical pixels: left, top, right, bottom). That line takes two
+/// with a wide font (DejaVu Sans, on GitHub), and the name is then 15 pixels lower: both are in here.
+const RUNTIME_NAME_END: (u32, u32, u32, u32) = (462, 310, 501, 338);
 
 #[test]
 fn a_long_proton_name_leaves_its_setting_readable() {

@@ -1,0 +1,50 @@
+# Twintail's games, managed by Ludrift
+
+The plan for Ludrift installing, updating, repairing and patching these games itself, asked for on
+24 Dec 2026. Twintail stays as the fallback for whatever a step hasn't reached yet, and nothing here
+changes a game's Steam version.
+
+## Decided
+
+- **Versions come from Twintail's manifests** (`TwintailTeam/game-manifests`, MIT), read from GitHub as
+  now. Following twelve games' publishers ourselves would be constant upkeep.
+- **Our own downloader, not `fischl`.** Its licence fits (GPL-3.0, ours is GPL-3.0-or-later) and it
+  knows every publisher's format, so it's the reference, credited where code is taken. As a dependency
+  it doesn't fit: it answers only true or false, so an error has no reason; it has 288 places that end
+  the program on an error and one test; two of its parts follow a moving branch. `hdiffpatch-rs` (MIT)
+  applies the binary patches, at a fixed commit.
+- **Star Rail: DW-Proton instead of Twintail's DLL.** The DLL (`hkrpg_patch.dll`; no source for it found)
+  goes into the game's folder, makes Windows' signature check always pass and hooks its network
+  connections. DW-Proton has a signature workaround of its own since 11.0-10 and leaves the game's
+  files alone. Without it, Star Rail goes through Twintail. To check with the game: whether the first
+  request must be blocked too.
+- **Models:** Opus 5.6 (xhigh) for the formats, patching and anything that writes into a game;
+  Sonnet 5.6 (xhigh) for simple code, texts and repeated work. At most 10 agents.
+
+## Steps
+
+1. **Start every game right.**
+   - Twintail's Proton builds in the list of Proton builds (`TwintailTeam/proton-twintail`).
+   - The build a manifest asks for is the game's default (Honkai Impact 3rd:
+     `10.0-20260420-proton-twintail`); the player's own choice wins.
+   - What a manifest asks for reaches a direct start: `noxalia`, `noopwr`, `gamedrive`, winetricks
+     (`vcrun2022`, `corefonts`, `d3dcompiler_47`), protonfixes off.
+   - A bug today: a direct start ignores `stub_wintrust` and `block_first_req`, so Star Rail would
+     start without its patch.
+2. **HoYoverse** (chunk downloads: Genshin, Star Rail, Zenless, Honkai Impact 3rd, Petit Planet).
+   Repair first, as it only reads until something is wrong; then update, install, the voice languages
+   and the download before a release. First tried with Petit Planet (14 GB, the smallest) in a test
+   folder.
+3. **The other publishers.** Arknights (4 GB) and Stella Sora, Seven Deadly Sins and Aether Gazer,
+   Endfield, Punishing: Gray Raven, Wuthering Waves without Steam.
+   - Wuthering Waves: Twintail changes `KR_ChannelID` 240 to 205 in `KRSDK.bin`, only for a copy that
+     was already there. To check: what a fresh download has. Never in the Steam copy.
+4. **Mods (XXMI) and the FPS unlocker.** Both change the running game, which its publisher can ban
+   for: off by default, and said where they're turned on. Until then these go through Twintail.
+
+## Rules for the work
+
+- Tests use made-up servers and temporary folders. No installed game is written to while developing.
+- Every download is checked against its hash before it's used, and a file is replaced only once its
+  new version is whole: an update that's stopped halfway goes on, and the game is never half-changed.
+- It uses the one line of downloads there is: pause, order and speed as for any other store.

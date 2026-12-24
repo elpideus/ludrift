@@ -6,6 +6,7 @@ use crate::data::{self, Library};
 use crate::i18n::{t, tf};
 use crate::shell::Shell;
 use crate::theme;
+use crate::voices::{self, Voice};
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, SharedString, div, prelude::*, px,
@@ -65,6 +66,8 @@ pub struct Choice {
     pub picked: String,
     /// The size of the game being moved.
     pub size: Option<u64>,
+    /// The voice languages to choose from, for one that's installed.
+    pub voices: Vec<Voice>,
 }
 
 /// The libraries a game can go to: those whose drive is there, but the one it's in (`now`).
@@ -115,18 +118,61 @@ impl Library {
                 this.places = places;
                 let first = offered.iter().find(|p| p.preferred).or(offered.first());
                 match first.map(|p| p.folder.clone()) {
-                    Some(picked) if moving || offered.len() > 1 => {
-                        this.choice = Some(Choice {
+                    Some(picked) => {
+                        let choice = Choice {
                             game: id,
                             moving,
                             places: offered,
                             picked,
                             size,
-                        })
+                            voices: Vec::new(),
+                        };
+                        match moving {
+                            true => this.choice = Some(choice),
+                            false => this.ask_voices(choice, cx),
+                        }
                     }
                     None if moving => this.notice = Some(t("libraries-none-other").into()),
-                    _ => this.install_to(id, None, cx),
+                    None => this.install_to(id, None, cx),
                 }
+            },
+        );
+    }
+
+    /// Asks which voices there are to choose from, then the question, when there's one to ask.
+    fn ask_voices(&mut self, mut choice: Choice, cx: &mut Context<Self>) {
+        let engine = self.engine().clone();
+        data::call(
+            &engine,
+            "game.voices",
+            serde_json::json!({ "game": data::reference(choice.game) }),
+            cx,
+            move |this: &mut Library, r: Result<voices::Answer, String>, cx| {
+                // installing says why they couldn't be read
+                choice.voices = r.unwrap_or_default().voices;
+                match choice.places.len() > 1 || !choice.voices.is_empty() {
+                    true => this.choice = Some(choice),
+                    false => this.install_to(choice.game, None, cx),
+                }
+            },
+        );
+    }
+
+    /// Installs a game with these voices.
+    fn install_with(&mut self, c: Choice, cx: &mut Context<Self>) {
+        if c.voices.is_empty() {
+            return self.install_to(c.game, Some(c.picked), cx);
+        }
+        let engine = self.engine().clone();
+        let voices = voices::ticked(&c.voices);
+        data::call(
+            &engine,
+            "game.choose-voices",
+            serde_json::json!({ "game": data::reference(c.game), "voices": voices }),
+            cx,
+            move |this: &mut Library, r: Result<voices::Answer, String>, cx| match r {
+                Ok(_) => this.install_to(c.game, Some(c.picked), cx),
+                Err(e) => this.notice = Some(e),
             },
         );
     }
@@ -136,7 +182,7 @@ impl Library {
         let Some(c) = self.choice.take() else { return };
         match (go, c.moving) {
             (true, true) => self.move_to(c.game, c.picked, cx),
-            (true, false) => self.install_to(c.game, Some(c.picked), cx),
+            (true, false) => self.install_with(c, cx),
             _ => {}
         }
         cx.notify();
@@ -168,8 +214,10 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         Some(size) if choice.moving => {
             tf("libraries-move-text", &[("size", data::size(size).into())])
         }
-        _ => t("libraries-which").into(),
+        _ => t("libraries-which").to_string(),
     };
+    // with one library, only the voices are asked
+    let which = choice.moving || choice.places.len() > 1;
     let rows: Vec<_> = choice
         .places
         .iter()
@@ -215,6 +263,24 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                 }))
         })
         .collect();
+    let voices: Vec<_> = choice
+        .voices
+        .iter()
+        .enumerate()
+        .map(|(n, v)| {
+            let turn = cx.listener(move |this: &mut Shell, on: &bool, _, cx| {
+                let on = *on;
+                this.library.update(cx, |l, cx| {
+                    if let Some(v) = l.choice.as_mut().and_then(|c| c.voices.get_mut(n)) {
+                        v.wanted = on;
+                    }
+                    cx.notify();
+                });
+            });
+            voices::line(v, false, turn)
+        })
+        .collect();
+    let dim = |text: String| div().text_sm().text_color(theme::text_dim()).child(text);
     let answer = |go: bool| {
         cx.listener(move |this: &mut Shell, _, _, cx| {
             this.library.update(cx, |l, cx| l.chosen(go, cx));
@@ -242,8 +308,14 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .border_color(theme::edge())
                     .shadow_lg()
                     .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
-                    .child(div().text_sm().text_color(theme::text_dim()).child(text))
-                    .child(div().flex().flex_col().gap_2().children(rows))
+                    .when(which, |d| {
+                        d.child(dim(text))
+                            .child(div().flex().flex_col().gap_2().children(rows))
+                    })
+                    .when(!voices.is_empty(), |d| {
+                        d.child(dim(t("libraries-voices").into()))
+                            .child(div().flex().flex_col().gap_2().px_3().children(voices))
+                    })
                     .child(
                         div()
                             .flex()

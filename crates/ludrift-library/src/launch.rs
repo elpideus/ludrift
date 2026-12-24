@@ -318,7 +318,7 @@ pub fn launch(
     let info = queries::info(&conn, game)?;
     let copy = pick_copy(&info, store)?;
     let name = info.summary.name.clone();
-    crate::care::busy(game, &name)?;
+    crate::care::busy_to_start(game, &name)?;
     for s in playing::sessions() {
         let other = if s.name.is_empty() {
             "A Steam game"

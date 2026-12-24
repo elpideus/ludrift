@@ -60,6 +60,9 @@ pub struct Copy {
     pub installed: bool,
     pub install_dir: Option<String>,
     pub size_bytes: Option<u64>,
+    /// Ludrift looks after its files.
+    #[serde(default)]
+    pub cared_for: bool,
 }
 
 /// What is in the desktop's application menu (`shortcuts.list`).
@@ -134,6 +137,11 @@ impl GameInfo {
 
     /// Ludrift looks after its files: it checks, moves and updates them.
     pub fn cared_for(&self) -> bool {
+        self.copies.iter().any(|c| c.installed && c.cared_for)
+    }
+
+    /// Ludrift can put another version in its place: these stores give the older ones.
+    pub fn has_versions(&self) -> bool {
         self.copies
             .iter()
             .any(|c| c.installed && matches!(c.store.as_str(), "steam" | "epic" | "gog"))
@@ -349,6 +357,8 @@ pub struct Library {
     pub confirm_stop: Option<i64>,
     /// What stopped installs left of games that aren't installed (`None` inside: nothing).
     pub leftovers: HashMap<i64, Option<Leftover>>,
+    /// The versions that can be downloaded before they're released.
+    pub nexts: HashMap<i64, Next>,
     /// A game waiting for "Delete what was downloaded?" to be answered.
     pub confirm_discard: Option<i64>,
     /// A game being installed, waiting for "Stop installing?" (keep or delete) to be answered.
@@ -539,6 +549,7 @@ impl Library {
             play: Default::default(),
             confirm_stop: None,
             leftovers: HashMap::new(),
+            nexts: HashMap::new(),
             confirm_discard: None,
             confirm_cancel: None,
             screenshot: 0,
@@ -688,6 +699,7 @@ impl Library {
             play: Default::default(),
             confirm_stop: None,
             leftovers: HashMap::new(),
+            nexts: HashMap::new(),
             confirm_discard: None,
             confirm_cancel: None,
             screenshot: 0,
@@ -990,6 +1002,7 @@ impl Library {
             },
         );
         self.ask_leftover(id, cx);
+        self.ask_next(id, cx);
         self.load_page(id, cx);
     }
 
@@ -1020,6 +1033,27 @@ impl Library {
             move |this, result: Result<Answer, String>, cx| {
                 this.leftovers
                     .insert(id, result.ok().and_then(|a| a.leftover));
+                cx.notify();
+            },
+        );
+    }
+
+    /// Asks whether an installed game has a version to download before its release.
+    pub fn ask_next(&mut self, id: i64, cx: &mut Context<Self>) {
+        #[derive(Default, Deserialize)]
+        struct Answer {
+            next: Option<Next>,
+        }
+        let game = serde_json::json!({ "game": format!("#{id}") });
+        self.call(
+            "game.next-version",
+            game,
+            cx,
+            move |this, result: Result<Answer, String>, cx| {
+                match result.unwrap_or_default().next {
+                    Some(next) => this.nexts.insert(id, next),
+                    None => this.nexts.remove(&id),
+                };
                 cx.notify();
             },
         );
@@ -1576,6 +1610,17 @@ impl Library {
         self.work(id, "game.repair", "repair", "data-files-fine", cx);
     }
 
+    /// Downloads a game's next version before it's released.
+    pub fn get_ahead(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.work(id, "game.ahead", "ahead", "data-ahead", cx);
+    }
+
+    /// Gives an installed game these voices.
+    pub fn choose_voices(&mut self, id: i64, voices: Vec<String>, cx: &mut Context<Self>) {
+        let input = serde_json::json!({ "voices": voices });
+        self.work_with(id, "game.choose-voices", input, "update", "data-voices", cx);
+    }
+
     /// Does one of the things Ludrift does to a game's files (`doing`: a key of [`crate::jobs::label`]);
     /// its button follows, the message `done` is said at the end (or why it didn't work).
     fn work(
@@ -1599,15 +1644,32 @@ impl Library {
         done: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.notice = None;
-        self.play.working(id, Some(doing));
-        let mut game = serde_json::json!({ "game": format!("#{id}") });
+        let mut input = serde_json::json!({});
         if let Some(to) = to {
-            game["to"] = to.into();
+            input["to"] = to.into();
         }
+        self.work_with(id, action, input, doing, done, cx);
+    }
+
+    /// The same, with what else the action takes.
+    fn work_with(
+        &mut self,
+        id: i64,
+        action: &'static str,
+        mut input: Value,
+        doing: &'static str,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice = None;
+        // the game can be played meanwhile
+        if doing != "ahead" {
+            self.play.working(id, Some(doing));
+        }
+        input["game"] = format!("#{id}").into();
         self.call(
             action,
-            game,
+            input,
             cx,
             move |this, result: Result<Value, String>, cx| {
                 this.play.working(id, None);
@@ -1628,6 +1690,7 @@ impl Library {
                 if doing == "install" {
                     this.ask_leftover(id, cx);
                 }
+                this.ask_next(id, cx);
                 this.reload(false, cx);
             },
         );
@@ -1895,6 +1958,8 @@ fn waits(action: &str) -> bool {
         "game.install"
             | "game.update"
             | "game.repair"
+            | "game.ahead"
+            | "game.choose-voices"
             | "versions.switch"
             | "game.move"
             | "game.uninstall"
@@ -2108,6 +2173,14 @@ pub fn money(price: f64, currency: &str) -> String {
         "GBP" => format!("£{price:.2}"),
         other => format!("{price:.2} {other}"),
     }
+}
+
+/// A version that can be downloaded before it's released (`game.next-version`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Next {
+    pub version: String,
+    /// It's downloaded.
+    pub ready: bool,
 }
 
 /// What a stopped install left of a game (`game.leftover`).

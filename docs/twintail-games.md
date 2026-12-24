@@ -43,22 +43,20 @@ changes a game's Steam version.
      Not tried: Star Rail, Honkai Impact 3rd, Zenless, Punishing: Gray Raven, Wuthering Waves and the
      others themselves.
 2. **HoYoverse** (chunk downloads: Genshin, Star Rail, Zenless, Honkai Impact 3rd, Petit Planet).
-   Repair first, as it only reads until something is wrong; then update, install, the voice languages
-   and the download before a release. First tried with Petit Planet (14 GB, the smallest) in a test
-   folder. Under way on the branch `hoyo-downloads`:
-   - Done: the downloads themselves (`ludrift-sophon`), and the store's side of them
-     (`ludrift-store-twintail/src/kept.rs`): install, update, repair, voices, move, uninstall, the
-     download before a release. Tested with made-up servers; patches also with a few small real files
-     of Genshin, Star Rail and Zenless.
-   - To do, library: `cared_for` for a copy (`Store::cares_for`) in `game.info`; actions for the voices
-     (`Store::voices`, `choose_voices`, then an update when the game is installed) and for the download
-     before a release (`Store::ahead`, `prepare`), as a kind of work of its own that doesn't keep the
-     game from starting.
-   - To do, window: "Check and repair" and moving for these games (`GameInfo::cared_for` goes by the
-     store's name now; the Versions tab must not follow it), the voices, the early download, and adding
-     one of `twintail.games` in "Add a game".
-   - To do, then: a whole install, repair and update of Petit Planet in a test folder; SPEC, STATUS and
-     CHANGELOG; all tests; merge.
+   (Done 24 Dec 2026, but for playing one that Ludrift installed; see below.)
+   - The downloads are `ludrift-sophon`; the store's side is `ludrift-store-twintail/src/kept.rs`: install,
+     update, repair, voices, move, uninstall, the version before its release. The library and the window
+     show it like any other store's games.
+   - Tried with Petit Planet (15 GB) in a test folder, with a Ludrift of its own: installed in 4 minutes,
+     killed on the way and gone on; two damaged files found and mended in 12 seconds; English voices
+     changed for Japanese; brought up from a version nobody has lists of; moved to another library;
+     uninstalled, its screenshots kept. After each, every file was compared with HoYoverse's lists by a
+     script that shares no code with Ludrift.
+   - Tried with a few small real files of Genshin, Star Rail and Zenless: the patches. (Petit Planet has
+     had one version so far, so no patches.)
+   - Not tried: playing a game Ludrift installed; a whole update by patches of a real game; the download
+     before a release (no game offered one that day). All three are tested with made-up servers only, the
+     playing not at all.
 3. **The other publishers.** Arknights (4 GB) and Stella Sora, Seven Deadly Sins and Aether Gazer,
    Endfield, Punishing: Gray Raven, Wuthering Waves without Steam.
    - Wuthering Waves: Twintail changes `KR_ChannelID` 240 to 205 in `KRSDK.bin`, only for a copy that

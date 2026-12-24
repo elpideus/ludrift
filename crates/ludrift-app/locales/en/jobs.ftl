@@ -25,5 +25,6 @@ jobs-kind-install = Install
 jobs-kind-update = Update
 jobs-kind-repair = Check files
 jobs-kind-switch = Other version
+jobs-kind-ahead = Next version
 jobs-kind-move = Move
 jobs-kind-uninstall = Uninstall

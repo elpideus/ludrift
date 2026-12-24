@@ -14,7 +14,9 @@ use crate::versions::{self, Switch};
 use crate::{db, folders, queries};
 use ludrift_core::line::{self, Item, Place};
 use ludrift_core::waiting::{self, Wait};
-use ludrift_core::{Context, Event, Notification, Progress, STOPPED, Speeds, Store, playing};
+use ludrift_core::{
+    Context, Event, Notification, Progress, STOPPED, Speeds, Store, Voice, playing,
+};
 use serde::Serialize;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +33,8 @@ pub enum Work {
     Repair,
     /// Another version is put in its place ([`crate::versions`]).
     Switch,
+    /// A version that isn't out yet is downloaded: the game stays as it is.
+    Ahead,
     Move,
     Uninstall,
 }
@@ -43,6 +47,7 @@ impl Work {
             Work::Update => "updated",
             Work::Repair => "repaired",
             Work::Switch => "changed to another version",
+            Work::Ahead => "downloaded ahead of a release",
             Work::Move => "moved",
             Work::Uninstall => "uninstalled",
         }
@@ -55,6 +60,7 @@ impl Work {
             Work::Update => Some("game.update"),
             Work::Repair => Some("game.repair"),
             Work::Switch => Some("versions.switch"),
+            Work::Ahead => Some("game.ahead"),
             Work::Move | Work::Uninstall => None,
         }
     }
@@ -94,6 +100,15 @@ pub fn busy(game: i64, name: &str) -> Result<(), String> {
             b.work.doing()
         )),
         None => Ok(()),
+    }
+}
+
+/// The same for a start alone: a game can be played while its next version is downloaded, which writes
+/// nothing of the game's.
+pub fn busy_to_start(game: i64, name: &str) -> Result<(), String> {
+    match doing(game) {
+        Some((Work::Ahead, _)) => Ok(()),
+        _ => busy(game, name),
     }
 }
 
@@ -570,6 +585,97 @@ fn does(
     })
 }
 
+/// Whether Ludrift looks after a copy's files (`Store::cares_for`), for each of a game's.
+pub(crate) fn cared_for(cx: &Context, copies: &mut [Copy]) {
+    for c in copies.iter_mut().filter(|c| c.store != "custom") {
+        let store = cx.engine().store(&c.store);
+        c.cared_for = store.is_some_and(|s| s.cares_for(&c.store_id));
+    }
+}
+
+/// The voice languages a game has to choose from, in one of its stores.
+#[derive(Debug, Serialize)]
+pub struct Voices {
+    pub store: String,
+    pub voices: Vec<Voice>,
+}
+
+/// The copy a question about a game's files is about, by `ask`: the installed one's answer, else the
+/// first there is.
+fn answer<T>(
+    cx: &Context,
+    game: i64,
+    ask: impl Fn(&dyn Store, &Copy) -> Result<Option<T>, String>,
+) -> Result<Option<(String, Copy, T)>, String> {
+    let conn = db::open(&db::path()).map_err(|e| e.to_string())?;
+    let info = queries::info(&conn, game)?;
+    let any = info.copies.iter().any(|c| c.installed);
+    for c in info.copies.iter().filter(|c| c.installed || !any) {
+        let Some(s) = cx.engine().store(&c.store) else {
+            continue;
+        };
+        if let Some(t) = ask(s.as_ref(), c)? {
+            return Ok(Some((info.summary.name, c.clone(), t)));
+        }
+    }
+    Ok(None)
+}
+
+fn asks_voices(s: &dyn Store, c: &Copy) -> Result<Option<Vec<Voice>>, String> {
+    Ok(Some(s.voices(&c.store_id)?).filter(|v| !v.is_empty()))
+}
+
+/// The voice languages of a game. Empty: they aren't downloads of their own.
+pub fn voices(cx: &Context, game: i64) -> Result<Voices, String> {
+    let found = answer(cx, game, asks_voices)?;
+    Ok(found.map_or(
+        Voices {
+            store: String::new(),
+            voices: Vec::new(),
+        },
+        |(_, c, voices)| Voices {
+            store: c.store,
+            voices,
+        },
+    ))
+}
+
+/// Chooses a game's voice languages. One that's installed is brought to have them, and only them.
+pub fn choose_voices(cx: &Context, game: i64, voices: &[String]) -> Result<Voices, String> {
+    let (name, copy, _) =
+        answer(cx, game, asks_voices)?.ok_or("It has no voices to choose from.")?;
+    // what's being done to it was begun with the ones it had, and a game that runs can't get others
+    drop(Hold::on(game, &name, Work::Update)?);
+    if let Some(s) = cx.engine().store(&copy.store) {
+        s.choose_voices(&copy.store_id, voices)?;
+    }
+    if copy.installed {
+        work(cx, game, Some(&copy.store), Work::Update, None)?;
+    }
+    self::voices(cx, game)
+}
+
+/// A version of an installed game that isn't out yet and can be downloaded, and whether it is.
+#[derive(Debug, Serialize)]
+pub struct Next {
+    pub store: String,
+    pub version: String,
+    pub ready: bool,
+}
+
+/// [`Next`], when there's one.
+pub fn next(cx: &Context, game: i64) -> Result<Option<Next>, String> {
+    let found = answer(cx, game, |s, c| match c.installed {
+        true => s.ahead(&c.store_id),
+        false => Ok(None),
+    })?;
+    Ok(found.map(|(_, c, (version, ready))| Next {
+        store: c.store,
+        version,
+        ready,
+    }))
+}
+
 /// What a stopped or failed install left of a game that isn't installed, in a store that can
 /// tell: the next install goes on from it.
 #[derive(Debug, Serialize)]
@@ -647,6 +753,7 @@ fn run(
             (Some(v), Some(change)) => v.switch(id, &change.wanted, progress),
             _ => Err("It has no other versions to choose from.".into()),
         },
+        Work::Ahead => s.prepare(id, progress),
         Work::Move => s.move_to(id, library, progress),
         Work::Uninstall => s.uninstall(id),
     });
@@ -711,6 +818,10 @@ pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &R
         (Err(why), Work::Update) => (format!("{name} isn't updated"), why.clone()),
         (Err(why), Work::Repair) => (format!("{name} isn't repaired"), why.clone()),
         (Err(why), Work::Switch) => (format!("{name} is still on its version"), why.clone()),
+        (Err(why), Work::Ahead) => (
+            format!("The next version of {name} isn't downloaded"),
+            why.clone(),
+        ),
         (Err(why), Work::Move) => (format!("{name} isn't moved"), why.clone()),
         (Ok(()), Work::Move) => (name.to_string(), "Moved.".into()),
         (Ok(()), Work::Install) if copy.store == "custom" => {
@@ -719,6 +830,10 @@ pub(crate) fn tell(cx: &Context, name: &str, copy: &Copy, work: Work, result: &R
         (Ok(()), Work::Install) => (name.to_string(), "Download complete.".into()),
         (Ok(()), Work::Update) => (name.to_string(), "Updated.".into()),
         (Ok(()), Work::Switch) => (name.to_string(), versions::arrived(copy).0),
+        (Ok(()), Work::Ahead) => (
+            name.to_string(),
+            "Its next version is downloaded, for when it's released.".into(),
+        ),
         (Ok(()), Work::Repair) => (
             name.to_string(),
             "Its files are checked, and damaged ones replaced.".into(),
@@ -752,6 +867,7 @@ mod tests {
             update: None,
             playtime_minutes: 0,
             last_played: None,
+            cared_for: false,
         };
         // as the library lists them: by store's name
         let both = [copy("custom"), copy("steam")];
@@ -772,6 +888,7 @@ mod tests {
             update: None,
             playtime_minutes: 0,
             last_played: None,
+            cared_for: false,
         };
         let ask = |store: &str, id: &str| {
             assert_eq!(id, format!("{store}-id"));

@@ -61,6 +61,10 @@ pub struct View {
     /// "Which library?" is asked for a game to install (or with `moving`, to move).
     pub choosing: bool,
     pub moving: bool,
+    /// The game to install has voice languages to choose from.
+    pub voices: bool,
+    /// The selected game has a version to download before its release.
+    pub early: bool,
     /// A link asks to start the selected game.
     pub linked: bool,
     /// "Uninstall?" is asked for the selected pretend game, which leaves 3 GB: its prefix alone, or
@@ -122,6 +126,18 @@ pub struct View {
 
 #[path = "pictures.rs"]
 mod pictures;
+
+/// Genshin's, about.
+fn pretend_voices() -> Vec<ludrift_app::voices::Voice> {
+    ["zh-cn", "en-us", "ja-jp", "ko-kr"]
+        .map(|id| ludrift_app::voices::Voice {
+            id: id.into(),
+            bytes: 17_900_000_000,
+            wanted: id == "en-us",
+            games_own: false,
+        })
+        .to_vec()
+}
 
 /// Renders one view of the window. Err: no usable renderer here.
 pub fn render(mut view: View) -> Result<RgbaImage, String> {
@@ -363,7 +379,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         "own": view.own.then(|| serde_json::json!({ "program": program })),
                         "copies": [{ "store": store,
                             "store_id": view.store_id.map_or(name.to_lowercase(), String::from),
-                            "installed": here, "size_bytes": here.then_some(4_044_947_883u64),
+                            "installed": here, "cared_for": !view.own,
+                            "size_bytes": here.then_some(4_044_947_883u64),
                             "install_dir": here.then_some(folder) }] }))
                     .ok();
                 }
@@ -507,6 +524,19 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
+    if view.early {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let next = ludrift_app::data::Next {
+                    version: "6.5.0".into(),
+                    ready: false,
+                };
+                l.nexts.insert(l.selected.unwrap_or(1), next);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
     if view.choosing || view.moving {
         let place = |folder: &str, free: u64| ludrift_app::libraries::Place {
             folder: folder.into(),
@@ -529,6 +559,10 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                     picked: places[0].folder.clone(),
                     places,
                     size: view.moving.then_some(4_044_947_883),
+                    voices: match view.voices {
+                        true => pretend_voices(),
+                        false => Vec::new(),
+                    },
                 });
                 cx.notify();
             })

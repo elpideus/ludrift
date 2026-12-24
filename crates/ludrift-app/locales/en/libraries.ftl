@@ -7,5 +7,6 @@ libraries-move = Move
 libraries-install = Install
 libraries-move-text = { $size }. To another drive it takes a while; you can stop it.
 libraries-which = Which library?
+libraries-voices = Which voices?
 libraries-free = { $size } free
 libraries-cancel = Cancel

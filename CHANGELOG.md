@@ -4,6 +4,14 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## Unreleased
 
+- **HoYoverse's games without Twintail.** Ludrift installs, updates, checks and repairs, moves and uninstalls
+  Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, from HoYoverse's
+  own servers, in the same line of downloads as every other game. Add a game lists the ones you don't have.
+- **Updates take the smaller way.** Each file comes as a patch or in pieces, whichever is less. The game's files
+  change only once everything is downloaded and checked, unless the drive is too full for that.
+- **Voices you choose.** Before one of these games is installed, and later under Files in its settings.
+- **The next version early.** When HoYoverse offers one before its release, the game's page does too. You can play
+  meanwhile.
 - **Twintail's games start with what each one needs**, without Twintail: its Proton options, its DirectX choice,
   its fonts and Windows components.
 - **A game can come with its own default Proton build.** Honkai Impact 3rd starts with the Twintail build it needs,

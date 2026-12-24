@@ -138,6 +138,9 @@ pub struct Copy {
     pub update: Option<String>,
     pub playtime_minutes: u64,
     pub last_played: Option<i64>,
+    /// Ludrift looks after its files: it updates, checks and moves them (`game.info` tells it).
+    #[serde(default)]
+    pub cared_for: bool,
 }
 
 /// Everything about one game, without anything that needs the network (see `game.details`).

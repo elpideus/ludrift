@@ -5,6 +5,9 @@ add-game-choose = Choose a file…
 add-game-choose-prompt = Choose
 add-game-picker-failed = The file picker didn't open: { $error }
 add-game-kinds = Windows: .exe and .msi. Linux: any program or script, AppImages.
+# games without a file: HoYoverse's
+add-game-offers = Or one that Ludrift downloads
+add-game-show = Show
 add-game-name = Name
 add-game-library = Library
 add-game-language = Language

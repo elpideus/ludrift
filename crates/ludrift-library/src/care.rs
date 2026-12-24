@@ -436,7 +436,7 @@ fn does(
         .ok_or_else(|| format!("the {} store isn't in this Ludrift", copy.store))?;
     versions::allows(&name, &copy, s.as_ref(), work)?;
     let hold = Hold::on(game, &name, work)?;
-    if work == Work::Update && s.updates_in_window() {
+    if work == Work::Update && s.updates_in_window(&copy.store_id) {
         if cx.caller == ludrift_core::Caller::Ai {
             return Err(format!(
                 "{name} is updated in {}'s window: only the user can do that.",

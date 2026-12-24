@@ -228,9 +228,15 @@ impl Work<'_> {
         let at = self.at();
         let meter = Meter::default();
         let mut wanted = self.lists(self.parts, &meter)?;
-        let old = match had {
-            Some(h) => self.lists(&h.parts, &meter)?,
-            None => Vec::new(),
+        // the old version's lists may be gone from the server: then every file is looked at
+        let (had, old) = match had.map(|h| (h, self.lists(&h.parts, &meter))) {
+            Some((h, Ok(old))) => (Some(h), old),
+            Some((_, Err(why))) if self.progress.stopped() => return Err(why),
+            Some((_, Err(why))) => {
+                eprintln!("ludrift: the files it had aren't known: {why}");
+                (None, Vec::new())
+            }
+            None => (None, Vec::new()),
         };
         let patches = match had {
             Some(h) => self.patches(h, &meter)?,

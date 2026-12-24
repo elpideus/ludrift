@@ -11,8 +11,8 @@ changes a game's Steam version.
 - **Our own downloader, not `fischl`.** Its licence fits (GPL-3.0, ours is GPL-3.0-or-later) and it
   knows every publisher's format, so it's the reference, credited where code is taken. As a dependency
   it doesn't fit: it answers only true or false, so an error has no reason; it has 288 places that end
-  the program on an error and one test; two of its parts follow a moving branch. `hdiffpatch-rs` (MIT)
-  applies the binary patches, at a fixed commit.
+  the program on an error and one test; two of its parts follow a moving branch. The binary patches
+  are applied by a reader of our own too: `hdiffpatch-rs` (MIT) ends the program on a damaged one.
 - **Star Rail: DW-Proton instead of Twintail's DLL.** The DLL (`hkrpg_patch.dll`; no source for it found)
   goes into the game's folder, makes Windows' signature check always pass and hooks its network
   connections. DW-Proton has a signature workaround of its own since 11.0-10 (its `wintrust.dll`
@@ -45,7 +45,20 @@ changes a game's Steam version.
 2. **HoYoverse** (chunk downloads: Genshin, Star Rail, Zenless, Honkai Impact 3rd, Petit Planet).
    Repair first, as it only reads until something is wrong; then update, install, the voice languages
    and the download before a release. First tried with Petit Planet (14 GB, the smallest) in a test
-   folder.
+   folder. Under way on the branch `hoyo-downloads`:
+   - Done: the downloads themselves (`ludrift-sophon`), and the store's side of them
+     (`ludrift-store-twintail/src/kept.rs`): install, update, repair, voices, move, uninstall, the
+     download before a release. Tested with made-up servers; patches also with a few small real files
+     of Genshin, Star Rail and Zenless.
+   - To do, library: `cared_for` for a copy (`Store::cares_for`) in `game.info`; actions for the voices
+     (`Store::voices`, `choose_voices`, then an update when the game is installed) and for the download
+     before a release (`Store::ahead`, `prepare`), as a kind of work of its own that doesn't keep the
+     game from starting.
+   - To do, window: "Check and repair" and moving for these games (`GameInfo::cared_for` goes by the
+     store's name now; the Versions tab must not follow it), the voices, the early download, and adding
+     one of `twintail.games` in "Add a game".
+   - To do, then: a whole install, repair and update of Petit Planet in a test folder; SPEC, STATUS and
+     CHANGELOG; all tests; merge.
 3. **The other publishers.** Arknights (4 GB) and Stella Sora, Seven Deadly Sins and Aether Gazer,
    Endfield, Punishing: Gray Raven, Wuthering Waves without Steam.
    - Wuthering Waves: Twintail changes `KR_ChannelID` 240 to 205 in `KRSDK.bin`, only for a copy that

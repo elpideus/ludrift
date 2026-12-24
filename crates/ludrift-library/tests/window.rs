@@ -37,7 +37,7 @@ impl Store for Pretend {
     fn launch(&self, _: &str) -> Result<LaunchCommand, String> {
         Ok(LaunchCommand::new("/bin/true"))
     }
-    fn updates_in_window(&self) -> bool {
+    fn updates_in_window(&self, _: &str) -> bool {
         true
     }
     fn update(&self, id: &str, _: &Progress) -> Result<(), String> {

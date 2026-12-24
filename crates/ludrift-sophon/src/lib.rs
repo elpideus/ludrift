@@ -11,6 +11,8 @@
 //! The formats were learned from `fischl` (TwintailTeam, GPL-3.0) and `hdiffpatch-rs` (TwintailTeam,
 //! MIT), and checked against HoYoverse's servers.
 
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 pub mod hdiff;
 pub mod lists;
 pub mod web;

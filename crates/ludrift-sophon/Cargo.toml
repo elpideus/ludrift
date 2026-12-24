@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# a made-up server, for the tests of what uses this crate
+fake = []
+
 [dependencies]
 ludrift-core.workspace = true
 md-5 = "0.11"

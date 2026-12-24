@@ -5659,7 +5659,9 @@ version = "0.4.1"
 dependencies = [
  "ludrift-core",
  "ludrift-runtimes",
+ "ludrift-sophon",
  "rusqlite",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

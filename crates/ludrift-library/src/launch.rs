@@ -510,7 +510,7 @@ pub fn track(
     }
     // its store's own program ran, and may have updated the game
     let in_window = cx.engine().store(&copy.store);
-    if !cmd.is_game_process && in_window.is_some_and(|s| s.updates_in_window()) {
+    if !cmd.is_game_process && in_window.is_some_and(|s| s.updates_in_window(&copy.store_id)) {
         let only = serde_json::json!({ "store": copy.store });
         let _ = cx.call("library.refresh", only);
     }

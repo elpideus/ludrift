@@ -49,6 +49,8 @@ pub struct ProtonPicker {
     updates: Vec<Update>,
     /// The build the default is now.
     default_now: Option<String>,
+    /// The game's own default, which its store asks for.
+    games_default: Option<String>,
     open: bool,
     search: Option<Entity<InputState>>,
     query: String,
@@ -168,6 +170,7 @@ impl ProtonPicker {
             logos: BTreeMap::new(),
             updates: Vec::new(),
             default_now: None,
+            games_default: None,
             open: false,
             search: None,
             query: String::new(),
@@ -236,6 +239,17 @@ impl ProtonPicker {
             self.current = current;
             cx.notify();
         }
+    }
+
+    /// The build the game starts with by default, when its store asks for one.
+    pub fn default_of_game(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        self.games_default = name;
+        cx.notify();
+    }
+
+    /// The build "default" stands for now.
+    fn default_name(&self) -> Option<&String> {
+        self.games_default.as_ref().or(self.default_now.as_ref())
     }
 
     /// Opens or closes the list. Opened, it looks at what's here again, and for newer builds (each
@@ -350,7 +364,7 @@ impl ProtonPicker {
             });
         // the default build: whose it is now
         let shown = if offer.value.is_empty() {
-            self.default_now.as_ref().map(|name| Offer {
+            self.default_name().map(|name| Offer {
                 value: name.clone(),
                 label: name.clone(),
             })
@@ -402,8 +416,8 @@ impl ProtonPicker {
             .when(on, |d| d.text_color(theme::accent()));
         let row = if o.value.is_empty() {
             let now = self
-                .default_now
-                .clone()
+                .default_name()
+                .cloned()
                 .map(|n| controls::line("default-now", n));
             row.child(name.flex_none()).child(
                 div()
@@ -707,5 +721,11 @@ mod tests {
         let mut b = Build::named("Fresh 12");
         b.from = Some("dw-proton".into());
         assert_eq!(source_of(&offer("Fresh 12"), &[b]), "dw-proton");
+        // a game's own default, before it's here: by its release's name, or its source's
+        assert_eq!(
+            source_of(&offer("twintail-10.0-20260420-slr"), &[]),
+            "proton-twintail"
+        );
+        assert_eq!(source_of(&offer("DW-Proton"), &[]), "dw-proton");
     }
 }

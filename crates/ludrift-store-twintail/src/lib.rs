@@ -2,10 +2,11 @@
 //! Zenless Zone Zero and the others it installs. Its data lives in Ludrift's folder
 //! (`Launchers/Twintail/data`), apart from a Twintail the user may have; its database is read read-only.
 //!
-//! A game starts **without Twintail** when nothing is lost (SPEC.md section 2): in the prefix Twintail
-//! made for it (the game's login and data are there), through umu, with Ludrift's own per-game
-//! settings. It goes through Twintail when Twintail does something Ludrift doesn't yet: a game that
-//! needs Twintail's patch (jadeite), mods (XXMI), the FPS unlocker, or an update that's waiting.
+//! A game starts **without Twintail** when nothing is lost (SPEC.md section 2): through umu, with
+//! Ludrift's own per-game settings and what its manifest says it needs ([`needs`]). It starts in the
+//! prefix Twintail made for it (the game's login and data are there), else in Ludrift's own. It goes
+//! through Twintail when Twintail does something Ludrift doesn't yet: a game that needs a program of
+//! Twintail's, mods (XXMI), the FPS unlocker, or an update that's waiting.
 //!
 //! Twintail learns of a game's newer version only when it's opened, so Ludrift asks GitHub itself
 //! ([`newest`]). Only Twintail updates its games, in its window: an update opens it.
@@ -23,7 +24,9 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+pub mod needs;
 pub mod newest;
+use needs::Needs;
 use newest::Source;
 
 /// Where Twintail is published.
@@ -376,6 +379,27 @@ impl Store for TwintailStore {
         Ok(cmd)
     }
 
+    fn runtime(&self, id: &str) -> Option<String> {
+        needs_of(id)?.build(&runner_lists(database().parent()?))
+    }
+
+    fn setup_key(&self, id: &str, prepared: bool) -> Option<String> {
+        let needs = needs_of(id)?;
+        let components = needs.components(prepared);
+        (!components.is_empty()).then(|| format!("components: {}", components.join(" ")))
+    }
+
+    /// Its Windows components, with umu's winetricks: one at a time, as umu leaves all of them out
+    /// when one is there already.
+    fn setup(&self, id: &str, prepared: bool) -> Result<Vec<LaunchCommand>, String> {
+        let needs = needs_of(id).unwrap_or_default();
+        Ok(needs
+            .components(prepared)
+            .into_iter()
+            .map(|c| LaunchCommand::new("winetricks").arg(c))
+            .collect())
+    }
+
     fn updates_in_window(&self) -> bool {
         true
     }
@@ -390,8 +414,10 @@ impl Store for TwintailStore {
 pub struct Install {
     pub version: String,
     pub directory: PathBuf,
-    /// The prefix Twintail made (the game's login and data).
+    /// The prefix Twintail makes at its own first start (the game's login and data).
     pub prefix: String,
+    /// The DirectX or Vulkan picked in Twintail, as arguments.
+    pub graphics: String,
     /// XXMI mods are on.
     pub xxmi: bool,
     pub fps_unlock: bool,
@@ -406,6 +432,15 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("Twintail's database: {e}"))?;
+    // Twintail hasn't always had it
+    let graphics = conn
+        .query_row(
+            "SELECT graphics_api FROM install WHERE id = ?1",
+            [id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten();
     conn.query_row(
         "SELECT i.version, i.directory, i.runner_prefix_path, i.use_xxmi, i.use_fps_unlock, \
          i.ignore_updates, r.github_id, m.filename FROM install i \
@@ -423,6 +458,7 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
                 version: t(0)?,
                 directory: PathBuf::from(t(1)?),
                 prefix: t(2)?,
+                graphics: graphics.clone().unwrap_or_default(),
                 xxmi: b(3)?,
                 fps_unlock: b(4)?,
                 ignore_updates: b(5)?,
@@ -480,6 +516,28 @@ pub enum Start {
     Update(String),
 }
 
+/// Whether there's a prefix in a folder Twintail names (it only makes it at its first start).
+fn is_prefix(folder: &str) -> bool {
+    let folder = Path::new(folder);
+    folder.is_absolute()
+        && ["drive_c", "pfx/drive_c"]
+            .iter()
+            .any(|c| folder.join(c).is_dir())
+}
+
+/// What an installed game needs, as Twintail's own copy of its manifest says.
+fn needs_of(id: &str) -> Option<Needs> {
+    let db = database();
+    let i = install(&db, id).ok()?;
+    let manifest = on_disk(db.parent()?, &i.source)?;
+    Some(Needs::of(&manifest)).filter(|n| n.twintail.is_none())
+}
+
+/// Where Twintail keeps its lists of Proton and Wine builds, in its folder `data`.
+fn runner_lists(data: &Path) -> PathBuf {
+    data.join("manifests/TwintailTeam/runner-manifests")
+}
+
 /// The command that starts an install directly, or the update it waits for, or why Twintail has to
 /// start it. `data` is Twintail's folder (the one holding `storage.db` and `manifests/`); `newest` is
 /// the newest version known from GitHub.
@@ -492,8 +550,9 @@ pub fn direct(data: &Path, i: &Install, newest: Option<String>) -> Result<Start,
         }
     }
     let manifest = manifest.ok_or("the game's manifest can't be read")?;
-    if manifest["extra"]["switches"]["jadeite"].as_bool() == Some(true) {
-        return Err("it needs Twintail's patch".into());
+    let needs = Needs::of(&manifest);
+    if let Some(why) = needs.twintail {
+        return Err(why.into());
     }
     if i.xxmi || i.fps_unlock {
         return Err("mods or the FPS unlocker are on".into());
@@ -508,9 +567,13 @@ pub fn direct(data: &Path, i: &Install, newest: Option<String>) -> Result<Start,
     let mut cmd = LaunchCommand::new(&program);
     cmd.working_dir = Some(i.directory.clone());
     cmd.is_game_process = true;
-    // the prefix (the game's login and data are there): Twintail's variables, pre-launch command
-    // and Proton choice aren't taken; Ludrift's own per-game settings decide those
-    cmd.env.insert("WINEPREFIX".into(), i.prefix.clone());
+    // Twintail's prefix, when it made one (the game's login and data are there), else Ludrift's.
+    // Twintail's variables, pre-launch command and Proton choice aren't taken; Ludrift's own
+    // per-game settings decide those
+    if is_prefix(&i.prefix) {
+        cmd.env.insert("WINEPREFIX".into(), i.prefix.clone());
+    }
+    needs.add_to(&mut cmd, &i.graphics);
     // through Proton's steam.exe, as Twintail starts them: umu's own starter is the default, and
     // from it Genshin wants its Windows driver and closes (driverError.log: "Error [4,643,0]")
     cmd.env.insert("UMU_USE_STEAM".into(), "1".into());
@@ -779,10 +842,12 @@ mod tests {
         let game = d.path().join("gi");
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("GenshinImpact.exe"), "").unwrap();
+        let prefix = d.path().join("prefixes/gi");
+        std::fs::create_dir_all(prefix.join("pfx/drive_c")).unwrap();
         let i = Install {
             version: "7.2.0".into(),
             directory: game.clone(),
-            prefix: "/tt/prefixes/gi".into(),
+            prefix: prefix.display().to_string(),
             source: Source {
                 repo: "T/game-manifests".into(),
                 file: "hk4e_global.json".into(),
@@ -802,10 +867,19 @@ mod tests {
             panic!("it's up to date");
         };
         assert_eq!(cmd.program, game.join("GenshinImpact.exe"));
-        assert_eq!(cmd.env["WINEPREFIX"], "/tt/prefixes/gi");
+        assert_eq!(cmd.env["WINEPREFIX"], i.prefix);
         assert_eq!(cmd.env["UMU_USE_STEAM"], "1", "started from steam.exe");
         assert_eq!(cmd.env.len(), 2, "only the prefix comes from Twintail");
         assert!(cmd.wrapper.is_empty());
+        // one Twintail hasn't made yet (it does at its own first start): Ludrift's own
+        let fresh = Install {
+            prefix: d.path().join("prefixes/new").display().to_string(),
+            ..i.clone()
+        };
+        let Ok(Start::Directly(cmd)) = direct(d.path(), &fresh, None) else {
+            panic!("it's up to date");
+        };
+        assert!(!cmd.env.contains_key("WINEPREFIX"));
 
         // an update either knows of is put in first; what's older or the same changes nothing
         assert_eq!(start(&i, Some("7.2.0")).unwrap(), "directly");

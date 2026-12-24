@@ -258,7 +258,27 @@ impl GameSettings {
         if which != self.which {
             self.which = which;
             self.load("settings.view", self.which.clone(), cx);
+            self.ask_default_build(cx);
         }
+    }
+
+    /// The Proton build the game starts with when none is picked: its store may ask for one.
+    fn ask_default_build(&self, cx: &mut Context<Self>) {
+        let Some(store) = self.which["store"].as_str() else {
+            self.proton.update(cx, |p, cx| p.default_of_game(None, cx));
+            return;
+        };
+        let id = self.which["store_id"].as_str().unwrap_or_default();
+        data::call(
+            &self.engine,
+            "game.default-build",
+            json!({ "game": format!("{store}:{id}"), "store": store }),
+            cx,
+            |this: &mut GameSettings, r: Result<Value, String>, cx| {
+                let name = r.ok().and_then(|v| v["name"].as_str().map(str::to_string));
+                this.proton.update(cx, |p, cx| p.default_of_game(name, cx));
+            },
+        );
     }
 
     pub(crate) fn load(&self, action: &'static str, input: Value, cx: &mut Context<Self>) {

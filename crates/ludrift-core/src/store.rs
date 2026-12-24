@@ -427,6 +427,12 @@ pub trait Store: Send + Sync {
     fn before_start(&self, _id: &str, _ask: &dyn Fn(&Question) -> bool) -> Result<(), String> {
         Ok(())
     }
+    /// The Proton build an installed Windows game starts with when the player picks none: a release
+    /// by its name (`GE-Proton10-34`), or a source by its id (`dw-proton`), for its newest. `None`:
+    /// Ludrift's default.
+    fn runtime(&self, _id: &str) -> Option<String> {
+        None
+    }
     /// Something has to run once in an installed Windows game's folder ("prefix") before it starts
     /// there ([`Store::setup`]): what tells one time from another (the game's build). `None`: nothing.
     /// `prepared`: the prefix has Visual C++ and DirectX already.

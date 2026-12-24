@@ -27,7 +27,10 @@
     and Open in the setup. Games start directly unless they need Twintail's patch, mods, the FPS
     unlocker or an update; then through Ludrift's Twintail, closed after the game. Direct starts set
     `UMU_USE_STEAM=1` (Proton's `steam.exe` starts the game, as Twintail does: Genshin closes with
-    "initDriver Failed: Error [4,643,0]" from umu's own starter). Its window needs
+    "initDriver Failed: Error [4,643,0]" from umu's own starter), and what the game's manifest asks
+    for: its Proton build as the default (`game default-build`), Proton's switches, Windows
+    components, the DirectX choice. The plan for doing without Twintail: `docs/twintail-games.md`.
+    Its window needs
     the system's webkit2gtk-4.1 and gtk3 (the setup says when they're missing). Moving games in from
     a Twintail you have: later.
   - **umu-launcher, legendary and gogdl** are Ludrift's own copies in `Runtimes`, fetched when first
@@ -415,12 +418,12 @@
   thumbnails are made with ffmpeg when it's installed. Recording itself comes later.
 - **Proton and Wine** (`runtimes`): the builds Ludrift can use (its own, its Steam's, the system's
   packages); download and install GE-Proton, UMU-Proton, DW-Proton (from dawn.wine's Forgejo, which
-  answers as GitHub does), Proton-CachyOS, Proton-EM, Proton-Sarek and its async build, Proton-RTSP
+  answers as GitHub does), Proton-CachyOS, Proton-EM, Proton-Twintail, Proton-Sarek and its async build, Proton-RTSP
   (VRChat's streams) or Wine Staging into `~/Games/Ludrift/Runtimes` (linked into Ludrift's Steam),
   remove them; a default build for Windows games. Pre-releases aren't offered. Each build notes the
-  source it came from (`.ludrift-source`; older ones are told by their folder's name), so
+  source it came from and its release (`.ludrift-source`; older ones are told by their folder's name), so
   `runtimes updates` lists each source's newer build and `runtimes update` brings it: the source's
-  older builds no game names (own settings or presets: `settings builds`) go with their prepared
+  older builds no game names (own settings or presets: `settings builds`; its store: `game builds`) go with their prepared
   prefixes, the ones games name stay, and the default build follows. Settings → Proton and Wine:
   the default build (newest GE-Proton, or one picked), updates, the builds here with the games that
   use them; then "Get a build": each Proton source on its own row (what its builds are for, its

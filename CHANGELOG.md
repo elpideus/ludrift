@@ -2,6 +2,16 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Twintail's games start with what each one needs**, without Twintail: its Proton options, its DirectX choice,
+  its fonts and Windows components.
+- **A game can come with its own default Proton build.** Honkai Impact 3rd starts with the Twintail build it needs,
+  Honkai: Star Rail with DW-Proton, which has its own way past the signature check and leaves the game's files alone.
+  The build you pick yourself still comes first.
+- **Twintail's own Proton builds** (Proton-Twintail) are in the list of builds to get.
+- **A Proton update keeps the older build a game needs.**
+
 ## 0.4.1 - 2026-12-24
 
 - **Genshin Impact starts.** Started directly, it closed after a few seconds: it only runs when Proton's own

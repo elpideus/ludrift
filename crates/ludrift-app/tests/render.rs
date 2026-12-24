@@ -633,9 +633,9 @@ fn the_proton_picker_opens_its_list() {
 
 // Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
 const SETTINGS_FIND: (f32, f32) = (300., 147.);
-const RTSP_SOURCE: (f32, f32) = (525., 656.);
+const RTSP_SOURCE: (f32, f32) = (525., 718.);
 // under that card: the panel's colour, or the source's releases once it folds out
-const UNDER_SOURCES: (f32, f32) = (800., 710.);
+const UNDER_SOURCES: (f32, f32) = (800., 758.);
 
 #[test]
 fn a_source_folds_out_to_its_releases() {

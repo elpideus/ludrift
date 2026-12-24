@@ -1394,6 +1394,30 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "game.builds",
+            "Lists the Proton builds installed games start with because their store asks for them (their settings pick none), each with its games.",
+            Safety::Reads,
+            |cx, _: NoInput| {
+                let conn = open()?;
+                launch::stores_builds(cx, &conn).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.default-build",
+            "Shows the Proton build a game starts with when its settings pick none, where its store asks for one (`build`; none: Ludrift's default), and its listed name.",
+            Safety::Reads,
+            |cx, g: LaunchInput| {
+                let info = with_game(&g.game, queries::info)?;
+                let copy = launch::pick_copy(&info, g.store.as_deref()).ok();
+                let build = copy.and_then(|c| launch::stores_runtime(cx, &c));
+                let named = build.as_ref().and_then(|b| {
+                    let v = cx.call("runtimes.named", serde_json::json!({ "name": b })).ok()?;
+                    v["name"].as_str().map(str::to_string)
+                });
+                Ok(serde_json::json!({ "name": named.or(build.clone()), "build": build }))
+            },
+        ));
+        r.action(action(
             "game.playing",
             "Lists the games being played through Ludrift now: starting or running, and since when.",
             Safety::Reads,

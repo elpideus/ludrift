@@ -163,6 +163,22 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     .collect()
 }
 
+/// The installed copies of games Ludrift starts itself, with the games' names.
+pub fn installed_outside_steam(conn: &Connection) -> rusqlite::Result<Vec<(Copy, String)>> {
+    let mut names = conn.prepare("SELECT name FROM games WHERE id = ?1")?;
+    let mut out: Vec<(Copy, String)> = Vec::new();
+    for (game, rows) in entries(conn)? {
+        for e in rows {
+            if e.copy.installed && e.copy.store != "steam" {
+                let name = names.query_row([game], |r| r.get::<_, String>(0))?;
+                out.push((e.copy, name));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
+}
+
 /// The folders of the installed games, with their sizes.
 pub fn install_dirs(conn: &Connection) -> rusqlite::Result<Vec<(PathBuf, u64)>> {
     let mut stmt = conn.prepare(

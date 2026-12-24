@@ -405,7 +405,7 @@ fn in_prefix(
     use std::io::Write as _;
     show("prepare", 0, 0);
     let stopped = || hold.stopped();
-    let runtime = launch::chosen_runtime(cx, copy, name).map(|r| launch::fetched(cx, name, r));
+    let runtime = launch::runtime_for(cx, copy, name);
     let env = umu::env_for(cx, name, runtime.as_deref());
     let prefix = umu::prefix_dir(name);
     let ready = umu::ready(cx, copy, name, &env, &stopped);

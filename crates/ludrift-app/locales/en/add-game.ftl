@@ -1,5 +1,8 @@
 # Adding your own game: from its program, or from its installer.
 add-game-title = Add a game
+# above the place for a file: the way to the Store's row "Direct from the makers"
+add-game-makers = Check if your game is already here
+add-game-makers-about = Direct from the makers: Ludrift installs and updates these games.
 add-game-drop = Drop a program or an installer here
 add-game-choose = Choose a file…
 add-game-choose-prompt = Choose

@@ -8,7 +8,7 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   uninstalls Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, in the
   same line of downloads as every other game.
 - **They're in the Store:** a row of their own, "Direct from the makers", and in its search. Get adds a game and asks
-  where to install it.
+  where to install it. "Add a game" points there first.
 - **Twintail Launcher is gone.** The games Ludrift's Twintail installed stay where they are, with their prefix, voices,
   settings and playtime; Ludrift takes them over at its first start. The ones that aren't HoYoverse's start, but
   Ludrift can't update or repair them yet. Mods and the FPS unlocker aren't there for now. Ludrift no longer uses its

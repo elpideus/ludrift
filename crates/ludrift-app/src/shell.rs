@@ -498,6 +498,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens the Store page on the games that come straight from their makers.
+    pub fn makers_games(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Store;
+        let store = self.store_page(window, cx);
+        store.update(cx, |s, cx| s.show_makers(window, cx));
+        cx.notify();
+    }
+
     /// What opens the window from outside: a click on one of Ludrift's notifications (its toast, or
     /// its line in the panel), a link. The game's page, when it's about one in the library; a link
     /// to play it asks first. The program brings the window forward (`app::show_window`).
@@ -641,6 +649,12 @@ impl Shell {
         let engine = self.library.read(cx).engine().clone();
         let jobs = self.jobs.clone();
         let dialog = cx.new(|cx| crate::add_game::AddGame::new(engine, jobs, file, window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, _: &crate::add_game::SeeMakers, window, cx| this.makers_games(window, cx),
+        )
+        .detach();
         self.show_add_game(dialog, cx);
     }
 

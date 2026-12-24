@@ -95,6 +95,9 @@ struct Installed {
 /// The game is in the library: the window shows it.
 pub struct Added(pub i64);
 
+/// Asks the window for the Store's games that come straight from their makers.
+pub struct SeeMakers;
+
 /// Where the dialog is.
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
@@ -148,6 +151,7 @@ pub struct AddGame {
 
 impl EventEmitter<DismissEvent> for AddGame {}
 impl EventEmitter<Added> for AddGame {}
+impl EventEmitter<SeeMakers> for AddGame {}
 
 impl AddGame {
     /// `file`: the one dropped on the window; none: the dialog asks for it.
@@ -525,9 +529,54 @@ impl AddGame {
 
     // ---- what it shows ----
 
+    /// The way to the games Ludrift downloads itself: one of those needs no file.
+    fn makers_line(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("add-game-makers")
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .rounded_xl()
+            .bg(theme::card())
+            .border_1()
+            .border_color(theme::edge())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::hover()))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(SeeMakers);
+                cx.emit(DismissEvent);
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::accent())
+                    .child(Icon::new(Lucide::Store)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_sm().child(t("add-game-makers")))
+                    .child(dim(t("add-game-makers-about"))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::text_dim())
+                    .child(Icon::new(Lucide::ChevronRight).small()),
+            )
+            .into_any_element()
+    }
+
     /// Where a file is dropped, or chosen.
     fn choose(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
+            self.makers_line(cx),
             div()
                 .id("add-game-drop")
                 .flex()

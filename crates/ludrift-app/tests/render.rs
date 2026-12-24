@@ -1053,6 +1053,33 @@ fn adding_a_game_shows_what_a_file_is() {
 }
 
 #[test]
+fn adding_a_game_leads_to_the_makers_games() {
+    let view = |dialog, page, drag| View {
+        empty: true,
+        pretend: true,
+        size: (1200., 800.),
+        page,
+        dialog,
+        drag,
+        ..View::default()
+    };
+    // the line above the place for a file
+    let line = Some(((600., 293.), (600., 293.)));
+    let (Ok(library), Ok(store), Ok(led)) = (
+        draw(view(None, Page::Library, None)),
+        draw(view(None, Page::Store, None)),
+        draw(view(Some("add-game"), Page::Library, line)),
+    ) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the dialog is gone, and the Store is there: its whole row, not its front page
+    assert_eq!(hex(&led, 4, 4), DARK_GROUND);
+    assert_ne!(led.as_raw(), library.as_raw());
+    assert_ne!(led.as_raw(), store.as_raw());
+}
+
+#[test]
 fn a_games_pictures_are_narrowed_and_seen_larger() {
     let view = |dialog| View {
         empty: true,

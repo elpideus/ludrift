@@ -598,8 +598,8 @@
 - **HoYoverse's games are Ludrift's own work** (24 Dec 2026): Genshin Impact, Star Rail, Zenless, Honkai
   Impact 3rd and Petit Planet are installed, updated, repaired, moved and uninstalled in the one line of
   downloads. `direct.games` lists them, `direct.add` puts one in the library (the Store page's row "Direct from
-  the makers", its search and Get do both); from there it's a game like any other. Voices: `game.voices`,
-  `game.choose-voices` (asked with Install, later under Files). A version before its release:
+  the makers", its search and Get do both; "Add a game" points there first); from there it's a game like any
+  other. Voices: `game.voices`, `game.choose-voices` (asked with Install, later under Files). A version before its release:
   `game.next-version`, `game.ahead`, a kind of work of its own that leaves the game free to play. `game.info`
   tells for each copy whether Ludrift looks after it (`cared_for`). A game whose update waits doesn't start:
   these only play their newest version. How the downloads work: `crates/ludrift-sophon`.

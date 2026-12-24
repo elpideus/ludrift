@@ -317,6 +317,12 @@ impl StorePage {
         );
     }
 
+    /// Opens the whole row of games that come straight from their makers.
+    pub fn show_makers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.go(View::Section(DIRECT.into()), cx);
+    }
+
     /// The library game it is: its id and whether it's installed.
     pub(crate) fn owned(&self, item: &StoreItem, cx: &gpui_kit::App) -> Option<(i64, bool)> {
         let game =
@@ -915,6 +921,10 @@ impl Render for StorePage {
             View::Home => self.home(per_row, cx),
             View::Section(id) => match self.section(&id) {
                 Some(s) => self.list(s.title, Some(Ok(s.items)), per_row, cx),
+                // opened from outside, before the games are read
+                None if id == DIRECT && self.direct.is_none() => {
+                    self.list(t("store-direct").into(), None, per_row, cx)
+                }
                 None => vec![message(t("store-nothing"), "")],
             },
             View::Category { id, name } => {

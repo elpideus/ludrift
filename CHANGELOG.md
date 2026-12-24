@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.4.1 - 2026-12-24
 
 - **Genshin Impact starts.** Started directly, it closed after a few seconds: it only runs when Proton's own
   `steam.exe` starts it. Ludrift starts all Twintail games that way now, as Twintail does.

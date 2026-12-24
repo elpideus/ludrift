@@ -3,7 +3,7 @@
 # There are none to choose from, and why.
 versions-none-away = The game isn't installed.
 versions-none-own = Your own games have one version: the one you added.
-versions-none-twintail = Twintail's games only run on their newest version.
+versions-none-direct = It only runs on its newest version.
 versions-none-store = { $store } has no other versions to choose from.
 
 versions-now = Installed now

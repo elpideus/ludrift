@@ -528,6 +528,7 @@ fn item(i: &Value, currency: Option<&str>, dlc: bool) -> Option<StoreItem> {
     let cost = cost(i);
     let platforms = &i["platforms"];
     Some(StoreItem {
+        direct: None,
         app_id: id.to_string(),
         name: name.to_string(),
         header: picture("header"),

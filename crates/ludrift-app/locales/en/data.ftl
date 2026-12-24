@@ -2,7 +2,6 @@
 data-installed = Installed.
 data-moved = Moved.
 data-up-to-date = Up to date.
-data-update-in-window = Update it in { $program }'s window.
 data-files-fine = Its files are fine.
 data-ahead = Downloaded. It's put in place once it's released.
 data-voices = It has these voices now.
@@ -68,3 +67,5 @@ data-heading-not-installed = Not installed
 data-heading-favourites = Favourites
 data-heading-others = Others
 data-store-custom = Added by you
+# straight from the game's maker
+data-store-direct = Direct

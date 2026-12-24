@@ -1,5 +1,5 @@
 //! Which game one without a store's page is (`game.known-as`), in its settings: Ludrift looks up the
-//! information of your own games, Twintail's and Epic's by their names. This part says what was found,
+//! information of your own games, ones straight from their makers and Epic's by their names. This part says what was found,
 //! and takes another name, or a link to the game's page, when that's the wrong game or none.
 
 use crate::controls::{self, Off as _};

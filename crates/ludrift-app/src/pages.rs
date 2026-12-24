@@ -4135,7 +4135,7 @@ fn store_name(id: &str) -> String {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
-        "twintail" => "Twintail".into(),
+        "twintail" => t("data-store-direct").into(),
         "custom" => t("pages-store-custom").into(),
         other => other.to_string(),
     }

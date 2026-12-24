@@ -1,4 +1,4 @@
-//! A game's official trailers, for one whose store page has none (your own games, Twintail's): the
+//! A game's official trailers, for one whose store page has none (your own games, ones straight from their makers): the
 //! ones on YouTube that its makers put there. The search is `game.videos`' own; what's official is
 //! told by whose channel a video is on:
 //!

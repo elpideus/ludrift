@@ -51,15 +51,6 @@ struct Moved {
     note: String,
 }
 
-/// Ludrift's own Twintail (`twintail status`).
-#[derive(Clone, Debug, Default, Deserialize)]
-struct TwintailStatus {
-    installed: bool,
-    /// System packages its window needs that are missing.
-    missing: Vec<String>,
-    games: usize,
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 struct SignIn {
     signed_in: bool,
@@ -79,7 +70,6 @@ pub struct Setup {
     steam: SteamStatus,
     epic: SignIn,
     gog: SignIn,
-    twintail: TwintailStatus,
     epic_code: Entity<InputState>,
     gog_code: Entity<InputState>,
     /// What's being done (steam, epic, gog), so its button waits.
@@ -134,7 +124,6 @@ impl Setup {
             steam: SteamStatus::default(),
             epic: SignIn::default(),
             gog: SignIn::default(),
-            twintail: TwintailStatus::default(),
             epic_code,
             gog_code,
             busy: None,
@@ -169,18 +158,6 @@ impl Setup {
                 this.read.insert("steam");
                 if let Ok(s) = r {
                     this.steam = s;
-                }
-            },
-        );
-        data::call(
-            &self.engine,
-            "twintail.status",
-            Value::Null,
-            cx,
-            |this: &mut Setup, r: Result<TwintailStatus, String>, _| {
-                this.read.insert("twintail");
-                if let Ok(s) = r {
-                    this.twintail = s;
                 }
             },
         );
@@ -523,63 +500,6 @@ impl Setup {
         self.launcher("Steam", "steam", state, controls)
     }
 
-    /// Twintail (Genshin Impact, Honkai, Zenless Zone Zero…): fetch it, then open it to install games.
-    fn twintail_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.busy == Some("twintail");
-        let tw = &self.twintail;
-        let state = if !tw.installed {
-            t("setup-twintail-for").to_string()
-        } else if !tw.missing.is_empty() {
-            tf(
-                "setup-twintail-missing",
-                &[("packages", tw.missing.join(", ").into())],
-            )
-        } else if tw.games == 0 {
-            t("setup-twintail-empty").to_string()
-        } else {
-            tf("setup-twintail-games", &[("count", tw.games.into())])
-        };
-        let button = if tw.installed {
-            controls::button("setup-twintail")
-                .small()
-                .ghost()
-                .label(t("setup-open"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.act(
-                        "twintail",
-                        "twintail.open",
-                        Value::Null,
-                        t("setup-twintail-opened"),
-                        cx,
-                    )
-                }))
-        } else {
-            controls::button("setup-twintail")
-                .small()
-                .label(if busy {
-                    t("setup-installing")
-                } else {
-                    t("setup-install")
-                })
-                .off(busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.act(
-                        "twintail",
-                        "twintail.install",
-                        Value::Null,
-                        t("setup-installed"),
-                        cx,
-                    )
-                }))
-        };
-        self.launcher(
-            "Twintail",
-            "twintail",
-            &state,
-            vec![button.into_any_element()],
-        )
-    }
-
     /// Epic or GOG: Sign in opens Ludrift's sign-in window, which takes the code itself. Pasting a
     /// code from the browser stays as a fallback.
     fn sign_in_row(
@@ -762,12 +682,10 @@ impl Render for Setup {
             cx,
         );
         let gog = self.sign_in_row("GOG", "gog", &self.gog.clone(), &self.gog_code.clone(), cx);
-        let twintail = self.twintail_row(cx);
         let move_in = self.move_in_step(cx);
         let steam = self.arriving("steam", "Steam", steam, false);
         let epic = self.arriving("epic", "Epic Games", epic, true);
         let gog = self.arriving("gog", "GOG", gog, true);
-        let twintail = self.arriving("twintail", "Twintail", twintail, false);
         let check_rows: Option<Vec<_>> = self.checks.as_ref().map(|checks| {
             checks
                 .iter()
@@ -871,7 +789,6 @@ impl Render for Setup {
                     .child(steam)
                     .child(epic)
                     .child(gog)
-                    .child(twintail)
                     .children(move_in)
                     .child(heading(t("setup-system-check")))
                     .child(fade::swap("setup-checks", checks, checks_shape))

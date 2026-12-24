@@ -227,31 +227,6 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The newest release of a GitHub project: its tag, and the address of its file whose name ends
-/// with `suffix`.
-pub fn newest_release(repo: &str, suffix: &str) -> Result<(String, String), String> {
-    let text = agent(Duration::from_secs(30))
-        .get(format!(
-            "https://api.github.com/repos/{repo}/releases/latest"
-        ))
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| format!("GitHub didn't answer for {repo}: {e}"))?;
-    let v: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("GitHub sent bad JSON: {e}"))?;
-    let tag = v["tag_name"].as_str().unwrap_or("").to_string();
-    let url = v["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(suffix)))
-        .and_then(|a| a["browser_download_url"].as_str())
-        .ok_or_else(|| format!("{repo} {tag} has no *{suffix} file"))?
-        .to_string();
-    Ok((tag, url))
-}
-
 /// A small text file's content, when it comes within `within`.
 pub fn text(url: &str, within: Duration) -> Result<String, String> {
     agent(within)
@@ -274,80 +249,6 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| format!("Download failed: {e}"))?;
     Ok(bytes)
-}
-
-/// Unpacks a Debian package's files (`usr/…`) into `dir`, which is made. Nothing of the package is
-/// installed system-wide and none of its scripts run.
-pub fn deb_unpack(deb: &[u8], dir: &Path) -> Result<(), String> {
-    // a .deb is an ar archive; the files are in its data.tar.* member
-    let data = ar_member(deb, "data.tar")
-        .ok_or_else(|| "Not a Debian package (no data.tar inside).".to_string())?;
-    let work = tempfile_dir()?;
-    let archive = work.join("data.tar");
-    let result = std::fs::write(&archive, data)
-        .map_err(|e| format!("{}: {e}", archive.display()))
-        .and_then(|_| std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display())))
-        .and_then(|_| {
-            // GNU tar finds the compression (gz, xz, zstd) itself, and keeps files inside `dir`
-            let ok = std::process::Command::new("tar")
-                .arg("-xf")
-                .arg(&archive)
-                .arg("-C")
-                .arg(dir)
-                .arg("--no-same-owner")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if ok {
-                Ok(())
-            } else {
-                Err("The package couldn't be unpacked.".to_string())
-            }
-        });
-    let _ = std::fs::remove_dir_all(&work);
-    result
-}
-
-/// A fresh folder under the system's temporary folder.
-fn tempfile_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "ludrift-deb-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok(dir)
-}
-
-/// The first member of an ar archive whose name starts with `prefix`.
-fn ar_member<'a>(ar: &'a [u8], prefix: &str) -> Option<&'a [u8]> {
-    let mut at = b"!<arch>\n".len();
-    if !ar.starts_with(b"!<arch>\n") {
-        return None;
-    }
-    while at + 60 <= ar.len() {
-        let header = &ar[at..at + 60];
-        let name = std::str::from_utf8(&header[..16]).ok()?.trim_end();
-        let size: usize = std::str::from_utf8(&header[48..58])
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
-        let start = at + 60;
-        let end = start.checked_add(size)?;
-        if end > ar.len() {
-            return None;
-        }
-        if name.trim_end_matches('/').starts_with(prefix) {
-            return Some(&ar[start..end]);
-        }
-        // members start on even offsets
-        at = end + (size % 2);
-    }
-    None
 }
 
 /// Puts a downloaded program in place (through a temporary file) and makes it runnable.
@@ -380,61 +281,6 @@ pub fn install_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An ar archive with the given members, as `ar` writes it.
-    fn ar(members: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = b"!<arch>\n".to_vec();
-        for (name, data) in members {
-            out.extend(
-                format!(
-                    "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-                    name,
-                    0,
-                    0,
-                    0,
-                    100644,
-                    data.len()
-                )
-                .as_bytes(),
-            );
-            out.extend(*data);
-            if data.len() % 2 == 1 {
-                out.push(b'\n');
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn a_program_comes_out_of_a_debian_package() {
-        let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("root");
-        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
-        std::fs::write(root.join("usr/bin/thing"), b"#!/bin/sh\necho hi\n").unwrap();
-        let tar = d.path().join("data.tar.gz");
-        let made = std::process::Command::new("tar")
-            .arg("-czf")
-            .arg(&tar)
-            .arg("-C")
-            .arg(&root)
-            .arg(".")
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let data = std::fs::read(&tar).unwrap();
-        let deb = ar(&[
-            ("debian-binary", b"2.0\n"),
-            ("control.tar.gz", b"x"),
-            ("data.tar.gz", &data),
-        ]);
-        let into = d.path().join("app");
-        deb_unpack(&deb, &into).unwrap();
-        assert_eq!(
-            std::fs::read(into.join("usr/bin/thing")).unwrap(),
-            b"#!/bin/sh\necho hi\n"
-        );
-        assert!(deb_unpack(b"not a deb", &d.path().join("other")).is_err());
-    }
 
     #[test]
     fn keeps_a_tool_runnable_with_its_version() {

@@ -394,27 +394,6 @@ pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
                 .mono()
                 .local_only(),
         ],
-        Runner::Twintail => vec![
-            B::new("twintail_install", START, "Install id", Text, "")
-                .help("The --install id in Twintail’s own Steam shortcut for the game.")
-                .mono()
-                .local_only(),
-            B::new("tt_update_check", START, "Check for game updates first", Toggle, true)
-                .help("When a new version is out, TwintailLauncher’s window opens instead, so you can update and press Play there."),
-            B::new("tt_runtime_update", START, "Update Steam Runtime 4 before launching", Toggle, true)
-                .help("Otherwise Twintail updates it while the game is starting, and the launch fails. A broken runtime is always reinstalled."),
-            B::new("tt_mangohud_hidden", START, "Start MangoHud hidden", Toggle, true)
-                .help("Right Shift + F12 shows it. MangoHud itself is turned on in TwintailLauncher’s window."),
-            B::new("tt_game_wait", START, "Show Twintail if the game hasn’t started after", Number, 180)
-                .range(30.0, 900.0, 10.0, "s")
-                .help("Its window then says what it waits for."),
-            B::new("tt_exit_grace", START, "Quit Twintail when the game has been closed for", Number, 8)
-                .range(3.0, 120.0, 1.0, "s")
-                .help("Long enough for a game that restarts itself."),
-            B::new("tt_short_run", START, "Keep Twintail open if the game closes within", Number, 60)
-                .range(0.0, 600.0, 10.0, "s")
-                .help("A crash, or the game asking for an update or a repair."),
-        ],
     };
     list.into_iter().map(|b| b.0).collect()
 }
@@ -511,7 +490,7 @@ mod tests {
     #[test]
     fn builtin_settings_are_consistent() {
         let mut all = builtin();
-        for r in [Runner::Sober, Runner::Umu, Runner::Twintail] {
+        for r in [Runner::Sober, Runner::Umu] {
             all.extend(runner_settings(r));
         }
         let mut keys: Vec<_> = all.iter().map(|d| d.key.as_str()).collect();

@@ -4,20 +4,26 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## Unreleased
 
-- **HoYoverse's games without Twintail.** Ludrift installs, updates, checks and repairs, moves and uninstalls
-  Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, from HoYoverse's
-  own servers, in the same line of downloads as every other game. Add a game lists the ones you don't have.
+- **HoYoverse's games come straight from HoYoverse.** Ludrift installs, updates, checks and repairs, moves and
+  uninstalls Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, in the
+  same line of downloads as every other game.
+- **They're in the Store:** a row of their own, "Direct from the makers", and in its search. Get adds a game and asks
+  where to install it.
+- **Twintail Launcher is gone.** The games Ludrift's Twintail installed stay where they are, with their prefix, voices,
+  settings and playtime; Ludrift takes them over at its first start. The ones that aren't HoYoverse's start, but
+  Ludrift can't update or repair them yet. Mods and the FPS unlocker aren't there for now. Ludrift no longer uses its
+  `Launchers/Twintail` folder and doesn't delete it: games and prefixes may be in it.
 - **Updates take the smaller way.** Each file comes as a patch or in pieces, whichever is less. The game's files
   change only once everything is downloaded and checked, unless the drive is too full for that.
 - **Voices you choose.** Before one of these games is installed, and later under Files in its settings.
 - **The next version early.** When HoYoverse offers one before its release, the game's page does too. You can play
   meanwhile.
-- **Twintail's games start with what each one needs**, without Twintail: its Proton options, its DirectX choice,
-  its fonts and Windows components.
-- **A game can come with its own default Proton build.** Honkai Impact 3rd starts with the Twintail build it needs,
-  Honkai: Star Rail with DW-Proton, which has its own way past the signature check and leaves the game's files alone.
-  The build you pick yourself still comes first.
-- **Twintail's own Proton builds** (Proton-Twintail) are in the list of builds to get.
+- **These games start with what each one needs:** its Proton options, its DirectX choice, its fonts and Windows
+  components.
+- **A game can come with its own default Proton build.** Honkai Impact 3rd starts with the Proton-Twintail build it
+  needs, Honkai: Star Rail with DW-Proton, which has its own way past the signature check and leaves the game's files
+  alone. The build you pick yourself still comes first.
+- **Proton-Twintail** is in the list of builds to get.
 - **A Proton update keeps the older build a game needs.**
 
 ## 0.4.1 - 2026-12-24

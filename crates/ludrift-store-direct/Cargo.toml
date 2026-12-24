@@ -1,6 +1,6 @@
 [package]
-name = "ludrift-store-twintail"
-description = "Ludrift's Twintail store: games installed with TwintailLauncher (Genshin Impact, Honkai…)"
+name = "ludrift-store-direct"
+description = "Games Ludrift downloads from their makers itself (Genshin Impact, Honkai…), without their launchers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

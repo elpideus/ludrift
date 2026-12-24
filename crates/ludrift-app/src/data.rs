@@ -7,13 +7,13 @@
 use crate::i18n::{t, tf};
 use gpui_kit::Context;
 use ludrift_core::{
-    Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery, Trailer,
+    Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery, StoreItem, Trailer,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Art {
@@ -411,9 +411,6 @@ pub struct Library {
     pub folded: bool,
     /// Your rating of a game (its id) that isn't saved yet: it is, a moment after you last changed it.
     rating: Option<(i64, Option<u8>, gpui_kit::Task<()>)>,
-    /// Games whose update was left to their store's own program, and that store: read again when the
-    /// window is back in front, until the update is in.
-    in_window: HashMap<i64, String>,
     /// Web pictures being fetched (or that failed: not asked again this session).
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
@@ -496,10 +493,19 @@ impl Span {
     }
 }
 
+/// The Store's games that aren't Steam's, as the engine names them (`twintail:hk4e_global`): their
+/// stand-in ids are their places here, below every Steam app's.
+static ELSEWHERE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const BELOW_STEAM: i64 = -(1 << 40);
+
 /// The game as the engine names it: `#12` in the library, `steam:46500` for a Store game (its
 /// stand-in id is below zero).
 pub fn reference(id: i64) -> String {
-    if id < 0 {
+    if id <= BELOW_STEAM {
+        let games = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+        let game = games.get((BELOW_STEAM - id) as usize);
+        game.cloned().unwrap_or_default()
+    } else if id < 0 {
         format!("steam:{}", -id)
     } else {
         format!("#{id}")
@@ -507,8 +513,21 @@ pub fn reference(id: i64) -> String {
 }
 
 /// A Store game's stand-in id: its Steam app id, below zero (library games are above it).
-pub fn store_id(app_id: &str) -> Option<i64> {
-    app_id.parse::<i64>().ok().filter(|n| *n > 0).map(|n| -n)
+pub fn store_id(item: &StoreItem) -> Option<i64> {
+    if let Some(direct) = &item.direct {
+        let mut games = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+        let place = games.iter().position(|g| *g == direct.game);
+        let place = place.unwrap_or_else(|| {
+            games.push(direct.game.clone());
+            games.len() - 1
+        });
+        return Some(BELOW_STEAM - place as i64);
+    }
+    item.app_id
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .map(|n| -n)
 }
 
 impl Library {
@@ -575,7 +594,6 @@ impl Library {
             saving_share: None,
             folded: false,
             rating: None,
-            in_window: HashMap::new(),
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -725,7 +743,6 @@ impl Library {
             saving_share: None,
             folded: false,
             rating: None,
-            in_window: HashMap::new(),
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -846,9 +863,6 @@ impl Library {
                 match result {
                     Ok(games) => {
                         this.listed += 1;
-                        this.in_window.retain(|id, _| {
-                            games.iter().any(|g| g.id == *id && g.update.is_some())
-                        });
                         (this.hidden, this.games) = games.into_iter().partition(|g| g.hidden);
                         this.error = None;
                         // keep the selection when the game is still there, else pick the most recently played
@@ -1673,15 +1687,9 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, cx| {
                 this.play.working(id, None);
-                if let Ok(v) = &result
-                    && v["window"].is_string()
-                    && let Some(store) = v["store"].as_str()
-                {
-                    this.in_window.insert(id, store.into());
-                }
                 if this.selected == Some(id) {
                     this.notice = Some(match result {
-                        Ok(v) => said(&v, done),
+                        Ok(_) => t(done).into(),
                         Err(e) => e,
                     });
                 }
@@ -1694,21 +1702,6 @@ impl Library {
                 this.reload(false, cx);
             },
         );
-    }
-
-    /// The window is in front again: stores whose own program was left to update a game are read, as
-    /// it may have.
-    pub fn back(&self, cx: &mut Context<Self>) {
-        for store in self.in_window.values().collect::<HashSet<_>>() {
-            let only = serde_json::json!({ "store": store });
-            // the list follows by itself (`library.changed`)
-            self.call(
-                "library.refresh",
-                only,
-                cx,
-                |_, _: Result<Value, String>, _| (),
-            );
-        }
     }
 
     /// Looks up what uninstalling or removing a game would leave, for the question about it.
@@ -1928,22 +1921,13 @@ fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game
     }
 }
 
-/// What work on a game came to: `done`, or where to go on with it when its store's own program does
-/// it.
-fn said(result: &Value, done: &'static str) -> String {
-    match result["window"].as_str() {
-        Some(program) => tf("data-update-in-window", &[("program", program.into())]),
-        None => t(done).into(),
-    }
-}
-
 /// A store's id as people say it.
 pub fn store_label(id: &str) -> String {
     match id {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
-        "twintail" => "Twintail".into(),
+        "twintail" => t("data-store-direct").into(),
         "custom" => t("data-store-custom").into(),
         other => other.to_string(),
     }
@@ -2307,7 +2291,7 @@ mod tests {
             info.played_copy().map(|c| c.store.clone())
         };
         let is = |s: &str| Some(s.to_string());
-        // owned on Epic, installed from Twintail
+        // owned on Epic, installed from its maker
         assert_eq!(
             played(&[("epic", false), ("twintail", true)], None),
             is("twintail")
@@ -2333,15 +2317,29 @@ mod tests {
     }
 
     #[test]
-    fn an_update_in_a_stores_own_window_isnt_said_to_be_done() {
-        let done = serde_json::json!({ "game": "Cuphead", "store": "epic", "done": "update" });
-        assert_eq!(said(&done, "data-up-to-date"), "Up to date.");
-        let opened = serde_json::json!({ "game": "Genshin Impact", "store": "twintail",
-            "done": "update", "window": "Twintail" });
-        let said = said(&opened, "data-up-to-date");
-        // Fluent sets what it puts in apart, for right-to-left text
-        let said = said.replace(['\u{2068}', '\u{2069}'], "");
-        assert_eq!(said, "Update it in Twintail's window.");
+    fn a_games_name_for_the_engine() {
+        let steam = StoreItem {
+            app_id: "46500".into(),
+            ..Default::default()
+        };
+        let direct = |game: &str| StoreItem {
+            direct: Some(ludrift_core::Direct {
+                game: game.into(),
+                maker: "M".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(store_id(&steam), Some(-46500));
+        assert_eq!(reference(-46500), "steam:46500");
+        assert_eq!(reference(12), "#12");
+        let ids = ["twintail:a", "twintail:b", "twintail:a"].map(|g| store_id(&direct(g)).unwrap());
+        assert_eq!(ids[0], ids[2]);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(
+            ids.map(reference),
+            ["twintail:a", "twintail:b", "twintail:a"]
+        );
+        assert_eq!(store_id(&StoreItem::default()), None);
     }
 
     #[test]

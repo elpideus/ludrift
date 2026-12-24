@@ -140,7 +140,7 @@ pub struct GameInfo {
     pub mouse_section: Option<String>,
     /// a script of yours that starts the game instead of Ludrift's own launch (the settings then don't apply)
     pub script: Option<String>,
-    /// how Ludrift starts a game outside Steam (sober, umu, twintail; see runner.rs). None: Steam's
+    /// how Ludrift starts a game outside Steam (sober, umu; see runner.rs). None: Steam's
     /// (or a launcher's) own command, wrapped
     pub runner: Option<String>,
     /// the library store of a game outside Steam (epic, gog, twintail, custom), with its id there

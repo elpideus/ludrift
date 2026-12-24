@@ -5501,10 +5501,10 @@ dependencies = [
  "ludrift-runtimes",
  "ludrift-settings",
  "ludrift-shortcuts",
+ "ludrift-store-direct",
  "ludrift-store-epic",
  "ludrift-store-gog",
  "ludrift-store-steam",
- "ludrift-store-twintail",
  "ludrift-update",
  "ludrift-verdict",
 ]
@@ -5612,6 +5612,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludrift-store-direct"
+version = "0.4.1"
+dependencies = [
+ "ludrift-core",
+ "ludrift-runtimes",
+ "ludrift-sophon",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ludrift-store-epic"
 version = "0.4.1"
 dependencies = [
@@ -5651,20 +5665,6 @@ dependencies = [
  "tungstenite",
  "ureq",
  "zbus 5.19.0",
-]
-
-[[package]]
-name = "ludrift-store-twintail"
-version = "0.4.1"
-dependencies = [
- "ludrift-core",
- "ludrift-runtimes",
- "ludrift-sophon",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

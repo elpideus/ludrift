@@ -10,7 +10,7 @@ use ludrift_settings::config::{self, AppConfig, GameConfig};
 use ludrift_settings::fixes::{self, FixContext};
 use ludrift_settings::plan::{self, Host, Plan};
 use ludrift_settings::resolve::{self, PresetWhy};
-use ludrift_settings::runner::{Runner, TwintailRun};
+use ludrift_settings::runner::Runner;
 use ludrift_settings::schema::Schema;
 use ludrift_settings::{Paths, Profiles, profile, screen};
 use std::io::{Read, Write};
@@ -21,7 +21,6 @@ use std::time::{Duration, Instant};
 
 mod card;
 mod tell;
-mod twintail;
 
 const HELP: &str = "\
 ludrift-run: game launch settings
@@ -332,7 +331,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     for w in &found.warnings {
         warn(paths, o.dry_run, "Ludrift", w);
     }
-    let mut game = found.game;
+    let game = found.game;
     let wrong_field = "“ludrift-run %command%” is in the shortcut’s Target. Put the game’s program there, and “ludrift-run %command%” in its Launch Options.";
 
     // a game that a script of yours starts: the script runs instead, as before
@@ -369,13 +368,6 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         }
         return run(&p, o.dry_run);
     }
-    // a Twintail game's update waits: Twintail's window opens for it, and is seen through
-    let update = std::env::var(ludrift_core::runner::TWINTAIL_UPDATE)
-        .ok()
-        .filter(|v| !v.is_empty());
-    if update.is_some() {
-        game.info.runner = Runner::Twintail.id().map(str::to_string);
-    }
     let runner = Runner::of(&game.info);
     if args.is_empty() && runner == Runner::Command {
         let why = if pasted {
@@ -403,13 +395,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
     let (preset, why) = resolve::pick_preset(&game, profile, o.preset.as_deref());
     let values = resolve::resolve(&schema, &app, &game, profile, preset.as_deref());
     let host = Host::detect(paths);
-    let mut p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
-    // Twintail starts this one itself, inside the game's settings, and never quits: it's seen through
-    let by_twintail = p.twintail.is_none();
-    if by_twintail {
-        p.twintail = TwintailRun::of_library(&game.info, &args);
-    }
-    let by_twintail = by_twintail && p.twintail.is_some();
+    let p = plan::build(&schema, &values, &game.info, &args, &screens, &host);
     let name = |id: &str| {
         game.preset(id)
             .map(|p| p.name.clone())
@@ -480,28 +466,7 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         if let Some(d) = &p.cwd {
             println!("in:      {d}");
         }
-        if let Some(v) = &update {
-            println!("update:  {v} waits: Twintail's window opens for it");
-        }
-        if let Some(t) = &p.twintail {
-            println!(
-                "twintail: install {}, update check {}, runtime update {}, MangoHud hidden {}, \
-                 game wait {}s, quit {}s after it closes, kept open below {}s",
-                t.install,
-                yes(t.update_check),
-                yes(t.runtime_update),
-                yes(t.mangohud_hidden),
-                t.game_wait,
-                t.exit_grace,
-                t.short_run
-            );
-        }
-        // for an update, Twintail's window alone
-        let argv = match update {
-            Some(_) => p.argv.get(..1).unwrap_or_default(),
-            None => &p.argv,
-        };
-        println!("run:     {}", plan::quote(argv));
+        println!("run:     {}", plan::quote(&p.argv));
         return ExitCode::SUCCESS;
     }
 
@@ -559,33 +524,6 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         return ExitCode::from(1);
     }
     log_launch(paths, false, &game, &found.how, &preset_text, &p);
-    if let Some(t) = &p.twintail {
-        let name = game.info.name.clone();
-        let log = |m: &str| {
-            append_log(
-                paths,
-                &format!("{} {name}: {m}", ludrift_settings::clock::now_text()),
-            )
-        };
-        let start = match by_twintail {
-            true => command(&p),
-            false => Some(twintail::command(p.argv.get(1..).unwrap_or_default())),
-        };
-        let Some(start) = start else {
-            return ExitCode::from(1);
-        };
-        return twintail::run(
-            &twintail::Ctx {
-                state: &paths.state,
-                game: &game.info.name,
-                library: by_twintail || update.is_some(),
-                update,
-                log: &log,
-            },
-            t,
-            start,
-        );
-    }
     run(&p, false)
 }
 
@@ -615,10 +553,6 @@ fn desktop_env(cmd: &mut Command, drop_ids: bool) {
             }
         }
     }
-}
-
-fn yes(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
 }
 
 /// Whether a word of the command is this file (a path to it, links followed).

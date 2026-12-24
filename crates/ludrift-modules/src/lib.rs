@@ -26,8 +26,8 @@ pub fn modules() -> Vec<Box<dyn Module>> {
     list.push(Box::new(ludrift_store_epic::EpicModule));
     #[cfg(feature = "gog")]
     list.push(Box::new(ludrift_store_gog::GogModule));
-    #[cfg(feature = "twintail")]
-    list.push(Box::new(ludrift_store_twintail::TwintailModule));
+    #[cfg(feature = "direct")]
+    list.push(Box::new(ludrift_store_direct::DirectModule));
     #[cfg(feature = "migrate")]
     list.push(Box::new(ludrift_migrate::MigrateModule));
     #[cfg(feature = "prices")]

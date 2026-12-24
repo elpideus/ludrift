@@ -7,6 +7,8 @@ store-unread = The list couldn't be read
 store-nothing = Nothing here.
 store-featured = FEATURED
 store-categories = Categories
+# games Ludrift downloads from their makers' own servers
+store-direct = Direct from the makers
 store-see-all = All { $count }
 store-results = “{ $term }”
 store-free = Free to play

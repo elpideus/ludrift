@@ -1,38 +1,31 @@
-//! HoYoverse's games, which Ludrift looks after itself ([`ludrift_sophon`]): those its Twintail
-//! installed, and those it installed. What each version is made of comes from Twintail's manifests, as
-//! they are on GitHub now.
-//!
-//! A game Twintail installed stays in Twintail's database, and what's done to it is written there: or
-//! Twintail would do it again. One Ludrift installed has a [`Record`] of Ludrift's own, and Twintail
-//! doesn't know it. The voice languages Ludrift put there are in the record either way.
+//! The games and their files. Each has a [`Record`]; HoYoverse's are installed, updated and repaired
+//! ([`ludrift_sophon`]) from what a manifest says each version is made of, as it is on GitHub now.
 
 use crate::newest::Source;
-use crate::{Install, about, latest_of, newer, row};
-use ludrift_core::{Art, Leftover, Progress, StoreGame, Voice, files};
+use crate::{Install, about, latest_of, newer};
+use ludrift_core::{Art, Direct, Leftover, Progress, StoreGame, StoreItem, Voice, files};
 use ludrift_sophon::web::Web;
 use ludrift_sophon::work::{FOLDER, half_changed};
 use ludrift_sophon::{Had, Part, Work};
-use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-/// The games there are to install, by the names of their manifests.
-pub const GAMES: [(&str, &str); 5] = [
-    ("hk4e_global", "Genshin Impact"),
-    ("hkrpg_global", "Honkai: Star Rail"),
-    ("nap_global", "Zenless Zone Zero"),
-    ("bh3_global", "Honkai Impact 3rd"),
-    ("hyg_global", "Petit Planet"),
+/// The games there are to install, by the names of their manifests, and who makes them. One more here
+/// is one more in the Store.
+pub const GAMES: [(&str, &str, &str); 5] = [
+    ("hk4e_global", "Genshin Impact", "HoYoverse"),
+    ("hkrpg_global", "Honkai: Star Rail", "HoYoverse"),
+    ("nap_global", "Zenless Zone Zero", "HoYoverse"),
+    ("bh3_global", "Honkai Impact 3rd", "HoYoverse"),
+    ("hyg_global", "Petit Planet", "HoYoverse"),
 ];
 
 /// Where their manifests are.
 const MANIFESTS: &str = "TwintailTeam/game-manifests";
-/// The edition of Honkai Impact 3rd that's installed (Twintail's own default). The other games have
-/// one a manifest.
-const REGION: &str = "glb_official";
+/// The edition of Honkai Impact 3rd that's installed. The other games have one a manifest.
+pub const REGION: &str = "glb_official";
 
 /// The voice languages, as HoYoverse names them: in its lists, in the file that tells a game which it
 /// has, and in Zenless Zone Zero's second one.
@@ -74,52 +67,70 @@ pub fn source(game: &str) -> Source {
 pub fn is_ours(source: &Source) -> bool {
     GAMES
         .iter()
-        .any(|(id, _)| id.split('_').next() == Some(game_of(source)))
+        .any(|(id, ..)| id.split('_').next() == Some(game_of(source)))
 }
 
-/// What Ludrift knows of a game itself: `<data>/twintail/<id>.json`.
+/// The voice languages in a list of them, in Ludrift's order.
+pub fn known_voices(list: &str) -> Vec<String> {
+    let named = |id: &str| {
+        list.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .any(|l| l.eq_ignore_ascii_case(id))
+    };
+    VOICES
+        .iter()
+        .filter(|(id, ..)| named(id))
+        .map(|(id, ..)| id.to_string())
+        .collect()
+}
+
+/// What Ludrift knows of a game: `<data>/twintail/<id>.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {
-    /// The voice languages Ludrift installed.
-    voices: Vec<String>,
+    /// The voice languages that were installed with it.
+    pub voices: Vec<String>,
     /// Those it's to have, when they're others.
     #[serde(skip_serializing_if = "Option::is_none")]
     wanted: Option<Vec<String>>,
     /// The version that's downloaded ahead of its release.
     #[serde(skip_serializing_if = "String::is_empty")]
     ready: String,
-    /// A game that isn't Twintail's.
+    /// The game itself. `None`: it's still to be taken over from Twintail, but for its voices.
     #[serde(skip_serializing_if = "Option::is_none")]
-    own: Option<Own>,
+    pub own: Option<Own>,
 }
 
-/// A game Ludrift installs itself.
+/// A game, in its [`Record`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Own {
+pub struct Own {
     #[serde(rename = "manifest")]
-    source: Source,
-    name: String,
+    pub source: Source,
+    pub name: String,
     /// Empty: not installed.
-    version: String,
+    pub version: String,
     /// Where it is; not installed, where a stopped install left something.
-    directory: PathBuf,
-    region: String,
-    icon: Option<String>,
-    hero: Option<String>,
-    /// What Twintail told of it, when it was Twintail's.
-    playtime_minutes: u64,
-    last_played: Option<u64>,
+    pub directory: PathBuf,
+    pub region: String,
+    /// The Windows folder it had with Twintail: its sign-in and settings are there. Empty: Ludrift's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
+    /// The DirectX or Vulkan picked in Twintail, as arguments. `None`: the game's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<String>,
+    pub icon: Option<String>,
+    pub hero: Option<String>,
+    /// Played with Twintail.
+    pub playtime_minutes: u64,
+    pub last_played: Option<u64>,
     /// Its manifest without the versions: what it needs to start.
-    about: Value,
+    pub about: Value,
 }
 
-/// A game, whoever installed it.
+/// A game something is done to.
 struct Game {
     id: String,
     record: Record,
-    twintails: bool,
     name: String,
     source: Source,
     version: String,
@@ -136,27 +147,32 @@ impl Game {
 
 /// What the work on a game is done with. The tests have others.
 pub struct Desk<'a> {
-    /// Twintail's database.
-    pub db: &'a Path,
     pub records: &'a Path,
     pub libraries: &'a [PathBuf],
     pub web: &'a dyn Web,
     /// A game's manifest, as it is now.
     pub manifest: &'a dyn Fn(&Source) -> Result<Value, String>,
-    /// Whether Ludrift's Twintail runs.
-    pub twintail_runs: &'a dyn Fn() -> bool,
 }
 
-/// `<library>/PC_Games/Twintail`.
-fn games_dir(library: &Path) -> PathBuf {
-    library.join("PC_Games/Twintail")
+/// Where these games are in a library: the first is for new ones, the second is from when Twintail
+/// installed them.
+const FOLDERS: [&str; 2] = ["PC_Games/Direct", "PC_Games/Twintail"];
+
+/// A game's folder in a library: the one it has there already (its screenshots stay when it's
+/// uninstalled), else a new one.
+fn folder_in(library: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let [new, old] = FOLDERS.map(|f| library.join(f).join(name));
+    match !new.exists() && old.is_dir() {
+        true => old,
+        false => new,
+    }
 }
 
 fn told(path: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", path.display())
 }
 
-/// An id of the library's: Twintail's own (`01a2-…`), or a manifest's name (`hk4e_global`).
+/// An id of the library's: a manifest's name (`hk4e_global`), or one Twintail gave (`01a2-…`).
 pub fn is_id(id: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     !id.is_empty() && id.chars().all(plain)
@@ -239,7 +255,7 @@ fn patches_of(version: &Value, from: &str, region: &str, voices: &[String]) -> V
 }
 
 /// The pictures a manifest has of its game: the icon, and the wide one.
-fn pictures(manifest: &Value) -> (Option<String>, Option<String>) {
+pub fn pictures(manifest: &Value) -> (Option<String>, Option<String>) {
     let of = |v: &Value, k: &str| {
         let url = v[k].as_str()?;
         url.starts_with("https://").then(|| url.to_string())
@@ -375,20 +391,14 @@ impl Desk<'_> {
         self.records.join(format!("{id}.json"))
     }
 
-    fn record(&self, id: &str) -> Record {
+    pub fn record(&self, id: &str) -> Record {
         let text = std::fs::read_to_string(self.file(id)).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    /// Whole or not at all. One that says nothing isn't kept.
-    fn write(&self, id: &str, record: &Record) -> Result<(), String> {
+    /// Whole or not at all.
+    pub fn write(&self, id: &str, record: &Record) -> Result<(), String> {
         let file = self.file(id);
-        if *record == Record::default() {
-            return match std::fs::remove_file(&file) {
-                Err(e) if e.kind() != ErrorKind::NotFound => Err(told(&file, e)),
-                _ => Ok(()),
-            };
-        }
         let part = file.with_extension("part");
         let text = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(self.records).map_err(|e| told(self.records, e))?;
@@ -398,8 +408,8 @@ impl Desk<'_> {
             .map_err(|e| told(&file, e))
     }
 
-    /// The games with a record of Ludrift's own that Twintail doesn't have.
-    fn own(&self, twintails: &BTreeSet<String>) -> Vec<(String, Record)> {
+    /// Every game there's a record of.
+    fn all(&self) -> Vec<(String, Record, Own)> {
         let files = std::fs::read_dir(self.records).into_iter().flatten();
         let mut all: Vec<_> = files
             .flatten()
@@ -407,7 +417,8 @@ impl Desk<'_> {
                 let name = e.file_name().into_string().ok()?;
                 let id = name.strip_suffix(".json").filter(|id| is_id(id))?;
                 let record = self.record(id);
-                (record.own.is_some() && !twintails.contains(id)).then(|| (id.to_string(), record))
+                let own = record.own.clone()?;
+                Some((id.to_string(), record, own))
             })
             .collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -419,22 +430,9 @@ impl Desk<'_> {
             return Err(format!("“{id}” isn't the id of a game"));
         }
         let record = self.record(id);
-        if let Some(i) = row(self.db, id)? {
-            return Ok(Game {
-                id: id.into(),
-                record,
-                twintails: true,
-                name: i.name,
-                source: i.source,
-                version: i.version,
-                dir: i.directory,
-                region: i.region,
-            });
-        }
         let own = record.own.clone().ok_or("It isn't in the library.")?;
         Ok(Game {
             id: id.into(),
-            twintails: false,
             name: own.name,
             source: own.source,
             version: own.version,
@@ -444,7 +442,7 @@ impl Desk<'_> {
         })
     }
 
-    /// Whether Ludrift looks after its files.
+    /// Whether Ludrift can install, update and check it.
     pub fn keeps(&self, id: &str) -> bool {
         self.game(id).is_ok_and(|g| is_ours(&g.source))
     }
@@ -454,9 +452,6 @@ impl Desk<'_> {
         let g = self.game(id)?;
         if g.version.is_empty() {
             return Err("It isn't installed.".into());
-        }
-        if g.twintails && (self.twintail_runs)() {
-            return Err("Twintail is open. Close it first: only one of the two can change the game at a time.".into());
         }
         // an empty folder may be where a drive that isn't there belongs
         if std::fs::read_dir(&g.dir).is_ok_and(|mut d| d.next().is_some()) {
@@ -468,16 +463,25 @@ impl Desk<'_> {
         ))
     }
 
-    /// Adds Ludrift's own games to Twintail's. `newest`: the newest version known of a game.
-    pub fn add_to(&self, games: &mut Vec<StoreGame>, newest: &dyn Fn(&Source) -> Option<String>) {
-        let twintails = games.iter().map(|g| g.id.clone()).collect();
-        for (id, record) in self.own(&twintails) {
-            let Some(own) = record.own else { continue };
+    /// An installed game Ludrift can bring to another version.
+    fn ours(&self, id: &str) -> Result<Game, String> {
+        let g = self.here(id)?;
+        match is_ours(&g.source) {
+            true => Ok(g),
+            false => Err(format!("Ludrift can't update or check {} yet.", g.name)),
+        }
+    }
+
+    /// The games, for the library. `newest`: the newest version known of one.
+    pub fn games(&self, newest: &dyn Fn(&Source) -> Option<String>) -> Vec<StoreGame> {
+        let game = |(id, _, own): (String, Record, Own)| {
             let installed = !own.version.is_empty();
-            let update = newest(&own.source)
-                .filter(|n| installed && newer(n, &own.version))
+            // one Ludrift can't update isn't said to have an update
+            let update = (installed && is_ours(&own.source))
+                .then(|| newest(&own.source).filter(|n| newer(n, &own.version)))
+                .flatten()
                 .or_else(|| installed.then(|| unfinished(&own.directory, &own.version))?);
-            games.push(StoreGame {
+            StoreGame {
                 id,
                 name: own.name,
                 installed,
@@ -491,22 +495,27 @@ impl Desk<'_> {
                     ..Default::default()
                 },
                 ..Default::default()
-            });
-        }
+            }
+        };
+        self.all().into_iter().map(game).collect()
     }
 
-    /// One of Ludrift's own games as it starts: like one of Twintail's, with its manifest.
+    /// A game as it starts, with its manifest.
     pub fn install_of(&self, id: &str) -> Option<(Install, Value)> {
-        let own = self.record(id).own?;
-        let graphics = &own.about["extra"]["graphics_api_options"]["default"];
+        let mut own = self.record(id).own?;
+        if own.about.is_null()
+            && let Ok(manifest) = (self.manifest)(&own.source)
+        {
+            own.about = about(&manifest);
+        }
+        let default = &own.about["extra"]["graphics_api_options"]["default"];
+        let default = || default.as_str().unwrap_or_default().to_string();
         let install = Install {
-            name: own.name,
             version: own.version,
             directory: own.directory,
-            graphics: graphics.as_str().unwrap_or_default().into(),
-            region: own.region,
+            prefix: own.prefix,
+            graphics: own.graphics.unwrap_or_else(default),
             source: own.source,
-            ..Default::default()
         };
         Some((install, own.about))
     }
@@ -514,12 +523,13 @@ impl Desk<'_> {
     /// Puts one of [`GAMES`] in the library, to be installed. Gives its id: that of the one that's
     /// there already, when it is.
     pub fn add(&self, game: &str) -> Result<String, String> {
-        let (_, name) = GAMES
+        let (_, name, _) = GAMES
             .iter()
-            .find(|(id, _)| *id == game)
+            .find(|(id, ..)| *id == game)
             .ok_or_else(|| format!("“{game}” isn't a game Ludrift can install."))?;
         let source = source(game);
-        if let Some(id) = self.added(&source)? {
+        let there = |(_, _, own): &(String, Record, Own)| own.source.file == source.file;
+        if let Some((id, ..)) = self.all().into_iter().find(there) {
             return Ok(id);
         }
         let manifest = (self.manifest)(&source)?;
@@ -543,18 +553,6 @@ impl Desk<'_> {
         Ok(game.into())
     }
 
-    /// The id a game is in the library by.
-    pub fn added(&self, source: &Source) -> Result<Option<String>, String> {
-        let twintails = crate::sources(self.db)?;
-        if let Some((id, _)) = twintails.iter().find(|(_, s)| s.file == source.file) {
-            return Ok(Some(id.clone()));
-        }
-        let ids = twintails.into_iter().map(|(id, _)| id).collect();
-        let own = self.own(&ids);
-        let same = |r: &Record| r.own.as_ref().is_some_and(|o| o.source.file == source.file);
-        Ok(own.into_iter().find(|(_, r)| same(r)).map(|(id, _)| id))
-    }
-
     /// Notes what's in a game's folder now.
     fn arrived(&self, g: &Game, to: Version, voices: &[String]) -> Result<(), String> {
         tell_voices(&g.dir, &g.source, &g.record.voices, voices)?;
@@ -564,15 +562,7 @@ impl Desk<'_> {
         if !newer(&record.ready, to.number) {
             record.ready.clear();
         }
-        if g.twintails {
-            let name = to.lists["metadata"]["versioned_name"].as_str();
-            write_row(self.db, &g.id, |c| {
-                c.execute(
-                    "UPDATE install SET version = ?2, name = COALESCE(?3, name) WHERE id = ?1",
-                    params![g.id, to.number, name],
-                )
-            })?;
-        } else if let Some(own) = &mut record.own {
+        if let Some(own) = &mut record.own {
             own.version = to.number.into();
             own.directory = g.dir.clone();
             own.about = about(to.manifest);
@@ -583,12 +573,12 @@ impl Desk<'_> {
 
     /// Brings a game to its newest version, with the voices chosen for it.
     pub fn update(&self, id: &str, progress: &Progress) -> Result<(), String> {
-        let g = self.here(id)?;
+        let g = self.ours(id)?;
         let manifest = (self.manifest)(&g.source)?;
         let (number, lists) = newest_of(&manifest)?;
         if newer(&g.version, &number) {
             return Err(format!(
-                "Twintail's list of versions ends at {number}, and {} is installed. Try again later.",
+                "The list of its versions ends at {number}, and {} is installed. Try again later.",
                 g.version
             ));
         }
@@ -600,7 +590,6 @@ impl Desk<'_> {
         let had = self.had(&g, &manifest, lists);
         let to = Version {
             number: &number,
-            lists,
             manifest: &manifest,
         };
         let work = Work {
@@ -625,7 +614,7 @@ impl Desk<'_> {
 
     /// Checks every file of a game, and downloads the damaged and missing ones.
     pub fn repair(&self, id: &str, progress: &Progress) -> Result<(), String> {
-        let g = self.here(id)?;
+        let g = self.ours(id)?;
         // its files are of two versions: the update that stopped has to be finished
         if half_changed(&g.dir) {
             return self.update(id, progress);
@@ -651,7 +640,7 @@ impl Desk<'_> {
 
     /// The version a game can be given ahead of its release, and whether that's done.
     pub fn ahead(&self, id: &str) -> Result<Option<(String, bool)>, String> {
-        let g = self.here(id)?;
+        let g = self.ours(id)?;
         let manifest = (self.manifest)(&g.source)?;
         let ready = |number: String| {
             let done = g.record.ready == number && g.dir.join(FOLDER).is_dir();
@@ -662,7 +651,7 @@ impl Desk<'_> {
 
     /// Downloads the version that isn't out yet: its update is then only put in place.
     pub fn prepare(&self, id: &str, progress: &Progress) -> Result<(), String> {
-        let mut g = self.here(id)?;
+        let mut g = self.ours(id)?;
         if half_changed(&g.dir) {
             return Err("Its update stopped halfway. Finish that first.".into());
         }
@@ -680,17 +669,20 @@ impl Desk<'_> {
         self.write(id, &g.record)
     }
 
-    /// Installs a game of Ludrift's own into a library.
+    /// Installs a game into a library.
     pub fn install(&self, id: &str, library: &Path, progress: &Progress) -> Result<(), String> {
         let mut g = self.game(id)?;
         if !g.version.is_empty() {
             return Err("It's installed already.".into());
         }
+        if !is_ours(&g.source) {
+            return Err(format!("Ludrift can't install {} yet.", g.name));
+        }
         let manifest = (self.manifest)(&g.source)?;
         let (number, lists) = newest_of(&manifest)?;
         let voices = g.wanted().to_vec();
         let parts = parts_of(lists, &g.region, &voices)?;
-        let dir = games_dir(library).join(folder_name(&g.name));
+        let dir = folder_in(library, folder_name(&g.name).as_ref());
         if g.dir != dir {
             // only its own screenshots may be there, from before it was uninstalled
             if !only(&dir, &screenshots(&manifest)) {
@@ -715,7 +707,6 @@ impl Desk<'_> {
         std::fs::create_dir_all(&g.dir).map_err(|e| told(&g.dir, e))?;
         let to = Version {
             number: &number,
-            lists,
             manifest: &manifest,
         };
         let work = Work {
@@ -757,17 +748,15 @@ impl Desk<'_> {
                     .is_ok_and(|a| Ok(a) == std::fs::canonicalize(b).map_err(drop))
         };
         let folder = g.dir.parent().unwrap_or(&g.dir);
-        if !self.libraries.iter().any(|l| same(folder, &games_dir(l))) {
+        let mut places = (self.libraries.iter()).flat_map(|l| FOLDERS.map(|f| l.join(f)));
+        if !places.any(|p| same(folder, &p)) {
             return Err(format!(
                 "{} isn't in one of Ludrift's libraries.",
                 g.dir.display()
             ));
         }
-        let keep = match (&g.record.own, g.twintails) {
-            (Some(own), false) => screenshots(&own.about),
-            _ => crate::on_disk(self.db.parent().unwrap_or(self.db), &g.source)
-                .map_or_else(|| "ScreenShot".into(), |m| screenshots(&m)),
-        };
+        let own = g.record.own.as_ref();
+        let keep = screenshots(own.map_or(&Value::Null, |o| &o.about));
         match std::fs::symlink_metadata(&g.dir) {
             Ok(m) if m.is_dir() => remove_but(&g.dir, &keep)
                 .map(|_| ())
@@ -781,66 +770,30 @@ impl Desk<'_> {
 
     pub fn move_to(&self, id: &str, library: &Path, progress: &Progress) -> Result<(), String> {
         let mut g = self.here(id)?;
-        let to = games_dir(library).join(g.dir.file_name().ok_or("It has no folder.")?);
+        let to = folder_in(library, g.dir.file_name().ok_or("It has no folder.")?);
         let moved = files::move_folder(&g.dir, &to, progress)?;
-        let noted = if g.twintails {
-            let to = to.display().to_string();
-            write_row(self.db, id, |c| {
-                c.execute(
-                    "UPDATE install SET directory = ?2 WHERE id = ?1",
-                    params![id, to],
-                )
-            })
-        } else {
-            if let Some(own) = &mut g.record.own {
-                own.directory = to;
-            }
-            self.write(id, &g.record)
-        };
-        match noted {
+        if let Some(own) = &mut g.record.own {
+            own.directory = to;
+        }
+        match self.write(id, &g.record) {
             Ok(()) => moved.finish(),
             Err(why) => moved.undo().and(Err(why)),
         }
     }
 
-    /// Deletes a game's files. It stays in the library, to be installed again: Twintail forgets it.
-    pub fn uninstall(&self, id: &str, was: Option<&StoreGame>) -> Result<(), String> {
+    /// Deletes a game's files. It stays in the library, to be installed again, when Ludrift can do
+    /// that.
+    pub fn uninstall(&self, id: &str) -> Result<(), String> {
         let g = self.game(id)?;
-        if g.twintails && (self.twintail_runs)() {
-            return Err("Twintail is open. Close it first.".into());
-        }
         self.clear(&g)?;
-        let mut record = g.record.clone();
+        if !is_ours(&g.source) {
+            let file = self.file(id);
+            return std::fs::remove_file(&file).map_err(|e| told(&file, e));
+        }
+        let mut record = g.record;
         let voices = std::mem::take(&mut record.voices);
         record.wanted.get_or_insert(voices);
         record.ready.clear();
-        if g.twintails {
-            let data = self.db.parent().unwrap_or(self.db);
-            let manifest = crate::on_disk(data, &g.source).unwrap_or_default();
-            let was = was.cloned().unwrap_or_default();
-            if is_ours(&g.source) {
-                record.own = Some(Own {
-                    name: match was.name.is_empty() {
-                        true => g.name.clone(),
-                        false => was.name,
-                    },
-                    region: g.region.clone(),
-                    icon: was.art.icon,
-                    hero: was.art.hero,
-                    playtime_minutes: was.playtime_minutes,
-                    last_played: was.last_played,
-                    about: about(&manifest),
-                    source: g.source.clone(),
-                    ..Default::default()
-                });
-            } else {
-                record = Record::default();
-            }
-            self.write(id, &record)?;
-            return write_row(self.db, id, |c| {
-                c.execute("DELETE FROM install WHERE id = ?1", params![id])
-            });
-        }
         if let Some(own) = &mut record.own {
             own.version.clear();
             own.directory = PathBuf::new();
@@ -896,7 +849,6 @@ impl Desk<'_> {
 #[derive(Clone, Copy)]
 struct Version<'a> {
     number: &'a str,
-    lists: &'a Value,
     manifest: &'a Value,
 }
 
@@ -923,22 +875,33 @@ fn languages(manifest: &Value, region: &str) -> Vec<(&'static str, u64)> {
         .collect()
 }
 
-/// Writes to one game in Twintail's database.
-fn write_row(
-    db: &Path,
-    id: &str,
-    write: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
-) -> Result<(), String> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let wrote = Connection::open_with_flags(db, flags).and_then(|c| {
-        c.busy_timeout(std::time::Duration::from_secs(10))?;
-        write(&c)
-    });
-    match wrote {
-        Ok(1) => Ok(()),
-        Ok(n) => Err(format!("Twintail's database has {n} games {id}.")),
-        Err(e) => Err(format!("Twintail's database: {e}")),
-    }
+/// The games there are to install, for the Store. `hero`: the wide picture of one.
+pub fn offers(store: &str, hero: &(dyn Fn(&Source) -> Option<String> + Sync)) -> Vec<StoreItem> {
+    std::thread::scope(|s| {
+        // each may ask the network: all at once
+        let asked = GAMES.map(|(game, name, maker)| {
+            let picture = s.spawn(move || hero(&source(game)));
+            (game, name, maker, picture)
+        });
+        asked
+            .into_iter()
+            .map(|(game, name, maker, picture)| {
+                let hero = picture.join().ok().flatten();
+                StoreItem {
+                    name: name.into(),
+                    capsule: hero.clone(),
+                    hero,
+                    free: true,
+                    windows: true,
+                    direct: Some(Direct {
+                        game: format!("{store}:{game}"),
+                        maker: maker.into(),
+                    }),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]

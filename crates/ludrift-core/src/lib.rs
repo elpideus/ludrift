@@ -50,7 +50,8 @@ pub use protondb::{ProtonFault, ProtonNote, ProtonReport, ProtonReports, ProtonS
 pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{
-    Art, Dlc, GameDetails, Leftover, LogoSpot, News, Offer, Prices, Progress, Question, Rating,
-    Review, ReviewPage, ReviewQuery, STOPPED, Speeds, Store, StoreGame, StoreWay, Trailer, Voice,
+    Art, Direct, Dlc, GameDetails, Leftover, LogoSpot, News, Offer, Prices, Progress, Question,
+    Rating, Review, ReviewPage, ReviewQuery, STOPPED, Speeds, Store, StoreGame, StoreWay, Trailer,
+    Voice,
 };
 pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

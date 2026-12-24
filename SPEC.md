@@ -26,12 +26,12 @@ Tags: **v1** = first version. **later** = planned, not in v1. **no** = decided a
      tool are fetched and kept by Ludrift in its own folder. The setup never asks the user to install
      them; it checks only what needs root (32-bit graphics drivers, controller rules).
    - **Ludrift's launchers are its own.** Ludrift keeps its own Steam (`Launchers/Steam`, its own data
-     and sign-in), its own legendary and gogdl (its own Epic and GOG sign-ins), its own Twintail. They
+     and sign-in), its own legendary and gogdl (its own Epic and GOG sign-ins). They
      work completely apart from any launcher the user already has: Ludrift never reads or changes the
      user's own Steam, Heroic or others. Existing installs come in only through the setup's one-time
      "move them in" step, which checks files instead of downloading again (confirmed 12 Dec 2026).
    - **Launcher windows stay closed.** Epic and GOG games start through legendary and gogdl, GOG games
-     from their own files, Twintail games directly when nothing is lost. Ludrift's Steam runs silently,
+     from their own files, the games straight from their makers directly. Ludrift's Steam runs silently,
      only while one of its games runs, and closes afterwards.
    - **No extra tray icons, as few processes as possible.**
 2. **Everything in one place.** Launchers, games, prefixes and runtimes live in one Ludrift folder that the
@@ -63,7 +63,7 @@ Ludrift uses GSet's words everywhere: code, docs and interface.
   preset may set the Proton build (fetched when it's picked, or before the game starts), safe
   variables and the game's arguments, but never a command or a path. There is no automatic choice
   by screen.
-- **Runner:** how a game is started (Steam, umu, native, Twintail…).
+- **Runner:** how a game is started (Steam, umu, native…).
 
 ## 4. Architecture
 
@@ -102,9 +102,9 @@ A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 | `ludrift-app` | The GPUI window (`ludrift-gui`) |
 | `ludrift-settings` | gset-core, moved in: settings, layers, presets, profiles, the launch plan |
 | `ludrift-run` | The launch wrapper (`ludrift-run %command%`), from GSet's launcher |
-| `ludrift-store-*` | One per store: `steam`, `epic`, `gog`, `twintail`. Trait `Store` |
+| `ludrift-store-*` | One per store: `steam`, `epic`, `gog`, `direct` (games straight from their makers). Trait `Store` |
 | `ludrift-sophon` | HoYoverse's downloads: their lists, pieces and patches |
-| `ludrift-runner-*` | How a game starts: `steam`, `umu`, `native`, `twintail`. Trait `Runner` |
+| `ludrift-runner-*` | How a game starts: `steam`, `umu`, `native`. Trait `Runner` |
 | `ludrift-downloads` | The download engine (aria2 over RPC, like adl) |
 | `ludrift-media` | Artwork, trailers (GStreamer), the image cache |
 | `ludrift-prices` | Price sources: AllKeyShop, CheapShark as the fallback, IsThereAnyDeal later |
@@ -133,7 +133,7 @@ Each step ends with something that works and can be released. Order confirmed in
    changes, which the user approves.
 4. **Downloads:** the aria2 engine, the downloads panel, torrents.
 5. **Store comparison:** comparison card, AllKeyShop, IsThereAnyDeal fallback.
-6. **Twintail games and polish.**
+6. **Games straight from their makers, and polish.**
 
 **Not in v1:** emulators, ROMs and recomps. Nothing emulation-related gets built yet.
 
@@ -143,12 +143,12 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 
 ```
 ~/Games/Ludrift/              the main folder (the wizard suggests this path; the user can change it)
-├─ Launchers/                 Steam, Twintail… (the launcher apps themselves)
+├─ Launchers/                 Steam (the launcher app itself)
 ├─ PC_Games/                  every game from every store, one subfolder per store
 │  ├─ Steam/                  a Steam library folder: Steam forces steamapps/common/<Game> inside
 │  ├─ Epic/<Game>
 │  ├─ GOG/<Game>
-│  ├─ Twintail/<Game>
+│  ├─ Direct/<Game>        straight from its maker (Twintail/<Game>: from 0.4)
 │  └─ Custom/<Game>
 ├─ Prefixes/<Game>            Wine prefixes of non-Steam Windows games (saves often live here)
 ├─ Runtimes/                  Proton, Wine, DXVK builds
@@ -263,7 +263,7 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 
 ## 9. Stores and launchers
 
-- **v1:** Steam, Epic Games, GOG, Twintail Launcher games.
+- **v1:** Steam, Epic Games, GOG, games straight from their makers (HoYoverse's first).
 - **later:** Amazon, itch.io, EA app, Ubisoft Connect, Battle.net, Rockstar, Humble and other DRM-free
   downloads. Imports from Heroic, Lutris, Bottles, Faugus and Playnite.
 - **Hidden launchers:** hidden when possible, minimized otherwise, shown only when the launcher needs the
@@ -272,11 +272,10 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
     Rust code later, touching only their store modules.
   - **Steam:** the Steam client runs silently. Some popups can't be blocked (login, Steam Guard, EULA,
     cloud conflicts). A Ludrift-managed Steam is the official bootstrap with its own home folder.
-  - **Twintail games:** started directly when nothing is lost, else through Ludrift's own Twintail (its
-    patch, mods, the FPS unlocker). HoYoverse's games are Ludrift's own work: installed, updated, repaired,
+  - **Straight from their makers:** no launcher at all. HoYoverse's games are installed, updated, repaired,
     their voices, and the next version before its release, from HoYoverse's servers (`ludrift-sophon`). The
-    other publishers' follow; until then Twintail's window shows for their updates. The plan:
-    `docs/twintail-games.md`.
+    other publishers' follow, then mods and the FPS unlocker, off by default. They're found in the Store: a
+    row of their own and its search; Get installs one. The plan: `docs/direct-games.md`.
 - **Heroic and Lutris are not installed.** Ludrift uses the same engines they use underneath.
 - **A game owned on several stores:** one library entry. The first time it's opened or installed, Ludrift
   asks which store to use. The answer is saved and can be changed in the game's settings. The question
@@ -430,7 +429,7 @@ Built on GSet's profiles, moved over from gset-profiles.
 - **Sources:** official store art by default. SteamGridDB with the user's own API key, optionally as the
   main source with the stores as fallback. **Source per image type.** **v1**
 - **IGDB:** users can add their own keys (optional). Store data works without them.
-- **Games no store has a page for** (added by hand, Twintail's, Epic's): looked up by name on Steam, then the App
+- **Games no store has a page for** (added by hand, straight from their makers, Epic's): looked up by name on Steam, then the App
   Store with PCGamingWiki, then Wikipedia. No keys. The user can correct the name or turn it off per game.
   Their official trailers come from YouTube.
 - **Lock images picked by hand** so bulk updates never replace them. **v1**
@@ -517,7 +516,7 @@ Nothing here gets built until it's designed. Decisions so far:
 - **Wayland** won't let Ludrift place separate windows. Panels inside the main window are the default.
 - **GPUI is young.** Video (GStreamer) and the store-HTML converter are custom work.
 - **legendary and gogdl are Python,** so there's a Python dependency until the Rust swap.
-- **HoYoverse/Kuro games** may need anti-cheat workarounds. Show a clear warning, as Twintail does.
+- **HoYoverse/Kuro games** may need anti-cheat workarounds. Show a clear warning.
 
 ## 23. Open questions
 

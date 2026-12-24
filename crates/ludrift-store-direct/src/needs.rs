@@ -1,13 +1,12 @@
 //! What a game's manifest says it needs to run on Linux (`extra.compat_overrides`), and how Ludrift
-//! gives it when it starts the game itself, as Twintail would.
+//! gives it.
 
 use ludrift_core::LaunchCommand;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// The source of Proton builds with a workaround for Star Rail's signature check: its Wine makes
-/// `StarRail.exe` pass it, with nothing put in the game's folder. Twintail puts a library there.
+/// `StarRail.exe` pass it, with nothing put in the game's folder.
 const SIGNATURES: &str = "dw-proton";
 
 /// Wuthering Waves on Steam: Proton builds know its fixes by this number.
@@ -16,9 +15,9 @@ const WUTHERING_WAVES: &str = "umu-3513350";
 /// What a game needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Needs {
-    /// Why only Twintail can start it, when that's so.
-    pub twintail: Option<&'static str>,
-    /// The runner its manifest insists on, by Twintail's name for it.
+    /// Why Ludrift can't start it yet, when that's so.
+    pub missing: Option<&'static str>,
+    /// The build its manifest insists on, by the manifest's name for it.
     runner: Option<String>,
     /// Its signature check has to be passed for it.
     signatures: bool,
@@ -49,8 +48,8 @@ impl Needs {
         let biz = manifest["biz"].as_str().unwrap_or_default();
         let is = |game: &str| biz.split('_').next() == Some(game);
 
-        let twintail = if on(&switches["jadeite"]) {
-            Some("it needs Twintail's patch")
+        let missing = if on(&switches["jadeite"]) {
+            Some("it needs a patch")
         } else if is("endfield") {
             Some("it has to be started by its launcher")
         } else {
@@ -75,7 +74,7 @@ impl Needs {
             env.insert("WINEDLLOVERRIDES", "KRSDKExternal.exe=d".to_string());
         }
         Needs {
-            twintail,
+            missing,
             runner,
             signatures: on(&compat["stub_wintrust"]) || on(&compat["block_first_req"]),
             env,
@@ -84,7 +83,7 @@ impl Needs {
         }
     }
 
-    /// Adds what it starts with. `graphics`: the DirectX or Vulkan picked in Twintail, as arguments.
+    /// Adds what it starts with. `graphics`: the DirectX or Vulkan picked for it, as arguments.
     pub fn add_to(&self, cmd: &mut LaunchCommand, graphics: &str) {
         for (k, v) in &self.env {
             cmd.env.insert((*k).to_string(), v.clone());
@@ -95,15 +94,11 @@ impl Needs {
         }
     }
 
-    /// The Proton build it asks for, as [`ludrift_core::Store::runtime`] gives it. `runners` is the
-    /// folder of Twintail's lists of builds.
-    pub fn build(&self, runners: &Path) -> Option<String> {
+    /// The Proton build it asks for, as [`ludrift_core::Store::runtime`] gives it.
+    pub fn build(&self) -> Option<String> {
         self.runner
             .as_deref()
-            .and_then(|r| match runners.is_dir() {
-                true => release_of(runners, r),
-                false => twintails_own(r),
-            })
+            .and_then(release)
             .or_else(|| self.signatures.then(|| SIGNATURES.to_string()))
     }
 
@@ -117,30 +112,11 @@ impl Needs {
     }
 }
 
-/// One of Twintail's own builds, by its name: its lists aren't there without Twintail.
-fn twintails_own(runner: &str) -> Option<String> {
+/// The release of Proton-Twintail a manifest means (`10.0-20260420-proton-twintail` is
+/// `twintail-10.0-20260420-slr`). Another build isn't known by its name: Ludrift's default.
+fn release(runner: &str) -> Option<String> {
     let version = runner.strip_suffix("-proton-twintail")?;
     Some(format!("twintail-{version}-slr"))
-}
-
-/// The release a runner of Twintail's is (`10.0-20260420-proton-twintail` is
-/// `twintail-10.0-20260420-slr`): its list says where it's downloaded.
-fn release_of(runners: &Path, runner: &str) -> Option<String> {
-    std::fs::read_dir(runners)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .find_map(|p| {
-            let list: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-            let url = list["versions"]
-                .as_array()?
-                .iter()
-                .find(|v| v["version"].as_str() == Some(runner))?["url"]
-                .as_str()?;
-            let (_, rest) = url.split_once("/releases/download/")?;
-            rest.split_once('/').map(|(tag, _)| tag.to_string())
-        })
 }
 
 #[cfg(test)]
@@ -180,13 +156,13 @@ mod tests {
         genshin.add_to(&mut cmd, "-dx12");
         assert!(cmd.args.is_empty());
         assert_eq!(cmd.env.len(), 1);
-        assert_eq!(genshin.twintail, None);
+        assert_eq!(genshin.missing, None);
         assert!(genshin.components(false).is_empty());
     }
 
     #[test]
-    fn only_twintail_starts_what_needs_its_programs() {
-        let of = |biz, switches| Needs::of(&manifest(biz, json!({}), switches)).twintail;
+    fn what_needs_another_program_cant_start_yet() {
+        let of = |biz, switches| Needs::of(&manifest(biz, json!({}), switches)).missing;
         assert!(of("bh3_global", json!({ "jadeite": true })).is_some());
         assert!(of("endfield_global", json!({})).is_some());
         assert!(of("bh3_global", json!({ "jadeite": false })).is_none());
@@ -196,34 +172,15 @@ mod tests {
 
     #[test]
     fn a_game_gets_the_proton_build_it_asks_for() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("broken.json"), "{").unwrap();
-        std::fs::write(
-            d.path().join("proton_twintail.json"),
-            json!({ "versions": [
-                { "version": "11.0-1-proton-twintail", "url": "https://github.com/T/p/releases/download/twintail-11.0-1-slr/p.tar.xz" },
-                { "version": "10.0-20260420-proton-twintail", "url": "https://github.com/T/p/releases/download/twintail-10.0-20260420-slr/p.tar.xz" },
-            ] })
-            .to_string(),
-        )
-        .unwrap();
-        let build = |compat| Needs::of(&manifest("x_global", compat, json!({}))).build(d.path());
+        let build = |compat| Needs::of(&manifest("x_global", compat, json!({}))).build();
         let runner = |enabled: bool, name: &str| json!({ "override_runner": { "linux": { "enabled": enabled, "runner_version": name } } });
         assert_eq!(
             build(runner(true, "10.0-20260420-proton-twintail")).as_deref(),
             Some("twintail-10.0-20260420-slr")
         );
         assert_eq!(build(runner(false, "10.0-20260420-proton-twintail")), None);
-        // one the lists don't have: Ludrift's default
-        assert_eq!(build(runner(true, "9.0-1-proton-twintail")), None);
-        // without Twintail there are no lists: its own builds are known by their names
-        let honkai = json!({ "override_runner": { "linux": { "enabled": true, "runner_version": "10.0-20260420-proton-twintail" } } });
-        assert_eq!(
-            Needs::of(&manifest("bh3_global", honkai, json!({})))
-                .build(&d.path().join("none"))
-                .as_deref(),
-            Some("twintail-10.0-20260420-slr")
-        );
+        // one that isn't known by its name: Ludrift's default
+        assert_eq!(build(runner(true, "9.0-1-proton-other")), None);
         // Star Rail's signature check
         assert_eq!(
             build(json!({ "stub_wintrust": true, "block_first_req": true })).as_deref(),

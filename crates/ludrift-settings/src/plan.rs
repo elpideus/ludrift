@@ -6,7 +6,7 @@
 
 use crate::config::GameInfo;
 use crate::resolve::Resolved;
-use crate::runner::{Runner, SOBER_APP, TwintailRun, twintail};
+use crate::runner::{Runner, SOBER_APP};
 use crate::schema::Schema;
 use crate::screen::Screen;
 use crate::value::Value;
@@ -102,8 +102,6 @@ pub struct Plan {
     /// and drop Steam's ids (SteamAppId and the like): some launchers lock features when they see
     /// Steam, and DW-Proton's fixes expect them gone
     pub drop_steam_ids: bool,
-    /// TwintailLauncher starts the game: the launcher waits for it instead of becoming it
-    pub twintail: Option<TwintailRun>,
 }
 
 impl Plan {
@@ -463,49 +461,6 @@ pub fn build(
             .collect();
             a.extend(args);
             a.push("@@".into());
-            a
-        }
-        Runner::Twintail => {
-            let mut install = r.text("twintail_install");
-            let mut rest = Vec::new();
-            let mut it = args.into_iter();
-            while let Some(a) = it.next() {
-                if let Some(id) = a.strip_prefix("--install=") {
-                    if install.is_empty() {
-                        install = id.to_string();
-                    }
-                } else if a == "--install" {
-                    if let Some(id) = it.next()
-                        && install.is_empty()
-                    {
-                        install = id;
-                    }
-                } else {
-                    rest.push(a);
-                }
-            }
-            // one of the library's: its id there is the install's
-            if install.is_empty() && info.store.as_deref() == Some("twintail") {
-                install = info.store_id.clone().unwrap_or_default();
-            }
-            if install.is_empty() {
-                plan.notes.push(
-                    "TwintailLauncher: the install id isn’t set (How it starts → Install id)"
-                        .into(),
-                );
-            }
-            let secs = |k: &str| r.num(k).max(0.0) as u64;
-            plan.twintail = Some(TwintailRun {
-                install: install.clone(),
-                update_check: r.on("tt_update_check"),
-                runtime_update: r.on("tt_runtime_update"),
-                mangohud_hidden: r.on("tt_mangohud_hidden"),
-                game_wait: secs("tt_game_wait"),
-                exit_grace: secs("tt_exit_grace"),
-                short_run: secs("tt_short_run"),
-            });
-            let mut a = vec![twintail(), format!("--install={install}")];
-            a.extend(rest);
             a
         }
     };
@@ -1121,76 +1076,6 @@ mod tests {
         assert_eq!(p.env_value("DXVK_FILTER_DEVICE_NAME"), Some("NVIDIA"));
         assert_eq!(p.cwd.as_deref(), Some("/g/prefix/drive_c/NIKKE/Launcher"));
         assert!(p.desktop_env && p.drop_steam_ids);
-    }
-
-    /// Genshin through TwintailLauncher: only the mouse and the GPU check are Ludrift's.
-    #[test]
-    fn twintail_takes_the_install_and_nothing_else() {
-        let p = runner_plan(
-            "twintail",
-            &[("tt_exit_grace", Value::Int(12)), ("mouse", "dpi".into())],
-            &["--install=01a1-ff"],
-            &Host {
-                game_mouse: true,
-                ..Host::default()
-            },
-        );
-        assert_eq!(
-            p.argv.join(" "),
-            format!("{} --install=01a1-ff", crate::runner::twintail())
-        );
-        assert!(p.env.is_empty(), "{:?}", p.env);
-        let t = p.twintail.expect("Twintail runs it");
-        assert_eq!(t.install, "01a1-ff");
-        assert_eq!((t.exit_grace, t.game_wait, t.short_run), (12, 180, 60));
-        assert!(t.update_check && t.runtime_update && t.mangohud_hidden);
-        assert!(p.mouse.is_some());
-    }
-
-    /// One of the library's, sent to Twintail for its update: the install is the one it has there.
-    #[test]
-    fn twintails_own_game_brings_its_install() {
-        let install = |store: &str| {
-            let info = GameInfo {
-                name: "G".into(),
-                runner: Some("twintail".into()),
-                store: Some(store.into()),
-                store_id: Some("01a1-ff".into()),
-                ..Default::default()
-            };
-            // a program is all the command has: Twintail's own
-            let p = plan_of(info, &[], &["/bin/sh"], &Host::default());
-            p.twintail.unwrap().install
-        };
-        assert_eq!(install("twintail"), "01a1-ff");
-
-        // started by Twintail itself, it's waited for as the runner's defaults say
-        let of = |store: &str, args: &[&str]| {
-            let info = GameInfo {
-                store: Some(store.into()),
-                ..Default::default()
-            };
-            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            TwintailRun::of_library(&info, &args)
-        };
-        let command = ["/l/app/usr/bin/twintaillauncher", "--install=01a1-ff"];
-        let usual = runner_plan("twintail", &[], &command[1..], &Host::default());
-        let usual = usual.twintail.unwrap();
-        let t = of("twintail", &command).unwrap();
-        assert_eq!(t.install, usual.install);
-        assert_eq!(
-            (t.game_wait, t.exit_grace, t.short_run, t.runtime_update),
-            (
-                usual.game_wait,
-                usual.exit_grace,
-                usual.short_run,
-                usual.runtime_update
-            )
-        );
-        assert_eq!(of("epic", &command), None);
-        assert_eq!(of("twintail", &command[..1]), None);
-        assert_eq!(of("twintail", &["/g/GenshinImpact.exe"]), None);
-        assert_eq!(install("epic"), "");
     }
 
     #[test]

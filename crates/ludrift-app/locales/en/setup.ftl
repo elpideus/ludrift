@@ -10,8 +10,6 @@ setup-done = Done
 ## A launcher's line
 setup-not-installed = Not installed.
 setup-install = Install
-setup-installing = Installing…
-setup-installed = Installed.
 setup-steam-installed = Installed. Now sign in.
 setup-steam-sign-in-once = Installed. Sign in once.
 setup-steam-sign-in-window = Sign in in Steam's window, then close it.
@@ -26,16 +24,6 @@ setup-open-page = Open sign-in page
 setup-use-code = Use code
 setup-epic-code-placeholder = What the page shows
 setup-gog-code-placeholder = The address the page ends on
-setup-open = Open
-setup-twintail-for = For Genshin Impact, Honkai, Zenless Zone Zero. Not installed.
-setup-twintail-missing = Needs system packages: { $packages }.
-setup-twintail-empty = Installed. Install games in it.
-setup-twintail-games =
-    { $count ->
-        [one] 1 game.
-       *[other] { $count } games.
-    }
-setup-twintail-opened = Install games in Twintail. They show here afterwards.
 
 ## Games from other launchers
 setup-other-launchers = Games from other launchers

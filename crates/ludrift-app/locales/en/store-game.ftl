@@ -1,6 +1,8 @@
 # A Store game's page: what helps decide on buying it.
 store-game-buy = Buy on Steam
 store-game-get = Get on Steam
+store-game-get-direct = Get
+store-game-direct = Downloads from { $maker }.
 store-game-installed = Installed · Show
 store-game-in-library = In your library · Show
 store-game-lowest = Official stores' lowest: { $price } at { $shop }, { $when }

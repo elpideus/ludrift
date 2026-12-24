@@ -946,11 +946,21 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
             shapes::verdict,
         ),
         Some(info_card(shell, &game, info.as_ref(), details, links).into_any_element()),
-        shapes::arriving(
-            "card-scores",
-            matches!(critics, Some(None)),
-            crate::game_cards::scores_card(critics.as_ref(), details, cx),
-            shapes::scores,
+        // yours is there at once; the others' come
+        Some(
+            crate::game_cards::scores_card()
+                .child(crate::your_rating::YourRating::new(
+                    game.id,
+                    game.rating,
+                    lib.clone(),
+                ))
+                .children(shapes::arriving(
+                    "card-scores",
+                    matches!(critics, Some(None)),
+                    crate::game_cards::scores(critics.as_ref(), details, cx),
+                    shapes::score_rows,
+                ))
+                .into_any_element(),
         ),
         shapes::arriving(
             "card-players",

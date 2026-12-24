@@ -3,7 +3,7 @@
 palette-play = Play { $game }
 palette-play-keywords = launch start
 palette-game-settings = { $game } settings
-palette-game-settings-keywords = general ways start arguments program playtime sessions status rating notes collections
+palette-game-settings-keywords = general ways start arguments program playtime sessions status notes collections
 palette-game-pictures = { $game } pictures
 palette-game-pictures-keywords = cover hero logo icon change
 palette-game-files = { $game } files

@@ -284,6 +284,39 @@ fn what_a_stopped_install_left_is_deleted_only_after_asking() {
     assert_eq!(px(&nothing, RAIL_BLANK), DARK_ISLAND);
 }
 
+/// Your Rating's slider in a game's Scores: its start, two places before four fifths along, there, and
+/// one after it.
+const RATING: (f32, f32) = (1099., 590.);
+const RATED: [(f32, f32); 2] = [(1120., 590.), (1200., 590.)];
+const RATING_80: (f32, f32) = (1231., 590.);
+const NOT_RATED: (f32, f32) = (1255., 590.);
+
+#[test]
+fn your_rating_is_dragged_in_the_scores() {
+    let unrated = View {
+        pretend: true,
+        select: Some(2),
+        ..View::default()
+    };
+    let Ok(before) = draw(unrated) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let after = draw(View {
+        drag: Some((RATING, RATING_80)),
+        ..unrated
+    })
+    .unwrap();
+    let scale = before.width() / WINDOW_SIZE.0 as u32;
+    let px =
+        |image: &RgbaImage, (x, y): (f32, f32)| hex(image, (x as u32) * scale, (y as u32) * scale);
+    // a good score's colour fills it up to there
+    let filled = px(&after, RATED[0]);
+    assert_eq!(px(&after, RATED[1]), filled);
+    assert_ne!(px(&after, NOT_RATED), filled);
+    assert_ne!(px(&before, RATED[0]), filled);
+}
+
 /// "Don't stop", in "Stop installing?".
 const DONT_STOP: (f32, f32) = (549., 470.);
 

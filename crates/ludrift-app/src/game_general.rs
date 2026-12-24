@@ -9,7 +9,7 @@ use crate::game_about::{self, About, Fresh, InMenu, Part};
 use crate::game_info::Which;
 use crate::game_program::Program;
 use crate::help::{self, Label};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::play_times::PlayTimes;
 use crate::shell::STATUSES;
 use crate::theme;
@@ -17,10 +17,10 @@ use crate::ways::Ways;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
-    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,11 +93,6 @@ pub struct Mine {
     error: Option<String>,
 }
 
-/// The rating a click on a half star gives: 1 to 10, and none on the one it has.
-fn rating_after(now: Option<u8>, clicked: u8) -> Option<u8> {
-    (now != Some(clicked)).then_some(clicked)
-}
-
 impl Mine {
     fn new(about: &Entity<About>, window: &mut Window, cx: &mut App) -> Entity<Mine> {
         let notes_of = |about: &Entity<About>, cx: &App| {
@@ -155,7 +150,6 @@ impl Mine {
             &[
                 t("game-general-library"),
                 t("game-general-status"),
-                t("game-general-rating"),
                 t("game-general-favourite"),
                 t("game-general-hidden"),
                 t("game-general-menu"),
@@ -311,69 +305,6 @@ impl Mine {
         help::row(
             Label::new("game-general-status-label", t("game-general-status")),
             menu,
-        )
-    }
-
-    /// Five stars, each clicked in halves.
-    fn rating(&self, now: Option<u8>, cx: &mut Context<Self>) -> AnyElement {
-        const STAR: f32 = 18.;
-        let half = |n: u8, cx: &mut Context<Self>| {
-            div()
-                .id(ElementId::NamedInteger(
-                    "game-general-star".into(),
-                    n.into(),
-                ))
-                .h_full()
-                .w(px(STAR / 2.))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let rating = rating_after(now, n);
-                    this.act("game.rate", json!({ "rating": rating }), cx)
-                }))
-        };
-        let lit = now.unwrap_or(0);
-        let stars = (1..=5u8).map(|star| {
-            // how much of this star is filled: none, half, all
-            let filled = lit.saturating_sub((star - 1) * 2).min(2);
-            let icon = |i: IconName, color| Icon::new(i).size(px(STAR)).text_color(color);
-            div()
-                .relative()
-                .flex_none()
-                .size(px(STAR))
-                .child(icon(IconName::Star, theme::text_dim()))
-                .when(filled > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h_full()
-                            .w(px(STAR / 2. * f32::from(filled)))
-                            .overflow_hidden()
-                            .child(icon(IconName::StarFill, theme::accent())),
-                    )
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .child(half(star * 2 - 1, cx))
-                        .child(half(star * 2, cx)),
-                )
-        });
-        let stars: Vec<_> = stars.collect();
-        let words = now.map_or(t("game-general-rating-none").to_string(), |r| {
-            tf(
-                "game-general-rating-of",
-                &[("stars", (f64::from(r) / 2.).into())],
-            )
-        });
-        help::row(
-            Label::new("game-general-rating-label", t("game-general-rating"))
-                .detail(words)
-                .help(t("game-general-rating-help")),
-            div().flex().gap_0p5().children(stars),
         )
     }
 
@@ -546,7 +477,6 @@ impl Mine {
         let game = &info.game;
         help::rows()
             .child(self.status(info, cx))
-            .child(self.rating(game.rating, cx))
             .child(self.flag(
                 "game-general-favourite",
                 Label::new("game-general-favourite-label", t("game-general-favourite")),
@@ -590,19 +520,7 @@ impl Render for Mine {
         let rows = info.map(|i| self.rows(&i, cx));
         help::group(
             t("game-general-library"),
-            crate::fade::swap("game-general-mine", rows, || game_about::bones(6)),
+            crate::fade::swap("game-general-mine", rows, || game_about::bones(5)),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_click_on_the_rating_it_has_clears_it() {
-        assert_eq!(rating_after(None, 7), Some(7));
-        assert_eq!(rating_after(Some(4), 7), Some(7));
-        assert_eq!(rating_after(Some(7), 7), None);
     }
 }

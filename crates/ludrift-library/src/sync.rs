@@ -28,13 +28,25 @@ fn sql(e: rusqlite::Error) -> String {
 /// The game fields that are synced, as `changes` names them, and the column of each.
 const FIELDS: [(&str, &str); 7] = [
     ("status", "status"),
-    ("rating", "rating"),
+    ("score", "rating"),
     ("notes", "notes"),
     ("favorite", "favorite"),
     ("hidden", "hidden"),
     ("preferred_store", "preferred_store"),
     ("played", "played"),
 ];
+
+/// A change as an older Ludrift wrote it, in today's words: a `rating` was 0 to 10, a `score` is out
+/// of 100.
+fn in_todays_words(c: &Change) -> Change {
+    let mut c = c.clone();
+    if c.field == "rating" {
+        c.field = "score".into();
+        let tens = c.value.as_deref().and_then(|v| v.parse::<u8>().ok());
+        c.value = tens.map(|n| (n.min(10) * 10).to_string());
+    }
+    c
+}
 
 /// The time of what a library already said when it first synced: older than any change made
 /// anywhere since, which wins over it.
@@ -475,6 +487,7 @@ fn take(conn: &Connection, other: &Computer, index: &HashMap<String, i64>) -> Re
         if c.key == "sync" {
             continue;
         }
+        let c = &in_todays_words(c);
         let ours: Option<(i64, Option<String>)> = conn
             .query_row(
                 "SELECT at, value FROM changes WHERE key = ?1 AND field = ?2",
@@ -1063,6 +1076,38 @@ mod tests {
         b.sync(folder.path());
         a.sync(folder.path());
         assert!(queries::collections(&a.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_rating_from_an_older_ludrift_comes_in_out_of_100() {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (pc("pc-a", vec!["1", "2"]), pc("pc-b", vec!["1", "2"]));
+        queries::set(&a.conn, a.game("steam:1"), queries::Field::Rating(Some(73))).unwrap();
+        a.sync(folder.path());
+        b.sync(folder.path());
+        assert_eq!(b.text("steam:1", "rating"), "73");
+        // a computer that still writes ratings 0 to 10: one for each game, the first older than a's
+        let file = our_folder(folder.path()).join("computers/pc-old.json");
+        let rated = |key: &str, value: &str, at: i64| Change {
+            key: key.into(),
+            field: "rating".into(),
+            value: Some(value.into()),
+            at,
+        };
+        let old = Computer {
+            format: FORMAT,
+            id: "pc-old".into(),
+            changes: vec![rated("steam:1", "2", 5), rated("steam:2", "9", 5)],
+            ..Default::default()
+        };
+        std::fs::write(&file, serde_json::to_string(&old).unwrap()).unwrap();
+        for pc in [&a, &b] {
+            pc.sync(folder.path());
+            assert_eq!(pc.text("steam:1", "rating"), "73");
+            assert_eq!(pc.text("steam:2", "rating"), "90");
+        }
+        // read again, it changes nothing
+        assert_eq!(a.sync(folder.path()).changes, 0);
     }
 
     #[test]

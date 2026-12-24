@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.4.0 - 2026-12-24
 
 - **One download at a time.** Games from every store and links wait in one line. Drag to change the order,
   or press Download now.
@@ -43,9 +43,11 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **A game can stay on its version.** Nothing updates it then, and it still starts. Another switch leaves its
   files unchecked, for files you changed yourself.
 - **A game's settings hold everything about it**: how it starts, its pictures, versions, folder, Windows folder,
-  backups, status, rating, notes and collections. The ⋯ menu keeps what's needed quickly.
+  backups, status, notes and collections. The ⋯ menu keeps what's needed quickly.
 - **Play time can be edited**: the total, the times launched, the first and last launch, and each session. What
   was recorded is kept, so an edit can be undone.
+- **You can rate a game**: Your Rating, out of 100, a slider in its Scores. In the terminal, `game rate` takes
+  0 to 100 now, no longer 0 to 10; what you rated with it is carried over.
 - **A game's pictures can be filtered** by style, size, language, still or animated; sorted; and seen larger.
 - **The other ways to start a game are inside the Play button**, behind its arrow.
 - **The games' sidebar opens again** after it was folded.

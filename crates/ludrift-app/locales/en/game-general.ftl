@@ -1,13 +1,9 @@
 # The General tab of a game's settings: where it stands in the library.
 game-general-library = In your library
 # more words a search finds it by
-game-general-find = stars favorite hide desktop shortcut tags
+game-general-find = favorite hide desktop shortcut tags
 game-general-status = Status
 game-general-status-none = Not set
-game-general-rating = Rating
-game-general-rating-help = Half a star at a time. Click the rating it has to clear it.
-game-general-rating-none = Not rated
-game-general-rating-of = { $stars } of 5
 game-general-favourite = Favourite
 game-general-hidden = Hidden
 game-general-hidden-help = It leaves the library. Searching for its name still finds it.

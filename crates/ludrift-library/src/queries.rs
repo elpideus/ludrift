@@ -153,7 +153,7 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
             favorite: r.get(2)?,
             hidden: r.get(3)?,
             status: Status::from_key(&r.get::<_, String>(4)?),
-            rating: r.get::<_, Option<i64>>(5)?.map(|v| v.clamp(0, 10) as u8),
+            rating: r.get::<_, Option<i64>>(5)?.map(|v| v.clamp(0, 100) as u8),
             notes: r.get(6)?,
             added: r.get(7)?,
             preferred_store: r.get(8)?,
@@ -511,7 +511,7 @@ pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {
         ),
         Field::Rating(r) => conn.execute(
             "UPDATE games SET rating = ?1 WHERE id = ?2",
-            params![r.map(|v| v.min(10) as i64), id],
+            params![r.map(|v| v.min(100) as i64), id],
         ),
         Field::Notes(n) => {
             conn.execute("UPDATE games SET notes = ?1 WHERE id = ?2", params![n, id])
@@ -552,7 +552,7 @@ impl Field {
     fn name(&self) -> &'static str {
         match self {
             Field::Status(_) => "status",
-            Field::Rating(_) => "rating",
+            Field::Rating(_) => "score",
             Field::Notes(_) => "notes",
             Field::Favorite(_) => "favorite",
             Field::Hidden(_) => "hidden",

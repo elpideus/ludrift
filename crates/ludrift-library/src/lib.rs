@@ -378,7 +378,7 @@ struct StatusInput {
 struct RateInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
-    /// 0 to 10, in half stars (7 = three and a half stars). Leave it out to clear the rating.
+    /// 0 to 100. Leave it out to clear the rating.
     rating: Option<u8>,
 }
 
@@ -1412,11 +1412,13 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "game.rate",
-            "Sets your rating of a game: 0 to 10, in half stars.",
+            "Sets your rating of a game, out of 100.",
             Safety::Changes,
             |cx, i: RateInput| {
-                if i.rating.is_some_and(|r| r > 10) {
-                    return Err(ActionError::BadInput("the rating goes from 0 to 10".into()));
+                if i.rating.is_some_and(|r| r > 100) {
+                    return Err(ActionError::BadInput(
+                        "the rating goes from 0 to 100".into(),
+                    ));
                 }
                 set_field(cx, &i.game, || Field::Rating(i.rating))
             },

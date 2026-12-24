@@ -33,8 +33,7 @@ pub fn of(cx: &Context, game: &GameInfo) -> String {
             let _ = writeln!(t, "in {}", d.display());
         }
     }
-    let copy = game.copies.iter().find(|c| c.installed);
-    let which = match copy {
+    let which = match crate::launch::pick_copy(game, None).ok() {
         Some(c) if c.store == "steam" => {
             json!({ "steam_id": c.store_id.parse::<u64>().unwrap_or(0) })
         }

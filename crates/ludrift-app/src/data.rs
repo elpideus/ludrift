@@ -160,6 +160,20 @@ impl GameInfo {
         here.filter_map(|c| c.install_dir.as_deref()).next()
     }
 
+    /// The copy a start takes (the library's `pick_copy`), whose settings are the game's: the
+    /// preferred store's, else an installed one. Nothing installed: the preferred store's, else
+    /// Steam's, else any.
+    pub fn played_copy(&self) -> Option<&Copy> {
+        let of = |store: &str| self.copies.iter().find(|c| c.store == store);
+        let preferred = self.preferred_store.as_deref().and_then(of);
+        preferred
+            .filter(|c| c.installed)
+            .or_else(|| self.copies.iter().find(|c| c.installed))
+            .or(preferred)
+            .or_else(|| of("steam"))
+            .or_else(|| self.copies.first())
+    }
+
     /// Its id on a store.
     pub fn id_on(&self, store: &str) -> Option<&str> {
         let copy = self.copies.iter().find(|c| c.store == store)?;
@@ -2165,6 +2179,46 @@ mod tests {
         // the store's copy is the one uninstalled
         assert!(!info(&[("custom", true), ("steam", true)], Some("steam")).uninstalls_own());
         assert!(!info(&[("custom", false), ("steam", true)], None).uninstalls_own());
+    }
+
+    #[test]
+    fn a_games_settings_are_those_of_the_copy_it_starts_from() {
+        let played = |stores: &[(&str, bool)], preferred: Option<&str>| {
+            let copies: Vec<_> = stores
+                .iter()
+                .map(|(s, on)| serde_json::json!({ "store": s, "installed": on }))
+                .collect();
+            let info: GameInfo = serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "Genshin Impact", "added": 0, "last_played": null,
+                "rating": null, "copies": copies, "preferred_store": preferred,
+            }))
+            .unwrap();
+            info.played_copy().map(|c| c.store.clone())
+        };
+        let is = |s: &str| Some(s.to_string());
+        // owned on Epic, installed from Twintail
+        assert_eq!(
+            played(&[("epic", false), ("twintail", true)], None),
+            is("twintail")
+        );
+        // a preferred store counts once its copy is here
+        let both = [("epic", true), ("gog", true)];
+        assert_eq!(played(&both, None), is("epic"));
+        assert_eq!(played(&both, Some("gog")), is("gog"));
+        assert_eq!(
+            played(&[("epic", false), ("gog", true)], Some("epic")),
+            is("gog")
+        );
+        // Steam's copy isn't here, another is
+        assert_eq!(
+            played(&[("epic", true), ("steam", false)], None),
+            is("epic")
+        );
+        // nothing is installed
+        let none = [("epic", false), ("steam", false)];
+        assert_eq!(played(&none, None), is("steam"));
+        assert_eq!(played(&none, Some("epic")), is("epic"));
+        assert_eq!(played(&[], None), None);
     }
 
     #[test]

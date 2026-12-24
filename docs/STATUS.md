@@ -25,7 +25,9 @@
   - **Twintail:** Ludrift's own copy, fetched from Twintail's releases (its Debian package unpacked
     into `Launchers/Twintail/app`, nothing installed system-wide) with its own data folder; Install
     and Open in the setup. Games start directly unless they need Twintail's patch, mods, the FPS
-    unlocker or an update; then through Ludrift's Twintail, closed after the game. Its window needs
+    unlocker or an update; then through Ludrift's Twintail, closed after the game. Direct starts set
+    `UMU_USE_STEAM=1` (Proton's `steam.exe` starts the game, as Twintail does: Genshin closes with
+    "initDriver Failed: Error [4,643,0]" from umu's own starter). Its window needs
     the system's webkit2gtk-4.1 and gtk3 (the setup says when they're missing). Moving games in from
     a Twintail you have: later.
   - **umu-launcher, legendary and gogdl** are Ludrift's own copies in `Runtimes`, fetched when first

@@ -34,6 +34,7 @@ ludrift-store-steam = { path = "crates/ludrift-store-steam" }
 ludrift-store-epic = { path = "crates/ludrift-store-epic" }
 ludrift-store-gog = { path = "crates/ludrift-store-gog" }
 ludrift-runtimes = { path = "crates/ludrift-runtimes" }
+ludrift-sophon = { path = "crates/ludrift-sophon" }
 ludrift-store-twintail = { path = "crates/ludrift-store-twintail" }
 ludrift-migrate = { path = "crates/ludrift-migrate" }
 ludrift-prices = { path = "crates/ludrift-prices" }

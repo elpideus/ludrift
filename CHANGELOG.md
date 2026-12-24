@@ -2,6 +2,13 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Genshin Impact starts.** Started directly, it closed after a few seconds: it only runs when Proton's own
+  `steam.exe` starts it. Ludrift starts all TwinTail games that way now, as TwinTail does.
+- **A game's settings reach it when you have it in several stores.** The window could change the settings of a
+  copy that isn't installed, and the game started without them. It shows the ones of the copy Play starts.
+
 ## 0.4.0 - 2026-12-24
 
 - **One download at a time.** Games from every store and links wait in one line. Drag to change the order,

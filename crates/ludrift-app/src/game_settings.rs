@@ -106,12 +106,15 @@ fn at(wanted: &str, own: &[Tab], groups: &[GroupInfo], coming: bool) -> At {
     }
 }
 
-/// A game as the settings actions take it. A Steam game by its app id, a game Ludrift starts itself by
-/// its store and id: its settings file is made on the first change.
+/// A game as the settings actions take it, by the copy it starts from: Steam's by its app id, one
+/// Ludrift starts itself by its store and id. Its settings file is made on the first change.
 fn which(info: &GameInfo) -> Value {
     let name = &info.game.name;
-    let steam = info.id_on("steam").and_then(|id| id.parse::<u64>().ok());
-    match (steam, info.copies.first()) {
+    let copy = info.played_copy();
+    let steam = copy
+        .filter(|c| c.store == "steam")
+        .and_then(|c| c.store_id.parse::<u64>().ok());
+    match (steam, copy) {
         (Some(id), _) => json!({ "steam_id": id, "name": name }),
         (None, Some(c)) => json!({
             "store": c.store,
@@ -128,8 +131,10 @@ impl EventEmitter<crate::prefs_panel::PopOut> for GameSettings {}
 
 impl GameSettings {
     /// Under Compatibility: what players change to make the game run, on ProtonDB (a Steam game).
-    fn reports_link(&self) -> AnyElement {
-        let game = match self.which["steam_id"].as_u64() {
+    fn reports_link(&self, cx: &gpui_kit::App) -> AnyElement {
+        // its page there is by its Steam id, also when another copy is the one played
+        let info = self.about.read(cx).info.as_ref();
+        let game = match info.and_then(|i| i.id_on("steam")) {
             Some(id) => format!("steam:{id}"),
             None => self.name.clone(),
         };
@@ -1074,7 +1079,7 @@ impl GameSettings {
             let card = self.rows(&settings, window, cx);
             parts.push((settings.len(), help::group(title, card)));
             if g.id == "compat" && parts.len() == 1 {
-                parts.push((1, self.reports_link()));
+                parts.push((1, self.reports_link(cx)));
             }
         }
         vec![help::title(g.title.clone()), help::flow(parts, width)]

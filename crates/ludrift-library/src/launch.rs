@@ -110,6 +110,17 @@ pub(crate) fn pick_copy(
         .ok_or_else(|| format!("{name} isn't installed"))
 }
 
+/// The copy Ludrift starts itself (not Steam's): the one a start takes, else any it has. Its
+/// settings are the ones that count.
+pub(crate) fn own_copy(info: &crate::model::GameInfo) -> Option<&Copy> {
+    let ours = || info.copies.iter().filter(|c| c.store != "steam");
+    let preferred = info.preferred_store.as_deref();
+    ours()
+        .find(|c| c.installed && Some(c.store.as_str()) == preferred)
+        .or_else(|| ours().find(|c| c.installed))
+        .or_else(|| ours().next())
+}
+
 fn command_for(
     cx: &Context,
     conn: &rusqlite::Connection,
@@ -496,4 +507,45 @@ pub fn track(
         game: name,
         minutes: ran.as_secs() / 60,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_settings_are_those_of_the_copy_a_start_takes() {
+        let game = |stores: &[(&str, bool)], preferred: Option<&str>| {
+            let copies: Vec<_> = stores
+                .iter()
+                .map(|(s, on)| Copy {
+                    store: s.to_string(),
+                    installed: *on,
+                    ..Default::default()
+                })
+                .collect();
+            serde_json::from_value::<crate::model::GameInfo>(serde_json::json!({
+                "id": 1, "name": "Genshin Impact", "stores": [], "installed": true,
+                "playtime_minutes": 0, "last_played": null, "status": "not-played",
+                "favorite": false, "hidden": false, "rating": null, "added": 0, "art": {},
+                "notes": "", "preferred_store": preferred, "copies": copies, "collections": [],
+                "sessions": 0, "tracked_minutes": 0,
+            }))
+            .unwrap()
+        };
+        let own = |g: &crate::model::GameInfo| own_copy(g).map(|c| c.store.clone());
+        let started = |g: &crate::model::GameInfo| pick_copy(g, None).ok().map(|c| c.store);
+
+        // owned on Epic, installed from Twintail
+        let g = game(&[("epic", false), ("twintail", true)], None);
+        assert_eq!(own(&g).as_deref(), Some("twintail"));
+        assert_eq!(own(&g), started(&g));
+        let g = game(&[("epic", true), ("gog", true)], Some("gog"));
+        assert_eq!(own(&g).as_deref(), Some("gog"));
+        assert_eq!(own(&g), started(&g));
+        // Steam's copy is never Ludrift's own
+        let g = game(&[("epic", false), ("steam", true)], Some("steam"));
+        assert_eq!(own(&g).as_deref(), Some("epic"));
+        assert_eq!(own(&game(&[("steam", true)], None)), None);
+    }
 }

@@ -388,9 +388,12 @@ pub fn direct(data: &Path, i: &Install) -> Result<LaunchCommand, String> {
     let mut cmd = LaunchCommand::new(&program);
     cmd.working_dir = Some(i.directory.clone());
     cmd.is_game_process = true;
-    // only the prefix (the game's login and data are there): Twintail's variables, pre-launch
-    // command and Proton choice aren't taken; Ludrift's own per-game settings decide those
+    // the prefix (the game's login and data are there): Twintail's variables, pre-launch command
+    // and Proton choice aren't taken; Ludrift's own per-game settings decide those
     cmd.env.insert("WINEPREFIX".into(), i.prefix.clone());
+    // through Proton's steam.exe, as Twintail starts them: umu's own starter is the default, and
+    // from it Genshin wants its Windows driver and closes (driverError.log: "Error [4,643,0]")
+    cmd.env.insert("UMU_USE_STEAM".into(), "1".into());
     Ok(cmd)
 }
 
@@ -639,7 +642,8 @@ mod tests {
         let cmd = direct(d.path(), &i).unwrap();
         assert_eq!(cmd.program, game.join("GenshinImpact.exe"));
         assert_eq!(cmd.env["WINEPREFIX"], "/tt/prefixes/gi");
-        assert_eq!(cmd.env.len(), 1, "only the prefix comes from Twintail");
+        assert_eq!(cmd.env["UMU_USE_STEAM"], "1", "started from steam.exe");
+        assert_eq!(cmd.env.len(), 2, "only the prefix comes from Twintail");
         assert!(cmd.wrapper.is_empty());
 
         write(false, "7.3.0");

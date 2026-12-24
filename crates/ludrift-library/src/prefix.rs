@@ -100,7 +100,7 @@ pub fn command(
     let p = locate(info);
     own(&p)?;
     // the game's own Proton build, as its launches use
-    let copy = info.copies.iter().find(|c| c.store != "steam");
+    let copy = crate::launch::own_copy(info);
     let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
     let mut env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
     if let Some(c) = copy
@@ -400,7 +400,7 @@ pub fn reset(cx: &Context, info: &GameInfo) -> Result<Backup, String> {
         std::fs::rename(&old, &kept).map_err(|e| told(&old, e))?;
     }
     std::fs::rename(&p.path, &old).map_err(|e| told(&p.path, e))?;
-    let copy = info.copies.iter().find(|c| c.store != "steam");
+    let copy = crate::launch::own_copy(info);
     let runtime = copy.and_then(|c| crate::launch::chosen_runtime(cx, c, &info.summary.name));
     let env = umu::env_for(cx, &info.summary.name, runtime.as_deref());
     let made = match copy {

@@ -2,6 +2,7 @@
 data-installed = Installed.
 data-moved = Moved.
 data-up-to-date = Up to date.
+data-update-in-window = Update it in { $program }'s window.
 data-files-fine = Its files are fine.
 data-uninstalled = Uninstalled.
 data-discarded = Deleted.

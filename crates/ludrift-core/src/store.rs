@@ -477,6 +477,11 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
+    /// Only the store's own program updates its games: [`Store::update`] opens its window and returns
+    /// at once, and the user goes on there.
+    fn updates_in_window(&self) -> bool {
+        false
+    }
     /// Checks every file of an installed game and downloads the damaged and missing ones, telling
     /// its progress. Blocks until it's done.
     fn repair(&self, _id: &str, _progress: &Progress) -> Result<(), String> {

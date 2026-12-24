@@ -401,6 +401,9 @@ pub struct Library {
     pub folded: bool,
     /// Your rating of a game (its id) that isn't saved yet: it is, a moment after you last changed it.
     rating: Option<(i64, Option<u8>, gpui_kit::Task<()>)>,
+    /// Games whose update was left to their store's own program, and that store: read again when the
+    /// window is back in front, until the update is in.
+    in_window: HashMap<i64, String>,
     /// Web pictures being fetched (or that failed: not asked again this session).
     fetching: HashSet<String>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
@@ -561,6 +564,7 @@ impl Library {
             saving_share: None,
             folded: false,
             rating: None,
+            in_window: HashMap::new(),
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -709,6 +713,7 @@ impl Library {
             saving_share: None,
             folded: false,
             rating: None,
+            in_window: HashMap::new(),
             fetching: HashSet::new(),
             tints: HashMap::new(),
             coming: HashSet::new(),
@@ -829,6 +834,9 @@ impl Library {
                 match result {
                     Ok(games) => {
                         this.listed += 1;
+                        this.in_window.retain(|id, _| {
+                            games.iter().any(|g| g.id == *id && g.update.is_some())
+                        });
                         (this.hidden, this.games) = games.into_iter().partition(|g| g.hidden);
                         this.error = None;
                         // keep the selection when the game is still there, else pick the most recently played
@@ -1603,9 +1611,15 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, cx| {
                 this.play.working(id, None);
+                if let Ok(v) = &result
+                    && v["window"].is_string()
+                    && let Some(store) = v["store"].as_str()
+                {
+                    this.in_window.insert(id, store.into());
+                }
                 if this.selected == Some(id) {
                     this.notice = Some(match result {
-                        Ok(_) => t(done).into(),
+                        Ok(v) => said(&v, done),
                         Err(e) => e,
                     });
                 }
@@ -1617,6 +1631,21 @@ impl Library {
                 this.reload(false, cx);
             },
         );
+    }
+
+    /// The window is in front again: stores whose own program was left to update a game are read, as
+    /// it may have.
+    pub fn back(&self, cx: &mut Context<Self>) {
+        for store in self.in_window.values().collect::<HashSet<_>>() {
+            let only = serde_json::json!({ "store": store });
+            // the list follows by itself (`library.changed`)
+            self.call(
+                "library.refresh",
+                only,
+                cx,
+                |_, _: Result<Value, String>, _| (),
+            );
+        }
     }
 
     /// Looks up what uninstalling or removing a game would leave, for the question about it.
@@ -1833,6 +1862,15 @@ fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game
             })
             .filter(|(_, _, g)| !g.is_empty())
             .collect(),
+    }
+}
+
+/// What work on a game came to: `done`, or where to go on with it when its store's own program does
+/// it.
+fn said(result: &Value, done: &'static str) -> String {
+    match result["window"].as_str() {
+        Some(program) => tf("data-update-in-window", &[("program", program.into())]),
+        None => t(done).into(),
     }
 }
 
@@ -2219,6 +2257,18 @@ mod tests {
         assert_eq!(played(&none, None), is("steam"));
         assert_eq!(played(&none, Some("epic")), is("epic"));
         assert_eq!(played(&[], None), None);
+    }
+
+    #[test]
+    fn an_update_in_a_stores_own_window_isnt_said_to_be_done() {
+        let done = serde_json::json!({ "game": "Cuphead", "store": "epic", "done": "update" });
+        assert_eq!(said(&done, "data-up-to-date"), "Up to date.");
+        let opened = serde_json::json!({ "game": "Genshin Impact", "store": "twintail",
+            "done": "update", "window": "Twintail" });
+        let said = said(&opened, "data-up-to-date");
+        // Fluent sets what it puts in apart, for right-to-left text
+        let said = said.replace(['\u{2068}', '\u{2069}'], "");
+        assert_eq!(said, "Update it in Twintail's window.");
     }
 
     #[test]

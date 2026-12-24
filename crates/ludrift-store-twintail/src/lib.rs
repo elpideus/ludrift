@@ -7,17 +7,23 @@
 //! settings. It goes through Twintail when Twintail does something Ludrift doesn't yet: a game that
 //! needs Twintail's patch (jadeite), mods (XXMI), the FPS unlocker, or an update that's waiting.
 //!
+//! Twintail learns of a game's newer version only when it's opened, so Ludrift asks GitHub itself
+//! ([`newest`]). Only Twintail updates its games, in its window: an update opens it.
+//!
 //! Twintail itself is Ludrift's own copy too: fetched from its GitHub releases (its Debian package,
 //! unpacked into `Launchers/Twintail/app`; nothing is installed system-wide). A Twintail the user
 //! installed is never used.
 
 use ludrift_core::{
     ActionError, Art, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
-    StoreGame, action,
+    StoreGame, action, runner::TWINTAIL_UPDATE,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+
+pub mod newest;
+use newest::Source;
 
 /// Where Twintail is published.
 const REPO: &str = "TwintailTeam/TwintailLauncher";
@@ -167,7 +173,7 @@ fn status() -> Status {
         program,
         data: data_home(),
         missing: missing_libraries(),
-        games: games(&database()).map(|g| g.len()).unwrap_or(0),
+        games: games(&database(), &|_| None).map_or(0, |g| g.len()),
     }
 }
 
@@ -187,6 +193,23 @@ fn twintail_command(args: &[String]) -> Result<LaunchCommand, String> {
     cmd.env
         .insert("XDG_DATA_HOME".into(), data_home().display().to_string());
     Ok(cmd)
+}
+
+/// Opens Twintail's window. One that's open already comes to the front: Twintail runs once.
+fn open_window() -> Result<(), String> {
+    let cmd = twintail_command(&[])?;
+    let mut child = std::process::Command::new(&cmd.program)
+        .args(&cmd.args)
+        .envs(&cmd.env)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Twintail didn't start: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// Ludrift's own Twintail data: `<main folder>/Launchers/Twintail/data` (its XDG data folder), apart
@@ -217,8 +240,12 @@ pub fn nice_name(raw: &str) -> String {
     out.trim_end_matches(" (Global)").trim().to_string()
 }
 
-/// The installed games in Twintail's database.
-pub fn games(db: &Path) -> Result<Vec<StoreGame>, String> {
+/// The installed games in Twintail's database. `newest`: the newest version its project's GitHub
+/// has of a game, when that's known; Twintail's own copy of the manifest counts too.
+pub fn games(
+    db: &Path,
+    newest: &dyn Fn(&Source) -> Option<String>,
+) -> Result<Vec<StoreGame>, String> {
     if !db.is_file() {
         return Ok(Vec::new());
     }
@@ -227,11 +254,14 @@ pub fn games(db: &Path) -> Result<Vec<StoreGame>, String> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("Twintail's database: {e}"))?;
+    let data = db.parent().unwrap_or(db);
     let mut stmt = conn
         .prepare(
             "SELECT i.id, COALESCE(m.display_name, i.name), i.directory, i.game_icon, \
-             i.game_background, CAST(i.last_played_time AS INTEGER), i.total_playtime \
+             i.game_background, CAST(i.last_played_time AS INTEGER), i.total_playtime, \
+             i.version, i.ignore_updates, r.github_id, m.filename \
              FROM install i LEFT JOIN manifest m ON m.id = i.manifest_id \
+             LEFT JOIN repository r ON r.id = m.repository_id \
              ORDER BY i.sort_order",
         )
         .map_err(|e| format!("Twintail's database: {e}"))?;
@@ -242,13 +272,20 @@ pub fn games(db: &Path) -> Result<Vec<StoreGame>, String> {
             };
             let last: Option<i64> = r.get(5)?;
             let seconds: Option<i64> = r.get(6)?;
-            Ok(StoreGame {
+            let ignores = r.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0;
+            // what its update is looked for by, unless its updates are turned off
+            let updates = match (text(7)?, text(9)?, text(10)?) {
+                (Some(version), Some(repo), Some(file)) if !ignores => {
+                    Some((version, Source { repo, file }))
+                }
+                _ => None,
+            };
+            let game = StoreGame {
                 id: r.get(0)?,
                 name: nice_name(&r.get::<_, String>(1)?),
                 installed: true,
                 install_dir: text(2)?.map(PathBuf::from),
                 size_bytes: None,
-                // Twintail looks after its games' updates itself
                 update: None,
                 playtime_minutes: seconds.unwrap_or(0).max(0) as u64 / 60,
                 last_played: last.filter(|t| *t > 0).map(|t| t as u64),
@@ -258,11 +295,26 @@ pub fn games(db: &Path) -> Result<Vec<StoreGame>, String> {
                     logo: None,
                     icon: text(3)?,
                 },
-            })
+            };
+            Ok((game, updates))
         })
         .map_err(|e| format!("Twintail's database: {e}"))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| format!("Twintail's database: {e}"))
+    let rows = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("Twintail's database: {e}"))?;
+    // closed before GitHub is asked: Twintail may want to write to it meanwhile
+    drop(stmt);
+    drop(conn);
+    Ok(rows
+        .into_iter()
+        .map(|(mut game, updates)| {
+            game.update = updates.and_then(|(version, source)| {
+                let there = on_disk(data, &source).and_then(|m| latest_of(&m));
+                update_of(&version, [there, newest(&source)])
+            });
+            game
+        })
+        .collect())
 }
 
 pub struct TwintailStore;
@@ -277,7 +329,7 @@ impl Store for TwintailStore {
     }
 
     fn games(&self) -> Result<Vec<StoreGame>, String> {
-        games(&database())
+        games(&database(), &newest::of)
     }
 
     fn has_pages(&self) -> bool {
@@ -285,19 +337,42 @@ impl Store for TwintailStore {
     }
 
     /// The game started directly when nothing is lost, else through Twintail
-    /// (`twintaillauncher --install=<id>`).
+    /// (`twintaillauncher --install=<id>`). That starts the version that's there, update or not, with
+    /// Twintail's window hidden: when an update waits, the window opens instead, and ludrift-run is
+    /// told which update, to see it through.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
             return Err(format!("“{id}” isn't a Twintail install id"));
         }
         let db = database();
-        match install(&db, id).and_then(|i| direct(db.parent().unwrap_or(&db), &i)) {
-            Ok(cmd) => Ok(cmd),
+        let found = install(&db, id).and_then(|i| {
+            let newest = match i.ignore_updates {
+                true => None,
+                false => newest::of(&i.source),
+            };
+            direct(db.parent().unwrap_or(&db), &i, newest)
+        });
+        match found {
+            Ok(Start::Directly(cmd)) => Ok(cmd),
+            Ok(Start::Update(version)) => {
+                eprintln!("ludrift: {id}: update {version} is waiting in Twintail");
+                let mut cmd = twintail_command(&[])?;
+                cmd.env.insert(TWINTAIL_UPDATE.into(), version);
+                Ok(cmd)
+            }
             Err(why) => {
                 eprintln!("ludrift: {id}: starting through Twintail ({why})");
                 twintail_command(&[format!("--install={id}")])
             }
         }
+    }
+
+    fn updates_in_window(&self) -> bool {
+        true
+    }
+
+    fn update(&self, _id: &str, _progress: &ludrift_core::Progress) -> Result<(), String> {
+        open_window()
     }
 }
 
@@ -312,8 +387,8 @@ pub struct Install {
     pub xxmi: bool,
     pub fps_unlock: bool,
     pub ignore_updates: bool,
-    /// The game's manifest: `manifests/<repo>/<file>`.
-    pub manifest: PathBuf,
+    /// Where the game's manifest comes from.
+    pub source: Source,
 }
 
 fn install(db: &Path, id: &str) -> Result<Install, String> {
@@ -342,7 +417,10 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
                 xxmi: b(3)?,
                 fps_unlock: b(4)?,
                 ignore_updates: b(5)?,
-                manifest: Path::new("manifests").join(t(6)?).join(t(7)?),
+                source: Source {
+                    repo: t(6)?,
+                    file: t(7)?,
+                },
             })
         },
     )
@@ -359,24 +437,52 @@ fn newer(a: &str, than: &str) -> bool {
     parts(a) > parts(than)
 }
 
-/// The command that starts an install directly, or why it needs Twintail. `data` is Twintail's
-/// folder (the one holding `storage.db` and `manifests/`).
-pub fn direct(data: &Path, i: &Install) -> Result<LaunchCommand, String> {
-    let manifest: serde_json::Value = std::fs::read_to_string(data.join(&i.manifest))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or("the game's manifest can't be read")?;
+/// Twintail's own copy of a game's manifest, as of its last start: `manifests/<repo>/<file>` in its
+/// folder. Only read: Twintail pulls it with git.
+fn on_disk(data: &Path, source: &Source) -> Option<serde_json::Value> {
+    let file = data.join("manifests").join(&source.repo).join(&source.file);
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// The newest version a manifest names.
+fn latest_of(manifest: &serde_json::Value) -> Option<String> {
+    manifest["latest_version"].as_str().map(str::to_string)
+}
+
+/// The newest of the versions `known`, when it's newer than the one installed.
+fn update_of(installed: &str, known: [Option<String>; 2]) -> Option<String> {
+    known
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| if newer(&b, &a) { b } else { a })
+        .filter(|latest| newer(latest, installed))
+}
+
+/// How an install starts, when it can without Twintail's own start.
+#[derive(Debug)]
+pub enum Start {
+    Directly(LaunchCommand),
+    /// This version is out: Twintail puts it in first.
+    Update(String),
+}
+
+/// The command that starts an install directly, or the update it waits for, or why Twintail has to
+/// start it. `data` is Twintail's folder (the one holding `storage.db` and `manifests/`); `newest` is
+/// the newest version known from GitHub.
+pub fn direct(data: &Path, i: &Install, newest: Option<String>) -> Result<Start, String> {
+    let manifest = on_disk(data, &i.source);
+    if !i.ignore_updates {
+        let there = manifest.as_ref().and_then(latest_of);
+        if let Some(latest) = update_of(&i.version, [there, newest]) {
+            return Ok(Start::Update(latest));
+        }
+    }
+    let manifest = manifest.ok_or("the game's manifest can't be read")?;
     if manifest["extra"]["switches"]["jadeite"].as_bool() == Some(true) {
         return Err("it needs Twintail's patch".into());
     }
     if i.xxmi || i.fps_unlock {
         return Err("mods or the FPS unlocker are on".into());
-    }
-    if let Some(latest) = manifest["latest_version"].as_str()
-        && !i.ignore_updates
-        && newer(latest, &i.version)
-    {
-        return Err(format!("update {latest} is waiting"));
     }
     let exe = manifest["paths"]["exe_filename"]
         .as_str()
@@ -394,7 +500,7 @@ pub fn direct(data: &Path, i: &Install) -> Result<LaunchCommand, String> {
     // through Proton's steam.exe, as Twintail starts them: umu's own starter is the default, and
     // from it Genshin wants its Windows driver and closes (driverError.log: "Error [4,643,0]")
     cmd.env.insert("UMU_USE_STEAM".into(), "1".into());
-    Ok(cmd)
+    Ok(Start::Directly(cmd))
 }
 
 /// The Twintail store.
@@ -440,14 +546,7 @@ impl Module for TwintailModule {
             "Opens Ludrift's Twintail, to install or update its games.",
             Safety::NeverForAi,
             |_, _: NoInput| {
-                let cmd = twintail_command(&[]).map_err(ActionError::failed)?;
-                let mut p = std::process::Command::new(&cmd.program);
-                p.args(&cmd.args).envs(&cmd.env);
-                p.stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
-                p.spawn()
-                    .map_err(|e| ActionError::failed(format!("Twintail didn't start: {e}")))?;
+                open_window().map_err(ActionError::failed)?;
                 Ok("Twintail opened.")
             },
         ));
@@ -594,23 +693,70 @@ mod tests {
         let db = d.path().join("storage.db");
         let c = Connection::open(&db).unwrap();
         c.execute_batch(
-            "CREATE TABLE manifest (id TEXT, display_name TEXT);
-             CREATE TABLE install (id TEXT, manifest_id TEXT, name TEXT, directory TEXT, game_icon TEXT,
-               game_background TEXT, last_played_time TEXT, total_playtime INTEGER, sort_order INTEGER);
-             INSERT INTO manifest VALUES ('m1', 'GenshinImpact (Global)');
-             INSERT INTO install VALUES ('01a12bb6-45c9', 'm1', 'GenshinImpact 7.2.0 (Global)', '/games/gi',
-               'https://x/icon.png', 'https://x/bg.webp', '1796144362', 94418, 0);",
+            "CREATE TABLE repository (id TEXT, github_id TEXT);
+             CREATE TABLE manifest (id TEXT, repository_id TEXT, display_name TEXT, filename TEXT);
+             CREATE TABLE install (id TEXT, manifest_id TEXT, version TEXT, name TEXT, directory TEXT,
+               game_icon TEXT, game_background TEXT, ignore_updates BOOL, last_played_time TEXT,
+               total_playtime INTEGER, sort_order INTEGER);
+             INSERT INTO repository VALUES ('r1', 'T/game-manifests');
+             INSERT INTO manifest VALUES ('m1', 'r1', 'GenshinImpact (Global)', 'hk4e_global.json');
+             INSERT INTO install VALUES ('01a12bb6-45c9', 'm1', '7.2.0', 'GenshinImpact 7.2.0 (Global)',
+               '/games/gi', 'https://x/icon.png', 'https://x/bg.webp', 0, '1796144362', 94418, 0);",
         )
         .unwrap();
-        drop(c);
-        let g = games(&db).unwrap();
+        let g = games(&db, &|_| None).unwrap();
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].name, "Genshin Impact");
         assert_eq!(g[0].playtime_minutes, 1573);
         assert_eq!(g[0].last_played, Some(1_796_144_362));
         assert_eq!(g[0].art.icon.as_deref(), Some("https://x/icon.png"));
-        assert!(games(&d.path().join("none.db")).unwrap().is_empty());
+        assert!(
+            games(&d.path().join("none.db"), &|_| None)
+                .unwrap()
+                .is_empty()
+        );
         assert!(TwintailStore.launch("a;b").is_err());
+
+        // its update: what GitHub says, or Twintail's own copy when that's newer
+        let update = |github: Option<&str>| {
+            let asked = |s: &Source| {
+                assert_eq!(
+                    (&*s.repo, &*s.file),
+                    ("T/game-manifests", "hk4e_global.json")
+                );
+                // Twintail can write to its database meanwhile
+                c.execute_batch("BEGIN EXCLUSIVE; COMMIT").unwrap();
+                github.map(str::to_string)
+            };
+            games(&db, &asked).unwrap().remove(0).update
+        };
+        assert_eq!(update(None), None, "offline, and Twintail has no copy");
+        assert_eq!(update(Some("7.2.0")), None);
+        assert_eq!(update(Some("7.3.0")).as_deref(), Some("7.3.0"));
+        on_disk_says(d.path(), "7.3.0", false);
+        assert_eq!(update(None).as_deref(), Some("7.3.0"), "offline");
+        assert_eq!(update(Some("7.2.0")).as_deref(), Some("7.3.0"));
+        assert_eq!(update(Some("7.10.0")).as_deref(), Some("7.10.0"));
+        c.execute_batch("UPDATE install SET ignore_updates = 1")
+            .unwrap();
+        assert_eq!(update(Some("7.10.0")), None, "its updates are turned off");
+        // a game whose repository is gone from the database is still there
+        c.execute_batch("DELETE FROM repository").unwrap();
+        assert_eq!(update(Some("7.10.0")), None);
+    }
+
+    /// Twintail's own copy of Genshin's manifest, in its folder `data`.
+    fn on_disk_says(data: &Path, latest: &str, jadeite: bool) {
+        let dir = data.join("manifests/T/game-manifests");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("hk4e_global.json"),
+            format!(
+                r#"{{"latest_version": "{latest}", "paths": {{"exe_filename": "GenshinImpact.exe"}},
+                   "extra": {{"switches": {{"jadeite": {jadeite}}}}}}}"#
+            ),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -619,43 +765,57 @@ mod tests {
         let game = d.path().join("gi");
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("GenshinImpact.exe"), "").unwrap();
-        let manifest = d.path().join("manifests/T/game-manifests/hk4e_global.json");
-        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        let write = |jadeite: bool, latest: &str| {
-            std::fs::write(
-                &manifest,
-                format!(
-                    r#"{{"latest_version": "{latest}", "paths": {{"exe_filename": "GenshinImpact.exe"}},
-                       "extra": {{"switches": {{"jadeite": {jadeite}}}}}}}"#
-                ),
-            )
-            .unwrap();
-        };
         let i = Install {
             version: "7.2.0".into(),
             directory: game.clone(),
             prefix: "/tt/prefixes/gi".into(),
-            manifest: "manifests/T/game-manifests/hk4e_global.json".into(),
+            source: Source {
+                repo: "T/game-manifests".into(),
+                file: "hk4e_global.json".into(),
+            },
             ..Default::default()
         };
-        write(false, "7.2.0");
-        let cmd = direct(d.path(), &i).unwrap();
+        // how it starts, by what GitHub said last
+        let start = |i: &Install, github: Option<&str>| {
+            direct(d.path(), i, github.map(str::to_string)).map(|s| match s {
+                Start::Directly(_) => "directly".to_string(),
+                Start::Update(v) => v,
+            })
+        };
+        assert!(start(&i, None).unwrap_err().contains("manifest"));
+        on_disk_says(d.path(), "7.2.0", false);
+        let Ok(Start::Directly(cmd)) = direct(d.path(), &i, None) else {
+            panic!("it's up to date");
+        };
         assert_eq!(cmd.program, game.join("GenshinImpact.exe"));
         assert_eq!(cmd.env["WINEPREFIX"], "/tt/prefixes/gi");
         assert_eq!(cmd.env["UMU_USE_STEAM"], "1", "started from steam.exe");
         assert_eq!(cmd.env.len(), 2, "only the prefix comes from Twintail");
         assert!(cmd.wrapper.is_empty());
 
-        write(false, "7.3.0");
-        assert!(direct(d.path(), &i).unwrap_err().contains("update 7.3.0"));
-        write(true, "7.2.0");
-        assert!(direct(d.path(), &i).unwrap_err().contains("patch"));
-        write(false, "7.2.0");
+        // an update either knows of is put in first; what's older or the same changes nothing
+        assert_eq!(start(&i, Some("7.2.0")).unwrap(), "directly");
+        assert_eq!(start(&i, Some("7.1.0")).unwrap(), "directly");
+        assert_eq!(start(&i, Some("7.3.0")).unwrap(), "7.3.0");
+        on_disk_says(d.path(), "7.3.0", false);
+        assert_eq!(start(&i, None).unwrap(), "7.3.0");
+        assert_eq!(start(&i, Some("7.2.0")).unwrap(), "7.3.0");
+        assert_eq!(start(&i, Some("7.4.0")).unwrap(), "7.4.0");
+        let ignores = Install {
+            ignore_updates: true,
+            ..i.clone()
+        };
+        assert_eq!(start(&ignores, Some("7.4.0")).unwrap(), "directly");
+
+        on_disk_says(d.path(), "7.2.0", true);
+        assert!(start(&i, None).unwrap_err().contains("patch"));
+        assert_eq!(start(&i, Some("7.3.0")).unwrap(), "7.3.0");
+        on_disk_says(d.path(), "7.2.0", false);
         let mods = Install {
             xxmi: true,
             ..i.clone()
         };
-        assert!(direct(d.path(), &mods).is_err());
+        assert!(start(&mods, None).is_err());
         assert!(newer("7.2.10", "7.2.9") && !newer("7.2.0", "7.2.0"));
     }
 }

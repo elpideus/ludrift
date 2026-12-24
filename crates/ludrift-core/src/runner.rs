@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// Tells ludrift-run which version of a Twintail game waits to be put in: the command opens Twintail's
+/// window for it, and ludrift-run sees it through as it does a game Twintail starts.
+pub const TWINTAIL_UPDATE: &str = "LUDRIFT_TWINTAIL_UPDATE";
+
 /// The command that starts a game.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct LaunchCommand {

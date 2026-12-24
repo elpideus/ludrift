@@ -103,6 +103,7 @@ A Cargo workspace. Each crate sits behind a trait, so it can be swapped.
 | `ludrift-settings` | gset-core, moved in: settings, layers, presets, profiles, the launch plan |
 | `ludrift-run` | The launch wrapper (`ludrift-run %command%`), from GSet's launcher |
 | `ludrift-store-*` | One per store: `steam`, `epic`, `gog`, `twintail`. Trait `Store` |
+| `ludrift-sophon` | HoYoverse's downloads: their lists, pieces and patches |
 | `ludrift-runner-*` | How a game starts: `steam`, `umu`, `native`, `twintail`. Trait `Runner` |
 | `ludrift-downloads` | The download engine (aria2 over RPC, like adl) |
 | `ludrift-media` | Artwork, trailers (GStreamer), the image cache |
@@ -271,8 +272,11 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
     Rust code later, touching only their store modules.
   - **Steam:** the Steam client runs silently. Some popups can't be blocked (login, Steam Guard, EULA,
     cloud conflicts). A Ludrift-managed Steam is the official bootstrap with its own home folder.
-  - **Twintail games:** v1 starts them through TwintailLauncher, the way GSet does (Twintail's window
-    shows only for game updates). Later Ludrift does Twintail's job itself, reusing its GPLv3 code.
+  - **Twintail games:** started directly when nothing is lost, else through Ludrift's own Twintail (its
+    patch, mods, the FPS unlocker). HoYoverse's games are Ludrift's own work: installed, updated, repaired,
+    their voices, and the next version before its release, from HoYoverse's servers (`ludrift-sophon`). The
+    other publishers' follow; until then Twintail's window shows for their updates. The plan:
+    `docs/twintail-games.md`.
 - **Heroic and Lutris are not installed.** Ludrift uses the same engines they use underneath.
 - **A game owned on several stores:** one library entry. The first time it's opened or installed, Ludrift
   asks which store to use. The answer is saved and can be changed in the game's settings. The question

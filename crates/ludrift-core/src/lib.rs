@@ -51,6 +51,6 @@ pub use rich::{Block, Span};
 pub use runner::LaunchCommand;
 pub use store::{
     Art, Dlc, GameDetails, Leftover, LogoSpot, News, Offer, Prices, Progress, Question, Rating,
-    Review, ReviewPage, ReviewQuery, STOPPED, Speeds, Store, StoreGame, StoreWay, Trailer,
+    Review, ReviewPage, ReviewQuery, STOPPED, Speeds, Store, StoreGame, StoreWay, Trailer, Voice,
 };
 pub use store::{StoreCategory, StoreHome, StoreItem, StoreSection};

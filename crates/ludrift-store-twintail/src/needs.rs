@@ -100,7 +100,10 @@ impl Needs {
     pub fn build(&self, runners: &Path) -> Option<String> {
         self.runner
             .as_deref()
-            .and_then(|r| release_of(runners, r))
+            .and_then(|r| match runners.is_dir() {
+                true => release_of(runners, r),
+                false => twintails_own(r),
+            })
             .or_else(|| self.signatures.then(|| SIGNATURES.to_string()))
     }
 
@@ -112,6 +115,12 @@ impl Needs {
             .filter(|c| !(prepared && c.starts_with("vcrun")))
             .collect()
     }
+}
+
+/// One of Twintail's own builds, by its name: its lists aren't there without Twintail.
+fn twintails_own(runner: &str) -> Option<String> {
+    let version = runner.strip_suffix("-proton-twintail")?;
+    Some(format!("twintail-{version}-slr"))
 }
 
 /// The release a runner of Twintail's is (`10.0-20260420-proton-twintail` is
@@ -207,6 +216,14 @@ mod tests {
         assert_eq!(build(runner(false, "10.0-20260420-proton-twintail")), None);
         // one the lists don't have: Ludrift's default
         assert_eq!(build(runner(true, "9.0-1-proton-twintail")), None);
+        // without Twintail there are no lists: its own builds are known by their names
+        let honkai = json!({ "override_runner": { "linux": { "enabled": true, "runner_version": "10.0-20260420-proton-twintail" } } });
+        assert_eq!(
+            Needs::of(&manifest("bh3_global", honkai, json!({})))
+                .build(&d.path().join("none"))
+                .as_deref(),
+            Some("twintail-10.0-20260420-slr")
+        );
         // Star Rail's signature check
         assert_eq!(
             build(json!({ "stub_wintrust": true, "block_first_req": true })).as_deref(),

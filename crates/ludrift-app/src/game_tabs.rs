@@ -93,8 +93,7 @@ impl Tabs {
         let about = self.about.read(cx);
         let info = about.info.as_ref();
         let installed = info.is_some_and(|i| i.game.installed);
-        // Ludrift gets these stores' games, so it can get another version
-        let versions = info.is_some_and(|i| i.cared_for());
+        let versions = info.is_some_and(|i| i.has_versions());
         // one that isn't installed may have left something: only looking tells
         if info.is_some() && !installed {
             self.make(Tab::Files, window, cx);

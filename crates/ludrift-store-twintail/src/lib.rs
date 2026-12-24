@@ -9,23 +9,30 @@
 //! Twintail's, mods (XXMI), the FPS unlocker, or an update that's waiting.
 //!
 //! Twintail learns of a game's newer version only when it's opened, so Ludrift asks GitHub itself
-//! ([`newest`]). Only Twintail updates its games, in its window: an update opens it.
+//! ([`newest`]). HoYoverse's games are installed, updated and repaired by Ludrift ([`kept`]), without
+//! Twintail. The others are updated by Twintail, in its window: an update opens it.
 //!
 //! Twintail itself is Ludrift's own copy too: fetched from its GitHub releases (its Debian package,
 //! unpacked into `Launchers/Twintail/app`; nothing is installed system-wide). A Twintail the user
 //! installed is never used.
 
 use ludrift_core::{
-    ActionError, Art, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
-    StoreGame, action,
+    ActionError, Art, LaunchCommand, Leftover, Module, ModuleInfo, NoInput, Progress, Question,
+    Registrar, Safety, Store, StoreGame, Voice, action,
     runner::{TWINTAIL_MANIFEST, TWINTAIL_UPDATE},
 };
-use rusqlite::{Connection, OpenFlags};
-use serde::Serialize;
+use ludrift_sophon::web::Internet;
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+pub mod kept;
 pub mod needs;
 pub mod newest;
+use kept::Desk;
 use needs::Needs;
 use newest::Source;
 
@@ -278,9 +285,10 @@ pub fn games(
             let seconds: Option<i64> = r.get(6)?;
             let ignores = r.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0;
             // what its update is looked for by, unless its updates are turned off
-            let updates = match (text(7)?, text(9)?, text(10)?) {
-                (Some(version), Some(repo), Some(file)) if !ignores => {
-                    Some((version, Source { repo, file }))
+            let version = text(7)?.unwrap_or_default();
+            let updates = match (text(9)?, text(10)?) {
+                (Some(repo), Some(file)) if !ignores && !version.is_empty() => {
+                    Some(Source { repo, file })
                 }
                 _ => None,
             };
@@ -300,7 +308,7 @@ pub fn games(
                     icon: text(3)?,
                 },
             };
-            Ok((game, updates))
+            Ok((game, version, updates))
         })
         .map_err(|e| format!("Twintail's database: {e}"))?;
     let rows = rows
@@ -311,11 +319,14 @@ pub fn games(
     drop(conn);
     Ok(rows
         .into_iter()
-        .map(|(mut game, updates)| {
-            game.update = updates.and_then(|(version, source)| {
+        .map(|(mut game, version, updates)| {
+            game.update = updates.and_then(|source| {
                 let there = on_disk(data, &source).and_then(|m| latest_of(&m));
                 update_of(&version, [there, newest(&source)])
             });
+            if let (None, Some(dir)) = (&game.update, &game.install_dir) {
+                game.update = kept::unfinished(dir, &version);
+            }
             game
         })
         .collect())
@@ -333,7 +344,9 @@ impl Store for TwintailStore {
     }
 
     fn games(&self) -> Result<Vec<StoreGame>, String> {
-        games(&database(), &newest::of)
+        let mut all = games(&database(), &newest::of)?;
+        with_desk(|d| d.add_to(&mut all, &newest::of));
+        Ok(all)
     }
 
     fn has_pages(&self) -> bool {
@@ -343,15 +356,26 @@ impl Store for TwintailStore {
     /// The game started directly when nothing is lost, else through Twintail
     /// (`twintaillauncher --install=<id>`). That starts the version that's there, update or not, with
     /// Twintail's window hidden: when an update waits, the window opens instead, and ludrift-run is
-    /// told which update, to see it through.
+    /// told which update, to see it through. A game Ludrift updates itself waits for that instead.
     fn launch(&self, id: &str) -> Result<LaunchCommand, String> {
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-            return Err(format!("“{id}” isn't a Twintail install id"));
+        if !kept::is_id(id) {
+            return Err(format!("“{id}” isn't the id of a game"));
         }
         let db = database();
         let data = db.parent().unwrap_or(&db);
+        let i = row(&db, id)?;
+        if i.is_none()
+            && let Some((i, manifest)) = with_desk(|d| d.install_of(id))
+        {
+            return own_start(&i, &manifest, newest::of(&i.source));
+        }
+        if let Some(i) = &i {
+            whole(i)?;
+        }
+        let i = i.ok_or("Twintail doesn't have it".to_string());
+        let ours = i.as_ref().is_ok_and(|i| kept::is_ours(&i.source));
         let mut manifest = None;
-        let found = install(&db, id).and_then(|i| {
+        let found = i.and_then(|i| {
             manifest = Some(manifest_file(data, &i.source));
             let newest = match i.ignore_updates {
                 true => None,
@@ -361,6 +385,7 @@ impl Store for TwintailStore {
         });
         let mut cmd = match found {
             Ok(Start::Directly(cmd)) => return Ok(cmd),
+            Ok(Start::Update(version)) if ours => return Err(update_first(&version)),
             Ok(Start::Update(version)) => {
                 eprintln!("ludrift: {id}: update {version} is waiting in Twintail");
                 let mut cmd = twintail_command(&[])?;
@@ -400,19 +425,136 @@ impl Store for TwintailStore {
             .collect())
     }
 
-    fn updates_in_window(&self) -> bool {
-        true
+    fn updates_in_window(&self, id: &str) -> bool {
+        !self.cares_for(id)
     }
 
-    fn update(&self, _id: &str, _progress: &ludrift_core::Progress) -> Result<(), String> {
-        open_window()
+    fn cares_for(&self, id: &str) -> bool {
+        with_desk(|d| d.keeps(id))
+    }
+
+    fn install(
+        &self,
+        id: &str,
+        library: &Path,
+        progress: &Progress,
+        _ask: &dyn Fn(&Question) -> bool,
+    ) -> Result<(), String> {
+        with_desk(|d| d.install(id, library, progress))
+    }
+
+    fn update(&self, id: &str, progress: &Progress) -> Result<(), String> {
+        match self.updates_in_window(id) {
+            true => open_window(),
+            false => with_desk(|d| d.update(id, progress)),
+        }
+    }
+
+    fn repair(&self, id: &str, progress: &Progress) -> Result<(), String> {
+        with_desk(|d| match d.keeps(id) {
+            true => d.repair(id, progress),
+            false => Err("Only Twintail can check this game's files.".into()),
+        })
+    }
+
+    fn move_to(&self, id: &str, library: &Path, progress: &Progress) -> Result<(), String> {
+        with_desk(|d| d.move_to(id, library, progress))
+    }
+
+    fn uninstall(&self, id: &str) -> Result<(), String> {
+        let was = games(&database(), &|_| None)?;
+        with_desk(|d| d.uninstall(id, was.iter().find(|g| g.id == id)))
+    }
+
+    fn leftover(&self, id: &str) -> Option<Leftover> {
+        with_desk(|d| d.leftover(id))
+    }
+
+    fn discard(&self, id: &str) -> Result<(), String> {
+        with_desk(|d| d.discard(id))
+    }
+
+    fn voices(&self, id: &str) -> Result<Vec<Voice>, String> {
+        with_desk(|d| d.voices(id))
+    }
+
+    fn choose_voices(&self, id: &str, voices: &[String]) -> Result<(), String> {
+        with_desk(|d| d.choose_voices(id, voices))
+    }
+
+    fn ahead(&self, id: &str) -> Result<Option<(String, bool)>, String> {
+        match self.cares_for(id) {
+            true => with_desk(|d| d.ahead(id)),
+            false => Ok(None),
+        }
+    }
+
+    fn prepare(&self, id: &str, progress: &Progress) -> Result<(), String> {
+        with_desk(|d| d.prepare(id, progress))
+    }
+}
+
+/// Does something with the games Ludrift looks after itself, where they really are.
+fn with_desk<T>(f: impl FnOnce(&Desk) -> T) -> T {
+    static WEB: LazyLock<Internet> = LazyLock::new(Internet::default);
+    f(&Desk {
+        db: &database(),
+        records: &ludrift_core::dirs::data().join("twintail"),
+        libraries: &ludrift_core::prefs::Prefs::load().library_folders(),
+        web: &*WEB,
+        manifest: &newest::manifest,
+        twintail_runs: &|| runs(&launcher_dir()),
+    })
+}
+
+/// Whether Ludrift's own Twintail runs: another one is the user's.
+fn runs(launcher: &Path) -> bool {
+    let Ok(ours) = std::fs::canonicalize(program(launcher)) else {
+        return false;
+    };
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|p| std::fs::read_link(p.path().join("exe")).is_ok_and(|exe| exe == ours))
+}
+
+fn update_first(version: &str) -> String {
+    format!("Version {version} is out, and it only plays the newest one. Update it first.")
+}
+
+/// An update that replaced files one by one and was stopped has to be finished first.
+fn whole(i: &Install) -> Result<(), String> {
+    match kept::unfinished(&i.directory, &i.version) {
+        Some(_) => Err("Its update stopped halfway. Update it again to finish.".into()),
+        None => Ok(()),
+    }
+}
+
+/// How a game Ludrift installed itself starts: Twintail doesn't know it.
+fn own_start(
+    i: &Install,
+    manifest: &Value,
+    newest: Option<String>,
+) -> Result<LaunchCommand, String> {
+    if i.version.is_empty() {
+        return Err("It isn't installed.".into());
+    }
+    whole(i)?;
+    match start(Some(manifest), i, newest)? {
+        Start::Directly(cmd) => Ok(cmd),
+        Start::Update(version) => Err(update_first(&version)),
     }
 }
 
 /// What Ludrift reads of one Twintail install.
 #[derive(Clone, Debug, Default)]
 pub struct Install {
+    /// As Twintail writes it: "GenshinImpact 7.3.0 (Global)".
+    pub name: String,
     pub version: String,
+    /// The edition, of a game that has several.
+    pub region: String,
     pub directory: PathBuf,
     /// The prefix Twintail makes at its own first start (the game's login and data).
     pub prefix: String,
@@ -426,24 +568,26 @@ pub struct Install {
     pub source: Source,
 }
 
-fn install(db: &Path, id: &str) -> Result<Install, String> {
+/// One of Twintail's installs. `None`: it has no such one.
+fn row(db: &Path, id: &str) -> Result<Option<Install>, String> {
+    if !db.is_file() {
+        return Ok(None);
+    }
     let conn = Connection::open_with_flags(
         db,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("Twintail's database: {e}"))?;
-    // Twintail hasn't always had it
-    let graphics = conn
-        .query_row(
-            "SELECT graphics_api FROM install WHERE id = ?1",
-            [id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .ok()
-        .flatten();
+    // Twintail hasn't always had them
+    let later = |column: &str| {
+        let ask = format!("SELECT {column} FROM install WHERE id = ?1");
+        let text = conn.query_row(&ask, [id], |r| r.get::<_, Option<String>>(0));
+        text.ok().flatten().unwrap_or_default()
+    };
+    let (graphics, region) = (later("graphics_api"), later("region_code"));
     conn.query_row(
         "SELECT i.version, i.directory, i.runner_prefix_path, i.use_xxmi, i.use_fps_unlock, \
-         i.ignore_updates, r.github_id, m.filename FROM install i \
+         i.ignore_updates, r.github_id, m.filename, i.name FROM install i \
          JOIN manifest m ON m.id = i.manifest_id JOIN repository r ON r.id = m.repository_id \
          WHERE i.id = ?1",
         [id],
@@ -455,10 +599,12 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
                 Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0) != 0)
             };
             Ok(Install {
+                name: t(8)?,
                 version: t(0)?,
+                region: region.clone(),
                 directory: PathBuf::from(t(1)?),
                 prefix: t(2)?,
-                graphics: graphics.clone().unwrap_or_default(),
+                graphics: graphics.clone(),
                 xxmi: b(3)?,
                 fps_unlock: b(4)?,
                 ignore_updates: b(5)?,
@@ -469,7 +615,31 @@ fn install(db: &Path, id: &str) -> Result<Install, String> {
             })
         },
     )
+    .optional()
     .map_err(|e| format!("Twintail's database: {e}"))
+}
+
+/// Where the manifest of each of Twintail's installs comes from.
+fn sources(db: &Path) -> Result<Vec<(String, Source)>, String> {
+    if !db.is_file() {
+        return Ok(Vec::new());
+    }
+    let read = || {
+        let conn = Connection::open_with_flags(
+            db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let mut stmt = conn.prepare(
+            "SELECT i.id, r.github_id, m.filename FROM install i \
+             JOIN manifest m ON m.id = i.manifest_id JOIN repository r ON r.id = m.repository_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let (id, repo, file) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            Ok((id, Source { repo, file }))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+    };
+    read().map_err(|e| format!("Twintail's database: {e}"))
 }
 
 /// "7.2.10" is newer than "7.2.9".
@@ -492,6 +662,18 @@ fn manifest_file(data: &Path, source: &Source) -> PathBuf {
 fn on_disk(data: &Path, source: &Source) -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(manifest_file(data, source)).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// A manifest without its versions: what it tells about the game itself.
+fn about(manifest: &Value) -> Value {
+    let mut about = manifest.clone();
+    if let Some(all) = about.as_object_mut() {
+        all.retain(|k, _| matches!(k.as_str(), "biz" | "latest_version" | "paths" | "extra"));
+    }
+    if let Some(extra) = about["extra"].as_object_mut() {
+        extra.remove("preload");
+    }
+    about
 }
 
 /// The newest version a manifest names.
@@ -528,8 +710,10 @@ fn is_prefix(folder: &str) -> bool {
 /// What an installed game needs, as Twintail's own copy of its manifest says.
 fn needs_of(id: &str) -> Option<Needs> {
     let db = database();
-    let i = install(&db, id).ok()?;
-    let manifest = on_disk(db.parent()?, &i.source)?;
+    let manifest = match row(&db, id).ok()? {
+        Some(i) => on_disk(db.parent()?, &i.source)?,
+        None => with_desk(|d| d.install_of(id))?.1,
+    };
     Some(Needs::of(&manifest)).filter(|n| n.twintail.is_none())
 }
 
@@ -542,15 +726,19 @@ fn runner_lists(data: &Path) -> PathBuf {
 /// start it. `data` is Twintail's folder (the one holding `storage.db` and `manifests/`); `newest` is
 /// the newest version known from GitHub.
 pub fn direct(data: &Path, i: &Install, newest: Option<String>) -> Result<Start, String> {
-    let manifest = on_disk(data, &i.source);
+    start(on_disk(data, &i.source).as_ref(), i, newest)
+}
+
+/// The same, with the game's manifest.
+fn start(manifest: Option<&Value>, i: &Install, newest: Option<String>) -> Result<Start, String> {
     if !i.ignore_updates {
-        let there = manifest.as_ref().and_then(latest_of);
+        let there = manifest.and_then(latest_of);
         if let Some(latest) = update_of(&i.version, [there, newest]) {
             return Ok(Start::Update(latest));
         }
     }
     let manifest = manifest.ok_or("the game's manifest can't be read")?;
-    let needs = Needs::of(&manifest);
+    let needs = Needs::of(manifest);
     if let Some(why) = needs.twintail {
         return Err(why.into());
     }
@@ -578,6 +766,20 @@ pub fn direct(data: &Path, i: &Install, newest: Option<String>) -> Result<Start,
     // from it Genshin wants its Windows driver and closes (driverError.log: "Error [4,643,0]")
     cmd.env.insert("UMU_USE_STEAM".into(), "1".into());
     Ok(Start::Directly(cmd))
+}
+
+/// A game Ludrift can install itself.
+#[derive(Serialize)]
+struct Offer {
+    game: &'static str,
+    name: &'static str,
+    library: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct GameInput {
+    /// As `twintail.games` names it: `hk4e_global`.
+    game: String,
 }
 
 /// The Twintail store.
@@ -616,6 +818,31 @@ impl Module for TwintailModule {
             |_, _: NoInput| {
                 update(&launcher_dir()).map_err(ActionError::failed)?;
                 Ok(status())
+            },
+        ));
+        r.action(action(
+            "twintail.games",
+            "The games Ludrift can install itself, without an account or Twintail; `library`: the id one is in the library by.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                kept::GAMES
+                    .iter()
+                    .map(|(game, name)| {
+                        let source = kept::source(game);
+                        let library = with_desk(|d| d.added(&source))?;
+                        Ok(Offer { game, name, library })
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+                    .map_err(ActionError::failed)
+            },
+        ));
+        r.action(action(
+            "twintail.add",
+            "Puts one of `twintail.games` in the library, to be installed like any other game. Nothing is downloaded yet.",
+            Safety::Changes,
+            |_, i: GameInput| {
+                let id = with_desk(|d| d.add(&i.game)).map_err(ActionError::failed)?;
+                Ok(serde_json::json!({ "store": "twintail", "id": id }))
             },
         ));
         r.action(action(

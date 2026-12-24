@@ -8,6 +8,7 @@ downloads-installed = Installed
 downloads-updated = Updated
 downloads-checked = Files checked
 downloads-switched = Version changed
+downloads-ahead = Next version downloaded
 downloads-moved = Moved
 downloads-uninstalled = Uninstalled
 downloads-kind-link = Download

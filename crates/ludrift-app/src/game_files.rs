@@ -10,6 +10,7 @@ use crate::help::{self, Label};
 use crate::i18n::t;
 use crate::pages::folder_link;
 use crate::theme;
+use crate::voices::Voices;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
@@ -20,6 +21,7 @@ use serde_json::Value;
 /// The tab's parts, made when it's first shown.
 pub struct Files {
     folder: Entity<Folder>,
+    voices: Entity<Voices>,
     trouble: Entity<Trouble>,
     windows: Entity<Backups>,
     leave: Entity<Leave>,
@@ -29,6 +31,7 @@ impl Files {
     pub fn new(about: &Entity<About>, cx: &mut App) -> Files {
         Files {
             folder: game_about::part(about, cx, |_| Folder(about.clone())),
+            voices: Voices::new(about, cx),
             trouble: game_about::part(about, cx, |_| Trouble {
                 about: about.clone(),
                 asked: false,
@@ -67,6 +70,9 @@ impl Files {
             parts.push(Part::new(self.folder.clone(), rows, &words));
         }
         let installed = info.game.installed;
+        if installed && self.voices.read(cx).any() {
+            parts.push(Voices::part(&self.voices, cx));
+        }
         if installed || self.windows.read(cx).any() {
             parts.push(Backups::part(&self.windows, cx));
         }

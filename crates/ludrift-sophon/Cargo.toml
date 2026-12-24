@@ -1,0 +1,20 @@
+[package]
+name = "ludrift-sophon"
+description = "HoYoverse's downloads (“Sophon”): games as lists of files made of small pieces, and patches between versions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# a made-up server, for the tests of what uses this crate
+fake = []
+
+[dependencies]
+ludrift-core.workspace = true
+md-5 = "0.11"
+ureq.workspace = true
+zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true

@@ -201,6 +201,15 @@ struct PlaceInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct VoicesInput {
+    /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// The languages it's to have, by their ids (`en-us`): all of them, not only new ones.
+    voices: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct FolderInput {
     /// The folder's full path.
     folder: String,
@@ -953,7 +962,11 @@ impl Module for LibraryModule {
             "game.info",
             "Shows everything about one game: its copies on each store, playtime, status, rating, notes and collections.",
             Safety::Reads,
-            |_, g: GameRef| with_game(&g.game, queries::info),
+            |cx, g: GameRef| {
+                let mut info = with_game(&g.game, queries::info)?;
+                care::cared_for(cx, &mut info.copies);
+                Ok(info)
+            },
         ));
         r.action(action(
             "game.copies",
@@ -1205,6 +1218,43 @@ impl Module for LibraryModule {
             |cx, g: LaunchInput| {
                 let id = with_game(&g.game, |_, id| Ok(id))?;
                 care::work(cx, id, g.store.as_deref(), care::Work::Repair, None).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.voices",
+            "The voice languages of a game that has them as downloads of their own: how much each is, whether it's wanted (the game has it, or gets it), whether Ludrift put it there, or the game itself did.",
+            Safety::Reads,
+            |cx, g: GameRef| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                care::voices(cx, id).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.choose-voices",
+            "Chooses a game's voice languages (see game.voices). An installed game is brought up to date with them, and the others are deleted; one that isn't installs with them.",
+            Safety::Changes,
+            |cx, g: VoicesInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                care::choose_voices(cx, id, &g.voices).map_err(failed)
+            },
+        ));
+        r.action(action(
+            "game.next-version",
+            "The version of an installed game that can be downloaded before it's released, and whether that's done (null: there's none).",
+            Safety::Reads,
+            |cx, g: GameRef| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                let next = care::next(cx, id).map_err(failed)?;
+                Ok(serde_json::json!({ "next": next }))
+            },
+        ));
+        r.action(action(
+            "game.ahead",
+            "Downloads the next version of an installed game before it's released (see game.next-version). The game stays as it is; its update then only has to be put in place.",
+            Safety::Changes,
+            |cx, g: LaunchInput| {
+                let id = with_game(&g.game, |_, id| Ok(id))?;
+                care::work(cx, id, g.store.as_deref(), care::Work::Ahead, None).map_err(failed)
             },
         ));
         versions::register(r);

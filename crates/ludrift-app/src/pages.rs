@@ -6,6 +6,7 @@ use crate::data::{self, Game, Group, Layout, Library, Sort};
 use crate::drag;
 use crate::fade;
 use crate::i18n::{t, tf};
+use crate::jobs::Job;
 use crate::play::State;
 use crate::shapes;
 use crate::shell::Shell;
@@ -786,7 +787,14 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
-    let job = shell.jobs.read(cx).get(&game.name).map(|j| {
+    // its next version is downloaded beside it: it can be played
+    let (beside, job): (Option<&Job>, Option<&Job>) = match shell.jobs.read(cx).get(&game.name) {
+        Some(j) if j.beside() => (Some(j), None),
+        job => (None, job),
+    };
+    let next = library.nexts.get(&game.id).cloned();
+    let early = Early::of(beside, next, &game);
+    let job = job.map(|j| {
         let far = (j.total > 0).then(|| j.fraction());
         (j.doing(), far)
     });
@@ -849,7 +857,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
             &game,
             info.as_ref(),
             &state,
-            if main { notice.clone() } else { None },
+            (if main { notice.clone() } else { None }, early.clone()),
             (shell.library.downgrade(), main.then_some(&shell.play_focus)),
             cx,
         )
@@ -1143,7 +1151,7 @@ fn play_bar(
     game: &Game,
     info: Option<&data::GameInfo>,
     state: &State,
-    notice: Option<String>,
+    (notice, early): (Option<String>, Option<Early>),
     (library, play_focus): (WeakEntity<Library>, Option<&gpui_kit::FocusHandle>),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
@@ -1317,6 +1325,7 @@ fn play_bar(
                 )
             },
         )
+        .children(early.map(|e| e.shown(id, cx)))
         .when(
             matches!(state, State::Working(what, _) if crate::jobs::Job::pausable(what)),
             |d| {
@@ -1409,6 +1418,62 @@ fn play_bar(
                 )
                 .children(fix)
         }))
+}
+
+/// A version that can be downloaded before its release, in the Play bar.
+#[derive(Clone, Debug, PartialEq)]
+enum Early {
+    /// It can be: its number.
+    Offered(String),
+    /// It's being downloaded, or waits: what the bar says.
+    Coming(String),
+}
+
+impl Early {
+    fn of(job: Option<&Job>, next: Option<data::Next>, game: &Game) -> Option<Early> {
+        if let Some(j) = job {
+            let doing = crate::jobs::label(j.doing());
+            let far = (j.total > 0).then(|| format!(" {}%", (j.fraction() * 100.).floor()));
+            let version = next.map(|n| n.version).unwrap_or_default();
+            let words = format!("{version} {doing}{}", far.unwrap_or_default());
+            return Some(Early::Coming(words.trim().into()));
+        }
+        // the one that's out comes first
+        let next = next.filter(|n| !n.ready && game.installed && game.update.is_none())?;
+        Some(Early::Offered(next.version))
+    }
+
+    fn shown(self, id: i64, cx: &mut Context<Shell>) -> gpui_kit::AnyElement {
+        match self {
+            Early::Offered(version) => controls::button("get-ahead")
+                .outline()
+                .large()
+                .label(tf("pages-ahead", &[("version", version.into())]))
+                .tooltip(t("pages-ahead-hint"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.library.update(cx, |l, cx| l.get_ahead(id, cx));
+                }))
+                .into_any_element(),
+            Early::Coming(words) => div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .text_sm()
+                .text_color(theme::text_dim())
+                .child(words)
+                .child(
+                    controls::button("stop-ahead")
+                        .ghost()
+                        .icon(IconName::Close)
+                        .tooltip(t("jobs-stop"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.library.update(cx, |l, cx| l.stop_work(id, false, cx));
+                        })),
+                )
+                .into_any_element(),
+        }
+    }
 }
 
 /// What a stopped install left, under the Play bar of a game that isn't installed: Install goes on
@@ -4113,6 +4178,40 @@ pub fn later(title: &'static str, text: &'static str) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_offered_early_once_the_game_is_up_to_date() {
+        let game = |installed: bool, update: Option<&str>| -> Game {
+            serde_json::from_value(serde_json::json!({ "id": 1, "name": "Genshin Impact",
+                "added": 0, "last_played": null, "rating": null, "stores": ["twintail"],
+                "playtime_minutes": 0, "installed": installed, "update": update }))
+            .unwrap()
+        };
+        let next = |ready| {
+            let version = "6.5.0".into();
+            Some(data::Next { version, ready })
+        };
+        let offered = Some(Early::Offered("6.5.0".into()));
+        assert_eq!(Early::of(None, next(false), &game(true, None)), offered);
+        assert_eq!(Early::of(None, next(true), &game(true, None)), None);
+        assert_eq!(Early::of(None, next(false), &game(false, None)), None);
+        assert_eq!(
+            Early::of(None, next(false), &game(true, Some("6.4.0"))),
+            None
+        );
+        assert_eq!(Early::of(None, None, &game(true, None)), None);
+        let job = Job {
+            what: "ahead".into(),
+            done: 1,
+            total: 3,
+            ..Job::default()
+        };
+        let coming = Early::Coming("6.5.0 Downloading 33%".into());
+        assert_eq!(
+            Early::of(Some(&job), next(false), &game(true, None)),
+            Some(coming)
+        );
+    }
 
     #[test]
     fn the_media_stays_low_however_wide_the_page() {

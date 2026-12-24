@@ -483,10 +483,33 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
-    /// Only the store's own program updates its games: [`Store::update`] opens its window and returns
+    /// Only the store's own program updates this game: [`Store::update`] opens its window and returns
     /// at once, and the user goes on there.
-    fn updates_in_window(&self) -> bool {
+    fn updates_in_window(&self, _id: &str) -> bool {
         false
+    }
+    /// Ludrift looks after this game's files: it updates, checks and moves them.
+    fn cares_for(&self, _id: &str) -> bool {
+        true
+    }
+    /// The voice languages a game can have, when they're downloads of their own. Empty: they aren't.
+    /// May ask the network.
+    fn voices(&self, _id: &str) -> Result<Vec<Voice>, String> {
+        Ok(Vec::new())
+    }
+    /// Chooses a game's voice languages, by their ids. It installs with them; one that's there gets
+    /// them, and loses the others, with its next [`Store::update`].
+    fn choose_voices(&self, _id: &str, _voices: &[String]) -> Result<(), String> {
+        Err(format!("{} games have no voices to choose.", self.name()))
+    }
+    /// The version of an installed game that can be downloaded before it's released, and whether
+    /// that's done ([`Store::prepare`]). May ask the network.
+    fn ahead(&self, _id: &str) -> Result<Option<(String, bool)>, String> {
+        Ok(None)
+    }
+    /// Downloads that version, and leaves the game as it is: its update then only puts it in place.
+    fn prepare(&self, _id: &str, _progress: &Progress) -> Result<(), String> {
+        Err("There's no version ahead of its release.".into())
     }
     /// Checks every file of an installed game and downloads the damaged and missing ones, telling
     /// its progress. Blocks until it's done.
@@ -535,6 +558,22 @@ pub trait Store: Send + Sync {
             self.name()
         ))
     }
+}
+
+/// A voice language of a game ([`Store::voices`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Voice {
+    /// `en-us`.
+    pub id: String,
+    /// How much it downloads.
+    pub bytes: u64,
+    /// The game has it, or is to have it.
+    pub wanted: bool,
+    /// Ludrift put it there.
+    pub here: bool,
+    /// The game downloaded it by itself, and looks after it.
+    pub games_own: bool,
 }
 
 /// What a stopped install left of a game ([`Store::leftover`]).

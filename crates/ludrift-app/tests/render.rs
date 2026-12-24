@@ -821,6 +821,36 @@ fn which_library_is_asked_over_everything() {
 }
 
 #[test]
+fn a_games_voices_are_asked_with_its_library() {
+    let draw = |voices| {
+        draw(View {
+            empty: true,
+            choosing: true,
+            voices,
+            ..View::default()
+        })
+    };
+    let (Ok(without), Ok(with)) = (draw(false), draw(true)) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // the dialog is taller by the languages: over its top edge there was only the darkened page
+    let scale = without.height() / WINDOW_SIZE.1 as u32;
+    let x = WINDOW_SIZE.0 as u32 / 2;
+    let top = |i: &RgbaImage| {
+        let ground = hex(i, x, 4 * scale);
+        (4..WINDOW_SIZE.1 as u32 / 2).find(|y| hex(i, x, y * scale) != ground)
+    };
+    assert!(
+        top(&with) <= top(&without),
+        "{:?} {:?}",
+        top(&with),
+        top(&without)
+    );
+    assert_ne!(with, without);
+}
+
+#[test]
 fn the_question_answers_to_clicks() {
     let click = |at: (f32, f32)| {
         draw(View {

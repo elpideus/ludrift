@@ -604,13 +604,23 @@
   (at the start, every 6 hours, Refresh) and when the game starts, at most once an hour. The answer
   is kept in Ludrift's cache (`twintail/`); Twintail's own copy is only read, and the newer of the
   two counts. The game shows Update as other stores' do, unless its updates are turned off in
-  Twintail. Update opens Twintail's window and says so: Ludrift can't do Twintail's updates yet, so
-  they aren't in the line of downloads. Play does the same while an update waits, through
+  Twintail. Update of a game that isn't HoYoverse's opens Twintail's window and says so: Ludrift can't
+  do those yet, so they aren't in the line of downloads. Play does the same while an update waits, through
   `ludrift-run`, which waits for the game and quits Twintail after it. (`twintaillauncher --install=`
   looks for no update: it starts the version that's there, with its window hidden.) Back in Ludrift's
   window, the game is read again until the update is in. Offline, all is as it was: the last answer
   counts, and a start waits 5 seconds for GitHub at most. Tested with made-up databases, and with
   GitHub's own answer; not yet tried with Twintail's window and a real update.
+- **HoYoverse's games are Ludrift's own work** (24 Dec 2026): Genshin Impact, Star Rail, Zenless, Honkai
+  Impact 3rd and Petit Planet are installed, updated, repaired, moved and uninstalled without Twintail, in
+  the one line of downloads. `twintail.games` lists them, `twintail.add` puts one in the library (Add a
+  game does both); from there it's a game like any other. What Twintail installed is taken over as it is,
+  and what Ludrift does to it is written in Twintail's own list, so it isn't done twice (not while
+  Twintail is open). Voices: `game.voices`, `game.choose-voices` (asked with Install, later under Files).
+  A version before its release: `game.next-version`, `game.ahead`, a kind of work of its own that leaves
+  the game free to play. `game.info` tells for each copy whether Ludrift looks after it (`cared_for`). A
+  game whose update waits doesn't start: these only play their newest version. How the downloads work:
+  `crates/ludrift-sophon`; what's still Twintail's: `docs/twintail-games.md`.
 - **Twintail is closed after the games it starts** (24 Dec 2026): `twintaillauncher --install=` never
   quits by itself, so a game that needs its patch, mods or the FPS unlocker showed as running until
   Stop. `ludrift-run` now sees these through too, as its Twintail runner does: Twintail is quit 8

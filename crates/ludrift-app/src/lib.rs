@@ -99,6 +99,7 @@ pub mod tray;
 pub mod updates;
 pub mod versions;
 pub mod video;
+pub mod voices;
 pub mod watch;
 pub mod ways;
 pub mod your_rating;

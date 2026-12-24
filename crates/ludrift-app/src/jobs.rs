@@ -23,6 +23,7 @@ pub fn label(doing: &str) -> &'static str {
         "update" => t("jobs-updating"),
         "repair" => t("jobs-checking"),
         "switch" => t("jobs-switching"),
+        "ahead" => t("jobs-downloading"),
         "move" => t("jobs-moving"),
         "uninstall" => t("jobs-uninstalling"),
         "prepare" => t("jobs-preparing"),
@@ -40,6 +41,7 @@ pub fn kind(of: &str) -> Option<&'static str> {
         "update" => t("jobs-kind-update"),
         "repair" => t("jobs-kind-repair"),
         "switch" => t("jobs-kind-switch"),
+        "ahead" => t("jobs-kind-ahead"),
         "move" => t("jobs-kind-move"),
         "uninstall" => t("jobs-kind-uninstall"),
         _ => return None,
@@ -92,7 +94,7 @@ pub fn wait_words(wait: &serde_json::Value) -> Option<String> {
 
 impl Job {
     /// What is done, as a key for [`label`] and [`Job::stop_hint`]: install, update, repair, switch,
-    /// move, uninstall, prepare, wait (its turn), later (a game's end, the hours), paused (by the user),
+    /// ahead, move, uninstall, prepare, wait (its turn), later (a game's end, the hours), paused (by the user),
     /// download.
     pub fn doing(&self) -> &'static str {
         match self.what.as_str() {
@@ -103,6 +105,8 @@ impl Job {
             "update" => "update",
             "repair" => "repair",
             "switch" => "switch",
+            // a version that isn't out yet
+            "ahead" => "ahead",
             "move" => "move",
             "uninstall" => "uninstall",
             // the Windows folder of a game's first start
@@ -126,6 +130,7 @@ impl Job {
                 | "update"
                 | "repair"
                 | "switch"
+                | "ahead"
                 | "move"
                 | "wait"
                 | "later"
@@ -148,7 +153,16 @@ impl Job {
 
     /// Work that can be paused: it stands in the line of downloads.
     pub fn pausable(doing: &str) -> bool {
-        matches!(doing, "install" | "update" | "repair" | "switch" | "later")
+        matches!(
+            doing,
+            "install" | "update" | "repair" | "switch" | "ahead" | "later"
+        )
+    }
+
+    /// It leaves the game as it is (a version that isn't out yet is downloaded): the game can be
+    /// played meanwhile.
+    pub fn beside(&self) -> bool {
+        self.what == "ahead" || self.of == "ahead"
     }
 
     /// It tells how far it is in bytes (some tell files, or parts of a hundred): it has a speed.
@@ -156,7 +170,7 @@ impl Job {
         self.total >= 1 << 20
             && matches!(
                 self.doing(),
-                "install" | "update" | "switch" | "move" | "download" | "setup"
+                "install" | "update" | "switch" | "ahead" | "move" | "download" | "setup"
             )
     }
 
@@ -670,6 +684,19 @@ mod tests {
         assert_eq!(job(serde_json::Value::Null).doing(), "paused");
         let game = serde_json::json!({ "kind": "game" });
         assert_eq!(job(game).doing(), "later");
+    }
+
+    #[test]
+    fn a_version_ahead_of_its_release_leaves_the_game_free() {
+        let job = |what: &str, of: &str| Job {
+            what: what.into(),
+            of: of.into(),
+            ..Job::default()
+        };
+        assert!(job("ahead", "").beside() && job("paused", "ahead").beside());
+        assert!(!job("update", "").beside() && !job("wait", "install").beside());
+        assert_eq!(job("ahead", "").doing(), "ahead");
+        assert!(Job::pausable("ahead") && Job::stoppable("ahead"));
     }
 
     #[test]

@@ -3,8 +3,10 @@
 //! keeps the answer in its own cache. Twintail's copy is never written to.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long an answer counts, before GitHub is asked again.
 const ASK_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -16,7 +18,8 @@ const WITHIN: Duration = Duration::from_secs(5);
 
 /// Where a game's manifest comes from: a GitHub repository (`TwintailTeam/game-manifests`) and the
 /// file in it (`hk4e_global.json`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Source {
     pub repo: String,
     pub file: String,
@@ -65,6 +68,30 @@ pub fn of(source: &Source) -> Option<String> {
     look(&cache, source, now, &|url| {
         ludrift_runtimes::tools::text(url, WITHIN)
     })
+}
+
+/// How long a manifest counts, once read: a page asks for it more than once.
+const MANIFEST_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// A game's manifest, as it is on GitHub: what each version is made of.
+pub fn manifest(source: &Source) -> Result<serde_json::Value, String> {
+    type Read = HashMap<Source, (Instant, serde_json::Value)>;
+    static READ: LazyLock<Mutex<Read>> = LazyLock::new(Mutex::default);
+    let read = || READ.lock().unwrap_or_else(|e| e.into_inner());
+    if !source.is_plain() {
+        return Err(format!("“{}” isn't the name of a manifest", source.file));
+    }
+    if let Some((at, m)) = read().get(source)
+        && at.elapsed() < MANIFEST_FOR
+    {
+        return Ok(m.clone());
+    }
+    let text = ludrift_runtimes::tools::text(&source.url(), 6 * WITHIN)
+        .map_err(|e| format!("The list of its versions can't be read from GitHub: {e}"))?;
+    let m: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|_| "GitHub gave something else than the list of its versions.".to_string())?;
+    read().insert(source.clone(), (Instant::now(), m.clone()));
+    Ok(m)
 }
 
 fn look(

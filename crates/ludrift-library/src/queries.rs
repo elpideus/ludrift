@@ -219,6 +219,7 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
                     playtime_minutes: r.get::<_, i64>(6)?.max(0) as u64,
                     last_played: r.get(7)?,
                     update: r.get(12)?,
+                    cared_for: false,
                 },
                 art: Art {
                     cover: r.get(8)?,

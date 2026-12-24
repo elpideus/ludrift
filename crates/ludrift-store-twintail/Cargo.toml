@@ -8,9 +8,12 @@ license.workspace = true
 [dependencies]
 ludrift-core.workspace = true
 ludrift-runtimes.workspace = true
+ludrift-sophon.workspace = true
 rusqlite.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+ludrift-sophon = { workspace = true, features = ["fake"] }
 tempfile.workspace = true

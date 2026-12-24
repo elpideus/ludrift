@@ -7,6 +7,7 @@
 use crate::controls::{self, Off as _};
 use crate::data;
 use crate::fade;
+use crate::help;
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
@@ -83,6 +84,16 @@ pub struct Program {
     pub name: String,
 }
 
+/// A game Ludrift can get itself (`twintail.games`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Offer {
+    pub game: String,
+    pub name: String,
+    /// Its id in the library, once it's there.
+    pub library: Option<String>,
+}
+
 /// How an install ended (`installer.run`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -141,6 +152,8 @@ pub struct AddGame {
     /// The ids of the parts that are on.
     on: BTreeSet<String>,
     own_window: bool,
+    /// The games that need no file: Ludrift gets them.
+    offers: Vec<Offer>,
     error: Option<String>,
     busy: bool,
     _subs: [Subscription; 2],
@@ -189,8 +202,15 @@ impl AddGame {
                     .collect();
             },
         );
-        if let Some(file) = file {
-            dialog.look(file, window, cx);
+        match file {
+            Some(file) => dialog.look(file, window, cx),
+            None => dialog.ask(
+                "twintail.games",
+                Value::Null,
+                window,
+                cx,
+                |this, r: Result<Vec<Offer>, String>, _, _| this.offers = r.unwrap_or_default(),
+            ),
         }
         dialog
     }
@@ -277,6 +297,7 @@ impl AddGame {
             language: None,
             on: BTreeSet::new(),
             own_window: false,
+            offers: Vec::new(),
             error: None,
             busy: false,
             _subs: subs,
@@ -495,6 +516,61 @@ impl AddGame {
         );
     }
 
+    /// Puts one of the games Ludrift can get in the library; its page has the Install button.
+    fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.error = None;
+        if let Some(id) = offer.library {
+            return self.show(id, window, cx);
+        }
+        #[derive(Deserialize)]
+        struct There {
+            id: String,
+        }
+        self.ask(
+            "twintail.add",
+            json!({ "game": offer.game }),
+            window,
+            cx,
+            |this, r: Result<There, String>, window, cx| match r {
+                Ok(there) => this.ask(
+                    "library.refresh",
+                    json!({ "store": "twintail" }),
+                    window,
+                    cx,
+                    |this, r: Result<Value, String>, window, cx| match r {
+                        Ok(_) => this.show(there.id, window, cx),
+                        Err(e) => this.failed(e),
+                    },
+                ),
+                Err(e) => this.failed(e),
+            },
+        );
+    }
+
+    fn failed(&mut self, why: String) {
+        self.busy = false;
+        self.error = Some(why);
+    }
+
+    /// Shows a game of the library by its id in Twintail's store.
+    fn show(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Game {
+            id: i64,
+        }
+        self.ask(
+            "game.info",
+            json!({ "game": format!("twintail:{id}") }),
+            window,
+            cx,
+            |this, r: Result<Game, String>, _, cx| match r {
+                Ok(g) => this.finish(g.id, cx),
+                Err(e) => this.failed(e),
+            },
+        );
+    }
+
     fn finish(&mut self, game: i64, cx: &mut Context<Self>) {
         cx.emit(Added(game));
         cx.emit(DismissEvent);
@@ -527,7 +603,7 @@ impl AddGame {
 
     /// Where a file is dropped, or chosen.
     fn choose(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
+        let mut body = vec![
             div()
                 .id("add-game-drop")
                 .flex()
@@ -566,7 +642,35 @@ impl AddGame {
                 )
                 .into_any_element(),
             dim(t("add-game-kinds")),
-        ]
+        ];
+        body.extend(self.offered(cx));
+        body
+    }
+
+    /// The games that need no file.
+    fn offered(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows: Vec<_> = (self.offers.iter().enumerate())
+            .map(|(n, o)| {
+                let (offer, there) = (o.clone(), o.library.is_some());
+                let label = match there {
+                    true => t("add-game-show"),
+                    false => t("add-game-add"),
+                };
+                help::row(
+                    help::Label::new(format!("add-game-offer-{n}"), o.name.clone()),
+                    controls::button(("add-game-offer", n))
+                        .map(|b| if there { b.ghost() } else { b.outline() })
+                        .small()
+                        .label(label)
+                        .off(self.busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.take_offer(offer.clone(), window, cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .collect();
+        (!rows.is_empty()).then(|| help::group(t("add-game-offers"), help::rows().children(rows)))
     }
 
     /// The name, and what it runs with.

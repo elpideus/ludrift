@@ -22,6 +22,7 @@ pub enum Cmd {
     GameSettings(&'static str),
     /// Add your own game.
     AddGame,
+    Redeem,
     /// A page or a panel of the rail.
     Open(RailItem),
     /// Ludrift's settings, at one of their tabs.
@@ -163,6 +164,9 @@ pub fn entries(library: &Library) -> Entries {
     let mut add = entry(Cmd::AddGame, t("palette-add-game"), IconName::Plus);
     add.keywords = keywords(t("palette-add-game-keywords"));
     commands.push(add);
+    let mut redeem = entry(Cmd::Redeem, t("redeem-title"), Lucide::KeyRound);
+    redeem.keywords = keywords(t("palette-redeem-keywords"));
+    commands.push(redeem);
     let mut refresh = entry(Cmd::Refresh, t("palette-refresh"), IconName::RefreshCw);
     refresh.keywords = keywords(t("palette-refresh-keywords"));
     refresh.key = Some(Box::new(keys::Reload));

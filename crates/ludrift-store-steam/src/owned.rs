@@ -7,6 +7,8 @@
 //! `SteamStore::games` adds from it what the files don't tell. A game without pictures in Steam's
 //! cache gets the store's.
 //!
+//! The same run can do something first that brings a game ([`after`]: a code is redeemed).
+//!
 //! One asks at a time ([`going_on`]), and gives way to a Steam game that starts; what else needs that
 //! Steam waits for it ([`free`]).
 
@@ -25,6 +27,9 @@ const ANSWERS: Duration = Duration::from_secs(90);
 /// Steam's list is whole once nothing has changed in it for this long: it fetches what it doesn't
 /// know of a new game a moment after it connects.
 const QUIET: Duration = Duration::from_secs(6);
+/// After something brought a game, the list isn't taken for whole any sooner: its licence comes to
+/// Steam first, then what it is.
+const SETTLES: Duration = Duration::from_secs(12);
 /// Apps asked for in one request.
 const BATCH: usize = 100;
 
@@ -124,12 +129,16 @@ fn wait_free(file: &Path) {
     }
 }
 
+/// The account signed in to Ludrift's Steam.
+fn account(steam: &Instance) -> Result<u32, String> {
+    let account = steam.account().filter(|_| steam.installed());
+    account.ok_or_else(|| "Steam sign-in needed.".into())
+}
+
 /// Asks Ludrift's Steam which games the account has now, and keeps the answer. What Steam has to say
 /// meanwhile (a gift, a friend's message) goes to `emit` as Ludrift's.
 pub(crate) fn ask(steam: &Instance, emit: &dyn Fn(Event)) -> Result<(), String> {
-    let Some(account) = steam.account().filter(|_| steam.installed()) else {
-        return Err("Steam sign-in needed.".into());
-    };
+    let account = account(steam)?;
     std::fs::create_dir_all(dirs::runtime()).map_err(|e| e.to_string())?;
     let began = SystemTime::now();
     let _alone = loop {
@@ -143,31 +152,73 @@ pub(crate) fn ask(steam: &Instance, emit: &dyn Fn(Event)) -> Result<(), String> 
             return Ok(());
         }
     };
+    let ((), list) = visit(steam, emit, Duration::ZERO, |_| Ok(()))?;
+    keep(steam, account, list?)
+}
+
+/// Does `first` in Ludrift's Steam, which brings the account a game, then asks which games it has
+/// and keeps the answer. That one couldn't be had is no error: `first` was done, and the next reload
+/// asks again.
+pub(crate) fn after<T>(
+    steam: &Instance,
+    emit: &dyn Fn(Event),
+    first: impl FnOnce(&private_net::Private) -> Result<T, String>,
+) -> Result<T, String> {
+    let account = account(steam)?;
+    std::fs::create_dir_all(dirs::runtime()).map_err(|e| e.to_string())?;
+    let _alone = files::lock(&turn_file(), &|| false)?;
+    let (done, list) = visit(steam, emit, SETTLES, first)?;
+    if let Err(e) = list.and_then(|list| keep(steam, account, list)) {
+        eprintln!("ludrift: Steam's games weren't read after it: {e}");
+    }
+    Ok(done)
+}
+
+/// The account's games, by their app ids and names.
+type List = Vec<(u64, String)>;
+
+/// Runs Ludrift's Steam out of sight: `first`, then the list of the account's games once it's whole
+/// (not sooner than `least`). `first` failed: that's all.
+fn visit<T>(
+    steam: &Instance,
+    emit: &dyn Fn(Event),
+    least: Duration,
+    first: impl FnOnce(&private_net::Private) -> Result<T, String>,
+) -> Result<(T, Result<List, String>), String> {
     // a game that starts needs that Steam: it has it a few seconds later. It says so before it looks
     // whether Steam is asked, and here it's the other way round, so one of the two always gives way
     let plays = || playing::sessions().iter().any(|s| s.store == "steam");
-    let has_steam = files::lock(&steam_file(), &|| false)?;
+    let _has_steam = files::lock(&steam_file(), &|| false)?;
     if let Some(busy) = steam.busy() {
         return Err(busy.to_string());
     }
     if plays() {
         return Err(GAME_FIRST.into());
     }
-    let mut list = with_hidden(
+    let game_first = |e: String| match plays() {
+        true => GAME_FIRST.to_string(),
+        false => e,
+    };
+    with_hidden(
         steam,
         |_| Ok(()),
         &plays,
         |_, private| {
-            let list = listed(private, &plays);
+            // what it says itself is said, whatever starts meanwhile
+            let done = match first(private) {
+                Ok(done) => done,
+                Err(e) => return Ok(Err(e)),
+            };
+            let list = listed(private, least, &plays).map_err(game_first);
             forward_notifications(private, None, emit);
-            list
+            Ok(Ok((done, list)))
         },
     )
-    .map_err(|e| match plays() {
-        true => GAME_FIRST.to_string(),
-        false => e,
-    })?;
-    drop(has_steam);
+    .map_err(game_first)?
+}
+
+/// Keeps the list, with the store's pictures for the games Steam has none of.
+fn keep(steam: &Instance, account: u32, mut list: List) -> Result<(), String> {
     // Steam has written what it learned of new games by now
     let nameless: Vec<u64> = list
         .iter()
@@ -205,10 +256,11 @@ pub(crate) fn ask(steam: &Instance, emit: &dyn Fn(Event)) -> Result<(), String> 
 /// The list Steam's interface has, once it's whole.
 fn listed(
     private: &private_net::Private,
+    least: Duration,
     stop: &dyn Fn() -> bool,
-) -> Result<Vec<(u64, String)>, String> {
+) -> Result<List, String> {
     let started = Instant::now();
-    let mut last: Option<Vec<(u64, String)>> = None;
+    let mut last: Option<List> = None;
     let mut since = Instant::now();
     loop {
         if stop() {
@@ -223,7 +275,10 @@ fn listed(
             since = Instant::now();
         }
         match last.take() {
-            Some(list) if since.elapsed() >= QUIET || started.elapsed() > ANSWERS => {
+            Some(list)
+                if (since.elapsed() >= QUIET && started.elapsed() >= least)
+                    || started.elapsed() > ANSWERS =>
+            {
                 return Ok(list);
             }
             None if started.elapsed() > ANSWERS => {
@@ -238,13 +293,13 @@ fn listed(
 }
 
 /// The bridge's answer: `null` until Steam is connected and knows the account's games.
-fn answer(text: &str) -> Result<Option<Vec<(u64, String)>>, String> {
+fn answer(text: &str) -> Result<Option<List>, String> {
     serde_json::from_str(text).map_err(|_| "Steam changed: its list of games can't be read.".into())
 }
 
 /// The list as it's kept, each game with the pictures found for it before. One Steam has no name
 /// for is left out: it isn't in its library either.
-fn with_pictures(list: Vec<(u64, String)>, before: &Owned) -> Vec<Game> {
+fn with_pictures(list: List, before: &Owned) -> Vec<Game> {
     let known: HashMap<u64, &Game> = before.games.iter().map(|g| (g.id, g)).collect();
     list.into_iter()
         .filter(|(_, name)| !name.trim().is_empty())

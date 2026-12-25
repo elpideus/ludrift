@@ -1402,6 +1402,19 @@ impl StorePage {
             .child(help::hover(title, t("store-home-tip")))
             .child(div().flex_1())
             .child(
+                controls::button("store-redeem")
+                    .ghost()
+                    .small()
+                    .icon(Lucide::KeyRound)
+                    .label(t("redeem-title"))
+                    .tooltip(t("redeem-tip"))
+                    .on_click(|_, window, cx| {
+                        if let Some(shell) = crate::goto::shell(cx) {
+                            shell.update(cx, |s, cx| s.redeem(window, cx)).ok();
+                        }
+                    }),
+            )
+            .child(
                 div()
                     .w(px(380.))
                     // Escape empties the box first, then does what it does elsewhere

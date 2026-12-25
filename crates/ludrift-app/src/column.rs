@@ -271,12 +271,19 @@ pub fn area_menu(
                 ),
             );
         }
-        let there = shell.clone();
+        let (there, codes) = (shell.clone(), shell.clone());
         menu = menu
             .item(
                 menu_item(IconName::Plus, t("pages-add-game"), false).on_click(
                     move |_, window, cx| {
                         there.update(cx, |s, cx| s.add_game(None, window, cx)).ok();
+                    },
+                ),
+            )
+            .item(
+                menu_item(Lucide::KeyRound, t("redeem-title"), false).on_click(
+                    move |_, window, cx| {
+                        codes.update(cx, |s, cx| s.redeem(window, cx)).ok();
                     },
                 ),
             )

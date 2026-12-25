@@ -231,6 +231,8 @@ pub struct Shell {
     /// The dialog over everything, while one of these is open: adding a download, a game's
     /// installers.
     dialog: Option<(gpui_kit::AnyView, Subscription)>,
+    /// The dialog that redeems a code, kept when it's closed while a store is asked.
+    redeem: Option<Entity<crate::redeem::Redeem>>,
     /// The first-start setup: wanted (setup isn't done), and its view once shown.
     setup_wanted: bool,
     setup: Option<(Entity<Setup>, Subscription)>,
@@ -441,6 +443,7 @@ impl Shell {
             jobs,
             links,
             dialog: None,
+            redeem: None,
             setup_wanted: false,
             setup: None,
             setup_skipped: false,
@@ -729,6 +732,50 @@ impl Shell {
         self.show_dialog(dialog, cx);
     }
 
+    /// The dialog that redeems a code for a game: the one a store is still answering, if any.
+    pub fn redeem(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::redeem::{Answered, Redeem, ReloadGames, ShowGame};
+        if let Some(asking) = self.redeem.clone().filter(|r| r.read(cx).asking()) {
+            return self.show_dialog(asking, cx);
+        }
+        let engine = self.library.read(cx).engine().clone();
+        let dialog = cx.new(|cx| Redeem::new(engine, window, cx));
+        cx.subscribe(&dialog, |this, _, show: &ShowGame, cx| {
+            this.page = Page::Library;
+            this.panel = None;
+            this.library.update(cx, |l, cx| {
+                l.select(show.0, cx);
+                l.reload(false, cx);
+            });
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&dialog, |this, _, _: &ReloadGames, cx| {
+            this.library.update(cx, |l, cx| l.ask_again(cx))
+        })
+        .detach();
+        // closed meanwhile: a notification says it
+        cx.subscribe(&dialog, |this, dialog, said: &Answered, cx| {
+            let shown = |(d, _): &(gpui_kit::AnyView, _)| d.entity_id() == dialog.entity_id();
+            if !this.dialog.as_ref().is_some_and(shown) {
+                let note = said.0.clone();
+                this.notices.update(cx, |n, cx| n.say(note, cx));
+            }
+        })
+        .detach();
+        self.redeem = Some(dialog.clone());
+        self.show_dialog(dialog, cx);
+    }
+
+    /// The same dialog at one of its steps (for pictures of it).
+    #[doc(hidden)]
+    pub fn redeem_at(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.redeem(window, cx);
+        if let Some(dialog) = &self.redeem {
+            dialog.update(cx, |d, cx| d.rehearse(step, window, cx));
+        }
+    }
+
     /// The dialog that adds your own game; `file`: the one dropped on the window.
     pub fn add_game(
         &mut self,
@@ -858,6 +905,7 @@ impl Shell {
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
             Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
             Cmd::AddGame => self.add_game(None, window, cx),
+            Cmd::Redeem => self.redeem(window, cx),
             Cmd::Open(item) => self.show(item, cx),
             Cmd::SettingsTab(tab) => self.settings_tab(tab, window, cx),
             Cmd::InstalledOnly => self.library.update(cx, |l, cx| {
@@ -1709,7 +1757,17 @@ impl Shell {
                         Icon::new(IconName::Plus),
                         t("palette-add-game"),
                         Box::new(|s, window, cx| s.add_game(None, window, cx)),
+                    ))
+                    .item(with(
+                        Icon::new(Lucide::KeyRound),
+                        t("redeem-title"),
+                        Box::new(|s, window, cx| s.redeem(window, cx)),
                     )),
+                RailItem::Store => menu.item(PopupMenuItem::separator()).item(with(
+                    Icon::new(Lucide::KeyRound),
+                    t("redeem-title"),
+                    Box::new(|s, window, cx| s.redeem(window, cx)),
+                )),
                 RailItem::Downloads if held || going => {
                     let (icon, words, action) = match held {
                         true => (

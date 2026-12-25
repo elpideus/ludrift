@@ -4,6 +4,8 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## Unreleased
 
+- **Redeem a code.** A Steam code gets you its game without leaving Ludrift; GOG's and Epic Games' open their own
+  page with the code filled in. It's on the Store page, in the library's right-click menu and in Ctrl+K.
 - **A reload button in the library** (F5 too) asks every store for new games, and says what came or which store
   couldn't be asked.
 - **"Latest" for every Proton source**, for a game and as the default: it always means that source's newest build.

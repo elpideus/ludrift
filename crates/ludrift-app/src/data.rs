@@ -2437,6 +2437,7 @@ fn waits(action: &str) -> bool {
             | "game.choose-voices"
             | "versions.switch"
             | "library.refresh"
+            | "codes.redeem"
             | "game.move"
             | "game.uninstall"
             // a search for pictures goes on for as long as games lack some

@@ -24,6 +24,15 @@
     What isn't known gives no advice.
   - **Menus, search, filters, sorting** through the window, from shared parts: `menus.rs`, `sift.rs`, `finding.rs`
     (names compared without accents, initials), `game_menu.rs` (one menu for a game wherever it shows).
+- **Redeeming a code** (`codes.stores`, `codes.redeem`; the window's dialog is `redeem.rs`). An AI assistant can
+  never do it. The code's shape picks the store.
+  - **Steam:** Ludrift's Steam starts out of sight and is sent the code with the same message as its own window
+    (`Store.RegisterCDKey`, `ludrift-store-steam/src/codes.rs`), then its list of games is read again. If its
+    Subscriber Agreement changed, the user is asked to accept it first. No answer in time is told as "may have
+    worked". Wallet codes go to Steam's page.
+  - **GOG, Epic Games:** only their own page takes codes (GOG's checks that a person is there), so it opens in the
+    browser with the code in its address.
+  - Checked in the real Steam up to the message itself, without sending it. **Not yet done with a real code.**
 - **Releases and updates** (since 17 Dec 2026; 0.4.1 is of 24 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
@@ -661,7 +670,7 @@
 
 ## Checks
 
-996 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+1015 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. With the graphics card busy, the tests also

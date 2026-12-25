@@ -1574,9 +1574,7 @@ impl Shell {
                     } else {
                         theme::text_dim()
                     })
-                    // one line: a long word is a little smaller instead
                     .whitespace_nowrap()
-                    .when(label.chars().count() > 10, |d| d.text_size(px(10.)))
                     .child(label),
             )
             .children(now.map(|n| {

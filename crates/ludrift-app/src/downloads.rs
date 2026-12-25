@@ -18,7 +18,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px, relative,
+    ParentElement, Render, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -833,12 +833,16 @@ fn installers_shape() -> AnyElement {
 
 // ---- the settings ----
 
+/// How often the clock is looked at while downloads have hours.
+const CLOCK: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The Downloads section of Ludrift's settings.
 pub struct DownloadSettings {
     engine: Arc<Engine>,
     chosen: Option<Chosen>,
-    /// When downloads go on, while the chosen hours hold them.
+    /// When downloads go on, while the chosen hours hold them; and the next look at the clock.
     waits_until: Option<String>,
+    looks: Option<Task<()>>,
     /// They couldn't be read: nothing is to come.
     unread: bool,
     error: Option<String>,
@@ -911,14 +915,15 @@ impl DownloadSettings {
             "downloads.settings",
             Value::Null,
             cx,
-            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
-                Ok(c) => this.take(c),
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, cx| match r {
+                Ok(c) => this.take(c, cx),
                 Err(_) => this.unread = true,
             },
         );
         DownloadSettings {
             engine,
             waits_until: None,
+            looks: None,
             chosen: None,
             unread: false,
             error: None,
@@ -932,22 +937,39 @@ impl DownloadSettings {
             "downloads.set",
             change,
             cx,
-            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
-                Ok(c) => this.take(c),
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, cx| match r {
+                Ok(c) => this.take(c, cx),
                 Err(e) => this.error = Some(e),
             },
         );
     }
 
     /// What's chosen now, and whether the hours hold downloads.
-    fn take(&mut self, chosen: Chosen) {
+    fn take(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
+        self.chosen = Some(chosen);
+        self.look(cx);
+    }
+
+    /// Whether the hours hold downloads now; while they're chosen, the clock is looked at again, for
+    /// they open and close by themselves.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let hours = self.chosen.as_ref().is_some_and(|c| c.hours.is_some());
         self.waits_until = match ludrift_core::waiting::now() {
-            Some(ludrift_core::waiting::Wait::Until(at)) if chosen.hours.is_some() => {
+            Some(ludrift_core::waiting::Wait::Until(at)) if hours => {
                 Some(ludrift_core::waiting::clock(at))
             }
             _ => None,
         };
-        self.chosen = Some(chosen);
+        self.looks = hours.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CLOCK).await;
+                this.update(cx, |this, cx| {
+                    this.look(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
     }
 
     /// `−  16  +`.

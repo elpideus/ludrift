@@ -1,6 +1,5 @@
 # Ludrift's Settings panel: its sections, rows, buttons and tooltips.
 prefs-panel-title = Settings
-prefs-panel-close = Close
 prefs-panel-not-saved = not saved: { $error }
 
 ## Libraries
@@ -88,8 +87,11 @@ prefs-panel-signed-in = Signed in.
 prefs-panel-signed-out = Not signed in.
 prefs-panel-sign-in = Sign in
 prefs-panel-signing-in = Signing in…
-prefs-panel-sign-out = Sign out
+prefs-panel-sign-out = Sign out…
 prefs-panel-signing-out = Signing out…
+prefs-panel-sign-out-title = Sign out of { $store }?
+prefs-panel-sign-out-text = Its games stay on the drive and in your library. Until you sign in again they show as not installed, and can't be played or updated.
+prefs-panel-sign-out-yes = Sign out
 prefs-panel-set-up-launchers = Set up launchers…
 prefs-panel-set-up-launchers-tip = Install, sign in, move games in
 prefs-panel-launchers-help =

@@ -215,7 +215,7 @@ impl SyncSettings {
             .as_ref()
             .and_then(|s| s.folder.as_ref())
             .map(|f| f.display().to_string());
-        let (this, missing) = (cx.entity().downgrade(), self.missing);
+        let (this, missing, busy) = (cx.entity().downgrade(), self.missing, self.busy);
         menus::context(div().id("sync-folder-row").child(row), move |menu, _, _| {
             let chooses = this.clone();
             let mut menu = menu.item(
@@ -224,6 +224,7 @@ impl SyncSettings {
                     t("more-settings-choose"),
                     false,
                 )
+                .disabled(busy)
                 .on_click(move |_, _, cx| {
                     chooses.update(cx, |_, cx| Self::choose(cx)).ok();
                 }),
@@ -246,6 +247,7 @@ impl SyncSettings {
                         t("more-settings-sync-stop-item"),
                         false,
                     )
+                    .disabled(busy)
                     .on_click(move |_, _, cx| {
                         stops
                             .update(cx, |this, cx| this.set(String::new(), cx))
@@ -258,6 +260,10 @@ impl SyncSettings {
 
     /// Syncs through this folder from now on (empty: stops syncing).
     fn set(&mut self, folder: String, cx: &mut Context<Self>) {
+        // the folder picker or a menu may have been open since before
+        if self.busy {
+            return;
+        }
         self.busy = true;
         self.error = None;
         data::call(

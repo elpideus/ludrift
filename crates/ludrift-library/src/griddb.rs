@@ -293,7 +293,7 @@ pub fn clear(conn: &Connection, game: i64, kind: &str) -> Result<()> {
 pub fn unchoose(conn: &Connection, game: i64, kind: &str) -> Result<()> {
     kind_ok(kind)?;
     conn.execute(
-        "DELETE FROM art WHERE game = ?1 AND kind = ?2 AND role = 'hand'",
+        "DELETE FROM art_by_role WHERE game = ?1 AND kind = ?2 AND role = 'hand'",
         params![game, kind],
     )
     .map_err(sql)?;
@@ -332,7 +332,7 @@ pub fn keep(
     source: Option<&str>,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO art (game, kind, role, value, source, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO art_by_role (game, kind, role, value, source, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (game, kind, role) DO UPDATE SET value = excluded.value,
          source = excluded.source, at = excluded.at",
         params![game, kind, role.key(), picture, source, now()],
@@ -367,7 +367,7 @@ pub type Pictures = HashMap<String, Kept>;
 
 /// Each game's pictures picked by hand or found.
 pub fn all(conn: &Connection) -> rusqlite::Result<HashMap<i64, Pictures>> {
-    let mut stmt = conn.prepare("SELECT game, kind, role, value, source, at FROM art")?;
+    let mut stmt = conn.prepare("SELECT game, kind, role, value, source, at FROM art_by_role")?;
     let mut out: HashMap<i64, Pictures> = HashMap::new();
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {

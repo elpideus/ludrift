@@ -1395,7 +1395,15 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
             .iter()
             .any(|s| s.store == "steam" && Some(s.pid) != play_session.as_ref().map(|p| p.pid));
     let asked = Instant::now();
-    while let Some(busy) = steam.busy() {
+    loop {
+        // (or it's only being asked for the account's games, which gives way too, and may not have
+        // started Steam yet)
+        let asking = owned::going_on();
+        let busy = match steam.busy() {
+            Some(busy) => busy,
+            None if asking => instance::Busy::Ludrift,
+            None => break,
+        };
         if stop_asked() {
             phase(Phase::Ending);
             return Ok(Played {
@@ -1403,8 +1411,7 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
                 started_steam: false,
             });
         }
-        // (or it's only being asked for the account's games, which gives way too)
-        let waits = busy == instance::Busy::Ludrift && (gives_way || owned::going_on());
+        let waits = busy == instance::Busy::Ludrift && (gives_way || asking);
         if !waits || asked.elapsed() > Duration::from_secs(120) {
             return Err(busy.to_string());
         }

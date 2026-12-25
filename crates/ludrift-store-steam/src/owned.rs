@@ -28,6 +28,8 @@ const QUIET: Duration = Duration::from_secs(6);
 /// Apps asked for in one request.
 const BATCH: usize = 100;
 
+const GAME_FIRST: &str = "A Steam game started meanwhile: reload again after it.";
+
 /// What the account had when it was last asked.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -84,14 +86,23 @@ pub(crate) fn kept(root: &Path) -> Vec<Game> {
     }
 }
 
-/// Held while Steam is asked.
-fn lock_file() -> PathBuf {
+/// Held by the one that asks, to the end: the list is kept.
+fn turn_file() -> PathBuf {
     dirs::runtime().join("steam-owned.lock")
+}
+
+/// Held while that one has Steam, or is about to start it.
+fn steam_file() -> PathBuf {
+    dirs::runtime().join("steam-asked.lock")
+}
+
+fn held(file: &Path) -> bool {
+    file.exists() && matches!(files::lock(file, &|| true), Ok(None))
 }
 
 /// Whether Steam is being asked now, by this Ludrift or another.
 pub(crate) fn going_on() -> bool {
-    lock_file().exists() && matches!(files::lock(&lock_file(), &|| true), Ok(None))
+    held(&steam_file())
 }
 
 /// Ludrift's Steam closed, for something that needs it so: waits while it's only being asked, and says
@@ -103,8 +114,12 @@ pub(crate) fn free(steam: &Instance) -> Result<(), String> {
 
 /// Waits until Steam has been asked: it takes about half a minute.
 pub(crate) fn wait_over() {
+    wait_free(&steam_file());
+}
+
+fn wait_free(file: &Path) {
     let started = Instant::now();
-    while going_on() && started.elapsed() < Duration::from_secs(180) {
+    while held(file) && started.elapsed() < Duration::from_secs(180) {
         std::thread::sleep(Duration::from_millis(300));
     }
 }
@@ -118,21 +133,26 @@ pub(crate) fn ask(steam: &Instance, emit: &dyn Fn(Event)) -> Result<(), String> 
     std::fs::create_dir_all(dirs::runtime()).map_err(|e| e.to_string())?;
     let began = SystemTime::now();
     let _alone = loop {
-        if let Some(lock) = files::lock(&lock_file(), &|| true)? {
+        if let Some(lock) = files::lock(&turn_file(), &|| true)? {
             break lock;
         }
-        wait_over();
+        wait_free(&turn_file());
         // asked meanwhile: that answer is as new as one of its own
         let answered = std::fs::metadata(file()).and_then(|m| m.modified());
         if answered.is_ok_and(|at| at > began) {
             return Ok(());
         }
     };
+    // a game that starts needs that Steam: it has it a few seconds later. It says so before it looks
+    // whether Steam is asked, and here it's the other way round, so one of the two always gives way
+    let plays = || playing::sessions().iter().any(|s| s.store == "steam");
+    let has_steam = files::lock(&steam_file(), &|| false)?;
     if let Some(busy) = steam.busy() {
         return Err(busy.to_string());
     }
-    // a game that starts needs that Steam: it has it a few seconds later
-    let plays = || playing::sessions().iter().any(|s| s.store == "steam");
+    if plays() {
+        return Err(GAME_FIRST.into());
+    }
     let mut list = with_hidden(
         steam,
         |_| Ok(()),
@@ -144,9 +164,10 @@ pub(crate) fn ask(steam: &Instance, emit: &dyn Fn(Event)) -> Result<(), String> 
         },
     )
     .map_err(|e| match plays() {
-        true => "A Steam game started meanwhile: reload again after it.".to_string(),
+        true => GAME_FIRST.to_string(),
         false => e,
     })?;
+    drop(has_steam);
     // Steam has written what it learned of new games by now
     let nameless: Vec<u64> = list
         .iter()
@@ -280,6 +301,18 @@ fn pictures_in(v: &Value) -> HashMap<u64, Game> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_is_held_until_its_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("steam.lock");
+        assert!(!held(&file));
+        let lock = files::lock(&file, &|| false).unwrap();
+        assert!(held(&file));
+        drop(lock);
+        assert!(!held(&file));
+        wait_free(&file);
+    }
 
     #[test]
     fn steams_answer_is_read() {

@@ -8,7 +8,7 @@
 //! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
 //! - `changes` and `remote_sessions`: what's synced with other computers ([`crate::sync`]).
-//! - `art`: pictures the stores didn't give: picked by hand, SteamGridDB's where it comes first
+//! - `art_by_role`: pictures the stores didn't give: picked by hand, SteamGridDB's where it comes first
 //!   ([`crate::griddb`]), found elsewhere for what the stores lack ([`crate::elsewhere`]).
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
@@ -148,7 +148,8 @@ const MIGRATIONS: &[&str] = &[
     // 11: where a game's logo sits on its page (NULL: as in Settings); and of each picture up to one
     // per `role`, so that one found doesn't go when another is picked: `hand` (no value: none is
     // shown), `first` (SteamGridDB's, before the stores'), `spare` (from `source`, for a picture no
-    // store has; no value: `source` was the last one asked, and nobody had it)
+    // store has; no value: `source` was the last one asked, and nobody had it). `art` stays as it was,
+    // for a Ludrift from before this one that still has the library open, or is gone back to
     "
     ALTER TABLE games ADD COLUMN logo_place TEXT;
     CREATE TABLE art_by_role (
@@ -162,8 +163,6 @@ const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO art_by_role (game, kind, role, value, at)
         SELECT game, kind, CASE WHEN chosen THEN 'hand' ELSE 'first' END, value, at FROM art;
-    DROP TABLE art;
-    ALTER TABLE art_by_role RENAME TO art;
     ",
 ];
 
@@ -353,6 +352,9 @@ mod tests {
         assert_eq!(art[&1]["logo"].first.as_deref(), Some("https://x/l"));
         assert_eq!(art[&1]["logo"].hand, None);
         assert_eq!(art[&2]["icon"].hand, Some(Some("/i.png".into())));
+        // a Ludrift from before still finds its own
+        let theirs = "SELECT count(*) FROM art WHERE value IS NOT NULL AND chosen IN (0, 1)";
+        assert_eq!(conn.query_row(theirs, [], |r| r.get(0)), Ok(3));
         // they still go with their game
         conn.execute("DELETE FROM games WHERE id = 1", []).unwrap();
         assert_eq!(crate::griddb::all(&conn).unwrap().len(), 1);

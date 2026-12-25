@@ -1008,6 +1008,29 @@ mod tests {
         true
     }
 
+    /// Runs a gst-launch-1.0 pipeline to its end. hlssink2 sometimes gets stuck there (about one run in
+    /// thirty, GStreamer 1.28): one that takes over 10 seconds is stopped, and counts as failed.
+    fn launched(pipeline: &str) -> bool {
+        let child = std::process::Command::new("gst-launch-1.0")
+            .arg("-q")
+            .args(pipeline.split_whitespace())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { return false };
+        let mut ended = None;
+        wait(10, || {
+            ended = child.try_wait().ok().flatten();
+            ended.is_some()
+        });
+        if ended.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        ended.is_some_and(|status| status.success())
+    }
+
     /// An HLS stream as Ludrift writes YouTube's (`videos.stream`): a master playlist naming the
     /// picture's playlist and, apart, the sound's. 4 seconds in pieces of 1, H.264 and AAC.
     fn hls_with_sound_apart(dir: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -1045,12 +1068,7 @@ mod tests {
             ),
         ];
         for pipeline in pipelines {
-            let made = std::process::Command::new("gst-launch-1.0")
-                .arg("-q")
-                .args(pipeline.split_whitespace())
-                .output()
-                .is_ok_and(|o| o.status.success());
-            if !made {
+            if !(0..3).any(|_| launched(&pipeline)) {
                 eprintln!("skipped: gst-launch-1.0 couldn't make the stream");
                 return None;
             }

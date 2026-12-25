@@ -51,7 +51,9 @@ Linux text system, so text and colours are exactly what the window shows. They d
 machine without a usable GPU the render tests are skipped with a note instead of failing.
 GitHub draws them with DejaVu Sans, wider than most desktops' fonts: a line can take two there and move
 what's under it. To see that here, run the test's program in `bwrap` with only that font in
-`/usr/share/fonts` (and `~/.config/fontconfig`, `~/.local/share/fonts` empty).
+`/usr/share/fonts` (and `~/.config/fontconfig`, `~/.local/share/fonts` empty). Its machine has no GStreamer plugins
+either, so no video plays there: `GST_PLUGIN_SYSTEM_PATH_1_0` at an empty folder and `GST_REGISTRY_1_0` at a
+new file do the same.
 
 ## The compositor check
 

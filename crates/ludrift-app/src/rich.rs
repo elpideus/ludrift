@@ -432,7 +432,8 @@ mod tests {
             cx.run_until_parked();
             view.read_with(&cx, |v, _| v.started)
         };
-        assert!(started(true, false));
+        // where GStreamer's parts are missing, as on GitHub's machines, none plays
+        assert_eq!(started(true, false), crate::video::supported());
         assert!(!started(false, false));
         // the window moves less: a click plays it
         assert!(!started(true, true));

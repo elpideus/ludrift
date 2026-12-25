@@ -2,6 +2,7 @@
 //! that starts a game. The `ludrift-run` launch wrapper is built on it, and [`module`] makes it a
 //! Ludrift module, so its actions reach the window, the terminal and AI assistants.
 
+pub mod advice;
 pub mod clock;
 pub mod community;
 pub mod config;

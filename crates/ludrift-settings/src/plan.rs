@@ -133,7 +133,7 @@ pub fn words(text: &str) -> Result<Vec<String>, String> {
     shell_words::split(text).map_err(|e| format!("“{text}”: {e}"))
 }
 
-fn is_assignment(w: &str) -> bool {
+pub fn is_assignment(w: &str) -> bool {
     w.split_once('=').is_some_and(|(k, _)| {
         !k.is_empty()
             && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

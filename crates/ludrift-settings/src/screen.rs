@@ -146,7 +146,7 @@ fn hz(thousandths: i32) -> u32 {
     ((thousandths + 500) / 1000).max(0) as u32
 }
 
-fn parse_fake(text: &str) -> Vec<Screen> {
+pub(crate) fn parse_fake(text: &str) -> Vec<Screen> {
     text.split(',')
         .filter_map(|s| {
             let mut parts = s.trim().split('+');

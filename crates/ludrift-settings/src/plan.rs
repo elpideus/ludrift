@@ -490,9 +490,7 @@ pub fn build(
             }
         }
         let mut g = vec!["gamescope".to_string()];
-        let screen = screens
-            .iter()
-            .max_by_key(|s| u64::from(s.width) * u64::from(s.height));
+        let screen = crate::screen::main(screens);
         let out = r.text("gamescope_output");
         let size = if out.is_empty() || out == "native" {
             screen.map(|s| (s.width, s.height))
@@ -804,10 +802,10 @@ mod tests {
         let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let screens = [Screen {
             name: "DP-2".into(),
-            description: String::new(),
             width: 1920,
             height: 1080,
             refresh: 60,
+            ..Default::default()
         }];
         let p = build(
             &schema,
@@ -841,10 +839,10 @@ mod tests {
         let r = crate::resolve::resolve(&schema, &app, &game, None, None);
         let screens = [Screen {
             name: "DP-2".into(),
-            description: String::new(),
             width: 3440,
             height: 1440,
             refresh: 165,
+            ..Default::default()
         }];
         let p = build(
             &schema,

@@ -360,7 +360,7 @@ impl Setup {
             .candidates
             .iter()
             .take(5)
-            .map(|c| format!("{} ({})", c.name, c.launcher))
+            .map(|c| format!("{} ({})", c.name, crate::pages::store_name(&c.launcher)))
             .collect();
         if n > 5 {
             names.push(tf("setup-and-more", &[("count", (n - 5).into())]));
@@ -380,6 +380,7 @@ impl Setup {
                 .child(div().flex_1().min_w_0().text_sm().child(names.join(", ")))
                 .child(
                     controls::button("setup-move-in")
+                        .outline()
                         .small()
                         .label(if busy {
                             t("setup-moving")
@@ -416,6 +417,7 @@ impl Setup {
         state: &str,
         controls: Vec<AnyElement>,
     ) -> AnyElement {
+        let done = state == t("setup-signed-in");
         div()
             .flex()
             .flex_col()
@@ -426,18 +428,29 @@ impl Setup {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(100.)).text_sm().child(name))
+                    .child(launcher_name(name))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
                             .text_sm()
                             .text_color(theme::text_soft())
+                            .when(done, |d| {
+                                d.child(
+                                    Icon::new(IconName::CircleCheck)
+                                        .small()
+                                        .text_color(theme::accent()),
+                                )
+                            })
                             .child(state.to_string()),
                     )
                     .children(controls),
             )
-            .children(self.notes.get(which).map(|n| {
+            // (what's done may be what the state says already)
+            .children(self.notes.get(which).filter(|n| *n != state).map(|n| {
                 div()
                     .pl(px(108.))
                     .text_sm()
@@ -487,6 +500,7 @@ impl Setup {
         let controls = button
             .map(|(label, action, done)| {
                 controls::button("setup-steam")
+                    .outline()
                     .small()
                     .label(if busy { t("setup-working") } else { label })
                     .when(installs, |b| b.tooltip(t("setup-steam-install-tip")))
@@ -522,6 +536,7 @@ impl Setup {
             "gog.sign-in"
         };
         let sign_in = controls::button(SharedString::from(format!("setup-{which}-window")))
+            .outline()
             .small()
             .label(if busy {
                 t("setup-signing-in")
@@ -550,7 +565,7 @@ impl Setup {
                         div()
                             .id(SharedString::from(format!("setup-{which}-paste")))
                             .text_xs()
-                            .text_color(theme::text_dim())
+                            .text_color(theme::text_soft())
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::text()))
                             .child(t("setup-paste-instead"))
@@ -583,6 +598,7 @@ impl Setup {
                     .child(div().flex_1().min_w_0().child(Input::new(code).small()))
                     .child(
                         controls::button(SharedString::from(format!("setup-{which}-sign-in")))
+                            .outline()
                             .small()
                             .label(if busy {
                                 t("setup-working")
@@ -606,6 +622,15 @@ impl Setup {
     }
 }
 
+fn launcher_name(name: &'static str) -> gpui_kit::Div {
+    div()
+        .w(px(100.))
+        .flex_none()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(name)
+}
+
 fn launcher_shape(name: &'static str, paste: bool) -> AnyElement {
     div()
         .flex()
@@ -618,7 +643,7 @@ fn launcher_shape(name: &'static str, paste: bool) -> AnyElement {
                 .items_center()
                 .gap_2()
                 .h(px(24.))
-                .child(div().w(px(100.)).text_sm().child(name))
+                .child(launcher_name(name))
                 .child(
                     div()
                         .flex_1()
@@ -712,17 +737,19 @@ impl Render for Setup {
                             false => d.w_full(),
                         })
                         .child(
-                            Icon::new(if c.ok {
-                                IconName::CircleCheck
-                            } else {
-                                IconName::CircleX
-                            })
-                            .small()
-                            .text_color(if c.ok {
-                                theme::accent()
-                            } else {
-                                theme::warning()
-                            }),
+                            div().flex_none().pt(px(3.)).child(
+                                Icon::new(if c.ok {
+                                    IconName::CircleCheck
+                                } else {
+                                    IconName::CircleX
+                                })
+                                .small()
+                                .text_color(if c.ok {
+                                    theme::accent()
+                                } else {
+                                    theme::warning()
+                                }),
+                            ),
                         )
                         .child(
                             div()
@@ -809,11 +836,7 @@ impl Render for Setup {
                             .py_3()
                             .border_t_1()
                             .border_color(theme::edge())
-                            .children(
-                                self.error
-                                    .clone()
-                                    .map(|e| div().text_sm().text_color(theme::danger()).child(e)),
-                            )
+                            .children(crate::downloads::error_line(self.error.as_ref()))
                             .child(
                                 div()
                                     .flex()

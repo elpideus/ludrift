@@ -1,9 +1,9 @@
 # Settings: Sync (your library on your other computers) and Pictures (SteamGridDB).
 more-settings-sync-title = Sync
 more-settings-sync-about =
-    Shares your library with your other computers: statuses, notes, ratings, favourites, collections, playtime and games' settings.
+    Shares your library with your other computers.
+    Statuses, notes, ratings, favourites, collections, playtime and games' settings go. Game files and saves don't.
     Pick a folder a sync program keeps the same on each (Syncthing, Nextcloud…). Syncs every five minutes while Ludrift runs.
-    Game files and saves aren't copied.
 more-settings-sync-folder = Sync folder
 more-settings-sync-advice = Choose a folder that another computer has too. Without one, nothing is shared.
 more-settings-sync-missing = That folder isn't there now: nothing syncs until it is.
@@ -20,22 +20,30 @@ more-settings-sync-others = { $count ->
 }
 more-settings-pictures-title = Pictures
 more-settings-logo-place = Logo position
-more-settings-logo-place-help = Where a game's logo sits on its page. A game can have a place of its own: right-click its picture there, or see Pictures in its settings.
+more-settings-logo-place-help =
+    Where a game's logo sits on its page.
+    For one game only: right-click its picture there, or Pictures in its settings.
 more-settings-elsewhere = Look elsewhere for missing pictures
-more-settings-elsewhere-help = What none of a game's stores has comes from Steam, when it has the same game, then from SteamGridDB, with your key. The store's own shows again as soon as there is one.
-    Off, only the stores' pictures and the ones you picked show. What was found is kept.
+more-settings-elsewhere-help =
+    Finds the pictures none of a game's stores has.
+    From Steam, when it has the same game, then from SteamGridDB, with your key. The store's own shows again as soon as there is one.
+    Off: only the stores' pictures and the ones you picked. What was found is kept.
 more-settings-elsewhere-left = { $count ->
     [one] One game left to look at.
    *[other] { $count } games left to look at.
 }
 more-settings-elsewhere-key = A SteamGridDB key, which is free, finds more.
 more-settings-key = SteamGridDB key
-more-settings-key-where = Yours, from steamgriddb.com → Preferences → API. Only you can read the file it's kept in.
-more-settings-key-hint = The key
-more-settings-key-save = Keep
-more-settings-key-kept = Kept.
+more-settings-key-where =
+    Lets Ludrift take pictures from steamgriddb.com.
+    Yours is there, under Preferences → API. It's free.
+    Only you can read the file it's kept in.
+more-settings-key-hint = Paste the key
+more-settings-key-save = Save
+more-settings-key-kept = Saved.
 more-settings-key-forget = Forget
-more-settings-first = From SteamGridDB first, the stores' after it:
+more-settings-first = From SteamGridDB first, then from the stores:
+more-settings-first-no-key = With a key, from SteamGridDB first, then from the stores:
 more-settings-covers = Covers
 more-settings-backgrounds = Backgrounds
 more-settings-logos = Logos

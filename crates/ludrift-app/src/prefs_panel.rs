@@ -340,9 +340,15 @@ impl Group {
         self
     }
 
+    /// The (i) that explains its heading.
+    fn info(&self) -> Option<Label> {
+        let id = self.help?;
+        Some(Label::new(format!("group-{id}"), "").help(t(id)))
+    }
+
     /// Its heading over its rows.
     fn show(self) -> AnyElement {
-        let Some(help_id) = self.help else {
+        let Some(info) = self.info() else {
             return help::group(self.title, self.rows);
         };
         div()
@@ -361,7 +367,7 @@ impl Group {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title),
                     )
-                    .child(Label::new(format!("group-{help_id}"), "").help(t(help_id))),
+                    .child(info),
             )
             .child(help::card().child(self.rows))
             .into_any_element()
@@ -855,7 +861,7 @@ impl PrefsPanel {
                 controls::button(SharedString::from(format!("rm-library-{folder}")))
                     .ghost()
                     .small()
-                    .icon(IconName::Delete)
+                    .icon(Icon::new(Lucide::X))
                     .off(kept || self.places_busy)
                     .tooltip(if kept {
                         t("prefs-panel-library-kept")
@@ -901,6 +907,7 @@ impl PrefsPanel {
             vec![fade::swap("library-rows", found, || row_shape(true)).into_any_element()];
         rows.push(help::plain(
             controls::button("add-library")
+                .outline()
                 .small()
                 .icon(IconName::Plus)
                 .label(t("prefs-panel-add-library"))
@@ -945,7 +952,7 @@ impl PrefsPanel {
                 let (this, folder) = (this.clone(), folder.clone());
                 menu.item(PopupMenuItem::separator()).item(
                     menu_item(
-                        Icon::new(IconName::Delete),
+                        Icon::new(Lucide::X),
                         t("prefs-panel-library-remove-item"),
                         true,
                     )
@@ -1161,20 +1168,20 @@ impl PrefsPanel {
         let arriving = |which: &str, row: AnyElement| {
             let id = SharedString::from(format!("store-row-{which}"));
             let row = self.read.contains(which).then_some(row);
-            fade::swap(id, row, || row_shape(true)).into_any_element()
+            fade::swap(id, row, || row_shape(false)).into_any_element()
         };
 
         // Steam: Ludrift's own, out of sight; Open shows its window
         let steam_installed = l.steam.as_ref().is_some_and(|v| v["installed"] == true);
-        let steam = match &l.steam {
-            None => "…".to_string(),
-            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
-            Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
-            Some(_) => t("prefs-panel-signed-in").into(),
-        };
+        let steam_in = l.steam.as_ref().is_some_and(|v| !v["account"].is_null());
+        let steam = l.steam.as_ref().map(|_| match (steam_installed, steam_in) {
+            (false, _) => t("prefs-panel-not-installed"),
+            (true, false) => t("prefs-panel-signed-out"),
+            (true, true) => t("prefs-panel-signed-in"),
+        });
         let row = help::row(
             Label::new("store-steam", "Steam")
-                .detail(steam)
+                .badge(steam, steam_installed && steam_in)
                 .help(t("prefs-panel-steam-help")),
             open_button(
                 "open-steam",
@@ -1201,11 +1208,10 @@ impl PrefsPanel {
             ("gog", &l.gog, GOG_SITE, "prefs-panel-gog-help"),
         ] {
             let on = signed(status);
-            let text = match status {
-                None => "…",
-                Some(_) if on => t("prefs-panel-signed-in"),
-                Some(_) => t("prefs-panel-signed-out"),
-            };
+            let text = status.as_ref().map(|_| match on {
+                true => t("prefs-panel-signed-in"),
+                false => t("prefs-panel-signed-out"),
+            });
             let busy = self.launcher_busy == Some(which);
             let account = status.as_ref().map(|_| {
                 let label = match (on, busy) {
@@ -1215,7 +1221,7 @@ impl PrefsPanel {
                     (false, false) => t("prefs-panel-sign-in"),
                 };
                 controls::button(SharedString::from(format!("account-{which}")))
-                    .ghost()
+                    .outline()
                     .small()
                     .label(label)
                     .off(busy)
@@ -1223,7 +1229,7 @@ impl PrefsPanel {
             });
             let row = help::row(
                 Label::new(format!("store-{which}"), store_name(which))
-                    .detail(text)
+                    .badge(text, on)
                     .help(t(help)),
                 div().flex().gap_1().children(account).child(
                     controls::button(SharedString::from(format!("site-{which}")))
@@ -1250,6 +1256,7 @@ impl PrefsPanel {
 
         rows.push(help::plain(
             controls::button("open-setup")
+                .outline()
                 .small()
                 .label(t("prefs-panel-set-up-launchers"))
                 .tooltip(t("prefs-panel-set-up-launchers-tip"))
@@ -1599,7 +1606,7 @@ impl PrefsPanel {
                 .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.update_action("update.install", cx))),
             _ => controls::button("update-check")
-                .ghost()
+                .outline()
                 .small()
                 .label(t("prefs-panel-updates-check"))
                 .off(busy)
@@ -1670,8 +1677,13 @@ impl PrefsPanel {
                 .text_xs()
                 .text_color(theme::text_dim())
         };
-        let version = (!self.version.is_empty())
-            .then(|| under("about-version-line", self.version.clone()).into_any_element());
+        let version = (!self.version.is_empty()).then(|| {
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(self.version.clone())
+                .into_any_element()
+        });
         let version = fade::swap("about-version-swap", version, || {
             div()
                 .flex()
@@ -1680,16 +1692,10 @@ impl PrefsPanel {
                 .child(fade::bone().w(px(36.)).h(px(11.)).rounded_sm())
                 .into_any_element()
         });
-        let version_row = row_of(
-            vec![
-                name(
-                    "about-version",
-                    t("prefs-panel-version"),
-                    t("prefs-panel-version-help"),
-                ),
-                version.into_any_element(),
-            ],
-            div(),
+        let version_row = help::row(
+            Label::new("about-version", t("prefs-panel-version"))
+                .help(t("prefs-panel-version-help")),
+            version,
         );
         let number = self.version.clone();
         let version_row = menus::context(
@@ -1846,31 +1852,24 @@ impl PrefsPanel {
         if found {
             return said;
         }
-        let nothing = said.is_empty();
-        said.push(
-            div()
-                .pt_6()
+        let clear = controls::button("prefs-search-clear")
+            .outline()
+            .small()
+            .label(t("prefs-search-clear"))
+            .on_click(cx.listener(|this, _, window, cx| this.show_tab(this.tab, window, cx)));
+        said.push(match said.is_empty() {
+            true => crate::downloads_view::empty(
+                Lucide::Search,
+                tf("prefs-no-match", &[("query", self.query.as_str().into())]),
+                t("prefs-no-match-hint"),
+                Some(clear),
+            ),
+            false => div()
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .when(nothing, |d| {
-                    d.child(div().text_sm().text_color(theme::text_soft()).child(tf(
-                        "prefs-no-match",
-                        &[("query", self.query.as_str().into())],
-                    )))
-                })
-                .child(
-                    controls::button("prefs-search-clear")
-                        .ghost()
-                        .small()
-                        .label(t("prefs-search-clear"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.show_tab(this.tab, window, cx)),
-                        ),
-                )
+                .justify_center()
+                .child(clear)
                 .into_any_element(),
-        );
+        });
         said
     }
 
@@ -1990,7 +1989,7 @@ fn updates_shape() -> AnyElement {
 /// A button that opens a store's own window.
 fn open_button(id: &'static str, tip: &'static str, disabled: bool) -> Button {
     controls::button(id)
-        .ghost()
+        .outline()
         .small()
         .icon(Icon::new(gpui_kit::assets::IconName::AppWindow))
         .label(t("prefs-panel-open"))
@@ -2045,13 +2044,8 @@ impl Render for PrefsPanel {
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(e) = self.error.clone() {
             body.push(
-                div()
-                    .p_2()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .text_xs()
-                    .text_color(theme::danger())
-                    .child(e)
+                help::card()
+                    .child(help::rows().children(crate::downloads::error_note(Some(&e))))
                     .into_any_element(),
             );
         }
@@ -2076,8 +2070,8 @@ impl Render for PrefsPanel {
                     .gap_2()
                     .px_1()
                     .cursor_pointer()
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .hover(|s| s.text_color(theme::text()))
                     .child(Icon::new(tab.icon()).size(px(14.)))
                     .child(tab.label())
@@ -2094,13 +2088,26 @@ impl Render for PrefsPanel {
                 body.push(help::flow(groups, shape.body));
             }
         } else {
-            body.push(help::title(self.tab.label()));
+            // a tab with one group of its own name says it once
+            let named = shown.len() == 1 && shown[0].title.as_ref() == self.tab.label();
+            let info = shown.first().filter(|_| named).and_then(Group::info);
+            body.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(help::title(self.tab.label()))
+                    .children(info)
+                    .into_any_element(),
+            );
             let groups: Vec<(usize, AnyElement)> = shown
                 .into_iter()
                 .map(|g| {
                     let lit = self.lit.as_ref() == Some(&g.title);
                     let length = g.length;
-                    let group = g.show();
+                    let group = match named {
+                        true => help::card().child(g.rows).into_any_element(),
+                        false => g.show(),
+                    };
                     let group = match lit {
                         true => div()
                             .rounded_xl()

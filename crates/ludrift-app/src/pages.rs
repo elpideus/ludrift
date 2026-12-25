@@ -4175,7 +4175,7 @@ pub(crate) fn prices_card(
 }
 
 /// A store's id as people say it.
-fn store_name(id: &str) -> String {
+pub(crate) fn store_name(id: &str) -> String {
     match id {
         "steam" => "Steam".into(),
         "epic" => "Epic Games".into(),

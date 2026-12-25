@@ -569,10 +569,16 @@ fn builds_named(games: &[config::GameConfig]) -> std::collections::BTreeMap<Stri
 /// builds their variables, commands and scripts point to. An error: some of it can't be read, so
 /// nobody can say what's needed.
 fn builds_needed(paths: &Paths) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
-    if let Err(e) = std::fs::read_dir(paths.games())
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(format!("{}: {e}", paths.games().display()));
+    let (folder, file) = (paths.games(), paths.app_file());
+    let read = [
+        (&folder, std::fs::read_dir(&folder).err()),
+        (&file, std::fs::metadata(&file).err()),
+    ];
+    for (path, failed) in read {
+        // (on a drive that isn't mounted now, they may name any build)
+        if let Some(e) = failed.filter(|_| !ludrift_core::files::absent(path)) {
+            return Err(format!("{}: {e}", path.display()));
+        }
     }
     let (games, problems) = config::all_games(paths);
     if let Some(problem) = problems.into_iter().next() {
@@ -1146,6 +1152,16 @@ mod tests {
         assert!(needed().is_ok());
         write("c/games", "not a folder");
         assert!(needed().is_err());
+        std::fs::remove_file(d.path().join("c/games")).unwrap();
+        // on a drive that isn't mounted: the games' settings, then the defaults
+        for file in ["games", "settings.toml"] {
+            let (at, drive) = (d.path().join("c").join(file), d.path().join("drive"));
+            let _ = std::fs::remove_file(&at);
+            std::os::unix::fs::symlink(drive.join(file), &at).unwrap();
+            assert!(needed().is_err(), "{file}");
+            std::fs::remove_file(&at).unwrap();
+            assert!(needed().is_ok(), "{file}");
+        }
     }
 
     #[test]

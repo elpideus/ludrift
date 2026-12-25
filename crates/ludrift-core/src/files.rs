@@ -20,6 +20,20 @@ pub fn space(folder: &Path) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether there's plainly nothing at a path. A link to something that isn't there now (a drive that
+/// isn't mounted), at the path or on the way to it, says nothing of what it leads to.
+pub fn absent(path: &Path) -> bool {
+    for at in path.ancestors() {
+        match at.symlink_metadata() {
+            // the closest thing there is: a folder without the rest of the path
+            Ok(_) => return at != path && at.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// The file system a folder is on (`btrfs`, `ntfs3`), from the mounts.
 pub fn filesystem(folder: &Path) -> Option<String> {
     filesystem_in(&fs::read_to_string("/proc/self/mounts").ok()?, folder)
@@ -510,6 +524,25 @@ mod tests {
             let deep = fs::Permissions::from_mode(0o700);
             fs::set_permissions(p.join("data/deep"), deep).unwrap();
         }
+    }
+
+    #[test]
+    fn whats_behind_a_dead_link_isnt_absent() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |p: &str| d.path().join(p);
+        assert!(absent(&at("games")) && absent(&at("no/games")));
+        fs::create_dir(at("here")).unwrap();
+        assert!(!absent(&at("here")));
+        assert!(absent(&at("here/games")));
+        // a drive that isn't mounted
+        std::os::unix::fs::symlink(at("drive/games"), at("games")).unwrap();
+        assert!(!absent(&at("games")) && !absent(&at("games/a.toml")));
+        // mounted, without the file
+        fs::create_dir_all(at("drive/games")).unwrap();
+        assert!(absent(&at("games/a.toml")));
+        // a file where a folder should be
+        fs::write(at("file"), b"").unwrap();
+        assert!(!absent(&at("file/a.toml")));
     }
 
     #[test]

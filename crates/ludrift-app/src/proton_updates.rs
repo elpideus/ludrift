@@ -1,7 +1,7 @@
 //! Auto-update for Proton builds, as the window program does it: a look a few minutes after the
 //! start, then a few times a day (`runtimes.update-kept`, which gives way to games and waits as
-//! downloads do). Builds that came or went get one notification; what failed is tried again before
-//! long, without a word.
+//! downloads do). Builds that came or went get one notification, and so does a new one that can't be
+//! installed; one that couldn't be downloaded is tried again before long, without a word.
 //!
 //! Views that show builds follow [`changes`]: builds come and go by themselves.
 
@@ -45,6 +45,14 @@ struct Look {
     /// Something waits, or failed.
     again: bool,
     problems: Vec<String>,
+    /// New builds that can't be installed, each told in one look only.
+    failed: Vec<Failed>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Failed {
+    name: String,
+    why: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,7 +105,7 @@ pub fn start(engine: &Arc<Engine>, notices: Entity<Notices>, cx: &mut App) {
             std::thread::spawn(move || tell.send(look(&engine)));
             let look = told.await.unwrap_or_default();
             due = Instant::now() + if look.again { AGAIN } else { EVERY };
-            if let Some(note) = note(&look) {
+            for note in notes(&look) {
                 cx.update(|cx| notices.update(cx, |list, cx| list.push(note, cx)));
             }
         }
@@ -121,8 +129,9 @@ fn look(engine: &Engine) -> Look {
     look
 }
 
-/// "GE-Proton11-19 installed. GE-Proton11-18 removed."; nothing when nothing changed.
-fn note(look: &Look) -> Option<Notification> {
+/// "GE-Proton11-19 installed. GE-Proton11-18 removed.", then each build that can't be installed, with
+/// its cause; nothing when nothing changed.
+fn notes(look: &Look) -> Vec<Notification> {
     let said = |id: &str, name: &str| tf(id, &[("name", name.into())]);
     let mut lines = Vec::new();
     for u in &look.updated {
@@ -133,11 +142,20 @@ fn note(look: &Look) -> Option<Notification> {
             lines.push(said("proton-updates-removed", &u.removed.join(", ")));
         }
     }
-    (!lines.is_empty()).then(|| Notification {
+    let failed = look.failed.iter().map(|f| {
+        let said = [
+            ("name", f.name.as_str().into()),
+            ("why", f.why.as_str().into()),
+        ];
+        tf("proton-updates-failed", &said)
+    });
+    let changed = (!lines.is_empty()).then(|| lines.join(" "));
+    let note = |body| Notification {
         title: t("proton-updates-title").into(),
-        body: lines.join(" "),
+        body,
         ..Default::default()
-    })
+    };
+    changed.into_iter().chain(failed).map(note).collect()
 }
 
 #[cfg(test)]
@@ -147,11 +165,16 @@ mod tests {
 
     #[test]
     fn a_look_says_what_changed_and_nothing_else() {
-        let look = |updated: Value| -> Look {
-            serde_json::from_value(json!({ "updated": updated, "again": false, "problems": [] }))
-                .unwrap()
+        let look = |updated: Value, failed: Value| -> Vec<Notification> {
+            let look =
+                json!({ "updated": updated, "again": false, "problems": [], "failed": failed });
+            notes(&serde_json::from_value(look).unwrap())
         };
-        let said = |updated: Value| note(&look(updated)).map(|n| n.body);
+        let said = |updated: Value| {
+            let mut notes = look(updated, json!([]));
+            assert!(notes.len() < 2);
+            notes.pop().map(|n| n.body)
+        };
         assert_eq!(said(json!([])), None);
         let build = |fetched: bool, removed: Value| {
             json!({ "source": "ge-proton", "name": "GE-Proton11-19", "fetched": fetched,
@@ -170,6 +193,20 @@ mod tests {
             )]))
             .unwrap(),
             "GE-Proton11-17, GE-Proton11-18 removed."
+        );
+        // one that can't be installed is told apart, with its cause
+        let why = "Not enough room: it needs 3.2 GB, 1.2 GB are free.";
+        let told = look(
+            json!([build(true, json!([]))]),
+            json!([{ "name": "proton-EM-10.0-30", "why": why }]),
+        );
+        let told: Vec<&str> = told.iter().map(|n| n.body.as_str()).collect();
+        assert_eq!(
+            told,
+            [
+                "GE-Proton11-19 installed.",
+                "proton-EM-10.0-30 isn't installed. Not enough room: it needs 3.2 GB, 1.2 GB are free."
+            ]
         );
     }
 }

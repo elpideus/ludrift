@@ -5,26 +5,35 @@
 //!
 //! The new build is whole before an old one goes, and [`Rules::keeps`] alone says which may go. When
 //! something can't be told (what games name, whether a process uses a build), nothing goes. What
-//! stays is looked at again later, and goes once nothing needs it.
+//! stays is looked at again later, and goes once nothing needs it. A build Ludrift didn't get itself
+//! is the user's: it always stays.
+//!
+//! A release that can't be installed here isn't downloaded over and over: it's left alone for a day,
+//! and told once.
 
 use crate::{
-    FROM, OneAtATime, Release, Runtime, SOURCES, Source, age, arrived, available, base, builds_by,
-    ended, fetch, folder_of, games_of, install_release, installed, installed_folder, kind_of,
-    latest, ludrift_steam_root, noted, one_at_a_time, progress, remove_unless, runtimes_dir, share,
-    unpack,
+    FROM, Missed, OneAtATime, Release, Runtime, SOURCES, Source, age, arrived, available, base,
+    builds_by, complete, ended, fetch, folder_of, games_of, install_release, installed,
+    installed_folder, kind_of, latest, ludrift_steam_root, noted, one_at_a_time, progress,
+    remove_unless, runtimes_dir, share, unpack, whole_archive,
 };
 use ludrift_core::prefs::Prefs;
-use ludrift_core::{Context, Event, STOPPED, dirs, files, playing, waiting};
+use ludrift_core::{Context, Event, STOPPED, beside, dirs, files, playing, waiting};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A build that came less than this ago isn't taken away by itself: the user may have fetched it to
 /// set a game to it.
 const NEW_FOR: Duration = Duration::from_secs(24 * 3600);
 /// A build given to something that's about to start stays this long: its process isn't there yet.
 const GIVEN_FOR: Duration = Duration::from_secs(5 * 60);
+/// A release that was downloaded and couldn't be installed isn't downloaded again by itself for this
+/// long.
+const LEFT_ALONE: u64 = 24 * 3600;
+/// Room that stays free on the drive when a build comes by itself.
+const SPARE: u64 = 1 << 30;
 
 /// What updating a source did.
 #[derive(Debug, Serialize)]
@@ -129,15 +138,14 @@ fn whole(r: &Runtime) -> bool {
     kind_of(&r.path) == Some(r.kind) && r.path.join(FROM).is_file()
 }
 
-/// The builds of `newest`'s source it takes the place of. By itself, only what Ludrift brought from
-/// there, and what came out before it.
-fn older_than<'a>(all: &'a [Runtime], newest: &Runtime, by_itself: bool) -> Vec<&'a Runtime> {
+/// The builds of `newest`'s source it takes the place of: those that came out before it, and only
+/// what Ludrift got from there, as it noted in them. One without that note (the user put it there, or
+/// a Ludrift from before the first release did) is the user's.
+fn older_than<'a>(all: &'a [Runtime], newest: &Runtime) -> Vec<&'a Runtime> {
     all.iter()
         .filter(|r| r.source == "ludrift" && r.removable)
         .filter(|r| r.from.is_some() && r.from == newest.from && r.path != newest.path)
-        .filter(|r| {
-            !by_itself || (noted(&r.path, 0).as_deref() == r.from && latest::older(r, newest))
-        })
+        .filter(|r| noted(&r.path, 0).as_deref() == r.from && latest::older(r, newest))
         .collect()
 }
 
@@ -221,8 +229,17 @@ fn names_no_default(file: &Path) -> bool {
             l.split_once('=')
                 .is_some_and(|(key, _)| key.trim().trim_matches(['"', '\'']) == "runtime")
         }),
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Err(_) => files::absent(file),
     }
+}
+
+/// The folders a build is known by: its own, and as one of Ludrift's Steam's tools.
+fn places_of(build: &Runtime) -> Vec<PathBuf> {
+    let tool = ludrift_steam_root()
+        .join("compatibilitytools.d")
+        .join(folder_of(&build.path));
+    let real = std::fs::canonicalize(&build.path).ok();
+    [build.path.clone(), tool].into_iter().chain(real).collect()
 }
 
 /// Removes those of `older` that nothing needs, now that `newest` is here.
@@ -242,9 +259,8 @@ fn clear_now(cx: &Context, newest: &Runtime, older: &[&Runtime], by_itself: bool
         if turn.is_none() {
             return Some(Why::Preparing);
         }
-        let mut places = vec![r.path.clone(), tools.join(folder_of(&r.path))];
-        places.extend(std::fs::canonicalize(&r.path));
-        (playing::anyone() || given_lately(&r.path) || running(&places)).then_some(Why::Running)
+        (playing::anyone() || given_lately(&r.path) || running(&places_of(r)))
+            .then_some(Why::Running)
     };
     let rules = Rules {
         named: &|| {
@@ -302,7 +318,7 @@ pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
     };
     let all = here();
     let newest = at(&all, &path)?;
-    let older = older_than(&all, &newest, false);
+    let older = older_than(&all, &newest);
     let mut prefs = Prefs::load();
     let default_moved = prefs
         .runtime
@@ -337,6 +353,16 @@ pub struct Look {
     pub again: bool,
     /// What failed.
     pub problems: Vec<String>,
+    /// New builds that can't be installed on this PC. Each is told in one look only.
+    pub failed: Vec<Failed>,
+}
+
+/// A new build that can't be installed.
+#[derive(Debug, Serialize)]
+pub struct Failed {
+    pub name: String,
+    /// The cause, as a sentence.
+    pub why: String,
 }
 
 /// Whether work nobody waits for has to wait: a game plays or starts, or downloads wait.
@@ -369,9 +395,10 @@ pub fn update_kept(cx: &Context) -> Result<Look, String> {
             break;
         }
         match update_one(cx, src) {
-            Ok(One { done, again }) => {
-                look.again |= again;
-                look.updated.extend(done);
+            Ok(one) => {
+                look.again |= one.again;
+                look.updated.extend(one.done);
+                look.failed.extend(one.failed);
             }
             Err(e) => {
                 look.again = true;
@@ -391,6 +418,8 @@ struct One {
     done: Option<Updated>,
     /// An older build stays for a moment only.
     again: bool,
+    /// Its new build can't be installed, which wasn't told yet.
+    failed: Option<Failed>,
 }
 
 fn update_one(cx: &Context, src: &'static Source) -> Result<One, String> {
@@ -415,11 +444,29 @@ fn update_one(cx: &Context, src: &'static Source) -> Result<One, String> {
     let fetched = there.is_none();
     let (path, _one) = match there {
         Some(path) => (path, one_at_a_time()?),
-        None => bring(cx, &release)?,
+        None if state.left_alone(src.id, &release.name, now_secs()) => return Ok(One::default()),
+        None => {
+            // nothing is downloaded where there's no room: that's looked at each time
+            let room = room_for(&release, now).map_err(|why| (Missed::Here(why), false));
+            match room.and_then(|()| bring(cx, &release).map_err(|e| (e, true))) {
+                Ok(brought) => brought,
+                Err((Missed::ForNow(e), _)) => return Err(e),
+                Err((Missed::Here(why), downloaded)) => {
+                    eprintln!("ludrift: {} isn't installed: {why}", release.name);
+                    let news = state.failed(src.id, &release.name, downloaded, now_secs());
+                    state.save();
+                    let name = release.name;
+                    return Ok(One {
+                        failed: news.then_some(Failed { name, why }),
+                        ..One::default()
+                    });
+                }
+            }
+        }
     };
     let all = here();
     let newest = at(&all, &path)?;
-    let older: Vec<&Runtime> = older_than(&all, &newest, true)
+    let older: Vec<&Runtime> = older_than(&all, &newest)
         .into_iter()
         .filter(|r| left.as_ref().is_none_or(|l| l.contains(&r.name)))
         .collect();
@@ -434,6 +481,7 @@ fn update_one(cx: &Context, src: &'static Source) -> Result<One, String> {
             .map(|r| r.name.clone())
             .filter(|n| !cleared.removed.contains(n))
             .collect(),
+        failed: None,
     };
     state.0.insert(src.id.into(), brought);
     state.save();
@@ -448,6 +496,7 @@ fn update_one(cx: &Context, src: &'static Source) -> Result<One, String> {
             kept: cleared.kept,
             default_moved: false,
         }),
+        failed: None,
     })
 }
 
@@ -465,9 +514,31 @@ fn newer(release: &Release, here: &Runtime) -> bool {
 /// Where archives wait that weren't unpacked yet, in the cache.
 const AHEAD: &str = "ahead";
 
+/// An error when the drives haven't room for a release: for its archive, and for what that unpacks
+/// to, which is about what the build it comes after takes.
+fn room_for(release: &Release, after: &Runtime) -> Result<(), String> {
+    let cache = dirs::cache().join("runtimes");
+    let builds = runtimes_dir();
+    let archive = match complete(release, &whole_archive(release, &cache.join(AHEAD))) {
+        true => 0,
+        false => release.size_bytes,
+    };
+    // builds are packed to a third or less
+    let unpacked = files::size(&after.path)
+        .unwrap_or(0)
+        .max(release.size_bytes.saturating_mul(3));
+    // (folders of one drive tell the same size, also on btrfs, where each part has its own number)
+    let drive = |at: &Path| files::space(at).map(|(_, all)| all);
+    if drive(&cache) == drive(&builds) {
+        return beside::room_for(&builds, archive.saturating_add(unpacked) + SPARE);
+    }
+    beside::room_for(&cache, archive + SPARE)?;
+    beside::room_for(&builds, unpacked + SPARE)
+}
+
 /// Downloads a release and unpacks it, giving way to games. While it downloads, a game that needs a
 /// build can have it fetched; the turn is given back with the build.
-fn bring(cx: &Context, release: &Release) -> Result<(PathBuf, OneAtATime), String> {
+fn bring(cx: &Context, release: &Release) -> Result<(PathBuf, OneAtATime), Missed> {
     // a folder of its own: a game's start may download the same meanwhile
     let folder = dirs::cache().join("runtimes").join(AHEAD);
     let brought = (|| {
@@ -475,7 +546,7 @@ fn bring(cx: &Context, release: &Release) -> Result<(PathBuf, OneAtATime), Strin
         let one = one_at_a_time()?;
         if playing::anyone() {
             // the archive stays for the next look
-            return Err(STOPPED.to_string());
+            return Err(Missed::ForNow(STOPPED.into()));
         }
         if let Some(path) = folder_here(release) {
             // brought by hand, or by a game's start, meanwhile
@@ -483,14 +554,16 @@ fn bring(cx: &Context, release: &Release) -> Result<(PathBuf, OneAtATime), Strin
             return Ok((path, one));
         }
         let unpacked = share::quietly(|| unpack(release, &archive, true, &playing::anyone))
-            .unwrap_or_else(|| Err(format!("{} didn't unpack", release.name)))?;
+            .unwrap_or_else(|| Err("The archive didn't unpack.".into()))?;
         arrived(cx, release, &unpacked);
         Ok((unpacked.path, one))
     })();
-    match &brought {
+    if brought.is_err() {
+        ended(cx, release);
+    }
+    if !matches!(brought, Err(Missed::ForNow(_))) {
         // nor anything an earlier look left there
-        Ok(_) => _ = std::fs::remove_dir_all(&folder),
-        Err(_) => ended(cx, release),
+        let _ = std::fs::remove_dir_all(&folder);
     }
     brought
 }
@@ -515,11 +588,28 @@ pub fn keep_new(prefs: &mut Prefs, source: &str, on: bool) -> bool {
 }
 
 /// The release a source was last brought to by itself.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct LastRelease {
+    /// Its name (empty: none was brought yet).
     release: String,
     /// The older builds that stayed then, by their listed names.
     left: Vec<String>,
+    /// One that couldn't be installed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<FailedRelease>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FailedRelease {
+    release: String,
+    /// When it was downloaded for nothing (Unix seconds). None: there wasn't room to download it.
+    downloaded: Option<u64>,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// What was brought by itself, by source id: kept between runs.
@@ -539,10 +629,43 @@ impl Brought {
         )
     }
 
+    /// Whether a source's release was downloaded for nothing less than a day before `now`.
+    fn left_alone(&self, source: &str, release: &str, now: u64) -> bool {
+        let failed = self.0.get(source).and_then(|b| b.failed.as_ref());
+        failed
+            .filter(|f| f.release == release)
+            .and_then(|f| now.checked_sub(f.downloaded?))
+            .is_some_and(|ago| ago < LEFT_ALONE)
+    }
+
+    /// Notes that a source's release can't be installed. Gives whether that's news to the user: not
+    /// the same release again, unless it only lacked room before.
+    fn failed(&mut self, source: &str, release: &str, downloaded: bool, now: u64) -> bool {
+        let last = self.0.entry(source.into()).or_default();
+        let before = last.failed.take().filter(|f| f.release == release);
+        let news = match &before {
+            None => true,
+            Some(f) => downloaded && f.downloaded.is_none(),
+        };
+        last.failed = Some(FailedRelease {
+            release: release.into(),
+            downloaded: match downloaded {
+                true => Some(now),
+                false => before.and_then(|f| f.downloaded),
+            },
+        });
+        news
+    }
+
+    /// Written whole, then put in place: a full drive leaves what was there.
     fn save(&self) {
         let file = Self::file();
         let _ = file.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::write(file, serde_json::to_vec(&self.0).unwrap_or_default());
+        let new = file.with_extension("new");
+        let text = serde_json::to_vec(&self.0).unwrap_or_default();
+        if std::fs::write(&new, text).is_ok() {
+            let _ = std::fs::rename(new, file);
+        }
     }
 }
 
@@ -566,52 +689,108 @@ fn given_lately(build: &Path) -> bool {
         .is_some_and(|a| a < GIVEN_FOR)
 }
 
+/// Why the user can't have a build removed now, in words: a game runs with it, or is about to.
+pub(crate) fn in_the_way(build: &Runtime) -> Option<String> {
+    let name = &build.name;
+    let places = places_of(build);
+    let sessions = playing::sessions();
+    let on_it: Vec<Vec<u8>> = processes()
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| plays(p, &places))
+        .map(|p| environ(p))
+        .collect();
+    let game = on_it.iter().find_map(|env| {
+        let id = var(env, playing::ENV)?;
+        let of = |s: &&playing::Session| s.pid.to_string().as_bytes() == id && !s.name.is_empty();
+        sessions.iter().find(of)
+    });
+    if let Some(game) = game {
+        return Some(format!("{name} is in use by {}.", game.name));
+    }
+    let prepared = Prefs::load().prefixes().join(base::FOLDER);
+    let prepares = |env: &Vec<u8>| prefixes_of(env).any(|p| p.starts_with(&prepared));
+    if on_it.iter().any(prepares) {
+        return Some(format!("Ludrift is preparing Windows files with {name}."));
+    }
+    if !on_it.is_empty() {
+        return Some(format!("A game is running on {name}."));
+    }
+    // its processes aren't there yet
+    let starting = |s: &&playing::Session| s.phase == playing::Phase::Starting;
+    let game = sessions.iter().find(starting)?;
+    given_lately(&build.path).then(|| match game.name.as_str() {
+        "" => format!("A game is starting, and may need {name}."),
+        game => format!("{game} is starting, and may need {name}."),
+    })
+}
+
+/// Every process there is, by its folder in `/proc`. None: it can't be told.
+fn processes() -> Option<Vec<PathBuf>> {
+    let all = std::fs::read_dir("/proc").ok()?.flatten();
+    let number = |e: &std::fs::DirEntry| {
+        let name = e.file_name();
+        name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
+    };
+    Some(all.filter(number).map(|e| e.path()).collect())
+}
+
 /// Whether a process of the user's runs from one of these folders (a build by its different paths),
 /// names one, or runs in a Windows folder last used with it.
 fn running(places: &[PathBuf]) -> bool {
-    let Ok(all) = std::fs::read_dir("/proc") else {
-        // it can't be told
-        return true;
-    };
-    all.flatten()
-        .filter(|e| {
-            let name = e.file_name();
-            name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
-        })
-        .any(|e| uses(&e.path(), places))
+    processes().is_none_or(|all| all.iter().any(|p| uses(p, places)))
 }
 
-/// Whether a process (its folder in `/proc`) uses one of these folders. Another user's can't be read,
-/// and isn't Ludrift's.
+/// Whether a process (its folder in `/proc`) uses one of these folders, if only to look at it.
+/// Another user's can't be read, and isn't Ludrift's.
 fn uses(process: &Path, places: &[PathBuf]) -> bool {
-    let link = |what: &str| std::fs::read_link(process.join(what)).ok();
-    if [link("exe"), link("cwd")]
-        .into_iter()
-        .flatten()
-        .any(|at| places.iter().any(|p| at.starts_with(p)))
-    {
+    let at = std::fs::read_link(process.join("cwd"));
+    let command = || std::fs::read(process.join("cmdline")).unwrap_or_default();
+    at.is_ok_and(|at| places.iter().any(|p| at.starts_with(p)))
+        || names(&command(), places)
+        || plays(process, places)
+}
+
+/// Whether a process runs from one of these folders or was started for it, or runs in a Windows
+/// folder last used with it: a game, not a file manager or a terminal that's open there.
+fn plays(process: &Path, places: &[PathBuf]) -> bool {
+    let program = std::fs::read_link(process.join("exe"));
+    if program.is_ok_and(|at| places.iter().any(|p| at.starts_with(p))) {
         return true;
     }
-    let read = |what: &str| std::fs::read(process.join(what)).unwrap_or_default();
-    let env = read("environ");
-    if names(&read("cmdline"), places) || names(&env, places) {
+    let env = environ(process);
+    let shells = |v: &[u8]| v.starts_with(b"PWD=") || v.starts_with(b"OLDPWD=");
+    let mut vars = env.split(|b| *b == 0).filter(|v| !shells(v));
+    if vars.any(|v| names(v, places)) {
         return true;
     }
+    prefixes_of(&env).any(|prefix| {
+        // Proton notes its own folders there; Steam's prefixes are one folder further in
+        [Some(prefix), prefix.parent()]
+            .into_iter()
+            .flatten()
+            .filter_map(|d| std::fs::read(d.join("config_info")).ok())
+            .any(|info| names(&info, places))
+    })
+}
+
+fn environ(process: &Path) -> Vec<u8> {
+    std::fs::read(process.join("environ")).unwrap_or_default()
+}
+
+/// A variable of a process's environment.
+fn var<'a>(env: &'a [u8], name: &str) -> Option<&'a [u8]> {
     env.split(|b| *b == 0)
-        .filter_map(|v| {
-            v.strip_prefix(b"WINEPREFIX=")
-                .or_else(|| v.strip_prefix(b"STEAM_COMPAT_DATA_PATH="))
-        })
-        .any(|prefix| {
-            use std::os::unix::ffi::OsStrExt as _;
-            let prefix = Path::new(std::ffi::OsStr::from_bytes(prefix));
-            // Proton notes its own folders there; Steam's prefixes are one folder further in
-            [Some(prefix), prefix.parent()]
-                .into_iter()
-                .flatten()
-                .filter_map(|d| std::fs::read(d.join("config_info")).ok())
-                .any(|info| names(&info, places))
-        })
+        .find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"="))
+}
+
+/// The Windows folder a process runs in, as Wine and as Proton are told it.
+fn prefixes_of(env: &[u8]) -> impl Iterator<Item = &Path> {
+    use std::os::unix::ffi::OsStrExt as _;
+    ["WINEPREFIX", "STEAM_COMPAT_DATA_PATH"]
+        .into_iter()
+        .filter_map(|name| var(env, name))
+        .map(|p| Path::new(std::ffi::OsStr::from_bytes(p)))
 }
 
 /// Whether a text names one of these folders, or something in them.
@@ -689,7 +868,7 @@ mod tests {
         fn cleared(&self, newest: &str, rules: &Rules) -> Cleared {
             let all = self.all();
             let newest = all.iter().find(|r| r.name == newest).unwrap();
-            let older = older_than(&all, newest, rules.by_itself);
+            let older = older_than(&all, newest);
             let out = clear(&self.ludrift, &self.tools, &older, newest, rules);
             assert_eq!(out.failed, None);
             // what went is gone, and what stays is whole and still in Steam's tools
@@ -758,9 +937,11 @@ mod tests {
             "GE-Proton8-1",
         ];
         assert_eq!(left, stay);
-        // by hand, the one Ludrift's folder has under the source's name counts too
+        // by hand too, the user's own stays, and isn't told
         let out = p.cleared("GE-Proton11-1", &rules(false));
-        assert_eq!(out.removed, ["GE-Proton10-29", "GE-Proton8-1"]);
+        assert_eq!(out.removed, ["GE-Proton10-29"]);
+        assert!(out.kept.is_empty());
+        assert!(p.ludrift.join("GE-Proton8-1/proton").is_file());
     }
 
     #[test]
@@ -857,6 +1038,36 @@ mod tests {
         // there, but not text
         std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
         assert!(!names_no_default(&file));
+        // on a drive that isn't mounted
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(d.path().join("drive/ludrift.toml"), &file).unwrap();
+        assert!(!names_no_default(&file));
+    }
+
+    #[test]
+    fn a_release_that_cant_be_installed_is_told_once_and_waits_a_day() {
+        let mut state = Brought::default();
+        let (ge, name) = ("ge-proton", "GE-Proton10-29");
+        // (what it was brought to before stays known)
+        let before = r#"{"ge-proton":{"release":"GE-Proton10-28","left":["GE-Proton10-27"]}}"#;
+        state.0 = serde_json::from_str(before).unwrap();
+        let note = |state: &mut Brought, downloaded| state.failed(ge, name, downloaded, 1_000_000);
+        assert!(!state.left_alone(ge, name, 1_000_000));
+        // no room: told once, and looked at again each time
+        assert!(note(&mut state, false));
+        assert!(!note(&mut state, false));
+        assert!(!state.left_alone(ge, name, 1_000_000));
+        // downloaded for nothing: that's another cause
+        assert!(note(&mut state, true));
+        assert!(!note(&mut state, true) && !note(&mut state, false));
+        let day = 1_000_000 + LEFT_ALONE;
+        assert!(state.left_alone(ge, name, day - 1));
+        assert!(!state.left_alone(ge, name, day));
+        // a clock put back doesn't hold it for longer
+        assert!(!state.left_alone(ge, name, 999_999));
+        // the next release has its own chance
+        assert!(!state.left_alone(ge, "GE-Proton10-30", day - 1));
+        assert_eq!(state.0[ge].left, ["GE-Proton10-27"]);
     }
 
     #[test]
@@ -947,6 +1158,8 @@ mod tests {
         std::fs::create_dir_all(prefix.join("pfx")).unwrap();
         let info = format!("GE-Proton10-2\n{}/files/share/fonts/\n", build.display());
         std::fs::write(prefix.join("config_info"), info).unwrap();
+        // whether the last one plays, more than being there
+        let played = Cell::new(false);
         let sees = |c: &mut std::process::Command| {
             let mut child = c.spawn().unwrap();
             // what it was started with shows a moment later
@@ -954,9 +1167,10 @@ mod tests {
             while std::fs::read(&env).unwrap().is_empty() {
                 std::thread::yield_now();
             }
-            let seen =
-                |b: &Path| uses(&PathBuf::from(format!("/proc/{}", child.id())), &[b.into()]);
+            let process = PathBuf::from(format!("/proc/{}", child.id()));
+            let seen = |b: &Path| uses(&process, &[b.into()]);
             let seen = (seen(&build), seen(&other));
+            played.set(plays(&process, std::slice::from_ref(&build)));
             child.kill().unwrap();
             child.wait().unwrap();
             seen
@@ -967,12 +1181,22 @@ mod tests {
             c
         };
         assert_eq!(sees(&mut sleep()), (false, false));
+        // a terminal open there, a file manager that shows it
+        let mut shell = sleep();
+        shell.current_dir(build.join("files")).env("PWD", &build);
+        assert_eq!(sees(&mut shell), (true, false));
+        assert!(!played.get());
+        let mut shows = std::process::Command::new("sh");
+        shows.args(["-c", "read _"]).arg(&build);
         assert_eq!(
-            sees(sleep().current_dir(build.join("files"))),
+            sees(shows.stdin(std::process::Stdio::piped())),
             (true, false)
         );
+        assert!(!played.get());
         assert_eq!(sees(sleep().env("PROTONPATH", &build)), (true, false));
+        assert!(played.get());
         assert_eq!(sees(sleep().env("WINEPREFIX", &prefix)), (true, false));
+        assert!(played.get());
         let steams = prefix.join("pfx");
         assert_eq!(sees(sleep().env("WINEPREFIX", steams)), (true, false));
         // its own program
@@ -980,6 +1204,7 @@ mod tests {
         std::fs::copy("/usr/bin/sleep", &program).unwrap();
         let mut c = std::process::Command::new(&program);
         assert_eq!(sees(c.arg("30")), (true, false));
+        assert!(played.get());
         // GE-Proton10-2 isn't GE-Proton10-29
         assert!(!names(
             other.to_str().unwrap().as_bytes(),

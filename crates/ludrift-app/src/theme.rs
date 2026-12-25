@@ -194,7 +194,7 @@ pub fn text_dim() -> Rgba {
 
 /// Something to watch: "Might struggle".
 pub fn warning() -> Rgba {
-    pick(0xe0a84a, 0x9a6200)
+    pick(0xe0a84a, 0x925d00)
 }
 
 /// Something that won't work: "Won't work".

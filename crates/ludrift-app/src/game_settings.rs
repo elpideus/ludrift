@@ -1078,15 +1078,8 @@ fn choice_item(
 }
 
 /// What is looked for, or was changed: a line where there's none of it.
-fn none(text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .pt_8()
-        .flex()
-        .justify_center()
-        .text_sm()
-        .text_color(theme::text_dim())
-        .child(text.into())
-        .into_any_element()
+fn none(icon: Lucide, text: impl Into<SharedString>) -> AnyElement {
+    crate::downloads_view::empty(icon, text, "", None)
 }
 
 impl GameSettings {
@@ -1270,10 +1263,8 @@ impl GameSettings {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if parts.is_empty() && settings.is_empty() {
-            return vec![none(tf(
-                "prefs-no-match",
-                &[("query", self.query.as_str().into())],
-            ))];
+            let query = &[("query", self.query.as_str().into())];
+            return vec![none(Lucide::Search, tf("prefs-no-match", query))];
         }
         let mut body = Vec::new();
         for (tab, parts) in parts {
@@ -1287,9 +1278,13 @@ impl GameSettings {
                     .items_center()
                     .gap_2()
                     .px_1()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(Icon::new(tab.icon()).size(px(14.)))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::new(tab.icon())
+                            .size(px(14.))
+                            .text_color(theme::text_dim()),
+                    )
                     .child(tab.title())
                     .into_any_element(),
             );
@@ -1365,7 +1360,7 @@ impl GameSettings {
             }
         }
         if body.len() == 1 {
-            body.push(none(t("game-settings-nothing-changed")));
+            body.push(none(Lucide::Undo2, t("game-settings-nothing-changed")));
         }
         body
     }

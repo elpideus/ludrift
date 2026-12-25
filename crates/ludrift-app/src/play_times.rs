@@ -134,7 +134,7 @@ impl Do {
         match self {
             Do::Edit => Icon::new(Lucide::Pencil),
             Do::AsRecorded | Do::PutBack => Icon::new(IconName::Undo2),
-            Do::Remove => Icon::new(IconName::Delete),
+            Do::Remove => Icon::new(Lucide::Trash),
         }
     }
 }

@@ -42,11 +42,14 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **The library filters** by store, status, rating, collection and more, and sorts by date added, rating and size,
   either way. New games and available updates are marked in every layout.
 - **Better searches.** The library's ignores accents and punctuation and knows initials such as "gta". The Store's
-  searches as you type. Ctrl+K also goes to pages and settings.
+  finds and sorts names the same way ("Pokemon" finds "Pokémon"), as you type. Ctrl+K also goes to pages and settings.
 - **The Store sorts and filters** a row, a category or search results. Price lists show the cheapest official store
   beside a cheaper key shop.
-- **Downloads and Alerts say more.** Each state says what it means and a failed download what to try. Alerts are
-  grouped by day and can be narrowed.
+- **Downloads and Alerts say more.** Each state says what it means, a waiting download why it waits and a failed one
+  what to try. The side bar shows "Waiting", "Paused" and how many alerts are new. Alerts are grouped by day and can be
+  narrowed.
+- **An open menu stays where it is** when the list under it changes.
+- **Signing out of Epic Games or GOG asks first.**
 - **Clips is switched off** until it's built, like Big Picture.
 - **HoYoverse's games come straight from HoYoverse.** Ludrift installs, updates, checks and repairs, moves and
   uninstalls Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, in the

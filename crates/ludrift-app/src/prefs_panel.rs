@@ -1023,7 +1023,7 @@ impl PrefsPanel {
                     })),
             )
             .into_any_element();
-        crate::panels::modal(420., title, vec![body], buttons)
+        crate::panels::modal_over(!self.popped, 420., title, vec![body], buttons)
     }
 
     /// The application menu: a switch.

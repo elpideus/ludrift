@@ -89,7 +89,7 @@ pub fn render(key: &str, blocks: &[Block], videos: Videos, cx: &mut App) -> Vec<
                     .text_sm()
                     .italic()
                     .line_height(relative(1.55))
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(words(id, spans))
                     .into_any_element(),
                 Block::Image { url, link } => {

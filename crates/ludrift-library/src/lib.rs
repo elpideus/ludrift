@@ -194,6 +194,15 @@ struct ArtInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SaveArtInput {
+    /// The picture's https address, as a game's art or details list it.
+    url: String,
+    /// The file to put it in (a full path). One that's there is replaced.
+    file: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct FaviconInput {
     /// Any address on the site (http or https): a link, a seller's home page.
     url: String,
@@ -975,6 +984,17 @@ impl Module for LibraryModule {
                 art::get(&input.url)
                     .map(|p| serde_json::json!({ "path": p.map(|p| p.display().to_string()) }))
                     .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.save",
+            "Saves a game picture from the web in a file of yours.",
+            Safety::Changes,
+            |_, input: SaveArtInput| {
+                let kept = art::fetch(&input.url).map_err(failed)?;
+                std::fs::copy(kept, &input.file)
+                    .map_err(|e| failed(format!("{}: {e}", input.file)))?;
+                Ok(serde_json::json!({ "file": input.file }))
             },
         ));
         r.action(action(

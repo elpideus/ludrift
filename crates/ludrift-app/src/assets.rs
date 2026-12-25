@@ -100,6 +100,7 @@ gpui_kit::assets::icon_assets!(
         Move,
         LogIn,
         LogOut,
+        Flag,
     ]
 );
 

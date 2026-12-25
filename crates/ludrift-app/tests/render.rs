@@ -366,10 +366,10 @@ fn stopping_an_install_asks_and_dont_stop_only_closes() {
     assert_eq!(px(&closed, RAIL_BLANK), DARK_ISLAND);
 }
 
-/// The ⋯ beside Play, its "Settings…" (the game isn't installed: nothing to open or uninstall), and an
-/// empty spot of the page the settings lie over.
+/// The ⋯ beside Play, "Settings…" in the game's menu, and an empty spot of the page the settings lie
+/// over.
 const MORE: (f32, f32) = (651., 273.);
-const MORE_SETTINGS: (f32, f32) = (690., 338.);
+const MORE_SETTINGS: (f32, f32) = (700., 466.);
 const OVER_THE_PAGE: (f32, f32) = (1140., 700.);
 
 #[test]

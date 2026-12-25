@@ -372,6 +372,12 @@ impl Shell {
                     .selected_game()
                     .map(|g| (g.id, g.status.clone()));
                 if shown != this.status_shown {
+                    // another game: its page from the top
+                    let id = |s: &Option<(i64, String)>| s.as_ref().map(|(id, _)| *id);
+                    if id(&shown) != id(&this.status_shown) {
+                        this.details_scroll
+                            .set_offset(gpui_kit::point(px(0.), px(0.)));
+                    }
                     let index = shown
                         .as_ref()
                         .and_then(|(_, s)| STATUSES.iter().position(|(k, _)| k == s))
@@ -634,6 +640,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens any game's settings at one of their tabs; the page under them stays.
+    pub(crate) fn settings_of(
+        &mut self,
+        game: (i64, String),
+        tab: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = Some(Panel::Game);
+        let panel = self.settings_panel(game, cx);
+        panel.update(cx, |p, cx| p.open_tab(tab, cx));
+        cx.notify();
+    }
+
     /// The game's settings, made when they're first shown: for the game selected then, whose details
     /// may still be on their way.
     fn game_settings(&mut self, cx: &mut Context<Self>) -> Option<Entity<GameSettings>> {
@@ -643,9 +662,16 @@ impl Shell {
         let library = self.library.read(cx);
         let info = library.info.as_ref().map(|i| &i.game);
         let game = library.selected_game().or(info)?;
-        let (id, name) = (game.id, game.name.clone());
+        Some(self.settings_panel((game.id, game.name.clone()), cx))
+    }
+
+    fn settings_panel(
+        &mut self,
+        game: (i64, String),
+        cx: &mut Context<Self>,
+    ) -> Entity<GameSettings> {
         let (library, shell) = (self.library.clone(), cx.entity().downgrade());
-        let panel = cx.new(|cx| GameSettings::new((id, name), &library, shell, cx));
+        let panel = cx.new(|cx| GameSettings::new(game, &library, shell, cx));
         let subs = vec![
             cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.panel = None;
@@ -658,7 +684,7 @@ impl Shell {
             }),
         ];
         self.game_settings = Some((panel.clone(), subs));
-        Some(panel)
+        panel
     }
 
     /// Shows a dialog until it's dismissed; then the Downloads panel, where what it added is.
@@ -1005,9 +1031,7 @@ impl Shell {
         .into_iter()
         .find_map(|(id, ask)| id.map(|id| (id, ask)))?;
         let name = library
-            .games
-            .iter()
-            .find(|g| g.id == id)
+            .game(id)
             .map(|g| g.name.clone())
             .unwrap_or_else(|| t("shell-this-game").into());
         let left = library.leftovers.get(&id).cloned().flatten();
@@ -1020,9 +1044,8 @@ impl Shell {
         let entry_goes = library.entry_goes;
         // only for your own games: whether it's in no store besides
         let own = library
-            .info
-            .as_ref()
-            .filter(|i| ask == Ask::Uninstall && i.game.id == id && i.uninstalls_own())
+            .about(id)
+            .filter(|i| ask == Ask::Uninstall && i.uninstalls_own())
             .map(|i| i.only_own());
         let (title, text, yes) = match ask {
             Ask::Stop => (

@@ -455,6 +455,8 @@ pub struct Library {
     pub rest_goes: bool,
     /// "Also remove it from the library" is ticked, when uninstalling your own copy.
     pub entry_goes: bool,
+    /// The game a question is about, when it isn't the one on the page (asked in its menu).
+    pub asked: Option<GameInfo>,
     /// The games in the desktop's application menu; none when this Ludrift can't put any there.
     pub menu: Option<Menu>,
     /// Ludrift's libraries: the main folder and those on other drives.
@@ -580,6 +582,19 @@ pub struct Buying {
     pub dlc_shown: DlcShown,
     /// The DLC card shows them all (else the first few); back to a few with another game.
     pub dlc_all: bool,
+    /// The order they're in, and which way round.
+    pub dlc_sort: (DlcSort, crate::sift::Way),
+}
+
+/// The order of a game's DLC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DlcSort {
+    /// As its store lists them: what's owned first.
+    #[default]
+    Store,
+    Name,
+    Price,
+    Released,
 }
 
 /// Which of a game's DLC its card shows.
@@ -690,6 +705,7 @@ impl Library {
             rest: None,
             rest_goes: false,
             entry_goes: false,
+            asked: None,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -861,6 +877,7 @@ impl Library {
             rest: None,
             rest_goes: false,
             entry_goes: false,
+            asked: None,
             menu: None,
             ways: HashMap::new(),
             play: Default::default(),
@@ -1182,6 +1199,21 @@ impl Library {
 
     pub fn selected_game(&self) -> Option<&Game> {
         self.selected.and_then(|id| self.game(id))
+    }
+
+    /// What's known about a game: the one on the page, or the one a question is about.
+    pub fn about(&self, id: i64) -> Option<&GameInfo> {
+        let known = [&self.info, &self.asked].into_iter().flatten();
+        known.into_iter().find(|i| i.game.id == id)
+    }
+
+    /// Says what came of something, on the page that's open: with the game's name, when it was done
+    /// to another.
+    fn tell(&mut self, id: i64, words: String) {
+        self.notice = Some(match self.game(id) {
+            Some(g) if self.selected != Some(id) => format!("{}: {words}", g.name),
+            _ => words,
+        });
     }
 
     /// Selects a game and loads its info, then its store details (once per game).
@@ -1532,6 +1564,10 @@ impl Library {
             move |this, result: Result<Value, String>, cx| {
                 if let Err(e) = result {
                     this.play.not_started(id);
+                    // its own page says why; another's names it
+                    if this.selected != Some(id) {
+                        this.tell(id, e.clone());
+                    }
                     crate::play::fail(id, e);
                     return;
                 }
@@ -1561,7 +1597,7 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, cx| {
                 if let Err(e) = result {
-                    this.notice = Some(e);
+                    this.tell(id, e);
                     this.ask_playing(cx);
                 }
             },
@@ -1605,7 +1641,7 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, _| {
                 if let Err(e) = result {
-                    this.notice = Some(e);
+                    this.tell(id, e);
                 }
             },
         );
@@ -1621,7 +1657,7 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, _| {
                 if let Err(e) = result {
-                    this.notice = Some(e);
+                    this.tell(id, e);
                 }
             },
         );
@@ -1634,9 +1670,9 @@ impl Library {
             "installer.done",
             game,
             cx,
-            |this, result: Result<Value, String>, _| {
+            move |this, result: Result<Value, String>, _| {
                 if let Err(e) = result {
-                    this.notice = Some(e);
+                    this.tell(id, e);
                 }
             },
         );
@@ -1678,14 +1714,15 @@ impl Library {
             game,
             cx,
             move |this, result: Result<Value, String>, cx| {
-                this.notice = Some(match result {
+                let said = match result {
                     Ok(v) => {
                         let text = v["report"].as_str().unwrap_or_default().to_string();
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
                         t("data-report-copied").into()
                     }
                     Err(e) => e,
-                });
+                };
+                this.tell(id, said);
             },
         );
     }
@@ -2031,6 +2068,24 @@ impl Library {
         );
     }
 
+    /// Asks before a game is uninstalled, or (`uninstall` false) leaves the library. `info`: what's
+    /// known about it, when it isn't the one on the page.
+    pub fn ask_to_go(
+        &mut self,
+        id: i64,
+        uninstall: bool,
+        info: Option<GameInfo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.asked = info;
+        match uninstall {
+            true => self.confirm_uninstall = Some(id),
+            false => self.confirm_remove = Some(id),
+        }
+        self.ask_rest(id, cx);
+        cx.notify();
+    }
+
     /// Looks up what uninstalling or removing a game would leave, for the question about it.
     pub fn ask_rest(&mut self, id: i64, cx: &mut Context<Self>) {
         self.rest = None;
@@ -2102,10 +2157,10 @@ impl Library {
 
     fn uninstalled(&mut self, id: i64, result: Result<Value, String>, cx: &mut Context<Self>) {
         self.play.working(id, None);
-        self.notice = Some(match result {
-            Ok(_) => t("data-uninstalled").into(),
-            Err(e) => e,
-        });
+        self.tell(
+            id,
+            result.map_or_else(|e| e, |_| t("data-uninstalled").into()),
+        );
         self.leftovers.remove(&id);
         self.reload(false, cx);
     }
@@ -2177,6 +2232,74 @@ impl Library {
             cx,
             move |this, _: Result<Value, String>, cx| {
                 this.reload(false, cx);
+            },
+        );
+    }
+
+    /// Hides a game from the library (it says how to find it again), or shows it again.
+    pub fn set_hidden(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let done = on.then(|| t("game-menu-hidden").to_string());
+        self.change(id, "game.hide", serde_json::json!({ "on": on }), done, cx);
+    }
+
+    /// Puts a game in a collection, or takes it out.
+    pub fn collect(&mut self, id: i64, collection: String, on: bool, cx: &mut Context<Self>) {
+        let action = match on {
+            true => "collections.add",
+            false => "collections.remove",
+        };
+        let input = serde_json::json!({ "collection": collection });
+        self.change(id, action, input, None, cx);
+    }
+
+    /// Puts a game in the desktop's application menu, or takes it out.
+    pub fn set_in_app_menu(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let action = match on {
+            true => "shortcuts.add",
+            false => "shortcuts.remove",
+        };
+        self.change(id, action, serde_json::json!({}), None, cx);
+    }
+
+    /// Changes something about a game, then lists the games again; says `done`, or why it didn't
+    /// work.
+    fn change(
+        &mut self,
+        id: i64,
+        action: &'static str,
+        mut input: Value,
+        done: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        input["game"] = reference(id).into();
+        self.call(
+            action,
+            input,
+            cx,
+            move |this, result: Result<Value, String>, cx| {
+                if let Some(said) = result.map_or_else(Some, |_| done) {
+                    this.tell(id, said);
+                }
+                this.reload(false, cx);
+            },
+        );
+    }
+
+    /// Opens a game's Windows folder; says so when it has none.
+    pub fn open_windows_folder(&mut self, id: i64, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Prefix {
+            path: String,
+            exists: bool,
+        }
+        self.call(
+            "prefix.info",
+            serde_json::json!({ "game": reference(id) }),
+            cx,
+            move |this, result: Result<Prefix, String>, _| match result {
+                Ok(p) if p.exists => crate::pages::open(&p.path),
+                Ok(_) => this.tell(id, t("game-menu-no-windows-folder").into()),
+                Err(e) => this.tell(id, e),
             },
         );
     }

@@ -121,6 +121,8 @@ pub struct View {
     pub paused: bool,
     /// A Proton build comes at the same time, and two games are done.
     pub beside: bool,
+    /// The third pretend game's Windows folder is being made.
+    pub preparing: bool,
     /// The stores are being asked for new games (the library column's mark); with no games, the
     /// first start.
     pub checking: bool,
@@ -147,14 +149,25 @@ fn pretend_voices() -> Vec<ludrift_app::voices::Voice> {
         .to_vec()
 }
 
+/// The colours are process-wide (dark or light): renders take turns.
+pub fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Renders one view of the window. Err: no usable renderer here.
-pub fn render(mut view: View) -> Result<RgbaImage, String> {
+pub fn render(view: View) -> Result<RgbaImage, String> {
+    render_in(&turn(), view)
+}
+
+/// [`render`], in a turn that's kept for more than one picture.
+pub fn render_in(
+    _: &std::sync::MutexGuard<'static, ()>,
+    mut view: View,
+) -> Result<RgbaImage, String> {
     if view.size.0 <= 0. {
         view.size = WINDOW_SIZE;
     }
-    // the colours are process-wide (dark or light): renders take turns
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -463,6 +476,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                 serde_json::json!({ "name": name, "what": what, "done": 1, "total": 1, "ok": true }),
             );
         }
+    }
+    if view.preparing {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Warframe", "what": "prepare", "done": 40, "total": 100 }),
+        ));
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.paused {
         engine.emit(&ludrift_core::Event::new(

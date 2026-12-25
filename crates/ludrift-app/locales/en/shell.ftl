@@ -8,6 +8,31 @@ shell-alerts = Alerts
 shell-downloads = Downloads
 shell-settings = Settings
 shell-big-picture = Big Picture
+# The rail's tips: its name and key, then what it holds (or why it's dimmed).
+shell-tip-library =
+    Library (Ctrl+1)
+    Your games.
+shell-tip-store =
+    Store (Ctrl+2)
+    Get games from the stores.
+shell-tip-stats =
+    Stats
+    Playtime charts and achievements. Not built yet.
+shell-tip-clips =
+    Clips
+    Not built yet.
+shell-tip-alerts =
+    Alerts
+    What Ludrift told you.
+shell-tip-downloads =
+    Downloads (Ctrl+J)
+    Installs, updates and links.
+shell-tip-settings =
+    Settings (Ctrl+,)
+    Ludrift's own. Each game has settings of its own.
+shell-tip-big-picture =
+    Big Picture
+    Not built yet.
 shell-status-not-played = Not played
 shell-status-plan-to-play = Plan to play
 shell-status-playing = Playing

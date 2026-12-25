@@ -1,6 +1,6 @@
 //! The frame of the window: the rail on the left, the page area, and floating panels on top.
 //!
-//! The rail's items are either **pages**, which replace the page area (Library, Store, Clips), or
+//! The rail's items are either **pages**, which replace the page area (Library, Store), or
 //! **panels**, windows over it that move and resize ([`crate::float`]: Stats, Downloads, Settings).
 //! One is open at a time. See SPEC.md section 7.
 
@@ -14,7 +14,7 @@ use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{downloads_view, fade, float, keys, pages, panels, theme, watch};
+use crate::{downloads_view, fade, float, help, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -71,6 +71,20 @@ impl RailItem {
         }
     }
 
+    /// Its tip: its name and key, and what it holds (or why it's dimmed).
+    fn tip(self) -> &'static str {
+        match self {
+            RailItem::Library => t("shell-tip-library"),
+            RailItem::Store => t("shell-tip-store"),
+            RailItem::Stats => t("shell-tip-stats"),
+            RailItem::Clips => t("shell-tip-clips"),
+            RailItem::Notifications => t("shell-tip-alerts"),
+            RailItem::Downloads => t("shell-tip-downloads"),
+            RailItem::Settings => t("shell-tip-settings"),
+            RailItem::BigPicture => t("shell-tip-big-picture"),
+        }
+    }
+
     fn icon(self) -> Icon {
         match self {
             RailItem::Library => Icon::new(Lucide::Library),
@@ -89,7 +103,9 @@ impl RailItem {
         match self {
             RailItem::Library => Kind::Page(Page::Library),
             RailItem::Store => Kind::Page(Page::Store),
-            RailItem::Clips => Kind::Page(Page::Clips),
+            // not built yet: `Kind::Page(Page::Clips)` here brings the page back to the rail (its
+            // code stays; a key for it would go in `keys` again)
+            RailItem::Clips => Kind::Unavailable,
             RailItem::Stats => Kind::Panel(Panel::Stats),
             RailItem::Notifications => Kind::Panel(Panel::Notifications),
             RailItem::Downloads => Kind::Panel(Panel::Downloads),
@@ -116,7 +132,7 @@ const RAIL_BOTTOM: [RailItem; 4] = [
 pub enum Kind {
     Page(Page),
     Panel(Panel),
-    /// Shown greyed out: comes later (Big Picture).
+    /// Shown greyed out: comes later (Clips, Big Picture).
     Unavailable,
 }
 
@@ -1397,7 +1413,7 @@ impl Shell {
             })
             .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;
-        div()
+        let entry = div()
             .id(item.id())
             .w_full()
             .py_1p5()
@@ -1460,7 +1476,8 @@ impl Shell {
                         theme::accent(),
                     ))
             }))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)));
+        help::hover(entry, item.tip())
     }
 
     /// What a click on a rail item does.
@@ -2063,9 +2080,6 @@ impl Render for Shell {
                 }))
                 .on_action(
                     cx.listener(|this, _: &keys::ShowStore, _, cx| this.show(RailItem::Store, cx)),
-                )
-                .on_action(
-                    cx.listener(|this, _: &keys::ShowClips, _, cx| this.show(RailItem::Clips, cx)),
                 )
                 .on_action(cx.listener(|this, _: &keys::ShowSettings, _, cx| {
                     this.show(RailItem::Settings, cx)

@@ -1,7 +1,7 @@
 # The first-start setup: the main folder, Ludrift's own launchers, games moved in, the system check.
 setup-title = Set up Ludrift
 setup-main-folder = Main folder
-setup-main-folder-what = Launchers, games, prefixes, runtimes and clips go here. Set it before installing.
+setup-main-folder-what = Launchers, games, prefixes and runtimes go here. Set it before installing.
 setup-launchers = Launchers
 setup-launchers-what = Ludrift's own, apart from any you have. Sign in once each.
 setup-system-check = System check

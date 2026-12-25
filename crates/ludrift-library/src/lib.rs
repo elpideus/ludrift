@@ -352,6 +352,22 @@ struct WayInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ChangeWayInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// One of your own ways, by name or id, as `ways list` shows it.
+    way: String,
+    /// What it is to be called.
+    name: String,
+    /// The program, as `ways add` takes it.
+    program: Option<String>,
+    /// Arguments for it.
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct NewWayInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -849,6 +865,16 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "prefix.delete-backup",
+            "Deletes one of a game's prefix backups. It can't be brought back.",
+            Safety::NeverForAi,
+            |_, i: RestoreInput| {
+                let info = with_game(&i.game, queries::info)?;
+                prefix::delete_backup(&info, std::path::Path::new(&i.backup)).map_err(failed)?;
+                Ok(serde_json::json!({ "deleted": i.backup }))
+            },
+        ));
+        r.action(action(
             "prefix.reset",
             "Makes a game's Wine prefix new, as a fresh install would have it, keeping its saves (the user folder in it). What's there now is backed up first. Ludrift's prefixes only.",
             Safety::Changes,
@@ -1209,6 +1235,19 @@ impl Module for LibraryModule {
             |cx, i: NewWayInput| {
                 with_ways(cx, &i.game, None, |conn, id, copy| {
                     ways::add(conn, id, copy, &i.name, i.program.as_deref(), &i.args)?;
+                    Ok(true)
+                })
+            },
+        ));
+        r.action(action(
+            "ways.change",
+            "Changes one of your own ways to start a game: its name, program and arguments.",
+            Safety::Changes,
+            |cx, i: ChangeWayInput| {
+                with_ways(cx, &i.game, None, |conn, id, copy| {
+                    let way = ways::pick(cx, conn, id, copy, Some(&i.way))?;
+                    let program = i.program.as_deref();
+                    ways::change(conn, id, copy, &way, &i.name, program, &i.args)?;
                     Ok(true)
                 })
             },

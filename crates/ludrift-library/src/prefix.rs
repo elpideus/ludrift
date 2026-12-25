@@ -329,6 +329,19 @@ fn in_dir(dir: &Path) -> Vec<Backup> {
     out
 }
 
+/// Deletes one of a game's backups.
+pub fn delete_backup(info: &GameInfo, file: &Path) -> Result<(), String> {
+    remove_from(&backups_dir(&locate(info)), file)
+}
+
+/// Deletes a backup in `dir`: only one that's listed there.
+fn remove_from(dir: &Path, file: &Path) -> Result<(), String> {
+    if !in_dir(dir).iter().any(|b| b.file == file) {
+        return Err(format!("{} isn't one of its backups.", file.display()));
+    }
+    std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 /// Puts a backup back in the prefix's place. What was there is backed up first. Gives that backup.
 pub fn restore(info: &GameInfo, file: &Path) -> Result<Option<Backup>, String> {
     let p = locate(info);
@@ -652,6 +665,22 @@ fn with_game_keys(new: &[u8], old: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_listed_backup_is_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Game");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (backup, other) = (dir.join("2026-12-15 01.45.09.tar.zst"), dir.join("notes"));
+        std::fs::write(&backup, "a").unwrap();
+        std::fs::write(&other, "b").unwrap();
+        std::fs::write(d.path().join("outside.tar.zst"), "c").unwrap();
+        assert!(remove_from(&dir, &other).is_err());
+        assert!(remove_from(&dir, &dir.join("../outside.tar.zst")).is_err());
+        remove_from(&dir, &backup).unwrap();
+        assert!(!backup.exists() && other.exists());
+        assert!(d.path().join("outside.tar.zst").exists());
+    }
 
     #[test]
     fn sizes_count_files_not_links() {

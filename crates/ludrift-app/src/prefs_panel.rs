@@ -203,7 +203,7 @@ impl Tab {
         })
     }
 
-    fn icon(self) -> gpui_kit::assets::IconName {
+    pub(crate) fn icon(self) -> gpui_kit::assets::IconName {
         use gpui_kit::assets::IconName as I;
         match self {
             Tab::Library => I::Library,
@@ -1794,7 +1794,7 @@ impl PrefsPanel {
                 true => menu,
                 false => menu.item(item(
                     Lucide::ExternalLink,
-                    t("prefs-tab-menu-window"),
+                    t("prefs-panel-pop-out"),
                     Box::new(move |p, window, cx| {
                         p.show_tab(tab, window, cx);
                         cx.emit(PopOut);

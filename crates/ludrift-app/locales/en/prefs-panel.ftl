@@ -184,7 +184,6 @@ prefs-search-proxy = Ludrift has no proxy setting.
 
 ## The tabs' right-click menu
 prefs-tab-menu-open = Open
-prefs-tab-menu-window = Open in a window of its own
 prefs-tab-menu-close = Close Settings
 
 ## A game's settings that the search sends to: one a line, its name, then other words for it

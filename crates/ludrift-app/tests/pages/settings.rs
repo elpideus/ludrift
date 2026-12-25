@@ -43,3 +43,35 @@ fn clips_cant_be_opened() {
     assert!(part(&clicked) == part(&library), "the rail opened Clips");
     assert!(part(&keyed) == part(&library), "Ctrl+3 opened Clips");
 }
+
+#[test]
+fn the_rail_has_menus_only_for_what_is_built() {
+    let (on_clips, on_stats) = ((49., 268.), (49., 212.));
+    // the rail and what a menu on it covers, after a right click there (which puts a tip away)
+    let beside = |right: Option<(f32, f32)>| -> Result<RgbaImage, String> {
+        let image = draw(View {
+            pretend: true,
+            hover: right,
+            right,
+            ..View::default()
+        })?;
+        let scale = image.width() / WINDOW_SIZE.0 as u32;
+        Ok(image::imageops::crop_imm(&image, 0, 180 * scale, 320 * scale, 260 * scale).to_image())
+    };
+    let draw_all = || -> Result<[RgbaImage; 3], String> {
+        Ok([
+            beside(None)?,
+            beside(Some(on_stats))?,
+            beside(Some(on_clips))?,
+        ])
+    };
+    let [plain, stats, clips] = match draw_all() {
+        Ok(shots) => shots,
+        Err(e) => {
+            eprintln!("skipped: no headless renderer here ({e})");
+            return;
+        }
+    };
+    assert!(stats != plain, "Stats has no menu");
+    assert!(clips == plain, "Clips has a menu");
+}

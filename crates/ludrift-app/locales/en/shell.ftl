@@ -30,6 +30,11 @@ shell-tip-downloads =
 shell-tip-settings =
     Settings (Ctrl+,)
     Ludrift's own. Each game has settings of its own.
+shell-menu-open = Open
+shell-menu-close = Close
+shell-menu-pause-all = Pause all
+shell-menu-resume-all = Resume all
+shell-menu-go-to = Go to
 shell-tip-big-picture =
     Big Picture
     Not built yet.

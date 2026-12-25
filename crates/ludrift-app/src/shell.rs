@@ -5,11 +5,12 @@
 //! One is open at a time. See SPEC.md section 7.
 
 use crate::asks::Asks;
-use crate::controls;
+use crate::controls::{self, menu_item};
 use crate::data::Library;
 use crate::game_settings::GameSettings;
 use crate::i18n::{t, tf};
 use crate::jobs::{self, Jobs};
+use crate::menus;
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
@@ -20,14 +21,18 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Icon, IconName, IndexPath, Sizable as _};
 use gpui_kit::{
-    Context, Entity, FontWeight, IntoElement, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, Context, Div, Entity, FontWeight, IntoElement, SharedString, Stateful,
+    Subscription, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
+
+/// What a rail menu's item does.
+type RailAct = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// Something in the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1477,7 +1482,133 @@ impl Shell {
                     ))
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)));
-        help::hover(entry, item.tip())
+        let entry = help::hover(entry, item.tip());
+        match available {
+            true => self.rail_menu(item, entry, cx),
+            // what isn't built yet offers nothing
+            false => entry.into_any_element(),
+        }
+    }
+
+    /// A rail item's right-click menu: what a click does, then what else its page or panel offers.
+    fn rail_menu(
+        &self,
+        item: RailItem,
+        entry: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shell = cx.entity().downgrade();
+        let shown = self.is_active(item) && matches!(item.kind(), Kind::Panel(_));
+        let held = self.jobs.read(cx).line.held;
+        let going = !self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy();
+        let engine = self.library.read(cx).engine().clone();
+        menus::context(entry, move |menu, window, cx| {
+            // a menu item that does something with the window's frame
+            let with = {
+                let shell = shell.clone();
+                move |icon: Icon, words: &'static str, run: RailAct| {
+                    let shell = shell.clone();
+                    menu_item(icon, words, false).on_click(move |_, window, cx| {
+                        shell.update(cx, |s, cx| run(s, window, cx)).ok();
+                    })
+                }
+            };
+            let mut menu = menu.item(with(
+                item.icon(),
+                t("shell-menu-open"),
+                Box::new(move |s, _, cx| s.show(item, cx)),
+            ));
+            if let Kind::Panel(p) = item.kind() {
+                menu = menu.item(with(
+                    Icon::new(Lucide::ExternalLink),
+                    t("prefs-panel-pop-out"),
+                    Box::new(move |s, _, cx| match p {
+                        Panel::Settings => s.pop_out_settings(cx),
+                        p => s.pop_out_panel(p, cx),
+                    }),
+                ));
+            }
+            if shown {
+                menu = menu.item(with(
+                    Icon::new(Lucide::X),
+                    t("shell-menu-close"),
+                    Box::new(|s, _, cx| s.close_panel(cx)),
+                ));
+            }
+            match item {
+                RailItem::Library => menu
+                    .item(PopupMenuItem::separator())
+                    .item(with(
+                        Icon::new(Lucide::RefreshCw),
+                        t("palette-refresh"),
+                        Box::new(|s, window, cx| s.reload(&keys::Reload, window, cx)),
+                    ))
+                    .item(with(
+                        Icon::new(IconName::Plus),
+                        t("palette-add-game"),
+                        Box::new(|s, window, cx| s.add_game(None, window, cx)),
+                    )),
+                RailItem::Downloads if held || going => {
+                    let (icon, words, action) = match held {
+                        true => (
+                            Icon::new(IconName::Play),
+                            t("shell-menu-resume-all"),
+                            "downloads.resume",
+                        ),
+                        false => (
+                            Icon::new(IconName::Pause),
+                            t("shell-menu-pause-all"),
+                            "downloads.pause",
+                        ),
+                    };
+                    let engine = engine.clone();
+                    menu.item(PopupMenuItem::separator()).item(
+                        menu_item(icon, words, false).on_click(move |_, _, cx| {
+                            crate::downloads::act(&engine, action, serde_json::json!({}), cx)
+                        }),
+                    )
+                }
+                RailItem::Settings => {
+                    let shell = shell.clone();
+                    menu.item(PopupMenuItem::separator()).submenu_with_icon(
+                        Some(Icon::new(Lucide::SlidersHorizontal)),
+                        t("shell-menu-go-to"),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            for tab in crate::prefs_panel::Tab::ALL {
+                                let shell = shell.clone();
+                                menu = menu.item(
+                                    menu_item(Icon::new(tab.icon()), tab.label(), false).on_click(
+                                        move |_, window, cx| {
+                                            shell
+                                                .update(cx, |s, cx| s.settings_tab(tab, window, cx))
+                                                .ok();
+                                        },
+                                    ),
+                                );
+                            }
+                            menu
+                        },
+                    )
+                }
+                _ => menu,
+            }
+        })
+        .into_any_element()
+    }
+
+    /// Opens Settings at one of its tabs.
+    fn settings_tab(
+        &mut self,
+        tab: crate::prefs_panel::Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = Some(Panel::Settings);
+        let prefs = self.prefs(cx);
+        prefs.update(cx, |p, cx| p.show_tab(tab, window, cx));
+        cx.notify();
     }
 
     /// What a click on a rail item does.

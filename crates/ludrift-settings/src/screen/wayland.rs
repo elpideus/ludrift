@@ -56,8 +56,6 @@ struct Output {
 #[derive(Default)]
 struct State {
     outputs: Vec<Output>,
-    /// Ask what the screens can do too.
-    more: bool,
     told: Vec<(ObjectId, More)>,
     /// Which screen a mode is of, and what it is: width, height, thousandths of a Hz.
     modes: Vec<(ObjectId, ObjectId, (i32, i32, i32))>,
@@ -79,21 +77,16 @@ impl State {
     }
 }
 
-/// The screens that are on; with `more`, also what their desktop tells of them, by their names.
-pub fn ask(more: bool) -> Option<(Vec<Screen>, Vec<More>)> {
+/// The screens that are on, and what their desktop tells of them besides, by their names.
+pub fn ask() -> Option<(Vec<Screen>, Vec<More>)> {
     let conn = Connection::connect_to_env().ok()?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     let _registry = conn.display().get_registry(&qh, ());
-    let mut state = State {
-        more,
-        ..Default::default()
-    };
+    let mut state = State::default();
     queue.roundtrip(&mut state).ok()?; // the globals: binds the outputs
     queue.roundtrip(&mut state).ok()?; // the outputs' modes and names
-    if more {
-        queue.roundtrip(&mut state).ok()?; // those of the screens a registry listed
-    }
+    queue.roundtrip(&mut state).ok()?; // those of the screens a registry listed
     let screens = state
         .outputs
         .into_iter()
@@ -138,13 +131,13 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, index);
                 state.outputs.push(Output::default());
             }
-            "kde_output_device_registry_v2" if state.more && version >= KDE_REGISTRY_FROM => {
+            "kde_output_device_registry_v2" if version >= KDE_REGISTRY_FROM => {
                 registry.bind::<KdeOutputDeviceRegistryV2, _, _>(name, version.min(KDE), qh, ());
             }
-            "kde_output_device_v2" if state.more => {
+            "kde_output_device_v2" => {
                 registry.bind::<KdeOutputDeviceV2, _, _>(name, version.min(KDE), qh, ());
             }
-            "zwlr_output_manager_v1" if state.more => {
+            "zwlr_output_manager_v1" => {
                 registry.bind::<ZwlrOutputManagerV1, _, _>(name, version.min(4), qh, ());
             }
             _ => {}
@@ -230,6 +223,7 @@ impl Dispatch<KdeOutputDeviceV2, ()> for State {
                     _ => None,
                 };
             }
+            Event::Priority { priority } => state.screen(device.id()).order = Some(priority),
             Event::HighDynamicRange { hdr_enabled } => {
                 state.screen(device.id()).hdr_on = Some(hdr_enabled != 0);
             }

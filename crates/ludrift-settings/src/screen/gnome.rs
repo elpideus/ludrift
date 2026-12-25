@@ -27,9 +27,21 @@ pub fn ask() -> Option<Vec<More>> {
         )
         .ok()?;
     let body = reply.body();
-    let (_, monitors, _, _): (u32, Vec<Monitor>, Vec<Logical>, Properties) =
+    let (_, monitors, places, _): (u32, Vec<Monitor>, Vec<Logical>, Properties) =
         body.deserialize().ok()?;
-    Some(monitors.iter().map(read).collect())
+    let mut all: Vec<More> = monitors.iter().map(read).collect();
+    for m in &mut all {
+        m.order = order(&m.name, &places);
+    }
+    Some(all)
+}
+
+/// Mutter marks one place on the desktop as the primary; the screens that show it are first.
+fn order(connector: &str, places: &[Logical]) -> Option<u32> {
+    let place = places
+        .iter()
+        .find(|(.., screens, _)| screens.iter().any(|s| s.0 == connector))?;
+    Some(u32::from(!place.4))
 }
 
 fn read((spec, modes, about): &Monitor) -> More {
@@ -58,6 +70,7 @@ fn read((spec, modes, about): &Monitor) -> More {
             .iter()
             .map(|m| (m.1, m.2, (m.3 * 1000.).round() as i32))
             .collect(),
+        order: None,
         vrr,
         vrr_on: modes
             .iter()
@@ -82,6 +95,18 @@ mod tests {
     fn mode(rate: f64, of: Vec<(&str, Value<'static>)>) -> Mode {
         let id = format!("2560x1440@{rate}");
         (id, 2560, 1440, rate, 1., vec![1., 2.], properties(of))
+    }
+
+    #[test]
+    fn the_primary_place_is_first() {
+        let place = |primary: bool, connector: &str| {
+            let spec = (connector.into(), "V".into(), "P".into(), "S".into());
+            (0, 0, 1., 0, primary, vec![spec], Properties::new())
+        };
+        let places = [place(false, "DP-1"), place(true, "HDMI-1")];
+        assert_eq!(order("HDMI-1", &places), Some(0));
+        assert_eq!(order("DP-1", &places), Some(1));
+        assert_eq!(order("DP-2", &places), None, "it's off");
     }
 
     #[test]

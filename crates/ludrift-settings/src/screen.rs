@@ -1,6 +1,7 @@
 //! The screens that are on and their current modes, asked from the Wayland compositor (KDE, GNOME,
 //! Hyprland, Sway, … all answer the same way). It takes a few milliseconds, and nothing keeps running.
 //! Used for what depends on the screen: Gamescope's output size and refresh rate ("the screen's").
+//! Of several, that's the desktop's primary one where it tells (KDE, GNOME), else the largest.
 //!
 //! [`look`] also finds out what each screen can do (a variable refresh rate, HDR, its other rates) and
 //! what the desktop uses of it, for a game's settings page. Each desktop tells in its own way, no
@@ -14,7 +15,7 @@
 //!
 //! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying things out). After a
 //! size and rate: `/240` for the highest rate it has, then `+vrr` (`+vrr-off`: the desktop has it off,
-//! `+no-vrr`: it has none) and `+hdr` (`+hdr-off`, `+no-hdr`) alike.
+//! `+no-vrr`: it has none) and `+hdr` (`+hdr-off`, `+no-hdr`) alike, and `+primary`.
 
 use serde::Serialize;
 use std::time::Duration;
@@ -32,6 +33,9 @@ pub struct Screen {
     pub height: u32,
     /// Hz, rounded
     pub refresh: u32,
+    /// the desktop's primary screen, of several (none is where the desktop doesn't tell)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
     /// the rates it has at this size, highest first (empty: not known, as all below unless `look`ed at)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rates: Vec<u32>,
@@ -53,11 +57,11 @@ impl Screen {
     }
 }
 
-/// The screen a game is taken to fill: the largest.
+/// The screen a game is taken to fill: the desktop's primary one, else the largest.
 pub fn main(screens: &[Screen]) -> Option<&Screen> {
     screens
         .iter()
-        .max_by_key(|s| u64::from(s.width) * u64::from(s.height))
+        .max_by_key(|s| (s.primary, u64::from(s.width) * u64::from(s.height)))
 }
 
 /// The screens, or none when no compositor answers within half a second.
@@ -65,7 +69,7 @@ pub fn screens() -> Vec<Screen> {
     if let Ok(fake) = std::env::var("LUDRIFT_SCREENS") {
         return parse_fake(&fake);
     }
-    in_time(|| wayland::ask(false).unwrap_or_default().0)
+    in_time(|| ask().0)
 }
 
 /// The screens, with what each can do and what the desktop uses of it.
@@ -74,23 +78,14 @@ pub fn look() -> Vec<Screen> {
         return parse_fake(&fake);
     }
     in_time(|| {
-        let (mut screens, mut told) = wayland::ask(true).unwrap_or_default();
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        // GNOME answers none of Wayland's; nothing else has its service
-        if told.is_empty() && desktop.to_lowercase().contains("gnome") {
-            told = gnome::ask().unwrap_or_default();
-        }
+        let (mut screens, told) = ask();
         for s in &mut screens {
             if let Some(more) = told.iter().find(|m| m.name == s.name) {
                 more.fill(s);
             }
             // off, says the protocol: also where the desktop turns it on for a game that fills the
             // screen (Hyprland, niri, COSMIC). Only Sway has no such setting.
-            if !desktop.to_lowercase().contains("kde")
-                && !desktop.to_lowercase().contains("gnome")
-                && !desktop.to_lowercase().contains("sway")
-                && s.vrr_on == Some(false)
-            {
+            if !["kde", "gnome", "sway"].into_iter().any(desktop) && s.vrr_on == Some(false) {
                 s.vrr_on = hyprland::vrr().then_some(true);
             }
             if s.vrr.is_none() {
@@ -103,6 +98,37 @@ pub fn look() -> Vec<Screen> {
         }
         screens
     })
+}
+
+/// The desktop is this one, by its name in lower case.
+fn desktop(name: &str) -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_lowercase().contains(name))
+}
+
+/// The screens, the primary one marked, and what the desktop tells of each.
+fn ask() -> (Vec<Screen>, Vec<More>) {
+    let (mut screens, mut told) = wayland::ask().unwrap_or_default();
+    // GNOME answers none of Wayland's; nothing else has its service
+    if told.is_empty() && desktop("gnome") {
+        told = gnome::ask().unwrap_or_default();
+    }
+    mark_primary(&mut screens, &told);
+    (screens, told)
+}
+
+/// Of several screens that are on, the first in the desktop's order is its primary one.
+fn mark_primary(screens: &mut [Screen], told: &[More]) {
+    if screens.len() < 2 {
+        return;
+    }
+    let order = |s: &Screen| told.iter().find(|m| m.name == s.name)?.order;
+    let first = screens.iter().filter_map(order).min();
+    if let Some(s) = screens
+        .iter_mut()
+        .find(|s| first.is_some() && order(s) == first)
+    {
+        s.primary = true;
+    }
 }
 
 /// What `ask` finds, or nothing when it takes longer than half a second.
@@ -121,6 +147,9 @@ struct More {
     name: String,
     /// width, height, thousandths of a Hz
     modes: Vec<(i32, i32, i32)>,
+    /// where it comes among the desktop's screens, its primary one first (the numbers can start
+    /// anywhere, and a screen that is off has one too)
+    order: Option<u32>,
     vrr: Option<bool>,
     vrr_on: Option<bool>,
     hdr: Option<bool>,
@@ -169,7 +198,9 @@ pub(crate) fn parse_fake(text: &str) -> Vec<Screen> {
                     w if w.ends_with("-off") => (Some(true), Some(false)),
                     _ => (Some(true), Some(true)),
                 };
-                if word.contains("vrr") {
+                if word == "primary" {
+                    screen.primary = true;
+                } else if word.contains("vrr") {
                     (screen.vrr, screen.vrr_on) = (can, on);
                 } else if word.contains("hdr") {
                     (screen.hdr, screen.hdr_on) = (can, on);
@@ -198,6 +229,37 @@ mod tests {
         assert_eq!((s[0].hdr, s[0].hdr_on), (Some(true), Some(true)));
         assert_eq!((s[1].vrr, s[1].vrr_on), (Some(false), Some(false)));
         assert_eq!(main(&s).unwrap().refresh, 60);
+    }
+
+    #[test]
+    fn the_primary_screen_comes_before_the_largest() {
+        let told = |name: &str, order| More {
+            name: name.into(),
+            order,
+            ..Default::default()
+        };
+        let two = || {
+            let mut s = parse_fake("3840x2160@60,2560x1440@165");
+            (s[0].name, s[1].name) = ("HDMI-1".into(), "DP-1".into());
+            s
+        };
+        // the one that is off has the first number: it isn't among the screens
+        let kde = [
+            told("DP-3", Some(1)),
+            told("HDMI-1", Some(3)),
+            told("DP-1", Some(2)),
+        ];
+        let mut s = two();
+        mark_primary(&mut s, &kde);
+        assert_eq!(main(&s).unwrap().name, "DP-1");
+        assert!(!s[0].primary);
+        // a desktop that doesn't tell: the largest
+        let mut s = two();
+        mark_primary(&mut s, &[told("HDMI-1", None), told("DP-1", None)]);
+        assert_eq!(main(&s).unwrap().name, "HDMI-1");
+        assert!(!s.iter().any(|s| s.primary));
+        let s = parse_fake("3840x2160@60,2560x1440@165+vrr+primary");
+        assert_eq!(main(&s).unwrap().refresh, 165);
     }
 
     #[test]

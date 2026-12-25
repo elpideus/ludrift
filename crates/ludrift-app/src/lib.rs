@@ -95,6 +95,7 @@ pub mod shell;
 pub mod sift;
 pub mod store;
 pub mod store_game;
+mod store_sift;
 pub mod theme;
 pub mod tint;
 pub mod tray;

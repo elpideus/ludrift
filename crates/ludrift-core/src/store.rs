@@ -626,6 +626,8 @@ pub struct StoreItem {
     pub regular: Option<f64>,
     /// The discount in percent; 0: none.
     pub discount: u8,
+    /// When the discount ends (Unix seconds). None: no discount, or the store doesn't say.
+    pub sale_ends: Option<i64>,
     /// ISO 4217 code of the prices: EUR, USD.
     pub currency: Option<String>,
     /// Free to play.
@@ -635,6 +637,8 @@ pub struct StoreItem {
     /// When it came out or comes out, as the store writes it ("11 Dec, 2026", "Q2 2027",
     /// "To be announced").
     pub release: Option<String>,
+    /// The same as a date (Unix seconds), to put games in order. None: no date yet.
+    pub released: Option<i64>,
     /// The store sells a Linux version.
     pub linux: bool,
     /// The store sells a Windows version.

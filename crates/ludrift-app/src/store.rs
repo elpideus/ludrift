@@ -2,22 +2,28 @@
 //! sellers, specials, most played, new releases, coming soon), its categories, a search, and each
 //! game's own page with what every store asks for it, cheapest first. Buying happens at the seller:
 //! a price opens it in the browser, and Steam's own page opens in Ludrift's Steam. The games Ludrift
-//! gets straight from their makers have a row of their own, and Get installs them.
+//! gets straight from their makers have a row of their own, and Get installs them. A right click on
+//! a game's card offers what its page does; a whole list can be sorted and narrowed (`store_sift`).
 
 use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
 use crate::fade;
+use crate::help;
 use crate::i18n::{t, tf};
+use crate::menus;
 use crate::shapes;
+use crate::store_sift::{self, Has, Sift};
 use crate::theme;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, EventEmitter, FontWeight, IntoElement, ParentElement,
-    Render, Rgba, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px, relative,
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, FontWeight, IntoElement,
+    ParentElement, Pixels, Point, Render, Rgba, ScrollHandle, SharedString, Subscription, Task,
+    WeakEntity, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use ludrift_core::{Direct, Engine, Prices, StoreCategory, StoreHome, StoreItem, StoreSection};
 use serde_json::json;
@@ -38,6 +44,12 @@ const CAPSULE: f32 = 616. / 353.;
 
 /// The row of the games that come straight from their makers.
 const DIRECT: &str = "direct";
+/// How long typing pauses before what's typed is searched.
+const TYPING_PAUSE: Duration = Duration::from_millis(400);
+/// The least that's searched while typing (Enter searches less).
+const TYPED_LEAST: usize = 2;
+/// A search's sort and filters, kept while its words change.
+const SEARCH_LIST: &str = "search";
 
 /// Asks the window to show a game of the library (its page there).
 pub struct ShowInLibrary(pub i64);
@@ -54,8 +66,37 @@ enum View {
     },
     Search(String),
     Game(Box<StoreItem>),
-    /// Prices for a name the shop window doesn't know (a game from elsewhere).
-    Prices(String),
+    /// Every store's price: of a card's game, or of a name the shop window doesn't know (a game
+    /// from elsewhere). `game` is what `prices.compare` is asked for.
+    Prices {
+        name: String,
+        game: String,
+    },
+}
+
+/// A list of games under a title.
+enum List {
+    /// A row of the front page, whole, by its id.
+    Row(String),
+    Category(String),
+    /// What a search found. `stale`: the last one's, while this one's comes. `unread`: why Steam
+    /// couldn't be searched, when only the makers' games are there.
+    Search {
+        term: String,
+        stale: bool,
+        unread: Option<String>,
+    },
+}
+
+impl List {
+    /// Where its sort and filters are kept.
+    fn key(&self) -> String {
+        match self {
+            List::Row(id) => format!("row:{id}"),
+            List::Category(id) => format!("category:{id}"),
+            List::Search { .. } => SEARCH_LIST.into(),
+        }
+    }
 }
 
 /// Something asked for: `None` while it comes.
@@ -66,8 +107,10 @@ pub struct StorePage {
     library: Entity<Library>,
     search: Entity<InputState>,
     view: View,
-    /// Where Back goes.
-    back: Vec<View>,
+    /// Where Back goes, each with how far down it was.
+    back: Vec<(View, Point<Pixels>)>,
+    /// How far down the view is (a game's page has the window's own).
+    scroll: ScrollHandle,
     home: Asked<StoreHome>,
     /// The games Ludrift gets straight from their makers; `None` while they come.
     direct: Option<Vec<StoreItem>>,
@@ -77,7 +120,13 @@ pub struct StorePage {
     lists: HashMap<String, Asked<StoreSection>>,
     /// What a search found, by what was searched.
     results: HashMap<String, Asked<Vec<StoreItem>>>,
-    /// Every store's prices, by name.
+    /// What the last search found: shown, faint, while the next one comes.
+    last_found: Vec<StoreItem>,
+    /// What's typed, waiting for a pause before it's searched.
+    typing: Option<Task<()>>,
+    /// The sort and filters of each list, by [`List::key`].
+    sifts: HashMap<String, Sift>,
+    /// Every store's prices, by what was asked for.
     prices: HashMap<String, Asked<Prices>>,
     /// The page of each row of the front page.
     pages: HashMap<String, usize>,
@@ -85,10 +134,8 @@ pub struct StorePage {
     feature: usize,
     feature_since: Instant,
     feature_hover: bool,
-    /// Each move to another view, to start it scrolled to the top.
-    moves: usize,
-    /// A Steam action running (its button waits), and what went wrong.
-    opening: bool,
+    /// What a button or a menu set going (its words), and what went wrong.
+    busy: Option<&'static str>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -103,14 +150,21 @@ impl StorePage {
         cx: &mut Context<Self>,
     ) -> StorePage {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("store-search-hint")));
-        let subscription = cx.subscribe_in(&search, window, |this, state, event, _, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                let term = state.read(cx).value().trim().to_string();
-                if !term.is_empty() {
-                    this.go(View::Search(term), cx);
-                }
-            }
-        });
+        let subscription =
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, state, event, window, cx| match event {
+                    InputEvent::Change => this.typed(window, cx),
+                    InputEvent::PressEnter { .. } => {
+                        let term = state.read(cx).value().trim().to_string();
+                        if !term.is_empty() {
+                            this.search_for(term, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            );
         // site icons and pictures of the price lists and descriptions
         crate::remote::follow(cx);
         // the featured games move on by themselves
@@ -129,18 +183,21 @@ impl StorePage {
             search,
             view: View::Home,
             back: Vec::new(),
+            scroll: ScrollHandle::new(),
             home: None,
             direct: None,
             categories: None,
             lists: HashMap::new(),
             results: HashMap::new(),
+            last_found: Vec::new(),
+            typing: None,
+            sifts: HashMap::new(),
             prices: HashMap::new(),
             pages: HashMap::new(),
             feature: 0,
             feature_since: Instant::now(),
             feature_hover: false,
-            moves: 0,
-            opening: false,
+            busy: None,
             error: None,
             _subscriptions: vec![subscription],
         };
@@ -208,29 +265,100 @@ impl StorePage {
 
     /// Goes to a view, remembering this one for Back; asks for what it shows.
     fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        // what was still being typed doesn't pull away from where this goes
+        self.typing = None;
         if view == self.view {
             return;
         }
-        self.back.push(std::mem::replace(&mut self.view, view));
+        let at = self.scroll.offset();
+        self.back
+            .push((std::mem::replace(&mut self.view, view), at));
+        self.scroll.set_offset(point(px(0.), px(0.)));
         self.arrive(cx);
     }
 
-    fn go_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(v) = self.back.pop() {
-            self.view = v;
+    /// The view before, as far down as it was.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((view, at)) = self.back.pop() {
+            self.view = view;
+            self.scroll.set_offset(at);
+            self.fill_search(window, cx);
             self.arrive(cx);
         }
     }
 
-    fn go_home(&mut self, cx: &mut Context<Self>) {
+    fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.back.clear();
         self.view = View::Home;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.fill_search(window, cx);
         self.arrive(cx);
     }
 
-    /// Asks for what the view shows, once.
+    /// The search box says what's shown: a search's words, nothing on a list. A game's page and its
+    /// prices leave it as it is.
+    fn fill_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing = None;
+        let term = match &self.view {
+            View::Search(term) => term.clone(),
+            View::Game(_) | View::Prices { .. } => return,
+            _ => String::new(),
+        };
+        self.search
+            .update(cx, |s, cx| s.set_value(term, window, cx));
+    }
+
+    /// What's typed is searched once typing pauses; an emptied box leaves the results.
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let term = self.search.read(cx).value().trim().to_string();
+        self.typing = None;
+        if term.is_empty() {
+            self.leave_search(window, cx);
+        } else if term.chars().count() >= TYPED_LEAST {
+            self.typing = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TYPING_PAUSE).await;
+                this.update(cx, |this, cx| this.search_for(term, cx)).ok();
+            }));
+        }
+    }
+
+    /// Shows a search's results. A search that's already shown changes: Back leaves all of it.
+    fn search_for(&mut self, term: String, cx: &mut Context<Self>) {
+        self.typing = None;
+        if let View::Search(shown) = &mut self.view {
+            if *shown != term {
+                *shown = term;
+                self.scroll.set_offset(point(px(0.), px(0.)));
+                self.arrive(cx);
+            }
+            return;
+        }
+        // a new search: nothing left out, nothing of the one before
+        self.sifts.remove(SEARCH_LIST);
+        self.last_found.clear();
+        self.go(View::Search(term), cx);
+    }
+
+    /// From a search's results back to what was there before it.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.view, View::Search(_)) {
+            self.go_back(window, cx);
+        }
+    }
+
+    /// Changes a list's sort or filters.
+    pub(crate) fn sift(
+        &mut self,
+        key: &str,
+        change: impl FnOnce(&mut Sift),
+        cx: &mut Context<Self>,
+    ) {
+        change(self.sifts.entry(key.to_string()).or_default());
+        cx.notify();
+    }
+
+    /// Asks for what the view shows, once; again when it couldn't be read.
     fn arrive(&mut self, cx: &mut Context<Self>) {
-        self.moves += 1;
         self.error = None;
         match self.view.clone() {
             View::Home => {
@@ -241,6 +369,9 @@ impl StorePage {
             }
             View::Section(_) => {}
             View::Category { id, .. } => {
+                if matches!(self.lists.get(&id), Some(Some(Err(_)))) {
+                    self.lists.remove(&id);
+                }
                 if !self.lists.contains_key(&id) {
                     self.lists.insert(id.clone(), None);
                     data::call(
@@ -256,6 +387,9 @@ impl StorePage {
                 }
             }
             View::Search(term) => {
+                if matches!(self.results.get(&term), Some(Some(Err(_)))) {
+                    self.results.remove(&term);
+                }
                 if !self.results.contains_key(&term) {
                     self.results.insert(term.clone(), None);
                     data::call(
@@ -264,6 +398,10 @@ impl StorePage {
                         json!({ "term": term }),
                         cx,
                         move |this: &mut StorePage, r: Result<Vec<StoreItem>, String>, cx| {
+                            let direct = found(this.direct.as_deref().unwrap_or_default(), &term);
+                            if let Ok(all) = with(direct, r.clone()) {
+                                this.last_found = all;
+                            }
                             this.results.insert(term.clone(), Some(r));
                             cx.notify();
                         },
@@ -272,23 +410,26 @@ impl StorePage {
             }
             // the library asks for what a game's page shows
             View::Game(_) => {}
-            View::Prices(name) => self.want_prices(name, cx),
+            View::Prices { game, .. } => self.want_prices(game, cx),
         }
         cx.notify();
     }
 
-    fn want_prices(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.prices.contains_key(&name) {
+    fn want_prices(&mut self, game: String, cx: &mut Context<Self>) {
+        if matches!(self.prices.get(&game), Some(Some(Err(_)))) {
+            self.prices.remove(&game);
+        }
+        if self.prices.contains_key(&game) {
             return;
         }
-        self.prices.insert(name.clone(), None);
+        self.prices.insert(game.clone(), None);
         data::call(
             &self.engine,
             "prices.compare",
-            json!({ "game": name }),
+            json!({ "game": game }),
             cx,
             move |this: &mut StorePage, r: Result<Prices, String>, cx| {
-                this.prices.insert(name.clone(), Some(r));
+                this.prices.insert(game.clone(), Some(r));
                 cx.notify();
             },
         );
@@ -297,6 +438,7 @@ impl StorePage {
     /// Opens the page of a game by name (from a game's page in the library): its shop window page
     /// when the store knows it by that name, else every store's prices for the name.
     pub fn show(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing = None;
         self.search
             .update(cx, |s, cx| s.set_value(name.clone(), window, cx));
         data::call(
@@ -311,7 +453,13 @@ impl StorePage {
                 let same = same.cloned();
                 match same {
                     Some(item) => this.go(View::Game(Box::new(item)), cx),
-                    None => this.go(View::Prices(name.clone()), cx),
+                    None => this.go(
+                        View::Prices {
+                            name: name.clone(),
+                            game: name.clone(),
+                        },
+                        cx,
+                    ),
                 }
             },
         );
@@ -337,7 +485,7 @@ impl StorePage {
         struct There {
             id: i64,
         }
-        self.opening = true;
+        self.busy = Some(t("store-busy-adding"));
         self.error = None;
         data::call(
             &self.engine,
@@ -345,7 +493,7 @@ impl StorePage {
             json!({ "game": direct.game }),
             cx,
             |this: &mut StorePage, r: Result<There, String>, cx| {
-                this.opening = false;
+                this.busy = None;
                 match r {
                     Ok(There { id }) => {
                         cx.emit(ShowInLibrary(id));
@@ -383,7 +531,7 @@ impl StorePage {
         let Ok(app_id) = app_id.parse::<u64>() else {
             return;
         };
-        self.opening = true;
+        self.busy = Some(t("store-busy-steam"));
         self.error = None;
         data::call(
             &self.engine,
@@ -391,7 +539,7 @@ impl StorePage {
             json!({ "app_id": app_id }),
             cx,
             |this: &mut StorePage, r: Result<serde_json::Value, String>, cx| {
-                this.opening = false;
+                this.busy = None;
                 this.error = r.err();
                 cx.notify();
             },
@@ -406,7 +554,7 @@ impl StorePage {
         let pic = item.capsule.clone().or_else(|| item.header.clone());
         let owned = self.owned(item, cx);
         let open = item.clone();
-        div()
+        let card = div()
             .id(id)
             .flex_1()
             .min_w_0()
@@ -438,32 +586,17 @@ impl StorePage {
                             .absolute()
                             .top(px(6.))
                             .left(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .px_1p5()
-                            .py(px(2.))
-                            .rounded_md()
-                            .bg(Rgba {
-                                a: 0.85,
-                                ..theme::flyout()
-                            })
-                            .text_xs()
-                            .child(
-                                Icon::new(gpui_kit::assets::IconName::Library)
-                                    .size(px(12.))
-                                    .text_color(theme::accent()),
-                            )
-                            .child(if installed {
-                                t("store-installed")
-                            } else {
-                                t("store-in-library")
-                            })
+                            .child(owned_badge(installed))
                     })),
             )
-            .child(controls::line("name", item.name.clone()).px_0p5().text_sm())
-            .child(div().px_0p5().child(price_line(item)))
-            .into_any_element()
+            .child(
+                controls::line("name", item.name.clone())
+                    .px_0p5()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .child(div().px_0p5().flex().child(price_line(item)));
+        with_menu(card, item, cx.entity().downgrade())
     }
 
     /// Cards in rows of `per_row` (the last row keeps its places empty).
@@ -509,8 +642,8 @@ impl StorePage {
         let owned = self.owned(&item, cx);
         let ground = theme::ground();
         let open = item.clone();
-        let dots = (0..count).map(|i| {
-            div()
+        let dots = items.iter().enumerate().map(|(i, game)| {
+            let dot = div()
                 .id(("feature-dot", i))
                 .h(px(6.))
                 .w(px(if i == self.feature { 22. } else { 6. }))
@@ -521,145 +654,149 @@ impl StorePage {
                 } else {
                     theme::edge()
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.show_feature(i, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.show_feature(i, cx)));
+            help::hover(dot, game.name.clone())
         });
-        let arrow = |id: &'static str, icon: IconName, to: usize| {
+        let arrow = |id: &'static str, icon: IconName, to: usize, tip: &'static str| {
             controls::button(id)
                 .ghost()
                 .icon(icon)
-                .on_click(cx.listener(move |this, _, _, cx| this.show_feature(to, cx)))
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.show_feature(to, cx)
+                }))
         };
         let prev = arrow(
             "feature-prev",
             IconName::ChevronLeft,
             (self.feature + count - 1) % count,
+            t("store-featured-previous"),
         );
         let next = arrow(
             "feature-next",
             IconName::ChevronRight,
             (self.feature + 1) % count,
+            t("store-featured-next"),
         );
+        let banner = div()
+            .id("feature")
+            .group("feature")
+            .relative()
+            .w_full()
+            .h(px(340.))
+            .rounded_xl()
+            .overflow_hidden()
+            .bg(theme::card())
+            .cursor_pointer()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.feature_hover = *hovered;
+                if !*hovered {
+                    this.feature_since = Instant::now();
+                }
+                cx.notify();
+            }))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.go(View::Game(Box::new(open.clone())), cx)),
+            )
+            // one fades into the next
+            .child(
+                fade::picture("feature-picture", pic)
+                    .absolute()
+                    .inset_0()
+                    .rounded_xl(),
+            )
+            // the words stay readable on any picture
+            .child(div().absolute().inset_0().rounded_xl().bg(linear_gradient(
+                90.,
+                linear_color_stop(Rgba { a: 0.92, ..ground }, 0.),
+                linear_color_stop(Rgba { a: 0., ..ground }, 0.65),
+            )))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(28.))
+                    .top_0()
+                    .bottom_0()
+                    .w(relative(0.42))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::accent())
+                            .child(t("store-featured")),
+                    )
+                    .child(
+                        div()
+                            .text_3xl()
+                            .font_weight(FontWeight::BOLD)
+                            .line_height(relative(1.1))
+                            .child(item.name.clone()),
+                    )
+                    .children(
+                        item.release
+                            .clone()
+                            .map(|r| div().text_sm().text_color(theme::text_soft()).child(r)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(price_tag(&item))
+                            .children(owned.map(|(_, installed)| owned_badge(installed))),
+                    ),
+            )
+            // the game's own capsule, at the right
+            .children(side.map(|p| {
+                div()
+                    .absolute()
+                    .right(px(28.))
+                    .bottom(px(28.))
+                    .w(px(280.))
+                    .aspect_ratio(CAPSULE)
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .shadow_lg()
+                    .child(fade::picture("feature-capsule", Some(p)).rounded_lg())
+            }))
+            .when(count > 1, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(4.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .invisible()
+                        .group_hover("feature", |s| s.visible())
+                        .child(prev),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .invisible()
+                        .group_hover("feature", |s| s.visible())
+                        .child(next),
+                )
+            });
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    div()
-                        .id("feature")
-                        .group("feature")
-                        .relative()
-                        .w_full()
-                        .h(px(340.))
-                        .rounded_xl()
-                        .overflow_hidden()
-                        .bg(theme::card())
-                        .cursor_pointer()
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            this.feature_hover = *hovered;
-                            if !*hovered {
-                                this.feature_since = Instant::now();
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.go(View::Game(Box::new(open.clone())), cx)
-                        }))
-                        // one fades into the next
-                        .child(
-                            fade::picture("feature-picture", pic)
-                                .absolute()
-                                .inset_0()
-                                .rounded_xl(),
-                        )
-                        // the words stay readable on any picture
-                        .child(div().absolute().inset_0().rounded_xl().bg(linear_gradient(
-                            90.,
-                            linear_color_stop(Rgba { a: 0.92, ..ground }, 0.),
-                            linear_color_stop(Rgba { a: 0., ..ground }, 0.65),
-                        )))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(28.))
-                                .top_0()
-                                .bottom_0()
-                                .w(relative(0.42))
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::accent())
-                                        .child(t("store-featured")),
-                                )
-                                .child(
-                                    div()
-                                        .text_3xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .line_height(relative(1.1))
-                                        .child(item.name.clone()),
-                                )
-                                .children(item.release.clone().map(|r| {
-                                    div().text_sm().text_color(theme::text_dim()).child(r)
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_3()
-                                        .child(price_tag(&item))
-                                        .children(owned.map(|_| {
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme::accent())
-                                                .child(t("store-in-library"))
-                                        })),
-                                ),
-                        )
-                        // the game's own capsule, at the right
-                        .children(side.map(|p| {
-                            div()
-                                .absolute()
-                                .right(px(28.))
-                                .bottom(px(28.))
-                                .w(px(280.))
-                                .aspect_ratio(CAPSULE)
-                                .rounded_lg()
-                                .overflow_hidden()
-                                .shadow_lg()
-                                .child(fade::picture("feature-capsule", Some(p)).rounded_lg())
-                        }))
-                        .when(count > 1, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .left(px(4.))
-                                    .top_0()
-                                    .bottom_0()
-                                    .flex()
-                                    .items_center()
-                                    .invisible()
-                                    .group_hover("feature", |s| s.visible())
-                                    .child(prev),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .right(px(4.))
-                                    .top_0()
-                                    .bottom_0()
-                                    .flex()
-                                    .items_center()
-                                    .invisible()
-                                    .group_hover("feature", |s| s.visible())
-                                    .child(next),
-                            )
-                        }),
-                )
+                .child(with_menu(banner, &item, cx.entity().downgrade()))
                 .child(
                     div()
                         .flex()
@@ -743,12 +880,13 @@ impl StorePage {
             .take(per_row)
             .cloned()
             .collect();
-        let turn = |id: &str, icon: IconName, to: usize, disabled: bool| {
+        let turn = |id: &str, icon: IconName, to: usize, disabled: bool, tip: &'static str| {
             let key = section.id.clone();
             controls::button(SharedString::from(format!("{id}-{}", section.id)))
                 .ghost()
                 .small()
                 .icon(icon)
+                .tooltip(tip)
                 .off(disabled)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pages.insert(key.clone(), to);
@@ -760,12 +898,14 @@ impl StorePage {
             IconName::ChevronLeft,
             page.saturating_sub(1),
             page == 0,
+            t("store-row-previous"),
         );
         let next = turn(
             "row-next",
             IconName::ChevronRight,
             page + 1,
             page + 1 >= pages,
+            t("store-row-next"),
         );
         let whole = section.id.clone();
         let grid = self.grid(&format!("row-{}", section.id), &items, per_row, cx);
@@ -781,7 +921,14 @@ impl StorePage {
                     .child(
                         div()
                             .flex_1()
-                            .child(heading(section_icon(&section.id), section.title.clone())),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(heading(section_icon(&section.id), section.title.clone()))
+                            .children(
+                                (section.id == DIRECT)
+                                    .then(|| info("store-direct-row-info", t("store-direct-help"))),
+                            ),
                     )
                     .child(
                         controls::button(SharedString::from(format!("row-all-{}", section.id)))
@@ -791,6 +938,7 @@ impl StorePage {
                                 "store-see-all",
                                 &[("count", section.items.len().into())],
                             ))
+                            .tooltip(t("store-see-all-tip"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.go(View::Section(whole.clone()), cx)
                             })),
@@ -807,7 +955,8 @@ impl StorePage {
         let home = match &self.home {
             None => return vec![coming("store-home", None, move || home_shape(per_row))],
             Some(Err(e)) => {
-                let unread = message(t("store-unread-home"), &e.clone());
+                let again = again("store-home-again", cx);
+                let unread = message(t("store-unread-home"), e, Some(again));
                 return direct.into_iter().chain([unread]).collect();
             }
             Some(Ok(h)) => h.clone(),
@@ -834,45 +983,181 @@ impl StorePage {
         )]
     }
 
-    /// A list of games under a title: a whole row, a category, a search.
+    /// A list of games under a title: a whole row, a category, a search, as it's sorted and
+    /// narrowed.
     fn list(
         &mut self,
+        list: List,
         title: String,
         items: Asked<Vec<StoreItem>>,
         per_row: usize,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let key = list.key();
+        let sift = self.sifts.get(&key).copied().unwrap_or_default();
+        let page = cx.entity().downgrade();
+        let owned = |i: &StoreItem| self.owned(i, cx).is_some();
+        let has = match &items {
+            Some(Ok(items)) => Some((Has::of(items, owned), items.len())),
+            _ => None,
+        };
+        let shown = items.map(|r| r.map(|all| (sift.apply(&all, owned), all.len())));
+        let search = matches!(list, List::Search { .. });
+        let stale = matches!(list, List::Search { stale: true, .. });
+
+        let count: Option<SharedString> = match &shown {
+            _ if stale => Some(t("store-searching").into()),
+            Some(Ok((shown, all))) if *all > 0 => Some(
+                match (sift.narrows(), search) {
+                    (true, _) => tf(
+                        "store-count-shown",
+                        &[("shown", shown.len().into()), ("count", (*all).into())],
+                    ),
+                    (false, true) => tf("store-count-results", &[("count", (*all).into())]),
+                    (false, false) => tf("store-count-games", &[("count", (*all).into())]),
+                }
+                .into(),
+            ),
+            _ => None,
+        };
+        // what the sorting and the filters act on (nothing to say where there are none)
+        let of = has.as_ref().and_then(|(_, all)| match &list {
+            List::Row(id) if id == DIRECT => Some(SharedString::from(t("store-direct-help"))),
+            _ if *all < 2 => None,
+            List::Row(_) => Some(tf("store-of-row", &[("count", (*all).into())]).into()),
+            List::Category(_) => Some(tf("store-of-category", &[("count", (*all).into())]).into()),
+            List::Search { .. } => Some(t("store-of-search").into()),
+        });
+        let has_currency = has
+            .as_ref()
+            .map(|(has, _)| has.currency().to_string())
+            .unwrap_or_default();
+        let buttons = has
+            .filter(|(_, all)| *all > 1)
+            .map(|(has, _)| store_sift::buttons(&page, &key, sift, has, search));
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            // a title is never cut for the sake of the count
+            .child(
+                div().min_w_0().child(
+                    controls::line("list-title", title)
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD),
+                ),
+            )
+            .children(count.map(|c| {
+                div()
+                    .flex_none()
+                    .pt_1()
+                    .text_sm()
+                    .text_color(theme::text_dim())
+                    .child(c)
+            }))
+            .children(of.map(|words| div().pt_1().child(info("store-list-info", words))))
+            .child(div().flex_1())
+            .children(buttons);
         let mut out = vec![
             div()
-                .text_2xl()
-                .font_weight(FontWeight::BOLD)
-                .child(title)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(header)
+                .children(store_sift::chips(&page, &key, sift, &has_currency))
                 .into_any_element(),
         ];
-        let list = items.map(|items| match items {
-            Err(e) => message(t("store-unread"), &e),
-            Ok(items) if items.is_empty() => message(t("store-nothing"), ""),
-            Ok(items) => self.grid("list", &items, per_row, cx),
+
+        if let List::Search {
+            unread: Some(e), ..
+        } = &list
+        {
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(theme::warning())
+                    .child(Icon::new(Lucide::TriangleAlert).size(px(14.)).flex_none())
+                    .child(
+                        controls::line(
+                            "search-unread",
+                            tf("store-search-partial", &[("error", e.as_str().into())]),
+                        )
+                        .flex_1(),
+                    )
+                    .child(again("store-search-again", cx))
+                    .into_any_element(),
+            );
+        }
+        let body = shown.map(|shown| match shown {
+            Err(e) => {
+                let title = match search {
+                    true => t("store-unread-search"),
+                    false => t("store-unread"),
+                };
+                message(title, &e, Some(again("store-list-again", cx)))
+            }
+            Ok((_, 0)) => match &list {
+                List::Search { term, .. } => message(
+                    &tf("store-nothing-found", &[("term", term.as_str().into())]),
+                    t("store-nothing-found-try"),
+                    Some(
+                        controls::button("store-search-clear")
+                            .small()
+                            .label(t("store-search-clear"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                                this.leave_search(window, cx);
+                            }))
+                            .into_any_element(),
+                    ),
+                ),
+                _ => message(t("store-nothing"), "", None),
+            },
+            Ok((shown, _)) if shown.is_empty() => {
+                let page = page.clone();
+                let key = key.clone();
+                let clear = controls::button("store-filters-clear")
+                    .small()
+                    .label(t("store-filters-clear"))
+                    .on_click(move |_, _, cx| {
+                        page.update(cx, |p, cx| p.sift(&key, Sift::clear, cx)).ok();
+                    })
+                    .into_any_element();
+                message(t("store-filtered-out"), "", Some(clear))
+            }
+            Ok((shown, _)) => self.grid("list", &shown, per_row, cx),
         });
-        out.push(coming("store-list", list, move || grid_shape(per_row, 4)));
+        let grid = coming("store-list", body, move || grid_shape(per_row, 4));
+        out.push(match stale {
+            true => div().opacity(0.45).child(grid).into_any_element(),
+            false => grid,
+        });
         out
     }
 
-    /// Every store's price for a name, cheapest first.
-    fn prices_list(&self, name: &str) -> AnyElement {
-        let body = match self.prices.get(name) {
+    /// Every store's price for a game, cheapest first.
+    fn prices_list(&mut self, game: &str, cx: &mut Context<Self>) -> AnyElement {
+        let body = match self.prices.get(game) {
             None | Some(None) => None,
             Some(Some(Err(e))) => Some(
                 div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .child(tf("store-prices-unread", &[("error", e.as_str().into())]))
+                    .child(again("store-prices-again", cx))
                     .into_any_element(),
             ),
             Some(Some(Ok(p))) if p.offers.is_empty() => Some(
                 div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .child(t("store-no-offers"))
                     .into_any_element(),
             ),
@@ -894,8 +1179,8 @@ impl StorePage {
             .into_any_element()
     }
 
-    /// Prices alone, for a game the shop window doesn't know.
-    fn prices_only(&self, name: &str) -> Vec<AnyElement> {
+    /// Prices alone: a card's, or those of a game the shop window doesn't know.
+    fn prices_only(&mut self, name: &str, game: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
             div()
                 .text_2xl()
@@ -905,9 +1190,37 @@ impl StorePage {
             crate::help::card()
                 .max_w(px(560.))
                 .p_4()
-                .child(self.prices_list(name))
+                .child(self.prices_list(game, cx))
                 .into_any_element(),
         ]
+    }
+
+    /// What a menu's or a card's action is doing, or why it didn't work.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = div().flex().items_center().gap_2().px_6().pb_2().text_sm();
+        if let Some(e) = &self.error {
+            let close = controls::button("store-error-close")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .tooltip(t("store-dismiss"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.error = None;
+                    cx.notify();
+                }));
+            return Some(
+                line.text_color(theme::danger())
+                    .child(controls::line("store-error", e.clone()).flex_1())
+                    .child(close)
+                    .into_any_element(),
+            );
+        }
+        let busy = self.busy?;
+        Some(
+            line.text_color(theme::text_dim())
+                .child(busy)
+                .into_any_element(),
+        )
     }
 }
 
@@ -920,12 +1233,13 @@ impl Render for StorePage {
         let body = match self.view.clone() {
             View::Home => self.home(per_row, cx),
             View::Section(id) => match self.section(&id) {
-                Some(s) => self.list(s.title, Some(Ok(s.items)), per_row, cx),
+                Some(s) => self.list(List::Row(id), s.title, Some(Ok(s.items)), per_row, cx),
                 // opened from outside, before the games are read
                 None if id == DIRECT && self.direct.is_none() => {
-                    self.list(t("store-direct").into(), None, per_row, cx)
+                    let title = t("store-direct").into();
+                    self.list(List::Row(id), title, None, per_row, cx)
                 }
-                None => vec![message(t("store-nothing"), "")],
+                None => vec![message(t("store-nothing"), "", None)],
             },
             View::Category { id, name } => {
                 let items = self
@@ -934,24 +1248,34 @@ impl Render for StorePage {
                     .cloned()
                     .flatten()
                     .map(|r| r.map(|s| s.items));
-                self.list(name, items, per_row, cx)
+                self.list(List::Category(id), name, items, per_row, cx)
             }
             View::Search(term) => {
                 let steam = self.results.get(&term).cloned().flatten();
                 let direct = found(self.direct.as_deref().unwrap_or_default(), &term);
-                let items = steam.map(|r| with(direct, r));
-                self.list(
-                    tf("store-results", &[("term", term.as_str().into())]),
-                    items,
-                    per_row,
-                    cx,
-                )
+                let unread = match &steam {
+                    Some(Err(e)) if !direct.is_empty() => Some(e.clone()),
+                    _ => None,
+                };
+                let stale = steam.is_none() && !self.last_found.is_empty();
+                let items = match steam {
+                    None if stale => Some(Ok(self.last_found.clone())),
+                    steam => steam.map(|r| with(direct, r)),
+                };
+                let title = tf("store-results", &[("term", term.as_str().into())]);
+                let list = List::Search {
+                    term,
+                    stale,
+                    unread,
+                };
+                self.list(list, title, items, per_row, cx)
             }
             // the shell draws a game's page (as the library's)
             View::Game(_) => Vec::new(),
-            View::Prices(name) => self.prices_only(&name),
+            View::Prices { name, game } => self.prices_only(&name, &game, cx),
         };
         let header = self.header(cx);
+        let notice = self.notice(cx);
         div()
             .relative()
             .flex_1()
@@ -963,13 +1287,32 @@ impl Render for StorePage {
             .overflow_hidden()
             .bg(theme::island())
             .child(header)
+            .children(notice)
             .child(
                 div()
-                    .id(("store-body", self.moves))
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(div().flex().flex_col().gap_6().px_6().pb_6().children(body)),
+                    .child(
+                        div()
+                            .id("store-body")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_6()
+                                    .px_6()
+                                    .pb_6()
+                                    .children(body),
+                            ),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }
@@ -985,12 +1328,19 @@ impl StorePage {
 
     /// Opening a page in Ludrift's Steam: whether it's on its way, and what went wrong.
     pub(crate) fn steam_state(&self) -> (bool, Option<String>) {
-        (self.opening, self.error.clone())
+        (self.busy.is_some(), self.error.clone())
     }
 
     /// Back, the Store's name (home) and the search.
     pub(crate) fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let at_home = self.view == View::Home;
+        let title = div()
+            .id("store-title")
+            .text_lg()
+            .font_weight(FontWeight::BOLD)
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx)))
+            .child(t("store-title"));
         div()
             .flex()
             .items_center()
@@ -1006,28 +1356,164 @@ impl StorePage {
                         .icon(IconName::ArrowLeft)
                         .tooltip(t("store-back"))
                         .off(self.back.is_empty())
-                        .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
                 )
             })
-            .child(
-                div()
-                    .id("store-title")
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.go_home(cx)))
-                    .child(t("store-title")),
-            )
+            .child(help::hover(title, t("store-home-tip")))
             .child(div().flex_1())
             .child(
-                div().w(px(380.)).child(
-                    Input::new(&self.search)
-                        .cleanable(true)
-                        .prefix(Icon::new(IconName::Search).small()),
-                ),
+                div()
+                    .w(px(380.))
+                    // Escape empties the box first, then does what it does elsewhere
+                    .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                        if this.search.read(cx).value().is_empty() {
+                            cx.propagate();
+                            return;
+                        }
+                        this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.typing = None;
+                        this.leave_search(window, cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        Input::new(&self.search)
+                            .cleanable(true)
+                            .prefix(Icon::new(IconName::Search).small()),
+                    ),
             )
             .into_any_element()
     }
+}
+
+/// Gives a card (or the banner) of `item` its right-click menu.
+fn with_menu(
+    card: gpui_kit::Stateful<gpui_kit::Div>,
+    item: &StoreItem,
+    page: WeakEntity<StorePage>,
+) -> AnyElement {
+    let item = item.clone();
+    menus::context(card, move |menu, _, cx| game_menu(menu, &item, &page, cx)).into_any_element()
+}
+
+/// What can be done with a game: open its page (as a click does), get it or show it in the library
+/// (as its page's buttons do), its prices, its page at Steam, its link and name.
+fn game_menu(
+    menu: PopupMenu,
+    item: &StoreItem,
+    page: &WeakEntity<StorePage>,
+    cx: &mut App,
+) -> PopupMenu {
+    let Some(owned) = page.upgrade().map(|p| p.read(cx).owned(item, cx)) else {
+        return menu;
+    };
+    let act =
+        |icon: Lucide, words: &'static str| controls::menu_item(Icon::new(icon), words, false);
+    let on = |act: fn(&mut StorePage, &StoreItem, &mut Context<StorePage>)| {
+        let (page, item) = (page.clone(), item.clone());
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            page.update(cx, |p, cx| act(p, &item, cx)).ok();
+        }
+    };
+    let mut menu = menu.item(
+        act(Lucide::Eye, t("store-menu-open")).on_click(on(|p, item, cx| {
+            p.go(View::Game(Box::new(item.clone())), cx);
+        })),
+    );
+    menu = match (owned, &item.direct) {
+        (Some((id, _)), _) => {
+            let page = page.clone();
+            menu.item(
+                act(Lucide::Library, t("store-menu-show")).on_click(move |_, _, cx| {
+                    page.update(cx, |_, cx| cx.emit(ShowInLibrary(id))).ok();
+                }),
+            )
+        }
+        (None, Some(_)) => menu.item(act(Lucide::Download, t("store-game-get-direct")).on_click(
+            on(|p, item, cx| {
+                if let Some(direct) = &item.direct {
+                    p.get(direct, cx);
+                }
+            }),
+        )),
+        (None, None) => menu,
+    };
+    // one from its maker, or one that's free, has no prices to compare
+    let steam = item.direct.is_none();
+    if steam && !item.free {
+        menu = menu.item(
+            act(Lucide::Tag, t("store-menu-compare")).on_click(on(|p, item, cx| {
+                p.go(
+                    View::Prices {
+                        name: item.name.clone(),
+                        game: format!("steam:{}", item.app_id),
+                    },
+                    cx,
+                );
+            })),
+        );
+    }
+    menu = menu.item(PopupMenuItem::separator());
+    if steam {
+        menu = menu.item(
+            act(Lucide::AppWindow, t("store-open-in-steam"))
+                .on_click(on(|p, item, cx| p.open_in_steam(&item.app_id, cx))),
+        );
+        menu = menus::link_items(menu, steam_page(&item.app_id));
+    }
+    menu.item(menus::copy_item(
+        t("store-menu-copy-name"),
+        item.name.clone(),
+    ))
+}
+
+/// A game's page on Steam's website.
+pub(crate) fn steam_page(app_id: &str) -> String {
+    format!("https://store.steampowered.com/app/{app_id}/")
+}
+
+/// "In library", on a card or the banner: whether it's installed too.
+fn owned_badge(installed: bool) -> impl IntoElement {
+    let (words, tip) = match installed {
+        true => (t("store-installed"), t("store-installed-tip")),
+        false => (t("store-in-library"), t("store-in-library-tip")),
+    };
+    let badge = div()
+        .id("owned")
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1p5()
+        .py(px(2.))
+        .rounded_md()
+        .bg(Rgba {
+            a: 0.85,
+            ..theme::flyout()
+        })
+        .text_xs()
+        .child(
+            Icon::new(Lucide::Library)
+                .size(px(12.))
+                .text_color(theme::accent()),
+        )
+        .child(words);
+    help::hover(badge, tip)
+}
+
+/// An (i) after a word that needs it: what it means shows on resting on it, and a click keeps it.
+pub(crate) fn info(id: &'static str, words: impl Into<SharedString>) -> AnyElement {
+    div()
+        .flex_none()
+        .child(help::Label::new(id, "").help(words))
+        .into_any_element()
+}
+
+/// Asks again for what the view couldn't read.
+fn again(id: &'static str, cx: &mut Context<StorePage>) -> AnyElement {
+    controls::button(id)
+        .small()
+        .label(t("store-again"))
+        .on_click(cx.listener(|this, _, _, cx| this.arrive(cx)))
+        .into_any_element()
 }
 
 /// What a part of the page shows while it loads, then what it loaded.
@@ -1236,7 +1722,7 @@ fn price_line(item: &StoreItem) -> AnyElement {
             .items_center()
             .gap_1()
             .child(
-                Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                Icon::new(Lucide::CalendarClock)
                     .size(px(12.))
                     .text_color(theme::text_dim()),
             )
@@ -1264,26 +1750,33 @@ fn price_line(item: &StoreItem) -> AnyElement {
     let Some(price) = item.price else {
         return dim(String::new()).into_any_element();
     };
+    let cost = div()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(data::money(price, &currency));
     div()
         .flex()
         .items_center()
         .gap_2()
         .when(item.discount > 0, |d| {
-            d.child(discount_badge(item.discount))
-                .children(item.regular.map(|r| {
-                    div()
-                        .text_xs()
-                        .line_through()
-                        .text_color(theme::text_dim())
-                        .child(data::money(r, &currency))
-                }))
+            let was = item.regular.map(|r| {
+                div()
+                    .text_xs()
+                    .line_through()
+                    .text_color(theme::text_dim())
+                    .child(data::money(r, &currency))
+            });
+            d.child(sale(
+                item,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(discount_badge(item.discount))
+                    .children(was),
+            ))
         })
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(data::money(price, &currency)),
-        )
+        .child(cost)
         .into_any_element()
 }
 
@@ -1294,7 +1787,7 @@ pub(crate) fn price_tag(item: &StoreItem) -> AnyElement {
     if item.coming_soon {
         return div()
             .text_sm()
-            .text_color(theme::text_dim())
+            .text_color(theme::text_soft())
             .child(match &item.release {
                 Some(r) => tf("store-comes-out", &[("when", r.as_str().into())]),
                 None => t("store-soon").into(),
@@ -1307,7 +1800,7 @@ pub(crate) fn price_tag(item: &StoreItem) -> AnyElement {
     let Some(price) = item.price else {
         return div().into_any_element();
     };
-    div()
+    let money = div()
         .flex()
         .items_center()
         .gap_2()
@@ -1323,8 +1816,30 @@ pub(crate) fn price_tag(item: &StoreItem) -> AnyElement {
                     .text_color(theme::text_dim())
                     .child(data::money(r, &currency))
             }))
-        })
-        .into_any_element()
+        });
+    match item.discount {
+        0 => money.into_any_element(),
+        _ => sale(item, money).into_any_element(),
+    }
+}
+
+/// A discounted price, saying on resting on it what it was and, when the store says, until when.
+fn sale(item: &StoreItem, price: gpui_kit::Div) -> gpui_kit::Stateful<gpui_kit::Div> {
+    help::hover(price.id("sale"), sale_words(item))
+}
+
+fn sale_words(item: &StoreItem) -> String {
+    let was = item.regular.map(|r| {
+        let was = data::money(r, item.currency.as_deref().unwrap_or_default());
+        tf(
+            "store-sale-was",
+            &[("percent", item.discount.into()), ("price", was.into())],
+        )
+    });
+    let ends = item
+        .sale_ends
+        .map(|at| tf("store-sale-ends", &[("when", data::date(at).into())]));
+    was.into_iter().chain(ends).collect::<Vec<_>>().join("\n")
 }
 
 pub(crate) fn discount_badge(percent: u8) -> AnyElement {
@@ -1339,27 +1854,33 @@ pub(crate) fn discount_badge(percent: u8) -> AnyElement {
         .into_any_element()
 }
 
-fn message(title: &str, text: &str) -> AnyElement {
+/// What's said where games would be: why there are none, and what to do about it.
+fn message(title: &str, text: &str, action: Option<AnyElement>) -> AnyElement {
     div()
         .py_16()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .text_sm()
+                .text_center()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_string()),
         )
-        .child(
-            div()
-                .text_xs()
-                .text_center()
-                .text_color(theme::text_dim())
-                .child(text.to_string()),
-        )
+        .when(!text.is_empty(), |d| {
+            d.child(
+                div()
+                    .max_w(px(520.))
+                    .text_sm()
+                    .text_center()
+                    .text_color(theme::text_soft())
+                    .child(text.to_string()),
+            )
+        })
+        .children(action.map(|a| div().pt_1().child(a)))
         .into_any_element()
 }
 

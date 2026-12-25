@@ -454,7 +454,7 @@ fn uninstalling_from_the_settings_own_window_asks_there() {
 
 /// The Preset button in a game's settings, its "Save these settings as a preset…", and a spot of
 /// the name box that item opens (right of where the menu was).
-const PRESET_BUTTON: (f32, f32) = (490., 147.);
+const PRESET_BUTTON: (f32, f32) = (485., 147.);
 const PRESET_SAVE: (f32, f32) = (550., 215.);
 const PRESET_NAME: (f32, f32) = (900., 187.);
 

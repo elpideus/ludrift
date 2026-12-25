@@ -45,6 +45,8 @@ impl Host {
             home: paths.home.clone(),
             wayland_display: std::env::var("WAYLAND_DISPLAY").ok(),
             mangohud_config: std::env::var("MANGOHUD_CONFIG").ok(),
+            dxvk_config: std::env::var("DXVK_CONFIG").ok(),
+            vkd3d_config: std::env::var("VKD3D_CONFIG").ok(),
             clipboard_helper: if exec(&helper) {
                 Some(helper)
             } else {
@@ -62,8 +64,10 @@ pub struct Host {
     /// your home folder, for ~ in paths you typed
     pub home: PathBuf,
     pub wayland_display: Option<String>,
-    /// MANGOHUD_CONFIG as Ludrift was started with it
+    /// these variables as Ludrift was started with them: in Steam's launch options, in front of it
     pub mangohud_config: Option<String>,
+    pub dxvk_config: Option<String>,
+    pub vkd3d_config: Option<String>,
     /// gamescope-clipboard, when installed
     pub clipboard_helper: Option<PathBuf>,
     /// game-mouse is set up (its config exists)
@@ -141,31 +145,38 @@ pub fn is_assignment(w: &str) -> bool {
     })
 }
 
-/// vkd3d-proton's options: the descriptor heap's switch, then those picked or typed, each once. A
-/// typed `descriptor_heap` or `no_descriptor_heap` wins over the switch. vkd3d-proton skips the
-/// names it doesn't know, so an older one isn't bothered.
-fn vkd3d_config(descriptor_heap: bool, options: &str) -> String {
-    let typed = options
-        .split([',', ';', ' '])
-        .map(str::trim)
-        .filter(|o| !o.is_empty());
-    let mut all: Vec<&str> = Vec::new();
-    for o in typed {
-        if !all.contains(&o) {
-            all.push(o);
+/// vkd3d-proton's options: the descriptor heap's switch, those picked or typed for the setting, and
+/// those of a VKD3D_CONFIG of `yours`, each once. A typed `descriptor_heap` or `no_descriptor_heap`
+/// wins over the switch, and yours over the setting's. vkd3d-proton skips the names it doesn't know, so
+/// an older one isn't bothered.
+fn vkd3d_config(descriptor_heap: bool, options: &str, yours: &str) -> String {
+    let split = |text: &str| -> Vec<String> {
+        let all = text.split([',', ';', ' ']).map(str::trim);
+        all.filter(|o| !o.is_empty()).map(String::from).collect()
+    };
+    let yours = split(yours);
+    // nodxr and dxr, no_descriptor_heap and descriptor_heap
+    let against = |a: &str, b: &str| a == format!("no{b}") || a == format!("no_{b}");
+    let mut all = split(options);
+    all.retain(|o| !yours.iter().any(|y| against(o, y) || against(y, o)));
+    all.extend(yours);
+    if !all.iter().any(|o| o.ends_with("descriptor_heap")) {
+        let switch = ["no_descriptor_heap", "descriptor_heap"][usize::from(descriptor_heap)];
+        all.insert(0, switch.into());
+    }
+    let mut once: Vec<String> = Vec::new();
+    for o in all {
+        if !once.contains(&o) {
+            once.push(o);
         }
     }
-    if !all.iter().any(|o| o.ends_with("descriptor_heap")) {
-        all.insert(
-            0,
-            if descriptor_heap {
-                "descriptor_heap"
-            } else {
-                "no_descriptor_heap"
-            },
-        );
-    }
-    all.join(",")
+    once.join(",")
+}
+
+/// Whether a DXVK_CONFIG sets one of these options.
+fn dxvk_sets(config: &str, names: &[&str]) -> bool {
+    let set = config.split(';').filter_map(|o| o.split_once('='));
+    set.map(|(name, _)| name.trim()).any(|n| names.contains(&n))
 }
 
 pub fn build(
@@ -253,6 +264,8 @@ pub fn build(
         Err(e) => plan.notes.push(format!("game arguments: {e}")),
     }
 
+    let mangohud = r.on("mangohud");
+
     // variables
     let mut env: Vec<(String, String)> = Vec::new();
     let mut set = |k: &str, v: String| env.push((k.to_string(), v));
@@ -277,12 +290,6 @@ pub fn build(
         set("DXVK_FILTER_DEVICE_NAME", "NVIDIA".into());
         set("VKD3D_FILTER_DEVICE_NAME", "NVIDIA".into());
     }
-    if schema.get("descriptor_heap").is_some() {
-        set(
-            "VKD3D_CONFIG",
-            vkd3d_config(r.on("descriptor_heap"), &r.text("vkd3d_config")),
-        );
-    }
     let dlss = r.text("dlss_preset");
     if !dlss.is_empty() && dlss != "game" {
         set("PROTON_ENABLE_NVAPI", "1".into());
@@ -297,31 +304,6 @@ pub fn build(
     }
     if r.on("low_latency") {
         set("PROTON_DXVK_LOWLATENCY", "1".into());
-    }
-    // DXVK's own options (DirectX 8 to 11, and how a DirectX 12 game's frames are shown)
-    let mut dxvk: Vec<String> = Vec::new();
-    let cap = r.num("frame_cap") as i64;
-    if cap > 0 {
-        // DXVK 3 reads the option and no longer the variable, which is all DXVK 2 has for every game
-        set("DXVK_FRAME_RATE", cap.to_string());
-        dxvk.push(format!("dxvk.maxFrameRate={cap}"));
-        set("VKD3D_FRAME_RATE", cap.to_string());
-    }
-    // VSync, forced underneath the game: by MangoHud when it's loaded (further down), else by DXVK
-    let vsync = r.text("vsync");
-    let mangohud = r.on("mangohud");
-    if !mangohud && matches!(vsync.as_str(), "off" | "on" | "fast") {
-        // DirectX 10 to 12, then 8 and 9
-        for option in ["dxgi.syncInterval", "d3d9.presentInterval"] {
-            dxvk.push(format!("{option}={}", u8::from(vsync == "on")));
-        }
-        if vsync == "fast" {
-            // by its name since DXVK 2.1, and those before it
-            for of in ["dxvk", "dxgi", "d3d9"] {
-                dxvk.push(format!("{of}.tearFree=True"));
-            }
-            set("VKD3D_SWAPCHAIN_PRESENT_MODE", "MAILBOX".into());
-        }
     }
     // the game's own settings from its profile
     for def in schema
@@ -355,44 +337,6 @@ pub fn build(
             }
         }
         Err(e) => plan.notes.push(format!("environment: {e}")),
-    }
-
-    // DXVK takes the last of two values for an option: yours, typed as a variable, go after these
-    if !dxvk.is_empty() {
-        let typed = env.iter().rev().find(|(k, _)| k == "DXVK_CONFIG");
-        dxvk.extend(typed.map(|(_, v)| v.clone()).filter(|v| !v.is_empty()));
-        env.push(("DXVK_CONFIG".into(), dxvk.join(";")));
-    }
-    let mut mh_extra: Vec<String> = Vec::new();
-    if mangohud && matches!(vsync.as_str(), "off" | "on" | "fast") {
-        mh_extra.push(format!(
-            "vsync={}",
-            match vsync.as_str() {
-                "off" => 1,
-                "on" => 3,
-                _ => 2,
-            }
-        ));
-        if vsync != "fast" {
-            mh_extra.push(format!("gl_vsync={}", if vsync == "on" { 1 } else { 0 }));
-        }
-    }
-    // MangoHud hidden (Right Shift+F12 shows it). read_cfg keeps ~/.config/MangoHud/MangoHud.conf,
-    // and a MANGOHUD_CONFIG of yours stays in front.
-    if mangohud && (r.on("mangohud_hidden") || !mh_extra.is_empty()) {
-        let existing = env
-            .iter()
-            .rev()
-            .find(|(k, _)| k == "MANGOHUD_CONFIG")
-            .map(|(_, v)| v.clone())
-            .or_else(|| host.mangohud_config.clone());
-        let mut parts: Vec<String> = existing.into_iter().filter(|s| !s.is_empty()).collect();
-        parts.push("read_cfg".into());
-        if r.on("mangohud_hidden") {
-            parts.push("no_display".into());
-        }
-        parts.extend(mh_extra);
-        env.push(("MANGOHUD_CONFIG".into(), parts.join(",")));
     }
 
     // the mouse: game-mouse lowers the DPI while the game is focused, or Gamescope multiplies it
@@ -569,6 +513,96 @@ pub fn build(
             argv.splice(0..0, ws[split..].iter().cloned());
         }
         Err(e) => plan.notes.push(format!("run before: {e}")),
+    }
+
+    // Now that all of yours are known: the variables that hold several options, where Ludrift's join
+    // yours, and those for the same things. Yours: set above, or what Ludrift was started with.
+    let yours = |key: &str, started_with: &Option<String>| -> String {
+        let set = env.iter().rev().find(|(k, _)| k == key);
+        let own = set.map(|(_, v)| v.clone());
+        own.or_else(|| started_with.clone()).unwrap_or_default()
+    };
+    let your_dxvk = yours("DXVK_CONFIG", &host.dxvk_config);
+    let your_vkd3d = yours("VKD3D_CONFIG", &host.vkd3d_config);
+    let your_mangohud = yours("MANGOHUD_CONFIG", &host.mangohud_config);
+    let mut unless_set = |k: &str, v: String| {
+        if !env.iter().any(|(set, _)| set == k) {
+            env.push((k.into(), v));
+        }
+    };
+    // DXVK's options (DirectX 8 to 11, and how a DirectX 12 game's frames are shown)
+    let mut dxvk: Vec<String> = Vec::new();
+    let cap = r.num("frame_cap") as i64;
+    if cap > 0 {
+        let for_dx12 = ["dxvk.maxFrameRate", "dxgi.maxFrameRate"];
+        let yours_for_dx12 = dxvk_sets(&your_dxvk, &for_dx12);
+        if yours_for_dx12 || dxvk_sets(&your_dxvk, &["d3d9.maxFrameRate"]) {
+            // DXVK 3 reads its `dxvk.` option, and DXVK 2 the variable, before yours for one API
+            for of in ["dxgi", "d3d9"] {
+                dxvk.push(format!("{of}.maxFrameRate={cap}"));
+            }
+        } else {
+            // DXVK 3 no longer reads the variable, which is all DXVK 2 has for every game
+            dxvk.push(format!("dxvk.maxFrameRate={cap}"));
+            unless_set("DXVK_FRAME_RATE", cap.to_string());
+        }
+        // (DXVK passes its limit on to a DirectX 12 game, unless this variable is there)
+        if !yours_for_dx12 {
+            unless_set("VKD3D_FRAME_RATE", cap.to_string());
+        }
+    }
+    // VSync, forced underneath the game: by MangoHud when it's loaded, else by DXVK
+    let vsync = r.text("vsync");
+    let forced = matches!(vsync.as_str(), "off" | "on" | "fast");
+    if forced && !mangohud {
+        // DirectX 10 to 12, then 8 and 9
+        for option in ["dxgi.syncInterval", "d3d9.presentInterval"] {
+            dxvk.push(format!("{option}={}", u8::from(vsync == "on")));
+        }
+        if vsync == "fast" {
+            // by its name since DXVK 2.1, and those before it
+            for of in ["dxvk", "dxgi", "d3d9"] {
+                dxvk.push(format!("{of}.tearFree=True"));
+            }
+            unless_set("VKD3D_SWAPCHAIN_PRESENT_MODE", "MAILBOX".into());
+        }
+    }
+    // DXVK takes the last of two values for an option: yours go after these
+    if !dxvk.is_empty() {
+        dxvk.extend(Some(your_dxvk).filter(|v| !v.is_empty()));
+        env.push(("DXVK_CONFIG".into(), dxvk.join(";")));
+    }
+    if schema.get("descriptor_heap").is_some() {
+        let all = vkd3d_config(
+            r.on("descriptor_heap"),
+            &r.text("vkd3d_config"),
+            &your_vkd3d,
+        );
+        env.push(("VKD3D_CONFIG".into(), all));
+    }
+    // MangoHud's VSync, and hidden (Right Shift+F12 shows it). read_cfg keeps
+    // ~/.config/MangoHud/MangoHud.conf, and a MANGOHUD_CONFIG of yours stays in front.
+    if mangohud && (r.on("mangohud_hidden") || forced) {
+        let mut parts: Vec<String> = Some(your_mangohud)
+            .filter(|v| !v.is_empty())
+            .into_iter()
+            .collect();
+        parts.push("read_cfg".into());
+        if r.on("mangohud_hidden") {
+            parts.push("no_display".into());
+        }
+        if forced {
+            let mode = match vsync.as_str() {
+                "off" => 1,
+                "on" => 3,
+                _ => 2,
+            };
+            parts.push(format!("vsync={mode}"));
+            if vsync != "fast" {
+                parts.push(format!("gl_vsync={}", u8::from(vsync == "on")));
+            }
+        }
+        env.push(("MANGOHUD_CONFIG".into(), parts.join(",")));
     }
 
     if r.on("gpu_check") {
@@ -810,6 +844,96 @@ mod tests {
         assert_eq!(p.env_value("VKD3D_SWAPCHAIN_PRESENT_MODE"), None);
     }
 
+    /// `DXVK_CONFIG=… ludrift-run %command%`, or typed in front of the game or among its variables.
+    #[test]
+    fn options_the_game_was_started_with_stay() {
+        let host = Host {
+            dxvk_config: Some("dxgi.maxFrameLatency=1".into()),
+            vkd3d_config: Some("nodxr".into()),
+            mangohud_config: Some("fps_limit=60".into()),
+            ..Default::default()
+        };
+        let p = plan_for(&[("frame_cap", Value::Int(138))], "", &host);
+        assert_eq!(
+            p.env_value("DXVK_CONFIG"),
+            Some("dxvk.maxFrameRate=138;dxgi.maxFrameLatency=1")
+        );
+        assert_eq!(p.env_value("VKD3D_CONFIG"), Some("descriptor_heap,nodxr"));
+        let p = plan_for(&[("vsync", "on".into())], "", &host);
+        assert_eq!(
+            p.env_value("DXVK_CONFIG"),
+            Some("dxgi.syncInterval=1;d3d9.presentInterval=1;dxgi.maxFrameLatency=1")
+        );
+        // nothing of Ludrift's: it reaches the game as it is
+        assert_eq!(plan_for(&[], "", &host).env_value("DXVK_CONFIG"), None);
+        // one typed for the game takes its place, as any variable does, also in front of the game
+        for key in ["env", "run_before"] {
+            let typed = [
+                ("vsync", "off".into()),
+                (
+                    key,
+                    "DXVK_CONFIG=d3d9.maxFrameLatency=2 VKD3D_CONFIG=single_queue".into(),
+                ),
+            ];
+            let p = plan_for(&typed, "", &host);
+            assert_eq!(
+                p.env_value("DXVK_CONFIG"),
+                Some("dxgi.syncInterval=0;d3d9.presentInterval=0;d3d9.maxFrameLatency=2"),
+                "{key}"
+            );
+            assert_eq!(
+                p.env_value("VKD3D_CONFIG"),
+                Some("descriptor_heap,single_queue"),
+                "{key}"
+            );
+        }
+        let typed = [
+            ("mangohud", true.into()),
+            ("run_before", "MANGOHUD_CONFIG=fps gamemoderun".into()),
+        ];
+        let p = plan_for(&typed, "", &host);
+        assert_eq!(
+            p.env_value("MANGOHUD_CONFIG"),
+            Some("fps,read_cfg,no_display")
+        );
+    }
+
+    /// DXVK 3 reads `dxvk.maxFrameRate` before the option of one API, DXVK 2 and vkd3d-proton their
+    /// variables: none of them may be there when you typed a limit.
+    #[test]
+    fn a_limit_of_yours_wins_over_the_cap() {
+        let with = |config: &str| {
+            let host = Host {
+                dxvk_config: Some(config.into()),
+                ..Default::default()
+            };
+            let p = plan_for(&[("frame_cap", Value::Int(138))], "", &host);
+            let of = |k: &str| p.env_value(k).map(String::from);
+            (
+                of("DXVK_CONFIG").unwrap(),
+                of("DXVK_FRAME_RATE"),
+                of("VKD3D_FRAME_RATE"),
+            )
+        };
+        let both = "dxgi.maxFrameRate=138;d3d9.maxFrameRate=138";
+        for yours in ["dxgi.maxFrameRate = 60", "dxvk.maxFrameRate=60"] {
+            assert_eq!(with(yours), (format!("{both};{yours}"), None, None));
+        }
+        // of DirectX 8 and 9 alone: the cap is still the newer ones'
+        let yours = "d3d9.maxFrameRate=60";
+        assert_eq!(
+            with(yours),
+            (format!("{both};{yours}"), None, Some("138".into()))
+        );
+        // a variable of yours stays as well
+        let typed = [
+            ("frame_cap", Value::Int(138)),
+            ("env", "VKD3D_FRAME_RATE=90".into()),
+        ];
+        let p = plan_for(&typed, "", &Host::default());
+        assert_eq!(p.env_value("VKD3D_FRAME_RATE"), Some("90"));
+    }
+
     #[test]
     fn defaults_change_nothing() {
         let p = plan_for(&[], "unreal", &Host::default());
@@ -1011,15 +1135,24 @@ mod tests {
 
     #[test]
     fn the_descriptor_heap_and_vkd3ds_options_are_one_variable() {
-        assert_eq!(vkd3d_config(true, ""), "descriptor_heap");
-        assert_eq!(vkd3d_config(false, ""), "no_descriptor_heap");
+        assert_eq!(vkd3d_config(true, "", ""), "descriptor_heap");
+        assert_eq!(vkd3d_config(false, "", ""), "no_descriptor_heap");
         assert_eq!(
-            vkd3d_config(true, "nodxr, single_queue;nodxr"),
+            vkd3d_config(true, "nodxr, single_queue;nodxr", ""),
             "descriptor_heap,nodxr,single_queue"
         );
         assert_eq!(
-            vkd3d_config(true, "no_descriptor_heap,nodxr"),
+            vkd3d_config(true, "no_descriptor_heap,nodxr", ""),
             "no_descriptor_heap,nodxr"
+        );
+        // a variable of yours joins them, and wins where they say otherwise
+        assert_eq!(
+            vkd3d_config(true, "nodxr,single_queue", "dxr,no_upload_hvv"),
+            "descriptor_heap,single_queue,dxr,no_upload_hvv"
+        );
+        assert_eq!(
+            vkd3d_config(true, "descriptor_heap", "no_descriptor_heap"),
+            "no_descriptor_heap"
         );
         let of = |values: &[(&str, Value)]| {
             plan_for(values, "", &Host::default())
@@ -1030,10 +1163,9 @@ mod tests {
             of(&[("descriptor_heap", false.into())]).as_deref(),
             Some("no_descriptor_heap")
         );
-        // your own variable wins
         assert_eq!(
             of(&[("env", "VKD3D_CONFIG=nodxr".into())]).as_deref(),
-            Some("nodxr")
+            Some("descriptor_heap,nodxr")
         );
     }
 

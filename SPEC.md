@@ -242,6 +242,8 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
   - **Friends strip** ("2 friends play this · 1 playing now"). **later**
 
 ### Clips page
+- **Switched off for now** (25 Dec 2026, the user's choice): shown dimmed like Big Picture. The viewer is built and
+  stays in the code.
 - **v1: viewer.** Screenshots and recordings per game, from Ludrift and other tools.
 - **later: recording** (section 13).
 

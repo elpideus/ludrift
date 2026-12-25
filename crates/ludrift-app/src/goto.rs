@@ -40,6 +40,14 @@ impl Goto {
         })
     }
 
+    pub fn icon(self) -> Icon {
+        use gpui_kit::assets::IconName;
+        Icon::new(match self {
+            Goto::Stores => IconName::LogIn,
+            _ => IconName::Settings,
+        })
+    }
+
     /// The button's words.
     pub fn label(self) -> &'static str {
         t(match self {
@@ -103,7 +111,7 @@ pub fn button(id: impl Into<gpui_kit::ElementId>, to: Goto) -> Button {
     controls::button(id)
         .small()
         .outline()
-        .icon(Icon::new(gpui_kit::assets::IconName::Settings))
+        .icon(to.icon())
         .label(to.label())
         .on_click(move |_, window, cx| open(to, window, cx))
 }

@@ -415,7 +415,7 @@ fn buy_bar(
                 .items_center()
                 .gap_1()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .children(beside.map(|words| controls::line("lowest", words)))
                 .children(what),
         )
@@ -745,26 +745,25 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut 
             let row = div()
                 .id(label)
                 .flex()
+                .items_start()
                 .gap_2()
+                .child(pages::fact_name(label).line_height(relative(1.35)))
                 .child(
                     div()
-                        .w(px(96.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(label),
-                )
-                .child(
-                    div().flex_1().min_w_0().text_xs().child(match value {
-                        Some(value) => value.into_any_element(),
-                        // as tall as a line of it
-                        None => div()
-                            .h(px(16.))
-                            .flex()
-                            .items_center()
-                            .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
-                            .into_any_element(),
-                    }),
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .line_height(relative(1.35))
+                        .child(match value {
+                            Some(value) => value.into_any_element(),
+                            // as tall as a line of it
+                            None => div()
+                                .h(px(19.))
+                                .flex()
+                                .items_center()
+                                .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
+                                .into_any_element(),
+                        }),
                 );
             match label == DECK {
                 true => help::hover(row, t("store-game-deck-tip")),

@@ -221,6 +221,9 @@ pub struct Shell {
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
     pub(crate) links: Entity<crate::downloads::Links>,
+    /// What Downloads and Alerts list while a right-click menu is open (see [`still`]).
+    pub(crate) still_downloads: Option<(Jobs, crate::downloads::Links)>,
+    still_notices: Option<Vec<crate::notices::Notice>>,
     /// The dialog over everything, while one of these is open: adding a download, a game's
     /// installers.
     dialog: Option<(gpui_kit::AnyView, Subscription)>,
@@ -236,7 +239,7 @@ pub struct Shell {
     /// Scrolls a Store game's page (its buy bar sticks past the banner).
     pub(crate) store_scroll: gpui_kit::ScrollHandle,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
-    pub(crate) notices: Entity<crate::notices::Notices>,
+    pub notices: Entity<crate::notices::Notices>,
     /// The trailer playing in the game page's media, while that item is shown.
     pub(crate) trailer: Option<Trailer>,
     /// A YouTube video playing over the window.
@@ -245,6 +248,17 @@ pub struct Shell {
     /// whether this drawing used them: those it didn't are dropped after it (they stop).
     pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What a list shows while a right-click menu is open: what it had when the menu opened, read with
+/// `now`. A row that moved would take its menu with it, and the click would land on what's under it.
+pub(crate) fn still<T>(kept: &mut Option<T>, now: impl FnOnce() -> T) {
+    match menus::open() {
+        true => {
+            kept.get_or_insert_with(now);
+        }
+        false => *kept = None,
+    }
 }
 
 /// A trailer in the media: which game and item it belongs to, its player, its shape once known.
@@ -391,6 +405,8 @@ impl Shell {
         ];
         Shell {
             library,
+            still_downloads: None,
+            still_notices: None,
             search,
             status,
             status_shown: None,
@@ -1488,15 +1504,20 @@ impl Shell {
         let now = (item == RailItem::Downloads)
             .then(|| downloads_view::now(self.jobs.read(cx), self.links.read(cx)))
             .flatten();
-        // a download that waits, or a notification not looked at yet: a dot
-        let busy = match item {
-            RailItem::Downloads => {
-                now.is_none()
-                    && !self.jobs.read(cx).line.held
-                    && (!self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy())
-            }
-            RailItem::Notifications => self.notices.read(cx).unread() > 0,
-            _ => false,
+        // nothing downloads: because the user paused it, or because it waits
+        let stands = (item == RailItem::Downloads && now.is_none())
+            .then(|| {
+                let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+                match jobs.line.held {
+                    true => Some(t("jobs-paused-plain")),
+                    false => (!jobs.running.is_empty() || links.busy()).then(|| t("jobs-waiting")),
+                }
+            })
+            .flatten();
+        // the notifications not looked at yet
+        let unread = match item {
+            RailItem::Notifications => self.notices.read(cx).unread(),
+            _ => 0,
         };
         let label = now
             .as_ref()
@@ -1505,11 +1526,7 @@ impl Shell {
                 (None, Some(far)) => Some(format!("{}%", (far * 100.).floor())),
                 _ => None,
             })
-            // nothing goes on because the user paused it
-            .or_else(|| {
-                (item == RailItem::Downloads && self.jobs.read(cx).line.held)
-                    .then(|| t("jobs-paused-plain").to_string())
-            })
+            .or_else(|| stands.map(str::to_string))
             .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;
         let entry = div()
@@ -1534,15 +1551,24 @@ impl Shell {
                 }
             }))
             .relative()
-            .when(busy, |d| {
+            .when(unread > 0, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(6.))
-                        .right(px(18.))
-                        .size(px(8.))
+                        .top(px(2.))
+                        .left(px(38.))
+                        .h(px(16.))
+                        .min_w(px(16.))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_full()
-                        .bg(theme::accent()),
+                        .bg(theme::accent())
+                        .text_color(theme::on_accent())
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(unread.to_string()),
                 )
             })
             .child(item.icon().with_size(px(20.)).text_color(if active {
@@ -1556,11 +1582,9 @@ impl Shell {
                     .text_color(if active {
                         theme::text()
                     } else {
-                        theme::text_dim()
+                        theme::text_soft()
                     })
-                    // one line: a long word is a little smaller instead
                     .whitespace_nowrap()
-                    .when(label.chars().count() > 10, |d| d.text_size(px(10.)))
                     .child(label),
             )
             .children(now.map(|n| {
@@ -1576,11 +1600,37 @@ impl Shell {
                     ))
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)));
-        let entry = help::hover(entry, item.tip());
+        let entry = help::hover(entry, self.rail_tip(item, stands.is_some(), unread, cx));
         match available {
             true => self.rail_menu(item, entry, cx),
             // what isn't built yet offers nothing
             false => entry.into_any_element(),
+        }
+    }
+
+    /// A rail item's tip; under its name, what there is to know now: how many notifications are new,
+    /// why the downloads wait (`stands`).
+    fn rail_tip(
+        &self,
+        item: RailItem,
+        stands: bool,
+        unread: usize,
+        cx: &Context<Self>,
+    ) -> SharedString {
+        let news = if unread > 0 {
+            Some(tf("shell-tip-alerts-new", &[("count", unread.into())]))
+        } else if stands {
+            let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+            (jobs.running.iter().map(|j| j.why_words()))
+                .find(|why| !why.is_empty())
+                .or_else(|| jobs::wait_words(&links.wait))
+                .or_else(|| links.waits.clone())
+        } else {
+            None
+        };
+        match (news, item.tip().lines().next()) {
+            (Some(news), Some(name)) => format!("{name}\n{news}").into(),
+            _ => item.tip().into(),
         }
     }
 
@@ -1708,6 +1758,9 @@ impl Shell {
     /// What a click on a rail item does.
     fn open_rail(&mut self, item: RailItem, cx: &mut Context<Self>) {
         self.click(item);
+        if self.panel == Some(Panel::Notifications) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         // the Clips page reads its folders again each time it opens
         if item.kind() == Kind::Page(Page::Clips)
             && let Some(clips) = &self.clips
@@ -2088,6 +2141,9 @@ impl Shell {
     /// Puts Downloads, Stats or Alerts in a window of its own.
     pub fn pop_out_panel(&mut self, p: Panel, cx: &mut Context<Self>) {
         use gpui_kit::{TitlebarOptions, WindowOptions, size};
+        if p == Panel::Notifications && self.panel != Some(p) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         self.panel = None;
         cx.notify();
         let shell = cx.entity().downgrade();
@@ -2158,7 +2214,11 @@ impl Shell {
             cx.listener(|this, _, _, cx| this.close_panel(cx)),
             cx,
         );
-        float::filled(popped, bar, crate::notices::panel(&notices, cx))
+        still(&mut self.still_notices, || {
+            notices.read(cx).kept().cloned().collect()
+        });
+        let still = self.still_notices.as_deref();
+        float::filled(popped, bar, crate::notices::panel(&notices, still, cx))
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

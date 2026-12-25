@@ -13,7 +13,6 @@ use crate::pictures::place_name;
 use crate::prefs_panel::{menu_row, reset};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
@@ -215,7 +214,7 @@ impl SyncSettings {
             .as_ref()
             .and_then(|s| s.folder.as_ref())
             .map(|f| f.display().to_string());
-        let (this, missing) = (cx.entity().downgrade(), self.missing);
+        let (this, missing, busy) = (cx.entity().downgrade(), self.missing, self.busy);
         menus::context(div().id("sync-folder-row").child(row), move |menu, _, _| {
             let chooses = this.clone();
             let mut menu = menu.item(
@@ -224,6 +223,7 @@ impl SyncSettings {
                     t("more-settings-choose"),
                     false,
                 )
+                .disabled(busy)
                 .on_click(move |_, _, cx| {
                     chooses.update(cx, |_, cx| Self::choose(cx)).ok();
                 }),
@@ -246,6 +246,7 @@ impl SyncSettings {
                         t("more-settings-sync-stop-item"),
                         false,
                     )
+                    .disabled(busy)
                     .on_click(move |_, _, cx| {
                         stops
                             .update(cx, |this, cx| this.set(String::new(), cx))
@@ -258,6 +259,10 @@ impl SyncSettings {
 
     /// Syncs through this folder from now on (empty: stops syncing).
     fn set(&mut self, folder: String, cx: &mut Context<Self>) {
+        // the folder picker or a menu may have been open since before
+        if self.busy {
+            return;
+        }
         self.busy = true;
         self.error = None;
         data::call(
@@ -289,7 +294,7 @@ impl Render for SyncSettings {
             return fade::swap("sync-rows", failed, sync_shape).into_any_element();
         };
         let choose = controls::button("sync-choose")
-            .ghost()
+            .outline()
             .small()
             .label(t("more-settings-choose"))
             .loading(self.busy)
@@ -302,7 +307,7 @@ impl Render for SyncSettings {
             .when(status.folder.is_some(), |d| {
                 d.child(
                     controls::button("sync-stop")
-                        .ghost()
+                        .outline()
                         .small()
                         .label(t("more-settings-sync-stop"))
                         .tooltip(t("more-settings-sync-stop-tip"))
@@ -353,7 +358,7 @@ impl Render for SyncSettings {
         let rows = list
             .child(self.menu(folder, cx))
             .children(advice.map(|a| crate::help::advice("sync-advice", a, None)))
-            .children(others.map(|o| crate::help::note(o, theme::text_dim())))
+            .children(others.map(|o| crate::help::note(o, theme::text_soft())))
             .children(error_note(self.error.as_ref()))
             .into_any_element();
         fade::swap("sync-rows", Some(rows), sync_shape).into_any_element()
@@ -570,7 +575,7 @@ impl Render for PictureSettings {
                 t("more-settings-key-kept"),
                 t("more-settings-key-where"),
                 controls::button("art-key-forget")
-                    .ghost()
+                    .outline()
                     .small()
                     .label(t("more-settings-key-forget"))
                     .on_click(
@@ -592,6 +597,7 @@ impl Render for PictureSettings {
                     )
                     .child(
                         controls::button("art-key-save")
+                            .outline()
                             .small()
                             .label(t("more-settings-key-save"))
                             .off(!typed)
@@ -623,8 +629,11 @@ impl Render for PictureSettings {
             .children(trouble.map(|e| help::note(e, theme::warning())))
             .child(key_row)
             .child(crate::help::note(
-                t("more-settings-first"),
-                theme::text_dim(),
+                t(match art.steamgriddb_key {
+                    true => "more-settings-first",
+                    false => "more-settings-first-no-key",
+                }),
+                theme::text_soft(),
             ))
             .children(switches)
             .when(
@@ -632,7 +641,7 @@ impl Render for PictureSettings {
                 |d| {
                     d.child(crate::help::plain(
                         controls::button("art-update")
-                            .ghost()
+                            .outline()
                             .small()
                             .label(t("more-settings-fetch-now"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -643,7 +652,7 @@ impl Render for PictureSettings {
             )
             .children(
                 self.note
-                    .map(|n| crate::help::note(t(n), theme::text_dim())),
+                    .map(|n| crate::help::note(t(n), theme::text_soft())),
             )
             .children(error_note(self.error.as_ref()))
             .into_any_element();
@@ -793,7 +802,7 @@ impl Render for ProfileSettings {
             state,
             t("more-settings-profiles-about"),
             controls::button("profiles-update")
-                .ghost()
+                .outline()
                 .small()
                 .label(t("more-settings-profiles-update"))
                 .loading(self.busy)
@@ -855,7 +864,7 @@ impl Render for ProfileSettings {
                     "",
                     t("more-settings-profiles-share-how"),
                     controls::button("profiles-repository")
-                        .ghost()
+                        .outline()
                         .small()
                         .label(t("more-settings-profiles-open"))
                         .on_click(move |_, _, _| crate::pages::open(&page)),
@@ -868,7 +877,7 @@ impl Render for ProfileSettings {
             .children(
                 self.note
                     .clone()
-                    .map(|n| crate::help::note(n, theme::text_dim())),
+                    .map(|n| crate::help::note(n, theme::text_soft())),
             )
             .children(error_note(self.error.as_ref()))
             .into_any_element();

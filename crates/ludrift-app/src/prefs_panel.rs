@@ -340,9 +340,15 @@ impl Group {
         self
     }
 
+    /// The (i) that explains its heading.
+    fn info(&self) -> Option<Label> {
+        let id = self.help?;
+        Some(Label::new(format!("group-{id}"), "").help(t(id)))
+    }
+
     /// Its heading over its rows.
     fn show(self) -> AnyElement {
-        let Some(help_id) = self.help else {
+        let Some(info) = self.info() else {
             return help::group(self.title, self.rows);
         };
         div()
@@ -361,7 +367,7 @@ impl Group {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title),
                     )
-                    .child(Label::new(format!("group-{help_id}"), "").help(t(help_id))),
+                    .child(info),
             )
             .child(help::card().child(self.rows))
             .into_any_element()
@@ -385,6 +391,25 @@ struct Launchers {
     gog: Option<Value>,
 }
 
+/// What's asked about before it's done.
+#[derive(Clone)]
+enum Ask {
+    /// The library in this folder leaves Ludrift.
+    RemoveLibrary(String),
+    /// "epic" or "gog".
+    SignOut(&'static str),
+}
+
+/// What a store's row does, for its menu.
+type StoreAct = Rc<dyn Fn(&mut PrefsPanel, &mut Context<PrefsPanel>)>;
+
+fn store_name(which: &str) -> &'static str {
+    match which {
+        "epic" => "Epic Games",
+        _ => "GOG",
+    }
+}
+
 pub struct PrefsPanel {
     engine: Arc<Engine>,
     places: Vec<Place>,
@@ -397,8 +422,8 @@ pub struct PrefsPanel {
     profiles: Entity<crate::more_settings::ProfileSettings>,
     /// A library being added or removed.
     places_busy: bool,
-    /// The library asked about before it's removed.
-    removing: Option<String>,
+    /// The question over the window.
+    asking: Option<Ask>,
     launchers: Launchers,
     /// What has answered since the window opened (until then, its shape stands for it).
     read: HashSet<&'static str>,
@@ -459,7 +484,7 @@ impl PrefsPanel {
             menu: None,
             gaming: None,
             places_busy: false,
-            removing: None,
+            asking: None,
             launchers: Launchers::default(),
             read: HashSet::new(),
             launcher_busy: None,
@@ -674,18 +699,13 @@ impl PrefsPanel {
         }
     }
 
-    /// Runs a launcher action (sign out, update, open its window), then reads the launchers again.
-    fn launcher_action(
-        &mut self,
-        which: &'static str,
-        action: &'static str,
-        cx: &mut Context<Self>,
-    ) {
-        self.launcher_busy = Some(which);
+    /// Shows the window of Ludrift's Steam, then reads the launchers again.
+    fn open_steam(&mut self, cx: &mut Context<Self>) {
+        self.launcher_busy = Some("steam");
         self.error = None;
         data::call(
             &self.engine,
-            action,
+            "steam.open",
             Value::Null,
             cx,
             |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
@@ -697,6 +717,51 @@ impl PrefsPanel {
             },
         );
         cx.notify();
+    }
+
+    /// Signs in to Epic or GOG, or out; the library then reads that store again.
+    fn account(&mut self, which: &'static str, sign_in: bool, cx: &mut Context<Self>) {
+        self.launcher_busy = Some(which);
+        self.error = None;
+        let action = match (which, sign_in) {
+            ("epic", true) => "epic.sign-in",
+            ("epic", false) => "epic.sign-out",
+            (_, true) => "gog.sign-in",
+            (_, false) => "gog.sign-out",
+        };
+        data::call(
+            &self.engine,
+            action,
+            Value::Null,
+            cx,
+            move |this: &mut PrefsPanel, r: Result<Value, String>, cx| {
+                this.launcher_busy = None;
+                this.load_launchers(cx);
+                if let Err(e) = r {
+                    this.error = Some(e);
+                    return;
+                }
+                // it tells the window's library itself
+                data::call(
+                    &this.engine,
+                    "library.refresh",
+                    json!({ "store": which }),
+                    cx,
+                    |_: &mut PrefsPanel, _: Result<Value, String>, _| {},
+                );
+            },
+        );
+        cx.notify();
+    }
+
+    /// Signs in, or asks before signing out.
+    fn change_account(&mut self, which: &'static str, signed_in: bool, cx: &mut Context<Self>) {
+        if signed_in {
+            self.asking = Some(Ask::SignOut(which));
+            cx.notify();
+        } else {
+            self.account(which, true, cx);
+        }
     }
 
     fn load_update(&self, cx: &mut Context<Self>) {
@@ -796,7 +861,7 @@ impl PrefsPanel {
                 controls::button(SharedString::from(format!("rm-library-{folder}")))
                     .ghost()
                     .small()
-                    .icon(IconName::Delete)
+                    .icon(Icon::new(Lucide::X))
                     .off(kept || self.places_busy)
                     .tooltip(if kept {
                         t("prefs-panel-library-kept")
@@ -804,7 +869,7 @@ impl PrefsPanel {
                         t("prefs-panel-library-remove")
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.removing = Some(folder.clone());
+                        this.asking = Some(Ask::RemoveLibrary(folder.clone()));
                         cx.notify();
                     }))
             });
@@ -842,6 +907,7 @@ impl PrefsPanel {
             vec![fade::swap("library-rows", found, || row_shape(true)).into_any_element()];
         rows.push(help::plain(
             controls::button("add-library")
+                .outline()
                 .small()
                 .icon(IconName::Plus)
                 .label(t("prefs-panel-add-library"))
@@ -886,13 +952,13 @@ impl PrefsPanel {
                 let (this, folder) = (this.clone(), folder.clone());
                 menu.item(PopupMenuItem::separator()).item(
                     menu_item(
-                        Icon::new(IconName::Delete),
+                        Icon::new(Lucide::X),
                         t("prefs-panel-library-remove-item"),
                         true,
                     )
                     .on_click(move |_, _, cx| {
                         this.update(cx, |p, cx| {
-                            p.removing = Some(folder.clone());
+                            p.asking = Some(Ask::RemoveLibrary(folder.clone()));
                             cx.notify();
                         })
                         .ok();
@@ -903,46 +969,61 @@ impl PrefsPanel {
         .into_any_element()
     }
 
-    /// Asked before a library leaves Ludrift.
-    fn remove_question(&self, folder: String, cx: &mut Context<Self>) -> AnyElement {
-        let text = tf(
-            "prefs-panel-remove-library-text",
-            &[("folder", crate::libraries::shown(&folder).into())],
-        );
+    /// The question before a library leaves Ludrift, or before signing out of a store.
+    fn question(&self, ask: &Ask, cx: &mut Context<Self>) -> AnyElement {
+        let (title, text, yes) = match ask {
+            Ask::RemoveLibrary(folder) => (
+                t("prefs-panel-remove-library-title").to_string(),
+                tf(
+                    "prefs-panel-remove-library-text",
+                    &[("folder", crate::libraries::shown(folder).into())],
+                ),
+                t("prefs-panel-library-remove-yes"),
+            ),
+            Ask::SignOut(which) => (
+                tf(
+                    "prefs-panel-sign-out-title",
+                    &[("store", store_name(which).into())],
+                ),
+                t("prefs-panel-sign-out-text").to_string(),
+                t("prefs-panel-sign-out-yes"),
+            ),
+        };
         let body = div()
             .text_sm()
             .text_color(theme::text_soft())
             .child(text)
             .into_any_element();
+        let ask = ask.clone();
         let buttons = div()
             .flex()
             .justify_end()
             .gap_2()
             .child(
-                controls::button("library-keep")
+                controls::button("prefs-ask-no")
                     .ghost()
                     .label(t("prefs-panel-cancel"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.removing = None;
+                        this.asking = None;
                         cx.notify();
                     })),
             )
             .child(
-                controls::button("library-remove-yes")
+                controls::button("prefs-ask-yes")
                     .danger()
-                    .label(t("prefs-panel-library-remove-yes"))
+                    .label(yes)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.removing = None;
-                        this.change_places("libraries.remove", folder.clone(), cx)
+                        this.asking = None;
+                        match &ask {
+                            Ask::RemoveLibrary(folder) => {
+                                this.change_places("libraries.remove", folder.clone(), cx)
+                            }
+                            Ask::SignOut(which) => this.account(which, false, cx),
+                        }
                     })),
             )
             .into_any_element();
-        crate::panels::modal(
-            420.,
-            t("prefs-panel-remove-library-title"),
-            vec![body],
-            buttons,
-        )
+        crate::panels::modal(420., title, vec![body], buttons)
     }
 
     /// The application menu: a switch.
@@ -1087,36 +1168,31 @@ impl PrefsPanel {
         let arriving = |which: &str, row: AnyElement| {
             let id = SharedString::from(format!("store-row-{which}"));
             let row = self.read.contains(which).then_some(row);
-            fade::swap(id, row, || row_shape(true)).into_any_element()
+            fade::swap(id, row, || row_shape(false)).into_any_element()
         };
 
         // Steam: Ludrift's own, out of sight; Open shows its window
         let steam_installed = l.steam.as_ref().is_some_and(|v| v["installed"] == true);
-        let steam = match &l.steam {
-            None => "…".to_string(),
-            Some(v) if v["installed"] != true => t("prefs-panel-not-installed").into(),
-            Some(v) if v["account"].is_null() => t("prefs-panel-installed-signed-out").into(),
-            Some(_) => t("prefs-panel-signed-in").into(),
-        };
+        let steam_in = l.steam.as_ref().is_some_and(|v| !v["account"].is_null());
+        let steam = l.steam.as_ref().map(|_| match (steam_installed, steam_in) {
+            (false, _) => t("prefs-panel-not-installed"),
+            (true, false) => t("prefs-panel-signed-out"),
+            (true, true) => t("prefs-panel-signed-in"),
+        });
         let row = help::row(
             Label::new("store-steam", "Steam")
-                .detail(steam)
+                .badge(steam, steam_installed && steam_in)
                 .help(t("prefs-panel-steam-help")),
             open_button(
                 "open-steam",
                 t("prefs-panel-open-steam-tip"),
                 !steam_installed || self.launcher_busy == Some("steam"),
             )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.launcher_action("steam", "steam.open", cx)),
-            ),
+            .on_click(cx.listener(|this, _, _, cx| this.open_steam(cx))),
         );
         let open = steam_installed.then(|| {
-            (
-                Icon::new(Lucide::AppWindow),
-                t("prefs-panel-open"),
-                "steam.open",
-            )
+            let act: StoreAct = Rc::new(|p, cx| p.open_steam(cx));
+            (Icon::new(Lucide::AppWindow), t("prefs-panel-open"), act)
         });
         let folder = l
             .steam
@@ -1127,52 +1203,33 @@ impl PrefsPanel {
         rows.push(arriving("steam", row));
 
         // Epic and GOG: through legendary and gogdl, no window of their own; their sites instead
-        for (name, which, status, sign_out, sign_in, site, help) in [
-            (
-                "Epic Games",
-                "epic",
-                &l.epic,
-                "epic.sign-out",
-                "epic.sign-in",
-                EPIC_SITE,
-                "prefs-panel-epic-help",
-            ),
-            (
-                "GOG",
-                "gog",
-                &l.gog,
-                "gog.sign-out",
-                "gog.sign-in",
-                GOG_SITE,
-                "prefs-panel-gog-help",
-            ),
+        for (which, status, site, help) in [
+            ("epic", &l.epic, EPIC_SITE, "prefs-panel-epic-help"),
+            ("gog", &l.gog, GOG_SITE, "prefs-panel-gog-help"),
         ] {
             let on = signed(status);
-            let text = match status {
-                None => "…",
-                Some(_) if on => t("prefs-panel-signed-in"),
-                Some(_) => t("prefs-panel-signed-out"),
-            };
+            let text = status.as_ref().map(|_| match on {
+                true => t("prefs-panel-signed-in"),
+                false => t("prefs-panel-signed-out"),
+            });
             let busy = self.launcher_busy == Some(which);
             let account = status.as_ref().map(|_| {
-                let (label, act) = match (on, busy) {
-                    (true, true) => (t("prefs-panel-signing-out"), sign_out),
-                    (true, false) => (t("prefs-panel-sign-out"), sign_out),
-                    (false, true) => (t("prefs-panel-signing-in"), sign_in),
-                    (false, false) => (t("prefs-panel-sign-in"), sign_in),
+                let label = match (on, busy) {
+                    (true, true) => t("prefs-panel-signing-out"),
+                    (true, false) => t("prefs-panel-sign-out"),
+                    (false, true) => t("prefs-panel-signing-in"),
+                    (false, false) => t("prefs-panel-sign-in"),
                 };
                 controls::button(SharedString::from(format!("account-{which}")))
-                    .ghost()
+                    .outline()
                     .small()
                     .label(label)
                     .off(busy)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.launcher_action(which, act, cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.change_account(which, on, cx)))
             });
             let row = help::row(
-                Label::new(format!("store-{which}"), name)
-                    .detail(text)
+                Label::new(format!("store-{which}"), store_name(which))
+                    .badge(text, on)
                     .help(t(help)),
                 div().flex().gap_1().children(account).child(
                     controls::button(SharedString::from(format!("site-{which}")))
@@ -1183,13 +1240,12 @@ impl PrefsPanel {
                         .on_click(move |_, _, _| crate::pages::open(site)),
                 ),
             );
-            let account = status.as_ref().map(|_| match on {
-                true => (
-                    Icon::new(Lucide::LogOut),
-                    t("prefs-panel-sign-out"),
-                    sign_out,
-                ),
-                false => (Icon::new(Lucide::LogIn), t("prefs-panel-sign-in"), sign_in),
+            let account = status.as_ref().map(|_| {
+                let act: StoreAct = Rc::new(move |p, cx| p.change_account(which, on, cx));
+                match on {
+                    true => (Icon::new(Lucide::LogOut), t("prefs-panel-sign-out"), act),
+                    false => (Icon::new(Lucide::LogIn), t("prefs-panel-sign-in"), act),
+                }
             });
             let folder = status
                 .as_ref()
@@ -1200,6 +1256,7 @@ impl PrefsPanel {
 
         rows.push(help::plain(
             controls::button("open-setup")
+                .outline()
                 .small()
                 .label(t("prefs-panel-set-up-launchers"))
                 .tooltip(t("prefs-panel-set-up-launchers-tip"))
@@ -1225,7 +1282,7 @@ impl PrefsPanel {
         &self,
         row: AnyElement,
         which: &'static str,
-        act: Option<(Icon, &'static str, &'static str)>,
+        act: Option<(Icon, &'static str, StoreAct)>,
         folder: Option<String>,
         site: &'static str,
         cx: &mut Context<Self>,
@@ -1237,11 +1294,10 @@ impl PrefsPanel {
                 .id(SharedString::from(format!("store-menu-{which}")))
                 .child(row),
             move |mut menu, _, _| {
-                if let Some((icon, words, action)) = act.clone().filter(|_| !busy) {
+                if let Some((icon, words, act)) = act.clone().filter(|_| !busy) {
                     let this = this.clone();
                     menu = menu.item(menu_item(icon, words, false).on_click(move |_, _, cx| {
-                        this.update(cx, |p, cx| p.launcher_action(which, action, cx))
-                            .ok();
+                        this.update(cx, |p, cx| act(p, cx)).ok();
                     }));
                 }
                 if let Some(folder) = folder.clone().filter(|f| Path::new(f).is_dir()) {
@@ -1550,7 +1606,7 @@ impl PrefsPanel {
                 .off(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.update_action("update.install", cx))),
             _ => controls::button("update-check")
-                .ghost()
+                .outline()
                 .small()
                 .label(t("prefs-panel-updates-check"))
                 .off(busy)
@@ -1621,8 +1677,13 @@ impl PrefsPanel {
                 .text_xs()
                 .text_color(theme::text_dim())
         };
-        let version = (!self.version.is_empty())
-            .then(|| under("about-version-line", self.version.clone()).into_any_element());
+        let version = (!self.version.is_empty()).then(|| {
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(self.version.clone())
+                .into_any_element()
+        });
         let version = fade::swap("about-version-swap", version, || {
             div()
                 .flex()
@@ -1631,16 +1692,10 @@ impl PrefsPanel {
                 .child(fade::bone().w(px(36.)).h(px(11.)).rounded_sm())
                 .into_any_element()
         });
-        let version_row = row_of(
-            vec![
-                name(
-                    "about-version",
-                    t("prefs-panel-version"),
-                    t("prefs-panel-version-help"),
-                ),
-                version.into_any_element(),
-            ],
-            div(),
+        let version_row = help::row(
+            Label::new("about-version", t("prefs-panel-version"))
+                .help(t("prefs-panel-version-help")),
+            version,
         );
         let number = self.version.clone();
         let version_row = menus::context(
@@ -1797,31 +1852,24 @@ impl PrefsPanel {
         if found {
             return said;
         }
-        let nothing = said.is_empty();
-        said.push(
-            div()
-                .pt_6()
+        let clear = controls::button("prefs-search-clear")
+            .outline()
+            .small()
+            .label(t("prefs-search-clear"))
+            .on_click(cx.listener(|this, _, window, cx| this.show_tab(this.tab, window, cx)));
+        said.push(match said.is_empty() {
+            true => crate::downloads_view::empty(
+                Lucide::Search,
+                tf("prefs-no-match", &[("query", self.query.as_str().into())]),
+                t("prefs-no-match-hint"),
+                Some(clear),
+            ),
+            false => div()
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .when(nothing, |d| {
-                    d.child(div().text_sm().text_color(theme::text_soft()).child(tf(
-                        "prefs-no-match",
-                        &[("query", self.query.as_str().into())],
-                    )))
-                })
-                .child(
-                    controls::button("prefs-search-clear")
-                        .ghost()
-                        .small()
-                        .label(t("prefs-search-clear"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.show_tab(this.tab, window, cx)),
-                        ),
-                )
+                .justify_center()
+                .child(clear)
                 .into_any_element(),
-        );
+        });
         said
     }
 
@@ -1941,7 +1989,7 @@ fn updates_shape() -> AnyElement {
 /// A button that opens a store's own window.
 fn open_button(id: &'static str, tip: &'static str, disabled: bool) -> Button {
     controls::button(id)
-        .ghost()
+        .outline()
         .small()
         .icon(Icon::new(gpui_kit::assets::IconName::AppWindow))
         .label(t("prefs-panel-open"))
@@ -1996,13 +2044,8 @@ impl Render for PrefsPanel {
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(e) = self.error.clone() {
             body.push(
-                div()
-                    .p_2()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .text_xs()
-                    .text_color(theme::danger())
-                    .child(e)
+                help::card()
+                    .child(help::rows().children(crate::downloads::error_note(Some(&e))))
                     .into_any_element(),
             );
         }
@@ -2027,8 +2070,8 @@ impl Render for PrefsPanel {
                     .gap_2()
                     .px_1()
                     .cursor_pointer()
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .hover(|s| s.text_color(theme::text()))
                     .child(Icon::new(tab.icon()).size(px(14.)))
                     .child(tab.label())
@@ -2045,13 +2088,26 @@ impl Render for PrefsPanel {
                 body.push(help::flow(groups, shape.body));
             }
         } else {
-            body.push(help::title(self.tab.label()));
+            // a tab with one group of its own name says it once
+            let named = shown.len() == 1 && shown[0].title.as_ref() == self.tab.label();
+            let info = shown.first().filter(|_| named).and_then(Group::info);
+            body.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(help::title(self.tab.label()))
+                    .children(info)
+                    .into_any_element(),
+            );
             let groups: Vec<(usize, AnyElement)> = shown
                 .into_iter()
                 .map(|g| {
                     let lit = self.lit.as_ref() == Some(&g.title);
                     let length = g.length;
-                    let group = g.show();
+                    let group = match named {
+                        true => help::card().child(g.rows).into_any_element(),
+                        false => g.show(),
+                    };
                     let group = match lit {
                         true => div()
                             .rounded_xl()
@@ -2074,10 +2130,7 @@ impl Render for PrefsPanel {
             bar,
             help::window_body("prefs-body", shape, &search, tabs, &self.body, body),
         );
-        let question = self
-            .removing
-            .clone()
-            .map(|folder| self.remove_question(folder, cx));
+        let question = self.asking.as_ref().map(|ask| self.question(ask, cx));
         div()
             .size_full()
             .relative()

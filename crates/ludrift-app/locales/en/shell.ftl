@@ -24,6 +24,7 @@ shell-tip-clips =
 shell-tip-alerts =
     Alerts
     What Ludrift told you.
+shell-tip-alerts-new = { $count } new.
 shell-tip-downloads =
     Downloads (Ctrl+J)
     Installs, updates and links.

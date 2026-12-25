@@ -18,7 +18,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, SharedString, Subscription, Window, div, prelude::*, px, relative,
+    ParentElement, Render, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -383,19 +383,32 @@ fn folder_line(folder: Option<&Path>, asking: bool, change: Button) -> impl Into
         .child(change.ghost().small().label(t("downloads-change")))
 }
 
+/// What went wrong, in the colour of trouble and with its icon.
+fn trouble(words: &str) -> gpui_kit::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_2()
+        .text_sm()
+        .text_color(theme::danger())
+        .child(
+            div()
+                .flex_none()
+                .pt(px(3.))
+                .child(Icon::new(Lucide::TriangleAlert).size(px(14.))),
+        )
+        .child(div().flex_1().min_w_0().child(words.to_string()))
+}
+
 pub(crate) fn error_line(error: Option<&String>) -> Option<AnyElement> {
     error.map(|e| {
         div()
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(theme::danger())
-                    .child(e.clone()),
-            )
+            .child(trouble(e))
             // one that asks for a setting or a sign-in: a button that goes there
             .children(crate::goto::fix_button("error-fix", e))
             .into_any_element()
@@ -669,7 +682,7 @@ impl Render for Installers {
         let mut body: Vec<AnyElement> = vec![
             div()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .child(t("downloads-installers-about"))
                 .into_any_element(),
         ];
@@ -690,8 +703,8 @@ impl Render for Installers {
                         rows.push(
                             div()
                                 .pt_2()
-                                .text_xs()
-                                .text_color(theme::text_dim())
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(t("downloads-extras"))
                                 .into_any_element(),
                         );
@@ -719,8 +732,8 @@ impl Render for Installers {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
+                                    .text_sm()
+                                    .text_color(theme::text_soft())
                                     .child(data::size(i.size_bytes)),
                             )
                             .into_any_element(),
@@ -833,12 +846,16 @@ fn installers_shape() -> AnyElement {
 
 // ---- the settings ----
 
+/// How often the clock is looked at while downloads have hours.
+const CLOCK: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The Downloads section of Ludrift's settings.
 pub struct DownloadSettings {
     engine: Arc<Engine>,
     chosen: Option<Chosen>,
-    /// When downloads go on, while the chosen hours hold them.
+    /// When downloads go on, while the chosen hours hold them; and the next look at the clock.
     waits_until: Option<String>,
+    looks: Option<Task<()>>,
     /// They couldn't be read: nothing is to come.
     unread: bool,
     error: Option<String>,
@@ -911,14 +928,15 @@ impl DownloadSettings {
             "downloads.settings",
             Value::Null,
             cx,
-            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
-                Ok(c) => this.take(c),
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, cx| match r {
+                Ok(c) => this.take(c, cx),
                 Err(_) => this.unread = true,
             },
         );
         DownloadSettings {
             engine,
             waits_until: None,
+            looks: None,
             chosen: None,
             unread: false,
             error: None,
@@ -932,22 +950,39 @@ impl DownloadSettings {
             "downloads.set",
             change,
             cx,
-            |this: &mut DownloadSettings, r: Result<Chosen, String>, _| match r {
-                Ok(c) => this.take(c),
+            |this: &mut DownloadSettings, r: Result<Chosen, String>, cx| match r {
+                Ok(c) => this.take(c, cx),
                 Err(e) => this.error = Some(e),
             },
         );
     }
 
     /// What's chosen now, and whether the hours hold downloads.
-    fn take(&mut self, chosen: Chosen) {
+    fn take(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
+        self.chosen = Some(chosen);
+        self.look(cx);
+    }
+
+    /// Whether the hours hold downloads now; while they're chosen, the clock is looked at again, for
+    /// they open and close by themselves.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let hours = self.chosen.as_ref().is_some_and(|c| c.hours.is_some());
         self.waits_until = match ludrift_core::waiting::now() {
-            Some(ludrift_core::waiting::Wait::Until(at)) if chosen.hours.is_some() => {
+            Some(ludrift_core::waiting::Wait::Until(at)) if hours => {
                 Some(ludrift_core::waiting::clock(at))
             }
             _ => None,
         };
-        self.chosen = Some(chosen);
+        self.looks = hours.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CLOCK).await;
+                this.update(cx, |this, cx| {
+                    this.look(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
     }
 
     /// `−  16  +`.
@@ -981,6 +1016,7 @@ impl DownloadSettings {
                     .w(px(24.))
                     .text_center()
                     .text_sm()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .child(value.to_string()),
             )
             .child(
@@ -1013,7 +1049,7 @@ pub(crate) fn setting(
 
 /// An error, as a line on a settings card.
 pub(crate) fn error_note(error: Option<&String>) -> Option<AnyElement> {
-    error.map(|e| crate::help::note(e.clone(), theme::danger()))
+    error.map(|e| crate::help::plain(trouble(e)))
 }
 
 impl Render for DownloadSettings {
@@ -1062,7 +1098,7 @@ impl Render for DownloadSettings {
             short(&c.folder),
             t("downloads-links-folder-about"),
             controls::button("downloads-folder")
-                .ghost()
+                .outline()
                 .small()
                 .label(t("downloads-change"))
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -1107,6 +1143,7 @@ impl Render for DownloadSettings {
             controls::button("downloads-hours")
                 .outline()
                 .small()
+                .dropdown_caret(true)
                 .label(hours_shown)
                 .dropdown_menu(move |mut menu, _, _| {
                     for value in HOURS {
@@ -1123,6 +1160,7 @@ impl Render for DownloadSettings {
             controls::button("downloads-limit")
                 .outline()
                 .small()
+                .dropdown_caret(true)
                 .label(limit)
                 .dropdown_menu(move |mut menu, _, _| {
                     for value in LIMITS {
@@ -1165,10 +1203,7 @@ impl Render for DownloadSettings {
         let rows = list
             .children(error_note(self.error.as_ref()))
             .when(!c.has_aria2, |d| {
-                d.child(crate::help::note(
-                    t("downloads-links-need-aria2"),
-                    theme::danger(),
-                ))
+                d.child(crate::help::plain(trouble(t("downloads-links-need-aria2"))))
             })
             .child(folder)
             .child(row(t("downloads-hours"), hours_row, hours_back))

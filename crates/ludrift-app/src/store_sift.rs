@@ -4,6 +4,7 @@
 
 use crate::controls::{self, menu_choice};
 use crate::data;
+use crate::finding::Name;
 use crate::i18n::{t, tf};
 use crate::sift::{self, InUse, Way};
 use crate::store::StorePage;
@@ -101,19 +102,26 @@ impl Sift {
             })
             .cloned()
             .collect();
-        if self.order != Order::Given {
-            // games that compare the same keep Steam's order
-            list.sort_by(|a, b| self.compare(a, b));
+        // games that compare the same keep Steam's order
+        match self.order {
+            Order::Given => list,
+            Order::Name => {
+                let mut named: Vec<(String, StoreItem)> = (list.into_iter())
+                    .map(|i| (Name::of(&i.name).order, i))
+                    .collect();
+                named.sort_by(|a, b| self.way.apply(a.0.cmp(&b.0)));
+                named.into_iter().map(|(_, i)| i).collect()
+            }
+            _ => {
+                list.sort_by(|a, b| self.compare(a, b));
+                list
+            }
         }
-        list
     }
 
     fn compare(&self, a: &StoreItem, b: &StoreItem) -> Ordering {
         match self.order {
-            Order::Given => Ordering::Equal,
-            Order::Name => self
-                .way
-                .apply(a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            Order::Given | Order::Name => Ordering::Equal,
             Order::Price => known_first(price(a), price(b), |a, b| self.way.apply(a.total_cmp(&b))),
             Order::Discount => self.way.apply(a.discount.cmp(&b.discount)),
             Order::Released => {
@@ -442,6 +450,19 @@ mod tests {
             names(by(Order::Discount, Way::Down), ""),
             ["alpha", "Charlie", "Bravo", "delta"]
         );
+    }
+
+    #[test]
+    fn names_go_as_in_the_library() {
+        let list = ["The Witcher 3", "Zoo", "Élan", "Doom 10", "Doom 2", "Fez"];
+        let list = list.map(|n| game(n, None, 0, None));
+        let names = |way| -> Vec<String> {
+            let sorted = by(Order::Name, way).apply(&list, |_| false);
+            sorted.into_iter().map(|i| i.name).collect()
+        };
+        let up = ["Doom 2", "Doom 10", "Élan", "Fez", "The Witcher 3", "Zoo"];
+        assert_eq!(names(Way::Up), up);
+        assert!(names(Way::Down).iter().rev().eq(up.iter()));
     }
 
     #[test]

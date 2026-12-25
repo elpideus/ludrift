@@ -1,4 +1,4 @@
-//! Downloads and Alerts. Alerts can't be put in a picture: notices.rs tests them.
+//! Downloads and Alerts.
 
 use crate::{View, draw};
 use image::RgbaImage;
@@ -68,4 +68,56 @@ fn a_right_click_on_a_download_opens_its_menu() {
     assert!(opened(&before, &after, at));
     // its last item cancels it
     assert!(reds(&after) > reds(&before) + 100);
+}
+
+/// What's listed changes under an open menu: a download finishes, a notification comes. The menu, and
+/// the row it's of, stay where they are.
+#[test]
+fn the_rows_stay_while_a_menu_is_open() {
+    let downloads = View {
+        links: true,
+        panel: Some(Panel::Downloads),
+        right: Some((600., 578.)),
+        ..View::default()
+    };
+    let alerts = View {
+        alerts: true,
+        panel: Some(Panel::Notifications),
+        right: Some((500., 420.)),
+        ..View::default()
+    };
+    for view in [downloads, alerts] {
+        let view = View {
+            empty: true,
+            pretend: true,
+            ..view
+        };
+        let still = match draw(view) {
+            Ok(image) => image,
+            Err(e) => {
+                eprintln!("skipped: no headless renderer here ({e})");
+                return;
+            }
+        };
+        let moved = draw(View {
+            moves: true,
+            ..view
+        })
+        .expect("it drew a moment ago");
+        let closed = draw(View {
+            right: None,
+            moves: true,
+            ..view
+        })
+        .expect("it drew a moment ago");
+        // the rail may tell the news: only the page's side of it is looked at
+        let differs = |a: &RgbaImage, b: &RgbaImage| {
+            (a.width() / 10..a.width())
+                .flat_map(|x| (0..a.height()).map(move |y| (x, y)))
+                .filter(|(x, y)| a.get_pixel(*x, *y) != b.get_pixel(*x, *y))
+                .count()
+        };
+        assert_eq!(differs(&still, &moved), 0, "{:?}", view.panel);
+        assert!(differs(&moved, &closed) > 1000);
+    }
 }

@@ -19,7 +19,7 @@ use crate::notices;
 use crate::open::Open;
 use crate::pages;
 use crate::panels;
-use crate::shell::{Panel, Shell};
+use crate::shell::{Panel, Shell, still};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -981,7 +981,7 @@ impl Hands {
         Deed::new(
             "show",
             Part::Open,
-            Lucide::Gamepad2,
+            Lucide::Library,
             t("downloads-show-game"),
             move |window, cx| show_game(game.clone(), window, cx),
         )
@@ -1494,9 +1494,8 @@ impl Hands {
         let state = div()
             .id("downloads-state")
             .min_w_0()
-            .truncate()
             .text_sm()
-            .text_color(theme::text_dim())
+            .text_color(theme::text_soft())
             .child(state.draw());
         let buttons = self
             .deeds(i, true, None, library)
@@ -1711,7 +1710,6 @@ impl Row {
         let under = div()
             .id(SharedString::from(format!("{}-state", self.id)))
             .min_w_0()
-            .truncate()
             .text_xs()
             .font_features(tabular())
             .text_color(self.color)
@@ -1764,15 +1762,6 @@ fn list(
     button: Option<Button>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    let name = div()
-        .id(title)
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(t(title));
-    let name = match tip {
-        Some(tip) => help::hover(name, t(tip)),
-        None => name,
-    };
     div()
         .flex()
         .flex_col()
@@ -1784,14 +1773,20 @@ fn list(
                 .gap_2()
                 .h(px(28.))
                 .px_1()
-                .child(name)
                 .child(
                     div()
-                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t(title)),
+                )
+                .child(
+                    div()
                         .text_sm()
                         .text_color(theme::text_dim())
                         .child(rows.len().to_string()),
                 )
+                .children(tip.map(|tip| crate::store::info(title, t(tip))))
+                .child(div().flex_1())
                 .children(button),
         )
         .child(help::card().child(help::rows().children(rows)))
@@ -1801,10 +1796,11 @@ fn list(
 /// A window or a page with nothing in it: what would be there, and how to get it there.
 pub(crate) fn empty(
     icon: Lucide,
-    title: &'static str,
-    text: &'static str,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
     button: Option<Button>,
 ) -> AnyElement {
+    let text = text.into();
     div()
         .flex_1()
         .min_h(px(160.))
@@ -1818,17 +1814,20 @@ pub(crate) fn empty(
         .child(
             div()
                 .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w(px(360.))
-                .text_sm()
                 .text_center()
-                .text_color(theme::text_dim())
-                .child(text),
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
         )
+        .when(!text.is_empty(), |d| {
+            d.child(
+                div()
+                    .max_w(px(420.))
+                    .text_sm()
+                    .text_center()
+                    .text_color(theme::text_soft())
+                    .child(text),
+            )
+        })
         .children(button.map(|b| div().pt_1().child(b)))
         .into_any_element()
 }
@@ -1843,11 +1842,14 @@ impl Shell {
     ) -> AnyElement {
         // what the cards get: the window less its margins
         let width = float::room(Panel::Downloads, popped, window, cx).0 - 32.;
-        let (jobs, links, library) = (
-            self.jobs.read(cx),
-            self.links.read(cx),
-            self.library.read(cx),
-        );
+        still(&mut self.still_downloads, || {
+            (self.jobs.read(cx).clone(), self.links.read(cx).clone())
+        });
+        let (jobs, links) = match &self.still_downloads {
+            Some((jobs, links)) => (jobs, links),
+            None => (self.jobs.read(cx), self.links.read(cx)),
+        };
+        let library = self.library.read(cx);
         let hands = Hands {
             library: self.library.clone(),
             jobs: self.jobs.clone(),
@@ -2005,7 +2007,7 @@ impl Shell {
                     picture: picture(g.art.cover.as_ref(), Lucide::Gamepad2, 36., 48.),
                     name: g.name.clone(),
                     under: Said::new(t("downloads-update-there")),
-                    color: theme::text_dim(),
+                    color: theme::text_soft(),
                     tip: None,
                     bar: None,
                     buttons: button.into_iter().collect(),

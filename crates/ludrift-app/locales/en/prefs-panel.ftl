@@ -1,7 +1,6 @@
 # Ludrift's Settings panel: its sections, rows, buttons and tooltips.
 prefs-panel-title = Settings
-prefs-panel-close = Close
-prefs-panel-not-saved = not saved: { $error }
+prefs-panel-not-saved = Not saved: { $error }
 
 ## Libraries
 prefs-panel-libraries = Libraries
@@ -82,14 +81,16 @@ prefs-panel-menu-added =
 
 ## Launchers
 prefs-panel-launchers = Launchers
-prefs-panel-not-installed = Not installed.
-prefs-panel-installed-signed-out = Installed. Not signed in.
-prefs-panel-signed-in = Signed in.
-prefs-panel-signed-out = Not signed in.
+prefs-panel-not-installed = Not installed
+prefs-panel-signed-in = Signed in
+prefs-panel-signed-out = Not signed in
 prefs-panel-sign-in = Sign in
 prefs-panel-signing-in = Signing in…
-prefs-panel-sign-out = Sign out
+prefs-panel-sign-out = Sign out…
 prefs-panel-signing-out = Signing out…
+prefs-panel-sign-out-title = Sign out of { $store }?
+prefs-panel-sign-out-text = Its games stay on the drive and in your library. Until you sign in again they show as not installed, and can't be played or updated.
+prefs-panel-sign-out-yes = Sign out
 prefs-panel-set-up-launchers = Set up launchers…
 prefs-panel-set-up-launchers-tip = Install, sign in, move games in
 prefs-panel-launchers-help =
@@ -145,7 +146,7 @@ prefs-panel-motion-full = Full
 prefs-panel-motion-full-tip = Always animates
 
 ## About
-prefs-panel-about = About
+prefs-panel-about = This copy
 prefs-panel-version = Version
 prefs-panel-preferences = Preferences file
 prefs-panel-version-help =
@@ -176,8 +177,8 @@ prefs-tab-about = About
 prefs-search = Find a setting
 prefs-search-clear = Clear search
 prefs-search-open-tab = Open { $tab }
-prefs-search-game = { $name } is in each game's settings.
-prefs-search-game-also = { $name } is also in each game's settings.
+prefs-search-game = “{ $name }” is in each game's settings.
+prefs-search-game-also = “{ $name }” is also in each game's settings.
 prefs-search-game-open = Open { $game }'s settings
 prefs-search-language = Ludrift is in English only.
 prefs-search-proxy = Ludrift has no proxy setting.
@@ -187,6 +188,7 @@ prefs-tab-menu-open = Open
 prefs-tab-menu-close = Close Settings
 
 prefs-no-match = No setting matches “{ $query }”.
+prefs-no-match-hint = A game's own settings are on its page.
 # Extra words a search finds each group by (never shown).
 prefs-find-libraries = folders drives disks space free storage add remove location path directory install where
 prefs-find-menu = desktop shortcuts launcher start menu applications entries icons
@@ -228,7 +230,7 @@ prefs-panel-gog-help =
 prefs-panel-open = Open
 prefs-panel-open-steam-tip = Show Ludrift's Steam window
 prefs-panel-open-site = Open the store's site
-prefs-panel-copy-path = Copy the path
+prefs-panel-copy-path = Copy path
 prefs-panel-updates = Updates
 prefs-panel-updates-label = Ludrift
 prefs-panel-updates-about =

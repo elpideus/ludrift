@@ -1,7 +1,12 @@
-//! The command palette (Ctrl+K): one search box over the window's commands and every game.
+//! The command palette (Ctrl+K): one search box over the window's commands, pages, settings and
+//! every game.
 
 use crate::data::Library;
 use crate::i18n::{t, tf};
+use crate::keys;
+use crate::prefs_panel::Tab;
+use crate::shell::{Kind, RailItem};
+use gpui_kit::Action;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName};
 
@@ -16,7 +21,10 @@ pub enum Cmd {
     GameSettings(&'static str),
     /// Add your own game.
     AddGame,
-    Settings,
+    /// A page or a panel of the rail.
+    Open(RailItem),
+    /// Ludrift's settings, at one of their tabs.
+    SettingsTab(Tab),
     InstalledOnly,
     FavoritesOnly,
     /// Fold the library column away, or bring it back.
@@ -32,6 +40,19 @@ pub struct Entry {
     pub checked: bool,
     /// More words the search matches.
     pub keywords: Vec<String>,
+    /// The key that does the same: shown beside it, and what confirming it runs.
+    pub key: Option<Box<dyn Action>>,
+}
+
+/// What the palette lists, a group each.
+pub struct Entries {
+    /// What can be done now.
+    pub commands: Vec<Entry>,
+    /// The rail's pages and panels.
+    pub places: Vec<Entry>,
+    pub games: Vec<Entry>,
+    /// The tabs of Ludrift's settings: far down, for a search to find.
+    pub settings: Vec<Entry>,
 }
 
 /// More words the search matches, from a message that lists them with spaces between.
@@ -46,11 +67,61 @@ fn entry(cmd: Cmd, label: impl Into<String>, icon: impl Into<Icon>) -> Entry {
         icon: icon.into(),
         checked: false,
         keywords: Vec::new(),
+        key: None,
     }
 }
 
-/// The commands that make sense now, then every game.
-pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
+/// The rail's pages and panels that are built: what's dimmed in the rail isn't listed.
+fn places() -> Vec<Entry> {
+    RailItem::all()
+        .filter(|i| i.kind() != Kind::Unavailable)
+        .map(|item| {
+            let mut e = entry(Cmd::Open(item), item.label(), item.icon());
+            let (words, key): (_, Option<Box<dyn Action>>) = match item {
+                RailItem::Library => (
+                    "palette-library-keywords",
+                    Some(Box::new(keys::ShowLibrary)),
+                ),
+                RailItem::Store => ("palette-store-keywords", Some(Box::new(keys::ShowStore))),
+                RailItem::Stats => ("palette-stats-keywords", None),
+                RailItem::Notifications => ("palette-alerts-keywords", None),
+                RailItem::Downloads => (
+                    "palette-downloads-keywords",
+                    Some(Box::new(keys::ShowDownloads)),
+                ),
+                RailItem::Settings => (
+                    "palette-settings-keywords",
+                    Some(Box::new(keys::ShowSettings)),
+                ),
+                // not listed while they aren't built
+                RailItem::Clips | RailItem::BigPicture => ("palette-go-keywords", None),
+            };
+            e.keywords = keywords(t(words));
+            e.key = key;
+            e
+        })
+        .collect()
+}
+
+/// The tabs of Ludrift's settings, found by the words their settings are.
+fn settings_tabs() -> Vec<Entry> {
+    Tab::ALL
+        .into_iter()
+        .map(|tab| {
+            let label = tf("palette-settings-tab", &[("tab", tab.label().into())]);
+            let mut e = entry(Cmd::SettingsTab(tab), label, tab.icon());
+            e.keywords = tab
+                .find_words()
+                .iter()
+                .flat_map(|w| keywords(t(w)))
+                .collect();
+            e
+        })
+        .collect()
+}
+
+/// The commands that make sense now, the places to go, every game and the settings' tabs.
+pub fn entries(library: &Library) -> Entries {
     let mut commands = Vec::new();
     if let Some(g) = library.selected_game() {
         if g.installed {
@@ -93,6 +164,7 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
     commands.push(add);
     let mut refresh = entry(Cmd::Refresh, t("palette-refresh"), IconName::RefreshCw);
     refresh.keywords = keywords(t("palette-refresh-keywords"));
+    refresh.key = Some(Box::new(keys::Reload));
     commands.push(refresh);
     let mut installed = entry(
         Cmd::InstalledOnly,
@@ -124,9 +196,6 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
         },
     );
     commands.push(column);
-    let mut settings = entry(Cmd::Settings, t("palette-settings"), IconName::Settings);
-    settings.keywords = keywords(t("palette-settings-keywords"));
-    commands.push(settings);
 
     let mut games: Vec<Entry> = library
         .games
@@ -135,5 +204,26 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
         .map(|g| entry(Cmd::Game(g.id), g.name.clone(), Lucide::Gamepad2))
         .collect();
     games.sort_by_key(|e| e.label.to_lowercase());
-    (commands, games)
+    Entries {
+        commands,
+        places: places(),
+        games,
+        settings: settings_tabs(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_isnt_built_cant_be_gone_to() {
+        let places: Vec<Cmd> = places().iter().map(|e| e.cmd).collect();
+        for item in RailItem::all() {
+            let listed = places.contains(&Cmd::Open(item));
+            assert_eq!(listed, item.kind() != Kind::Unavailable, "{item:?}");
+        }
+        assert!(!places.contains(&Cmd::Open(RailItem::Clips)));
+        assert!(!places.contains(&Cmd::Open(RailItem::BigPicture)));
+    }
 }

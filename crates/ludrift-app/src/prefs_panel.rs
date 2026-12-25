@@ -203,6 +203,26 @@ impl Tab {
         })
     }
 
+    /// The messages listing more words its settings are searched by.
+    pub(crate) fn find_words(self) -> &'static [&'static str] {
+        match self {
+            Tab::Library => &[
+                "prefs-find-libraries",
+                "prefs-find-menu",
+                "prefs-find-pictures",
+            ],
+            Tab::Downloads => &["prefs-find-downloads"],
+            Tab::Playing => &["prefs-find-playing"],
+            Tab::Stores => &["prefs-find-stores"],
+            Tab::Compatibility => &["prefs-find-compatibility"],
+            Tab::Sync => &["prefs-find-sync"],
+            Tab::Profiles => &["prefs-find-profiles"],
+            Tab::Appearance => &["prefs-find-appearance"],
+            Tab::Ai => &["prefs-find-ai"],
+            Tab::About => &["prefs-find-about", "prefs-find-updates"],
+        }
+    }
+
     pub(crate) fn icon(self) -> gpui_kit::assets::IconName {
         use gpui_kit::assets::IconName as I;
         match self {

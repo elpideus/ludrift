@@ -48,6 +48,11 @@ pub enum RailItem {
 }
 
 impl RailItem {
+    /// Every one, in the rail's order.
+    pub(crate) fn all() -> impl Iterator<Item = RailItem> {
+        RAIL_TOP.into_iter().chain(RAIL_BOTTOM)
+    }
+
     /// Its element id: the same in every language.
     fn id(self) -> &'static str {
         match self {
@@ -90,7 +95,7 @@ impl RailItem {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub(crate) fn icon(self) -> Icon {
         match self {
             RailItem::Library => Icon::new(Lucide::Library),
             RailItem::Store => Icon::new(Lucide::Store),
@@ -789,10 +794,8 @@ impl Shell {
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
             Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
             Cmd::AddGame => self.add_game(None, window, cx),
-            Cmd::Settings => {
-                self.panel = Some(Panel::Settings);
-                self.prefs = None;
-            }
+            Cmd::Open(item) => self.show(item, cx),
+            Cmd::SettingsTab(tab) => self.settings_tab(tab, window, cx),
             Cmd::InstalledOnly => self.library.update(cx, |l, cx| {
                 l.installed_only = !l.installed_only;
                 cx.notify();
@@ -812,17 +815,35 @@ impl Shell {
     /// The palette, over everything but AI requests.
     fn palette_view(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let state = self.palette.as_ref()?;
-        let (commands, games) = palette::entries(self.library.read(cx));
+        let palette::Entries {
+            commands,
+            places,
+            games,
+            settings,
+        } = palette::entries(self.library.read(cx));
         let item = |e: &palette::Entry| {
-            CommandItem::new()
+            let item = CommandItem::new()
                 .label(e.label.clone())
                 .icon(e.icon.clone())
                 .checked(e.checked)
-                .keywords(e.keywords.clone())
+                .keywords(e.keywords.clone());
+            match &e.key {
+                Some(action) => item.action(action.boxed_clone()),
+                None => item,
+            }
+        };
+        // each row's command, and whether its key's action does it
+        let rows = |entries: &[palette::Entry]| {
+            entries
+                .iter()
+                .map(|e| (e.cmd, e.key.is_some()))
+                .collect::<Vec<_>>()
         };
         let groups = std::rc::Rc::new(vec![
-            commands.iter().map(|e| e.cmd).collect::<Vec<_>>(),
-            games.iter().map(|e| e.cmd).collect::<Vec<_>>(),
+            rows(&commands),
+            rows(&places),
+            rows(&games),
+            rows(&settings),
         ]);
         // the games on their way: their places (a row can't be picked)
         let coming = if pages::awaited(self.library.read(cx)) {
@@ -842,6 +863,11 @@ impl Shell {
             )
             .group(
                 CommandGroup::new()
+                    .label(t("shell-palette-places"))
+                    .items(places.iter().map(item)),
+            )
+            .group(
+                CommandGroup::new()
                     .label(t("shell-palette-games"))
                     .items(games.iter().map(item))
                     .items((0..coming).map(|_| {
@@ -850,11 +876,40 @@ impl Shell {
                             .child(|_, _| fade::lines(&[0.4]))
                     })),
             )
+            .group(
+                CommandGroup::new()
+                    .label(t("shell-palette-settings"))
+                    .items(settings.iter().map(item)),
+            )
+            .empty(|state, _, cx| {
+                let query = state.query(cx).to_string();
+                div()
+                    .py_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .child(tf("shell-palette-nothing", &[("query", query.into())]))
+                    .child(
+                        div()
+                            .text_color(theme::text_soft())
+                            .child(t("shell-palette-nothing-hint")),
+                    )
+            })
             .on_confirm(move |ix, window, cx| {
-                let Some(cmd) = groups.get(ix.section).and_then(|g| g.get(ix.row)).copied() else {
+                let Some((cmd, keyed)) =
+                    groups.get(ix.section).and_then(|g| g.get(ix.row)).copied()
+                else {
                     return;
                 };
-                shell.update(cx, |s, cx| s.run(cmd, window, cx)).ok();
+                shell
+                    .update(cx, |s, cx| match keyed {
+                        // its action has run already
+                        true => s.close_palette(window, cx),
+                        false => s.run(cmd, window, cx),
+                    })
+                    .ok();
             })
             .on_cancel(move |window, cx| {
                 cancel.update(cx, |s, cx| s.close_palette(window, cx)).ok();

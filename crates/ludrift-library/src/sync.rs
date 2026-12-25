@@ -26,7 +26,7 @@ fn sql(e: rusqlite::Error) -> String {
 }
 
 /// The game fields that are synced, as `changes` names them, and the column of each.
-const FIELDS: [(&str, &str); 8] = [
+const FIELDS: [(&str, &str); 9] = [
     ("status", "status"),
     ("score", "rating"),
     ("notes", "notes"),
@@ -35,6 +35,7 @@ const FIELDS: [(&str, &str); 8] = [
     ("preferred_store", "preferred_store"),
     ("played", "played"),
     ("logo_place", "logo_place"),
+    ("name_with_logo", "name_with_logo"),
 ];
 
 /// A change as an older Ludrift wrote it, in today's words: a `rating` was 0 to 10, a `score` is out
@@ -346,13 +347,14 @@ fn first_time(conn: &Connection) -> Result<()> {
     let mut games = conn
         .prepare(
             "SELECT id, status != 'not-played', rating IS NOT NULL, notes != '', favorite, hidden,
-                    preferred_store IS NOT NULL, played IS NOT NULL, logo_place IS NOT NULL
+                    preferred_store IS NOT NULL, played IS NOT NULL, logo_place IS NOT NULL,
+                    name_with_logo IS NOT NULL
              FROM games WHERE status != 'not-played' OR rating IS NOT NULL
              OR notes != '' OR favorite OR hidden OR preferred_store IS NOT NULL
-             OR played IS NOT NULL OR logo_place IS NOT NULL",
+             OR played IS NOT NULL OR logo_place IS NOT NULL OR name_with_logo IS NOT NULL",
         )
         .map_err(sql)?;
-    let said: Vec<(i64, [bool; 8])> = games
+    let said: Vec<(i64, [bool; 9])> = games
         .query_map([], |r| {
             Ok((
                 r.get(0)?,
@@ -365,6 +367,7 @@ fn first_time(conn: &Connection) -> Result<()> {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ],
             ))
         })
@@ -1021,6 +1024,7 @@ mod tests {
         set(&a, "steam:3", queries::Field::Favorite(true));
         let middle = Some(ludrift_core::prefs::LogoPlace::Center);
         set(&a, "steam:2", queries::Field::LogoPlace(middle));
+        set(&a, "steam:2", queries::Field::NameWithLogo(Some(true)));
         queries::create_collection(&a.conn, "Couch", None).unwrap();
         queries::collect(&a.conn, "Couch", a.game("steam:2"), true).unwrap();
         let first = a.sync(folder.path());
@@ -1032,6 +1036,7 @@ mod tests {
         // b took a's status and collection, kept its notes; a's favourite waits for steam:3
         assert_eq!(b.status("steam:1"), "beaten");
         assert_eq!(b.text("steam:2", "logo_place"), "center");
+        assert_eq!(b.text("steam:2", "name_with_logo"), "1");
         let notes: String = b
             .conn
             .query_row(

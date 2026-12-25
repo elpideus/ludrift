@@ -23,6 +23,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Rgba, SharedString,
     WeakEntity, Window, div, prelude::*, px, relative,
 };
+use ludrift_core::prefs::LogoPlace;
 use ludrift_core::{GameDetails, PriceHistory, StoreItem};
 
 /// The page of the Store's game `item` (its stand-in id is `id`), under the Store's header.
@@ -255,6 +256,10 @@ pub fn page(
                                         logo: logo.as_deref(),
                                         bare: false,
                                         place: shell.library.read(cx).logo_place,
+                                        named: {
+                                            let l = shell.library.read(cx);
+                                            l.logo_place == LogoPlace::Center && l.name_with_logo
+                                        },
                                         spot: d.as_ref().and_then(|d| d.logo_spot.as_ref()),
                                         coming: details_come,
                                     },

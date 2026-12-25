@@ -104,6 +104,7 @@ gpui_kit::assets::icon_assets!(
         LogOut,
         Flag,
         Castle,
+        Type,
     ]
 );
 

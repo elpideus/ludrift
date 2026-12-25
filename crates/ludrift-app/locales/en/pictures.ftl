@@ -46,9 +46,13 @@ pictures-logo-place-maker = As its maker placed it
 pictures-logo-place-bottom-left = Bottom left
 pictures-logo-place-center = Centre
 pictures-logo-place-as-said = As in Settings ({ $place })
+pictures-name-with-logo = Name at the bottom left
+pictures-name-with-logo-help = Shows the game's name at the bottom left of its page's picture, with the logo in the centre.
 # A game's page, right-clicked.
 pictures-change-logo = Change logo…
 pictures-change-background = Change background…
+pictures-name = Show the name
+pictures-no-name = Show no name
 pictures-no-logo = Show no logo
 pictures-no-background = Show no background
 pictures-logo-back = Show the logo again

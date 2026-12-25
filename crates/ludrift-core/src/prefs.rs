@@ -94,6 +94,9 @@ pub struct Prefs {
     pub art_only_from_stores: bool,
     /// Where the logos sit on the games' pages, for those that don't say (`games.logo_place`).
     pub logo_place: LogoPlace,
+    /// A game's name stands at the bottom left of its page's picture while its logo is set to the
+    /// middle, for the games that don't say (`games.name_with_logo`).
+    pub name_with_logo: bool,
     /// The Proton and Wine sources whose newest build Ludrift brings by itself, the older ones going
     /// when nothing is set to them (`runtimes sources` lists their ids).
     pub runtimes_kept_new: Vec<String>,
@@ -251,6 +254,7 @@ mod tests {
             art_from_steamgriddb: vec!["cover".into()],
             art_only_from_stores: true,
             logo_place: LogoPlace::Center,
+            name_with_logo: true,
             runtimes_kept_new: vec!["ge-proton".into()],
             updates: Updates::Notify,
         };

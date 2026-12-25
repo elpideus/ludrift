@@ -66,6 +66,16 @@ pub struct Game {
     /// Where its logo sits on its page, when that was said for this game.
     #[serde(default)]
     pub logo_place: Option<LogoPlace>,
+    /// Its name stands at the bottom left beside a logo in the middle, when that was said for this
+    /// game.
+    #[serde(default)]
+    pub name_with_logo: Option<bool>,
+}
+
+/// What a game keeps of a switch turned `on` or off: nothing when Settings says the same, so it goes
+/// on following it.
+pub fn own_unless_said(on: bool, said: bool) -> Option<bool> {
+    (on != said).then_some(on)
 }
 
 impl Game {
@@ -533,6 +543,9 @@ pub struct Library {
     fetching: HashSet<String>,
     /// Where logos sit, for the games with no place of their own (Settings).
     pub logo_place: LogoPlace,
+    /// Names stand at the bottom left beside the logos set to the middle, for the games that don't
+    /// say (Settings).
+    pub name_with_logo: bool,
     /// Games that lack a picture someone looks at, to have it looked for (the ones looked at last
     /// come last), and those it was asked for already.
     lacking: Vec<i64>,
@@ -741,6 +754,7 @@ impl Library {
             rating: None,
             fetching: HashSet::new(),
             logo_place: LogoPlace::default(),
+            name_with_logo: false,
             lacking: Vec::new(),
             looked_for: HashSet::new(),
             tints: HashMap::new(),
@@ -913,6 +927,7 @@ impl Library {
             rating: None,
             fetching: HashSet::new(),
             logo_place: LogoPlace::default(),
+            name_with_logo: false,
             lacking: Vec::new(),
             looked_for: HashSet::new(),
             tints: HashMap::new(),
@@ -1032,13 +1047,16 @@ impl Library {
         #[derive(Deserialize)]
         struct Pictures {
             logo_place: LogoPlace,
+            name_with_logo: bool,
         }
         self.call(
             "art.settings",
             Value::Null,
             cx,
             |this, result: Result<Pictures, String>, _| {
-                this.logo_place = result.map(|p| p.logo_place).unwrap_or_default();
+                (this.logo_place, this.name_with_logo) = result
+                    .map(|p| (p.logo_place, p.name_with_logo))
+                    .unwrap_or_default();
             },
         );
         self.call(
@@ -1943,6 +1961,23 @@ impl Library {
         }
         let input = serde_json::json!({ "game": format!("#{id}"), "place": place });
         self.change_picture("art.logo-place", input, cx);
+    }
+
+    /// Whether a game's name stands at the bottom left beside its logo: only while the logo is set
+    /// to the middle.
+    pub fn name_with_logo_of(&self, game: &Game) -> bool {
+        self.logo_place_of(game) == LogoPlace::Center
+            && game.name_with_logo.unwrap_or(self.name_with_logo)
+    }
+
+    /// Shows or hides a game's name beside its logo.
+    pub fn name_logo(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let own = own_unless_said(on, self.name_with_logo);
+        for g in self.shown_games().filter(|g| g.id == id) {
+            g.name_with_logo = own;
+        }
+        let input = serde_json::json!({ "game": format!("#{id}"), "on": own });
+        self.change_picture("art.name-with-logo", input, cx);
     }
 
     /// Shows none of a kind of picture for a game.

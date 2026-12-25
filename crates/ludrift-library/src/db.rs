@@ -164,6 +164,11 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO art_by_role (game, kind, role, value, at)
         SELECT game, kind, CASE WHEN chosen THEN 'hand' ELSE 'first' END, value, at FROM art;
     ",
+    // 12: whether a game's name stands on its page's picture beside a logo in the middle (NULL: as in
+    // Settings)
+    "
+    ALTER TABLE games ADD COLUMN name_with_logo INTEGER;
+    ",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

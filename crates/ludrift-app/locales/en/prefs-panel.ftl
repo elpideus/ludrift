@@ -192,7 +192,7 @@ prefs-no-match-hint = A game's own settings are on its page.
 # Extra words a search finds each group by (never shown).
 prefs-find-libraries = folders drives disks space free storage add remove location path directory install where
 prefs-find-menu = desktop shortcuts launcher start menu applications entries icons
-prefs-find-pictures = art covers images steamgriddb backgrounds logos icons api key logo position centre missing elsewhere
+prefs-find-pictures = art covers images steamgriddb backgrounds logos icons api key logo position centre name title missing elsewhere
 prefs-find-downloads = speed limit bandwidth hours schedule night torrents seed seeding upload connections aria2 folder network internet
 prefs-find-playing = game mode gamemode power performance battery laptop notifications do not disturb quiet focus pause
 prefs-find-stores = launchers accounts sign in log in login logout sign out steam epic gog legendary gogdl window show

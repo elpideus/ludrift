@@ -455,13 +455,17 @@ fn fill_again(
 }
 
 /// An icon in the menu's own column, as far from the words as [`menu_item`]'s.
-fn beside(icon: Icon) -> Icon {
+pub(crate) fn beside(icon: Icon) -> Icon {
     icon.small().mr_1()
 }
 
 /// A line with its icon in the menu's column of icons, where the lines that open another menu have
 /// theirs ([`menu_item`] draws its own, which wouldn't stand under them).
-fn line(icon: impl Into<Icon>, words: impl Into<SharedString>, danger: bool) -> PopupMenuItem {
+pub(crate) fn line(
+    icon: impl Into<Icon>,
+    words: impl Into<SharedString>,
+    danger: bool,
+) -> PopupMenuItem {
     let words = words.into();
     let said = words.clone();
     let icon = beside(icon.into());

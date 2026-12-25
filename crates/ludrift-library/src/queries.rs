@@ -215,6 +215,7 @@ struct Row {
     /// What the user edited of how it was played ([`Edits::read`]).
     played: Option<String>,
     logo_place: Option<LogoPlace>,
+    name_with_logo: Option<bool>,
 }
 
 /// A logo's place as the database has it, by its name in Settings (one this Ludrift doesn't know:
@@ -226,7 +227,7 @@ fn place_named(name: Option<String>) -> Option<LogoPlace> {
 fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, favorite, hidden, status, rating, notes, added, preferred_store, played,
-                logo_place
+                logo_place, name_with_logo
          FROM games",
     )?;
     stmt.query_map([], |r| {
@@ -242,6 +243,7 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
             preferred_store: r.get(8)?,
             played: r.get(9)?,
             logo_place: place_named(r.get(10)?),
+            name_with_logo: r.get(11)?,
         })
     })?
     .collect()
@@ -529,6 +531,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 art,
                 cleared,
                 logo_place: row.logo_place,
+                name_with_logo: row.name_with_logo,
             };
             Loaded {
                 summary,
@@ -812,6 +815,10 @@ pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {
                 params![name.as_ref().and_then(|v| v.as_str()), id],
             )
         }
+        Field::NameWithLogo(on) => conn.execute(
+            "UPDATE games SET name_with_logo = ?1 WHERE id = ?2",
+            params![on, id],
+        ),
     }
     .map_err(sql)?;
     if n == 0 {
@@ -832,6 +839,8 @@ pub enum Field {
     PreferredStore(Option<String>),
     /// None: as Settings says.
     LogoPlace(Option<LogoPlace>),
+    /// None: as Settings says.
+    NameWithLogo(Option<bool>),
 }
 
 impl Field {
@@ -845,6 +854,7 @@ impl Field {
             Field::Hidden(_) => "hidden",
             Field::PreferredStore(_) => "preferred_store",
             Field::LogoPlace(_) => "logo_place",
+            Field::NameWithLogo(_) => "name_with_logo",
         }
     }
 }

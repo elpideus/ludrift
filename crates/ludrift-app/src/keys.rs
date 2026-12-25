@@ -4,7 +4,7 @@
 //! - In the games (Tab reaches them, a click on one too): the arrows, Home and End choose a game,
 //!   Enter goes to its Play button.
 //! - Escape closes what's on top: the palette, a dialog, a question to confirm, a panel.
-//! - Ctrl+F the search; Ctrl+1, 2, 3 the Library, Store and Clips pages; Ctrl+, Settings; Ctrl+J
+//! - Ctrl+F the search (the Store's own when it's shown); Ctrl+1, 2, 3 the Library, Store and Clips pages; Ctrl+, Settings; Ctrl+J
 //!   Downloads; Ctrl+K the palette; F5 reads the library again.
 
 use gpui_kit::KeyBinding;

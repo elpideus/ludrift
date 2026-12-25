@@ -110,3 +110,25 @@ fn typing_searches_by_itself_and_escape_goes_back() {
     assert!(body(&front) != body(&results), "typing showed no results");
     assert!(body(&front) == body(&back), "escape didn't go back");
 }
+
+#[test]
+fn ctrl_f_goes_to_the_stores_own_search() {
+    let clicked = store(View {
+        drag: Some(SEARCH_BOX),
+        keys: &["s", "p", "y", "r", "o", "right", "right"],
+        ..View::default()
+    });
+    let by_key = store(View {
+        keys: &["ctrl-f", "s", "p", "y", "r", "o", "right", "right"],
+        ..View::default()
+    });
+    let (Ok(front), Ok(clicked), Ok(by_key)) = (store(View::default()), clicked, by_key) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert!(body(&front) != body(&by_key), "nothing was searched");
+    assert!(
+        body(&clicked) == body(&by_key),
+        "Ctrl+F leads elsewhere than the Store's search box"
+    );
+}

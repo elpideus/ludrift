@@ -12,11 +12,12 @@ use gpui_kit::{
 
 /// The tip: a small card of text. Its first line says what it is; each line after it (when to use it,
 /// what it costs) stands apart, quieter.
-fn tip(text: SharedString) -> gpui_kit::Div {
+fn tip(text: SharedString, window: &Window) -> gpui_kit::Div {
+    let width = tip_width(&text, window);
     let mut parts = text.lines().map(str::trim).filter(|p| !p.is_empty());
     let first = parts.next().unwrap_or_default().to_string();
     div()
-        .max_w(px(340.))
+        .w(width)
         .px_3()
         .py_2()
         .flex()
@@ -28,7 +29,7 @@ fn tip(text: SharedString) -> gpui_kit::Div {
         .border_color(theme::edge())
         .shadow_lg()
         .font_family(theme::ui_font())
-        .text_size(px(13.))
+        .text_size(TIP_TEXT)
         .line_height(relative(1.45))
         .text_color(theme::text())
         .child(first)
@@ -39,15 +40,45 @@ fn tip(text: SharedString) -> gpui_kit::Div {
         )
 }
 
+/// A tip's letters.
+const TIP_TEXT: gpui_kit::Pixels = px(13.);
+/// The widest a tip gets: longer lines wrap.
+const TIP_WIDEST: gpui_kit::Pixels = px(340.);
+
+/// As wide as its longest line, up to the widest. It's set, not left to the layout: gpui lays a
+/// hover tooltip out with no room given, and a line that then has to wrap keeps the height of one.
+fn tip_width(text: &str, window: &Window) -> gpui_kit::Pixels {
+    let run = |line: &str| gpui_kit::TextRun {
+        len: line.len(),
+        font: gpui_kit::font(theme::ui_font()),
+        color: theme::text().into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let longest = text
+        .lines()
+        .map(str::trim)
+        .map(|line| {
+            window
+                .text_system()
+                .shape_line(line.to_string().into(), TIP_TEXT, &[run(line)], None)
+                .width
+        })
+        .fold(px(0.), |a, b| a.max(b));
+    // the sides (px_3) and the border, and what rounding takes
+    (longest.ceil() + px(28.)).min(TIP_WIDEST)
+}
+
 /// The tip as a view, for gpui's hover tooltips.
 pub struct Tip(SharedString);
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
         // not over a menu that opened meanwhile
         match crate::menus::open() {
             true => div(),
-            false => tip(self.0.clone()),
+            false => tip(self.0.clone(), window),
         }
     }
 }
@@ -210,7 +241,7 @@ impl RenderOnce for Label {
                             anchored()
                                 .offset(point(px(-4.), px(22.)))
                                 .snap_to_window_with_margin(px(8.))
-                                .child(tip(help).occlude()),
+                                .child(tip(help, window).occlude()),
                         )
                         .with_priority(2),
                     )

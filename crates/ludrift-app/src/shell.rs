@@ -1495,6 +1495,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the Store has a search of its own, at its top
+        if let (Page::Store, Some(store)) = (self.page, &self.store) {
+            store.update(cx, |s, cx| s.focus_search(window, cx));
+            return;
+        }
         self.page = Page::Library;
         self.library.update(cx, |l, _| {
             l.folded = false;

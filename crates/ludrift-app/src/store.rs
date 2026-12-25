@@ -295,6 +295,11 @@ impl StorePage {
         self.arrive(cx);
     }
 
+    /// The keyboard goes to the search box.
+    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     /// The search box says what's shown: a search's words, nothing on a list. A game's page and its
     /// prices leave it as it is.
     fn fill_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -22,6 +22,11 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Every setting says what it does**, when to use it and what it costs, and choices say what they mean. The searches
   in Settings and in a game's settings know words like "tearing" and "input lag".
 - **The frame cap and fast VSync work again** with current Proton builds, and VSync now reaches DirectX 9 games.
+- **Options you gave a game stay.** DXVK, vkd3d-proton and MangoHud options in a game's launch options are kept beside
+  Ludrift's, and win over them.
+- **With several screens**, Ludrift goes by the desktop's primary one.
+- **A Proton from your system's packages stays picked** when the package is updated. When the default Proton isn't on
+  this PC any more, the Proton and Wine page says so, and which one games use instead.
 - **Right-click a game anywhere** to play it, change its status or rating, open its files and links, or uninstall it.
   Pictures, trailers, news, reviews, DLC, versions, play sessions, backups, downloads, alerts, prices, settings,
   libraries, stores and Proton builds have menus too.

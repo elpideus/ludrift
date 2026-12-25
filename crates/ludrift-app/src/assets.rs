@@ -88,6 +88,10 @@ gpui_kit::assets::icon_assets!(
         MemoryStick,
         Pencil,
         Package,
+        Lightbulb,
+        RotateCcw,
+        LogIn,
+        LogOut,
     ]
 );
 

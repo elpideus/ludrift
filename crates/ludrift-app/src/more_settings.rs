@@ -8,10 +8,14 @@ use crate::downloads::{error_note, pick, setting};
 use crate::fade;
 use crate::help::Label;
 use crate::i18n::{t, tf};
+use crate::menus;
+use crate::prefs_panel::{menu_row, reset};
 use crate::theme;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
     Window, div, prelude::*, px,
@@ -112,6 +116,17 @@ fn profiles_shape() -> AnyElement {
         .into_any_element()
 }
 
+/// The words the settings' search finds the Sync and Game profiles sections by.
+pub(crate) const SYNC_WORDS: [&str; 2] = ["more-settings-sync-folder", "more-settings-sync-about"];
+pub(crate) const PROFILE_WORDS: [&str; 6] = [
+    "more-settings-profiles",
+    "more-settings-profiles-about",
+    "more-settings-profiles-auto",
+    "more-settings-profiles-auto-what",
+    "more-settings-profiles-share",
+    "more-settings-profiles-share-how",
+];
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 struct SyncStatus {
@@ -123,6 +138,8 @@ struct SyncStatus {
 pub struct SyncSettings {
     engine: Arc<Engine>,
     status: Option<SyncStatus>,
+    /// The folder isn't there now (its drive is away, or it was moved).
+    missing: bool,
     error: Option<String>,
     busy: bool,
 }
@@ -132,6 +149,7 @@ impl SyncSettings {
         let s = SyncSettings {
             engine,
             status: None,
+            missing: false,
             error: None,
             busy: false,
         };
@@ -145,11 +163,94 @@ impl SyncSettings {
             "sync.status",
             Value::Null,
             cx,
-            |this: &mut SyncSettings, r: Result<SyncStatus, String>, _| match r {
-                Ok(s) => this.status = Some(s),
+            |this: &mut SyncSettings, r: Result<SyncStatus, String>, cx| match r {
+                Ok(s) => {
+                    this.look_for(s.folder.clone(), cx);
+                    this.status = Some(s);
+                }
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    /// Whether the folder is there, off the window's thread: it may be on a drive that's slow.
+    fn look_for(&self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let missing = cx
+                .background_executor()
+                .spawn(async move { folder.is_some_and(|f| !f.is_dir()) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.missing = missing;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for the folder with the desktop's folder picker.
+    fn choose(cx: &mut Context<Self>) {
+        pick(
+            false,
+            t("more-settings-sync-prompt"),
+            cx,
+            |this: &mut SyncSettings, r, cx| match r {
+                Ok(folder) => this.set(folder.display().to_string(), cx),
+                Err(e) => {
+                    this.error = Some(e);
+                    cx.notify();
+                }
+            },
+        )
+    }
+
+    /// The folder row's right-click menu: what its buttons do, and its folder.
+    fn menu(&self, row: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let folder = self
+            .status
+            .as_ref()
+            .and_then(|s| s.folder.as_ref())
+            .map(|f| f.display().to_string());
+        let (this, missing) = (cx.entity().downgrade(), self.missing);
+        menus::context(div().id("sync-folder-row").child(row), move |menu, _, _| {
+            let chooses = this.clone();
+            let mut menu = menu.item(
+                controls::menu_item(
+                    Icon::new(Lucide::FolderInput),
+                    t("more-settings-choose"),
+                    false,
+                )
+                .on_click(move |_, _, cx| {
+                    chooses.update(cx, |_, cx| Self::choose(cx)).ok();
+                }),
+            );
+            let Some(folder) = folder.clone() else {
+                return menu.item(menus::copy_item(
+                    t("prefs-panel-copy-name"),
+                    t("more-settings-sync-folder"),
+                ));
+            };
+            if !missing {
+                menu = menu.item(menus::folder_item(folder.clone()));
+            }
+            let stops = this.clone();
+            menu.item(menus::copy_item(t("prefs-panel-copy-path"), folder))
+                .item(PopupMenuItem::separator())
+                .item(
+                    controls::menu_item(
+                        Icon::new(IconName::Close),
+                        t("more-settings-sync-stop-item"),
+                        false,
+                    )
+                    .on_click(move |_, _, cx| {
+                        stops
+                            .update(cx, |this, cx| this.set(String::new(), cx))
+                            .ok();
+                    }),
+                )
+        })
+        .into_any_element()
     }
 
     /// Syncs through this folder from now on (empty: stops syncing).
@@ -190,20 +291,7 @@ impl Render for SyncSettings {
             .label(t("more-settings-choose"))
             .loading(self.busy)
             .off(self.busy)
-            .on_click(cx.listener(|_, _, _, cx| {
-                pick(
-                    false,
-                    t("more-settings-sync-prompt"),
-                    cx,
-                    |this: &mut SyncSettings, r, cx| match r {
-                        Ok(folder) => this.set(folder.display().to_string(), cx),
-                        Err(e) => {
-                            this.error = Some(e);
-                            cx.notify();
-                        }
-                    },
-                )
-            }));
+            .on_click(cx.listener(|_, _, _, cx| Self::choose(cx)));
         let control = div()
             .flex()
             .gap_1()
@@ -214,6 +302,7 @@ impl Render for SyncSettings {
                         .ghost()
                         .small()
                         .label(t("more-settings-sync-stop"))
+                        .tooltip(t("more-settings-sync-stop-tip"))
                         .off(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.set(String::new(), cx))),
                 )
@@ -253,8 +342,14 @@ impl Render for SyncSettings {
                 )
             }
         };
+        let advice = match (&status.folder, self.missing) {
+            (None, _) => Some(t("more-settings-sync-advice")),
+            (Some(_), true) => Some(t("more-settings-sync-missing")),
+            _ => None,
+        };
         let rows = list
-            .child(folder)
+            .child(self.menu(folder, cx))
+            .children(advice.map(|a| crate::help::advice("sync-advice", a, None)))
             .children(others.map(|o| crate::help::note(o, theme::text_dim())))
             .children(error_note(self.error.as_ref()))
             .into_any_element();
@@ -589,27 +684,56 @@ impl Render for ProfileSettings {
             None => t("more-settings-profiles-never").into(),
         };
         let repository = l.repository.clone();
-        let rows = list
-            .child(setting(
-                t("more-settings-profiles"),
-                state,
-                "",
-                controls::button("profiles-update")
-                    .ghost()
-                    .small()
-                    .label(t("more-settings-profiles-update"))
-                    .loading(self.busy)
-                    .off(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
-            ))
-            .child(setting(
+        let community = setting(
+            t("more-settings-profiles"),
+            state,
+            t("more-settings-profiles-about"),
+            controls::button("profiles-update")
+                .ghost()
+                .small()
+                .label(t("more-settings-profiles-update"))
+                .loading(self.busy)
+                .off(self.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.update(cx))),
+        );
+        let (this, busy, site) = (cx.entity().downgrade(), self.busy, repository.clone());
+        let community = menus::context(
+            div().id("profiles-community-row").child(community),
+            move |mut menu, _, _| {
+                if !busy {
+                    let this = this.clone();
+                    menu = menu.item(
+                        controls::menu_item(
+                            Icon::new(Lucide::RefreshCw),
+                            t("more-settings-profiles-update"),
+                            false,
+                        )
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |p, cx| p.update(cx)).ok();
+                        }),
+                    );
+                }
+                menus::link_items(menu, site.clone())
+            },
+        );
+        let automatic = menu_row(
+            "profiles-auto-row",
+            setting(
                 t("more-settings-profiles-auto"),
                 "",
                 t("more-settings-profiles-auto-what"),
                 controls::switch("profiles-auto")
                     .checked(l.automatic)
                     .on_click(cx.listener(|this, on: &bool, _, cx| this.set_automatic(*on, cx))),
-            ))
+            ),
+            t("more-settings-profiles-auto"),
+            reset(l.automatic, cx, |p: &mut Self, cx| {
+                p.set_automatic(false, cx)
+            }),
+        );
+        let rows = list
+            .child(community)
+            .child(automatic)
             .when(!l.waiting.is_empty() && !l.automatic, |d| {
                 let names: Vec<&str> = l.waiting.iter().map(|w| w.name.as_str()).collect();
                 d.child(crate::help::note(
@@ -620,16 +744,23 @@ impl Render for ProfileSettings {
                     theme::accent(),
                 ))
             })
-            .child(setting(
-                t("more-settings-profiles-share"),
-                "",
-                t("more-settings-profiles-share-how"),
-                controls::button("profiles-repository")
-                    .ghost()
-                    .small()
-                    .label(t("more-settings-profiles-open"))
-                    .on_click(move |_, _, _| crate::pages::open(&repository)),
-            ))
+            .child({
+                let page = repository.clone();
+                let share = setting(
+                    t("more-settings-profiles-share"),
+                    "",
+                    t("more-settings-profiles-share-how"),
+                    controls::button("profiles-repository")
+                        .ghost()
+                        .small()
+                        .label(t("more-settings-profiles-open"))
+                        .on_click(move |_, _, _| crate::pages::open(&page)),
+                );
+                menus::context(
+                    div().id("profiles-share-row").child(share),
+                    move |menu, _, _| menus::link_items(menu, repository.clone()),
+                )
+            })
             .children(
                 self.note
                     .clone()

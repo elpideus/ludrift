@@ -55,14 +55,31 @@ downloads-installers-about = GOG's own installers, yours to keep. They work with
 downloads-no-installers = GOG has none for this game.
 downloads-extras = Extras
 downloads-links-need-aria2 = Links and torrents need aria2: install it with your system.
-downloads-hours = Hours
-downloads-hours-about = Installs and updates too.
+downloads-links-folder = Folder for links and torrents
+downloads-links-folder-about =
+    Where the links and torrents you add are saved.
+    Games from stores go into a library instead: Settings → Library.
+downloads-hours = Download hours
+downloads-hours-about =
+    Downloads, installs and updates run only in these hours.
+    Use it to keep the connection free at other times.
+    Outside them they wait, also ones already going.
+downloads-hours-held = Outside these hours now: downloads wait until { $time }.
 downloads-any-time = At any time
 downloads-hours-range = { $from } to { $to }
-downloads-speed = Speed
-downloads-speed-about = All links and torrents together.
+downloads-speed = Speed limit
+downloads-speed-about =
+    The most that links and torrents use together.
+    Use it so downloading doesn't slow games, calls or others on your network.
+    Installs from stores aren't limited.
 downloads-no-limit = No limit
-downloads-connections = Connections
-downloads-connections-about = To one server. Fewer when they don't help.
+downloads-connections = Connections per server
+downloads-connections-about =
+    How many connections a link uses to one server.
+    More can be faster. Lower it when a server refuses or slows down.
+downloads-fewer = Fewer connections
+downloads-more = More connections
 downloads-seed = Keep sending torrents
-downloads-seed-about = Until you've sent as much as you got.
+downloads-seed-about =
+    After a torrent completes, sends it on until you've sent as much as you got.
+    Helps others download it. Uses your upload: at most 1 MB/s.

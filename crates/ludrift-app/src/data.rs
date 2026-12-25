@@ -4,7 +4,10 @@
 //! The window only talks to actions, like every front end: these structs mirror the fields of the
 //! actions' JSON that the views need, so the window doesn't depend on the library crate itself.
 
+use crate::finding::{self, Filter, Filters, Index, Listed, Search};
 use crate::i18n::{t, tf};
+use crate::reloading::Reloading;
+use crate::sift::Way;
 use gpui_kit::Context;
 use ludrift_core::{
     Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery, StoreItem, Trailer,
@@ -45,8 +48,30 @@ pub struct Game {
     #[serde(default)]
     pub hidden: bool,
     pub rating: Option<u8>,
+    /// When it came into the library (Unix seconds).
+    #[serde(default)]
+    pub added: i64,
+    /// What it takes on disk, when it's installed and its store tells.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    /// The collections it's in, manual and smart (only `library.list` tells).
+    #[serde(default)]
+    pub in_collections: Vec<String>,
     #[serde(default)]
     pub art: Art,
+}
+
+impl Game {
+    /// Its status's key: one that isn't known counts as not played.
+    pub fn status(&self) -> &str {
+        match crate::shell::STATUSES
+            .iter()
+            .any(|(k, _)| *k == self.status)
+        {
+            true => &self.status,
+            false => "not-played",
+        }
+    }
 }
 
 /// One store copy (`game.info`).
@@ -211,16 +236,61 @@ pub enum Sort {
     Name,
     LastPlayed,
     Playtime,
+    /// When it came into the library.
+    Added,
+    /// Your rating.
+    Rating,
+    /// What it takes on disk.
+    Size,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 3] = [Sort::Name, Sort::LastPlayed, Sort::Playtime];
+    pub const ALL: [Sort; 6] = [
+        Sort::Name,
+        Sort::LastPlayed,
+        Sort::Playtime,
+        Sort::Added,
+        Sort::Rating,
+        Sort::Size,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Sort::Name => t("data-sort-name"),
             Sort::LastPlayed => t("data-sort-last-played"),
             Sort::Playtime => t("data-sort-playtime"),
+            Sort::Added => t("data-sort-added"),
+            Sort::Rating => t("data-sort-rating"),
+            Sort::Size => t("data-sort-size"),
+        }
+    }
+
+    /// The way it starts: names from A, the rest from the newest or the most.
+    pub fn natural(self) -> Way {
+        match self {
+            Sort::Name => Way::Up,
+            _ => Way::Down,
+        }
+    }
+
+    /// What a game has of it, for the line under its name.
+    pub fn told(self, g: &Game) -> String {
+        match self {
+            Sort::Name | Sort::Playtime => playtime(g.playtime_minutes),
+            Sort::LastPlayed => match g.last_played.filter(|at| *at > 0) {
+                Some(at) => tf("data-last-played", &[("date", day(at).into())]),
+                None => t("data-never-played").into(),
+            },
+            Sort::Added => tf("data-added", &[("date", day(g.added).into())]),
+            Sort::Rating => match g.rating {
+                Some(r) => tf("data-rated", &[("rating", r.into())]),
+                None => t("data-not-rated").into(),
+            },
+            Sort::Size => match g.size_bytes {
+                Some(bytes) => size(bytes),
+                None if g.installed => t("data-size-unknown").into(),
+                None => t("data-heading-not-installed").into(),
+            },
         }
     }
 }
@@ -249,7 +319,7 @@ pub enum Group {
     Installed,
     /// Favourites first, then the others.
     Favourites,
-    /// A heading per store.
+    /// A heading per store; a game in two stores is under both.
     Store,
     /// A heading per status: playing, plan to play…
     Status,
@@ -295,7 +365,7 @@ pub const MEDIA_EVERY: std::time::Duration = std::time::Duration::from_secs(6);
 pub const MAX_SHOTS: usize = 20;
 
 /// The stores in the order the Store grouping lists them.
-const STORE_ORDER: [&str; 5] = ["steam", "epic", "gog", "twintail", "custom"];
+pub(crate) const STORE_ORDER: [&str; 5] = ["steam", "epic", "gog", "twintail", "custom"];
 
 /// The library as the window sees it.
 pub struct Library {
@@ -304,6 +374,8 @@ pub struct Library {
     pub games: Vec<Game>,
     /// The hidden ones: a search finds them, nothing else shows them.
     pub hidden: Vec<Game>,
+    /// What finding one of them needs, worked out as they're listed.
+    pub index: Index,
     /// How many times they were listed: more since, and something of a game may have changed.
     pub listed: u64,
     /// Still loading the first time.
@@ -311,6 +383,8 @@ pub struct Library {
     /// How many times the stores are being asked for their games now (`library.checking`): the
     /// column shows it while it's above zero. The games already known stay meanwhile.
     pub checking: usize,
+    /// Asking every store again, as the reload button does.
+    pub reloading: Reloading,
     /// Why the library couldn't be read (no library module, a broken database…).
     pub error: Option<String>,
     pub selected: Option<i64>,
@@ -392,14 +466,18 @@ pub struct Library {
     /// The last thing that happened, for the status line ("Started Syberia").
     pub notice: Option<String>,
     pub sort: Sort,
+    /// Which way they're sorted.
+    pub way: Way,
     /// The headings games are grouped under.
     pub group: Group,
     /// The groups folded away (their keys).
     pub folded_groups: HashSet<String>,
-    /// Only installed games.
-    pub installed_only: bool,
-    /// Only favourites.
-    pub favorites_only: bool,
+    /// What the column shows only, until Ludrift closes.
+    pub filters: Filters,
+    /// Other games were asked for (a search, a filter, an order): the column goes back to its top.
+    pub to_top: std::cell::Cell<bool>,
+    /// The row the keyboard, or a click, last chose a game in: one in two stores has two.
+    pub row: std::cell::Cell<usize>,
     /// Names under the covers (on by default; off: only on hover and on the selected game).
     pub show_names: bool,
     pub layout: Layout,
@@ -539,9 +617,11 @@ impl Library {
             engine,
             games: Vec::new(),
             hidden: Vec::new(),
+            index: Index::default(),
             listed: 0,
             loading: true,
             checking: 0,
+            reloading: Reloading::default(),
             error: None,
             selected: None,
             info: None,
@@ -584,10 +664,12 @@ impl Library {
             search: String::new(),
             notice: None,
             sort: view.sort,
+            way: view.way(),
             group: view.group,
             folded_groups: HashSet::new(),
-            installed_only: false,
-            favorites_only: false,
+            filters: Filters::default(),
+            to_top: Default::default(),
+            row: Default::default(),
             show_names: view.names,
             layout: view.layout,
             column_share: view.share(),
@@ -688,9 +770,11 @@ impl Library {
             engine,
             games: Vec::new(),
             hidden: Vec::new(),
+            index: Index::default(),
             listed: 0,
             loading: false,
             checking: 0,
+            reloading: Reloading::default(),
             error: None,
             selected: None,
             info: None,
@@ -733,10 +817,12 @@ impl Library {
             search: String::new(),
             notice: None,
             sort: view.sort,
+            way: view.way(),
             group: view.group,
             folded_groups: HashSet::new(),
-            installed_only: false,
-            favorites_only: false,
+            filters: Filters::default(),
+            to_top: Default::default(),
+            row: Default::default(),
             show_names: view.names,
             layout: view.layout,
             column_share: view.share(),
@@ -752,7 +838,7 @@ impl Library {
     }
 
     /// Runs an action off the UI thread, then hands its typed result to `done` on it.
-    fn call<T: DeserializeOwned + Send + 'static>(
+    pub(crate) fn call<T: DeserializeOwned + Send + 'static>(
         &self,
         action: &'static str,
         input: Value,
@@ -832,8 +918,9 @@ impl Library {
         &self.engine
     }
 
-    /// Lists the games again; with `refresh`, also asks the stores in the background (the games
-    /// already known show meanwhile, and are listed again when the stores have answered).
+    /// Lists the games again; with `refresh`, also asks the stores in the background for what they
+    /// know (the games already known show meanwhile, and are listed again when the stores have
+    /// answered). A game bought a moment ago takes [`Library::ask_again`].
     pub fn reload(&self, refresh: bool, cx: &mut Context<Self>) {
         if refresh {
             self.call::<Value>("library.refresh", Value::Null, cx, |this, _, cx| {
@@ -858,11 +945,14 @@ impl Library {
             "library.list",
             serde_json::json!({ "include_hidden": true }),
             cx,
-            |this, result: Result<Vec<Game>, String>, cx| {
+            |this, result: Result<Listed, String>, cx| {
                 this.loading = false;
                 match result {
-                    Ok(games) => {
+                    Ok(Listed { games, mut index }) => {
                         this.listed += 1;
+                        let came = |g: &&Game| this.reloading.added.contains(&g.id);
+                        index.mark_new(games.iter().filter(came));
+                        this.index = index;
                         (this.hidden, this.games) = games.into_iter().partition(|g| g.hidden);
                         this.error = None;
                         // keep the selection when the game is still there, else pick the most recently played
@@ -883,44 +973,41 @@ impl Library {
         );
     }
 
-    /// The games the search box and the filters let through, sorted.
+    /// The games the search box and the filters let through, in order. A search finds hidden ones
+    /// too.
     pub fn visible(&self) -> Vec<&Game> {
-        let words: Vec<String> = self
-            .search
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        let hidden = self.hidden.iter().filter(|_| !words.is_empty());
-        let mut list: Vec<&Game> = self
+        let search = Search::new(&self.search);
+        let hidden = search.is_some() || self.filters.has(&Filter::Hidden);
+        let games = self
             .games
             .iter()
-            .chain(hidden)
-            .filter(|g| !self.installed_only || g.installed)
-            .filter(|g| !self.favorites_only || g.favorite)
-            .filter(|g| {
-                let name = g.name.to_lowercase();
-                words.iter().all(|w| name.contains(w))
-            })
-            .collect();
-        match self.sort {
-            Sort::Name => list.sort_by_key(|g| g.name.to_lowercase()),
-            Sort::LastPlayed => list.sort_by_key(|g| std::cmp::Reverse(g.last_played)),
-            Sort::Playtime => list.sort_by_key(|g| std::cmp::Reverse(g.playtime_minutes)),
-        }
-        list
+            .chain(self.hidden.iter().filter(|_| hidden));
+        let order = (self.sort, self.way);
+        finding::find(games, &self.index, search.as_ref(), &self.filters, order)
+    }
+
+    /// Whether something is looked for: the column is one list then, the best answers first.
+    pub fn searching(&self) -> bool {
+        Search::new(&self.search).is_some()
+    }
+
+    /// Whether a game is marked as new: it came in the last days, or with the last reload.
+    pub fn is_new(&self, g: &Game) -> bool {
+        self.index.is_new(g)
     }
 
     /// The visible games under their headings, `per_row` to a row (1: the list). A folded group
     /// keeps its heading and hides its games.
-    pub fn rows(&self, per_row: usize) -> Vec<Row> {
+    pub fn rows(&self, visible: &[&Game], per_row: usize) -> Vec<Row> {
         let per_row = per_row.max(1);
-        let visible = self.visible();
-        let groups = group(&visible, self.group);
+        let by = match self.searching() {
+            true => Group::None,
+            false => self.group,
+        };
         let mut rows = Vec::new();
-        for (key, label, games) in groups {
-            let folded = self.folded_groups.contains(&key);
-            if self.group != Group::None {
+        for (key, label, games) in group(visible, by, &self.filters.stores()) {
+            let folded = by != Group::None && self.folded_groups.contains(&key);
+            if by != Group::None {
                 rows.push(Row::Heading {
                     key: key.clone(),
                     label,
@@ -938,12 +1025,52 @@ impl Library {
         rows
     }
 
+    /// Looks for games by their names.
+    pub fn look_for(&mut self, typed: String) {
+        if typed != self.search {
+            self.search = typed;
+            self.to_top.set(true);
+        }
+    }
+
+    /// Puts a filter in use, or takes it away.
+    pub fn filter(&mut self, f: Filter) {
+        self.filters.toggle(f);
+        self.to_top.set(true);
+    }
+
+    pub fn clear_filters(&mut self) {
+        self.filters = Filters::default();
+        self.to_top.set(true);
+    }
+
+    /// Sorts the games by this, this way round, from now on.
+    pub fn sort_by(&mut self, sort: Sort, way: Way) {
+        (self.sort, self.way) = (sort, way);
+        self.to_top.set(true);
+        self.save_view();
+    }
+
+    /// Folds every group away, or brings them all back.
+    pub fn fold_all(&mut self, folded: bool) {
+        self.folded_groups.clear();
+        if folded {
+            let visible = self.visible();
+            let keys: Vec<String> = group(&visible, self.group, &self.filters.stores())
+                .into_iter()
+                .map(|(key, ..)| key)
+                .collect();
+            self.folded_groups.extend(keys);
+        }
+    }
+
     /// Saves how the column shows games, for the next start.
     pub fn save_view(&self) {
         let mut looks = crate::looks::Looks::load();
         looks.library = crate::looks::LibraryView {
             group: self.group,
             sort: self.sort,
+            way: Some(self.way),
             layout: self.layout,
             names: self.show_names,
             share: crate::looks::LibraryView::rounded(self.column_share),
@@ -1856,8 +1983,9 @@ impl Library {
 }
 
 /// Games (in their order) under the headings of a grouping: (key, heading, games). Empty groups
-/// are left out; `Group::None` gives one group with no heading.
-fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game>)> {
+/// are left out; `Group::None` gives one group with no heading. `only`: the stores to group by
+/// (none: all of them).
+fn group<'a>(games: &[&'a Game], by: Group, only: &[&str]) -> Vec<(String, String, Vec<&'a Game>)> {
     let split =
         |first: (&str, &'static str), rest: (&str, &'static str), test: &dyn Fn(&Game) -> bool| {
             let (yes, no): (Vec<&Game>, Vec<&Game>) = games.iter().partition(|g| test(g));
@@ -1880,29 +2008,25 @@ fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game
             &|g| g.favorite,
         ),
         Group::Store => {
-            // a game in several stores goes under the first of them in this order
-            let store_of = |g: &Game| {
-                STORE_ORDER
-                    .iter()
-                    .find(|s| g.stores.iter().any(|x| x == *s))
-                    .map(|s| s.to_string())
-                    .or_else(|| g.stores.first().cloned())
-                    .unwrap_or_else(|| "custom".into())
+            // (one that has none is one of your own)
+            let within = |g: &Game, store: &str| {
+                g.stores.iter().any(|s| s == store) || (g.stores.is_empty() && store == "custom")
             };
-            let mut keys: Vec<String> = Vec::new();
-            for g in games {
-                let k = store_of(g);
-                if !keys.contains(&k) {
-                    keys.push(k);
+            let mut keys: Vec<&str> = Vec::new();
+            let stores = games.iter().flat_map(|g| match g.stores.is_empty() {
+                true => vec!["custom"],
+                false => g.stores.iter().map(String::as_str).collect(),
+            });
+            for store in stores {
+                if !keys.contains(&store) && (only.is_empty() || only.contains(&store)) {
+                    keys.push(store);
                 }
             }
             keys.sort_by_key(|k| STORE_ORDER.iter().position(|s| s == k).unwrap_or(99));
             keys.into_iter()
                 .map(|k| {
-                    let list: Vec<&Game> =
-                        games.iter().filter(|g| store_of(g) == k).copied().collect();
-                    let label = store_label(&k);
-                    (k, label, list)
+                    let list = games.iter().filter(|g| within(g, k)).copied().collect();
+                    (k.to_string(), store_label(k), list)
                 })
                 .collect()
         }
@@ -1911,7 +2035,7 @@ fn group<'a>(games: &[&'a Game], by: Group) -> Vec<(String, String, Vec<&'a Game
             .map(|(key, label)| {
                 let list: Vec<&Game> = games
                     .iter()
-                    .filter(|g| g.status == *key || (*key == "not-played" && g.status.is_empty()))
+                    .filter(|g| g.status() == *key)
                     .copied()
                     .collect();
                 (key.to_string(), t(label).to_string(), list)
@@ -1934,7 +2058,7 @@ pub fn store_label(id: &str) -> String {
 }
 
 /// Whether an action can take as long as the user likes: it stands in the line of downloads, or waits
-/// for its turn with the game's store. Those get a thread of their own: the window has as many as the
+/// for its turn with the game's store (or for every store's answer). Those get a thread of their own: the window has as many as the
 /// processor has cores, and a few paused games would leave it none to load anything with.
 fn waits(action: &str) -> bool {
     matches!(
@@ -1945,6 +2069,7 @@ fn waits(action: &str) -> bool {
             | "game.ahead"
             | "game.choose-voices"
             | "versions.switch"
+            | "library.refresh"
             | "game.move"
             | "game.uninstall"
     )

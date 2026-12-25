@@ -1,6 +1,7 @@
 //! The command palette (Ctrl+K): one search box over the window's commands and every game.
 
 use crate::data::Library;
+use crate::finding::Filter;
 use crate::i18n::{t, tf};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName};
@@ -99,7 +100,7 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
         t("palette-installed-only"),
         Lucide::HardDrive,
     );
-    installed.checked = library.installed_only;
+    installed.checked = library.filters.has(&Filter::Installed);
     installed.keywords = keywords(t("palette-filter-keywords"));
     commands.push(installed);
     let mut favorites = entry(
@@ -107,7 +108,7 @@ pub fn entries(library: &Library) -> (Vec<Entry>, Vec<Entry>) {
         t("palette-favourites-only"),
         IconName::Star,
     );
-    favorites.checked = library.favorites_only;
+    favorites.checked = library.filters.has(&Filter::Favourite);
     favorites.keywords = keywords(t("palette-filter-keywords"));
     commands.push(favorites);
     let column = entry(

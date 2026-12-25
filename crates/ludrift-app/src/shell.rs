@@ -7,6 +7,7 @@
 use crate::asks::Asks;
 use crate::controls;
 use crate::data::Library;
+use crate::finding::Filter;
 use crate::game_settings::GameSettings;
 use crate::i18n::{t, tf};
 use crate::jobs::{self, Jobs};
@@ -293,15 +294,31 @@ impl Shell {
                     theme::apply(cx);
                 }
             }),
-            cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event {
-                    let text = state.read(cx).value().to_string();
-                    this.library.update(cx, |l, cx| {
-                        l.search = text;
-                        cx.notify();
-                    });
-                }
-            }),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::Change => {
+                            let text = state.read(cx).value().to_string();
+                            this.library.update(cx, |l, cx| {
+                                l.look_for(text);
+                                cx.notify();
+                            });
+                        }
+                        // to the best answer, with the arrows among the others
+                        InputEvent::PressEnter { .. } => {
+                            this.library.update(cx, |l, cx| {
+                                if let Some(id) = l.visible().first().map(|g| g.id) {
+                                    l.select(id, cx);
+                                }
+                            });
+                            this.games_focus.focus(window, cx);
+                        }
+                        _ => {}
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &status,
                 window,
@@ -763,7 +780,7 @@ impl Shell {
     /// Runs a palette command.
     fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
-            Cmd::Refresh => self.library.update(cx, |l, cx| l.reload(true, cx)),
+            Cmd::Refresh => self.library.update(cx, |l, cx| l.ask_again(cx)),
             Cmd::Play(id) => self.library.update(cx, |l, cx| l.launch(id, cx)),
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
             Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
@@ -773,11 +790,11 @@ impl Shell {
                 self.prefs = None;
             }
             Cmd::InstalledOnly => self.library.update(cx, |l, cx| {
-                l.installed_only = !l.installed_only;
+                l.filter(Filter::Installed);
                 cx.notify();
             }),
             Cmd::FavoritesOnly => self.library.update(cx, |l, cx| {
-                l.favorites_only = !l.favorites_only;
+                l.filter(Filter::Favourite);
                 cx.notify();
             }),
             Cmd::ToggleColumn => self.library.update(cx, |l, cx| {
@@ -1554,6 +1571,10 @@ impl Shell {
             self.panel = None;
             self.prefs = None;
             self.game_settings = None;
+        } else if self.page == Page::Library && !self.library.read(cx).search.is_empty() {
+            // (what has the focus keeps it: the search box, or the games)
+            self.clear_search(window, cx);
+            return;
         } else {
             return;
         }
@@ -1562,7 +1583,16 @@ impl Shell {
     }
 
     fn reload(&mut self, _: &keys::Reload, _: &mut Window, cx: &mut Context<Self>) {
-        self.library.update(cx, |l, cx| l.reload(true, cx));
+        self.library.update(cx, |l, cx| l.ask_again(cx));
+    }
+
+    /// Empties the search box over the games.
+    pub(crate) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.library.update(cx, |l, cx| {
+            l.look_for(String::new());
+            cx.notify();
+        });
     }
 
     /// The arrows, Home and End in the games.
@@ -1739,11 +1769,18 @@ impl Shell {
                 crate::data::Row::Heading { .. } => 0,
             })
             .collect();
+        // a game in two stores can be in two rows: the one last chosen in, or the nearest to it
+        let last = self.library.read(cx).row.get();
         let at = selected.and_then(|s| {
-            rows.iter().enumerate().find_map(|(r, row)| match row {
-                crate::data::Row::Games(ids) => ids.iter().position(|i| *i == s).map(|c| (r, c)),
-                crate::data::Row::Heading { .. } => None,
-            })
+            rows.iter()
+                .enumerate()
+                .filter_map(|(r, row)| match row {
+                    crate::data::Row::Games(ids) => {
+                        ids.iter().position(|i| *i == s).map(|c| (r, c))
+                    }
+                    crate::data::Row::Heading { .. } => None,
+                })
+                .min_by_key(|(r, _)| r.abs_diff(last))
         });
         let Some((r, c)) = keys::step(&lens, at, key) else {
             return;
@@ -1752,7 +1789,10 @@ impl Shell {
             return;
         };
         let id = ids[c];
-        self.library.update(cx, |l, cx| l.select(id, cx));
+        self.library.update(cx, |l, cx| {
+            l.row.set(r);
+            l.select(id, cx);
+        });
         self.games_list.scroll_to_reveal_item(r);
         cx.notify();
     }

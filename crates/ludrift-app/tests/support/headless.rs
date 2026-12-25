@@ -122,6 +122,9 @@ pub struct View {
     /// The stores are being asked for new games (the library column's mark); with no games, the
     /// first start.
     pub checking: bool,
+    /// The stores were just asked again: "new" games came, "nothing", or some couldn't be asked
+    /// ("out"); see [`ludrift_app::reloading::rehearse`].
+    pub reloaded: Option<&'static str>,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
@@ -387,6 +390,15 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                             "install_dir": here.then_some(folder) }] }))
                     .ok();
                 }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if let Some(which) = view.reloaded {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                ludrift_app::reloading::rehearse(l, which);
                 cx.notify();
             })
         });

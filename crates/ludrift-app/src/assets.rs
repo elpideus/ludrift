@@ -46,6 +46,7 @@ gpui_kit::assets::icon_assets!(
         CircleQuestionMark,
         BadgeCheck,
         Monitor,
+        Archive,
         ArchiveRestore,
         CirclePlus,
         CircleMinus,
@@ -83,11 +84,14 @@ gpui_kit::assets::icon_assets!(
         Minimize2,
         FileDown,
         ArrowUpToLine,
+        ArrowRightLeft,
         GripVertical,
         ListPlus,
         MemoryStick,
         Pencil,
         Package,
+        RotateCcw,
+        Lightbulb,
     ]
 );
 

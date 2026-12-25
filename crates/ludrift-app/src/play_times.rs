@@ -1,6 +1,6 @@
 //! How a game was played, in its settings (`playtime.*`): the total time, how often it was launched,
-//! when first and last, and its sessions. Each can be edited; what was recorded is kept, and one click
-//! goes back to it.
+//! when first and last, and its sessions by month. Each can be edited; what was recorded is kept, and
+//! one click goes back to it. A row's buttons and its right-click menu do the same.
 
 use crate::controls::{self, Off as _};
 use crate::data;
@@ -9,14 +9,17 @@ use crate::fade;
 use crate::game_about::{self, About, Fresh, Part};
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
+use crate::menus;
+use crate::sift;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use ludrift_core::local;
 use serde::Deserialize;
@@ -106,6 +109,91 @@ impl Number {
     }
 }
 
+/// What can be done with a number or a session: its buttons and its right-click menu offer these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Do {
+    Edit,
+    /// Back to what was recorded.
+    AsRecorded,
+    /// A removed session counts again.
+    PutBack,
+    Remove,
+}
+
+impl Do {
+    fn words(self) -> &'static str {
+        t(match self {
+            Do::Edit => "play-times-edit",
+            Do::AsRecorded => "play-times-undo",
+            Do::PutBack => "play-times-put-back",
+            Do::Remove => "play-times-remove",
+        })
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Do::Edit => Icon::new(Lucide::Pencil),
+            Do::AsRecorded | Do::PutBack => Icon::new(IconName::Undo2),
+            Do::Remove => Icon::new(IconName::Delete),
+        }
+    }
+}
+
+/// What a session offers, in the order of its buttons. One another computer recorded, or that runs
+/// now, offers nothing.
+fn session_dos(s: &Session) -> Vec<Do> {
+    if s.session.is_none() || s.running {
+        return Vec::new();
+    }
+    if s.removed {
+        return vec![Do::PutBack];
+    }
+    let back = s.was_started.map(|_| Do::AsRecorded);
+    back.into_iter().chain([Do::Edit, Do::Remove]).collect()
+}
+
+/// Whose computer's sessions show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Computer {
+    #[default]
+    All,
+    This,
+    Other,
+}
+
+impl Computer {
+    const ALL: [Computer; 3] = [Computer::All, Computer::This, Computer::Other];
+
+    fn words(self) -> &'static str {
+        t(match self {
+            Computer::All => "play-times-computer-all",
+            Computer::This => "play-times-computer-this",
+            Computer::Other => "play-times-computer-other",
+        })
+    }
+
+    /// Only one this computer recorded has a number to change it by.
+    fn takes(self, s: &Session) -> bool {
+        match self {
+            Computer::All => true,
+            Computer::This => s.session.is_some(),
+            Computer::Other => s.session.is_none(),
+        }
+    }
+}
+
+/// What a month's sessions come to: how many count, and their minutes.
+fn totals<'a>(sessions: impl Iterator<Item = &'a Session>) -> (usize, u64) {
+    let counted = sessions.filter(|s| !s.removed);
+    counted.fold((0, 0), |(n, m), s| (n + 1, m + s.minutes))
+}
+
+/// The month a session began in, by the clock here: its year and number.
+fn month_of(s: &Session) -> (i32, i32) {
+    let at = local::of(s.started);
+    (at.year, at.month)
+}
+
 /// What's being edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
@@ -131,6 +219,7 @@ pub struct PlayTimes {
     all: bool,
     /// The removed ones too.
     removed: bool,
+    computer: Computer,
     error: Option<String>,
     busy: bool,
 }
@@ -180,6 +269,7 @@ impl PlayTimes {
                 edit: None,
                 all: false,
                 removed: false,
+                computer: Computer::All,
                 error: None,
                 busy: false,
             };
@@ -190,7 +280,11 @@ impl PlayTimes {
 
     pub fn part(this: &Entity<Self>, cx: &App) -> Part {
         let p = this.read(cx);
-        let sessions = p.played.as_ref().map_or(1, |played| p.listed(played).len());
+        let sessions = p.played.as_ref().map_or(1, |played| {
+            let listed = p.listed(played);
+            let months: std::collections::BTreeSet<_> = listed.iter().map(month_of).collect();
+            listed.len() + months.len()
+        });
         Part::new(
             this.clone(),
             // its own heading, and the last row's buttons
@@ -249,16 +343,24 @@ impl PlayTimes {
         data::reference(self.about.read(cx).id)
     }
 
+    /// The sessions of the computer that's picked, removed ones too when they show.
+    fn picked<'a>(&'a self, played: &'a Played) -> impl Iterator<Item = &'a Session> {
+        let shows = |s: &&Session| (self.removed || !s.removed) && self.computer.takes(s);
+        played.sessions.iter().filter(shows)
+    }
+
     /// The sessions shown now.
     fn listed(&self, played: &Played) -> Vec<Session> {
-        let there = played
-            .sessions
-            .iter()
-            .filter(|s| self.removed || !s.removed)
-            .cloned();
-        there
+        self.picked(played)
             .take(if self.all { usize::MAX } else { FEW })
+            .cloned()
             .collect()
+    }
+
+    /// There are sessions of this computer and of others: which to show is worth asking.
+    fn several_computers(played: &Played) -> bool {
+        let has = |other: bool| played.sessions.iter().any(|s| s.session.is_none() == other);
+        has(true) && has(false)
     }
 
     // ---- editing ----
@@ -483,6 +585,26 @@ impl PlayTimes {
             .off(self.busy)
     }
 
+    fn run_number(&mut self, what: Do, n: Number, window: &mut Window, cx: &mut Context<Self>) {
+        match what {
+            Do::Edit => self.start(Of::Number(n), window, cx),
+            _ => {
+                let game = self.game(cx);
+                let input = json!({ "game": game, "number": n.key() });
+                self.act("playtime.as-recorded", input, cx)
+            }
+        }
+    }
+
+    fn run_session(&mut self, what: Do, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let session = json!({ "session": id });
+        match what {
+            Do::Edit => self.start(Of::Session(id), window, cx),
+            Do::AsRecorded | Do::PutBack => self.act("playtime.put-back", session, cx),
+            Do::Remove => self.act("playtime.remove-session", session, cx),
+        }
+    }
+
     fn number(&self, n: Number, played: &Played, cx: &mut Context<Self>) -> AnyElement {
         if let Some(form) = self.form_of(Of::Number(n), cx) {
             return form;
@@ -499,28 +621,23 @@ impl PlayTimes {
             Number::Launches => t("play-times-launches-help"),
             Number::First | Number::Last => "",
         };
-        let undo = edited.then(|| {
-            self.icon(
-                format!("play-times-undo-{}", n.key()),
-                IconName::Undo2,
-                t("play-times-undo"),
+        let dos: Vec<Do> = edited
+            .then_some(Do::AsRecorded)
+            .into_iter()
+            .chain([Do::Edit])
+            .collect();
+        let buttons = dos.iter().map(|&what| {
+            let id = match what {
+                Do::Edit => format!("play-times-edit-{}", n.key()),
+                _ => format!("play-times-undo-{}", n.key()),
+            };
+            self.icon(id, what.icon(), what.words()).on_click(
+                cx.listener(move |this, _, window, cx| this.run_number(what, n, window, cx)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let game = this.game(cx);
-                let input = json!({ "game": game, "number": n.key() });
-                this.act("playtime.as-recorded", input, cx)
-            }))
         });
-        let edit = self
-            .icon(
-                format!("play-times-edit-{}", n.key()),
-                Lucide::Pencil,
-                t("play-times-edit"),
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.start(Of::Number(n), window, cx)),
-            );
-        help::row(
+        let buttons: Vec<_> = buttons.collect();
+        let words = n.words(&played.now);
+        let row = help::row(
             Label::new(format!("play-times-{}", n.key()), n.label())
                 .detail(recorded.unwrap_or_default())
                 .help(help),
@@ -528,34 +645,39 @@ impl PlayTimes {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().pr_1().text_sm().child(n.words(&played.now)))
-                .children(undo)
-                .child(edit),
+                .child(
+                    div()
+                        .pr_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(words.clone()),
+                )
+                .children(buttons),
+        );
+        let this = cx.entity().downgrade();
+        let copied = format!("{}: {words}", n.label());
+        menus::context(
+            div()
+                .id(SharedString::from(format!("play-times-row-{}", n.key())))
+                .child(row),
+            move |menu, _, cx| number_menu(menu, &this, n, &dos, &copied, cx),
         )
+        .into_any_element()
     }
 
-    fn session(&self, n: usize, s: &Session, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(form) = s.session.and_then(|id| self.form_of(Of::Session(id), cx)) {
-            return form;
-        }
-        let mut detail: Vec<String> = Vec::new();
-        match s.ended {
-            Some(e) => detail.push(tf(
-                "play-times-until",
-                &[
-                    ("end", until(s.started, e).into()),
-                    ("span", span(s.minutes).into()),
-                ],
-            )),
-            None if s.running => detail.push(t("play-times-running").into()),
-            None => detail.push(t("play-times-no-end").into()),
-        }
+    /// What a session's row says under when it started.
+    fn said(&self, s: &Session, cx: &App) -> Vec<String> {
+        let mut said = vec![match s.ended {
+            Some(e) => tf("play-times-until", &[("end", until(s.started, e).into())]),
+            None if s.running => t("play-times-running").into(),
+            None => t("play-times-no-end").into(),
+        }];
         // which copy it was, when there are several
         let stores = self.about.read(cx).info.as_ref().map_or(0, |i| {
             i.copies.iter().filter(|c| c.store != "custom").count()
         });
         let store = s.store.as_deref().filter(|s| stores > 1 && *s != "custom");
-        detail.extend(store.map(data::store_label));
+        said.extend(store.map(data::store_label));
         if let Some(from) = s.was_started {
             let was = match s.was_ended {
                 Some(e) => tf(
@@ -567,8 +689,17 @@ impl PlayTimes {
                 ),
                 None => data::when(from),
             };
-            detail.push(tf("play-times-recorded", &[("what", was.into())]));
+            said.push(tf("play-times-recorded", &[("what", was.into())]));
         }
+        said
+    }
+
+    fn session(&self, n: usize, s: &Session, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(form) = s.session.and_then(|id| self.form_of(Of::Session(id), cx)) {
+            return form;
+        }
+        let said = self.said(s, cx);
+        let length = s.ended.map(|_| span(s.minutes));
         let badge = if s.removed {
             Some(t("play-times-removed"))
         } else if s.session.is_none() {
@@ -580,60 +711,134 @@ impl PlayTimes {
             None => t("play-times-elsewhere-help"),
             Some(_) => "",
         };
-        let buttons = s.session.filter(|_| !s.running).map(|id| {
-            let back = (s.removed || s.was_started.is_some()).then(|| {
-                let tip = match s.removed {
-                    true => t("play-times-put-back"),
-                    false => t("play-times-undo"),
-                };
-                self.icon(format!("play-times-back-{id}"), IconName::Undo2, tip)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.act("playtime.put-back", json!({ "session": id }), cx)
-                    }))
-            });
-            let edit = self
-                .icon(
-                    format!("play-times-change-{id}"),
-                    Lucide::Pencil,
-                    t("play-times-edit"),
-                )
+        let dos = session_dos(s);
+        let buttons = dos.iter().map(|&what| {
+            let id = s.session.unwrap_or_default();
+            let tag = match what {
+                Do::Edit => "change",
+                Do::Remove => "remove",
+                Do::AsRecorded | Do::PutBack => "back",
+            };
+            self.icon(format!("play-times-{tag}-{id}"), what.icon(), what.words())
                 .on_click(
-                    cx.listener(move |this, _, window, cx| this.start(Of::Session(id), window, cx)),
-                );
-            let remove = self
-                .icon(
-                    format!("play-times-remove-{id}"),
-                    IconName::Delete,
-                    t("play-times-remove"),
+                    cx.listener(move |this, _, window, cx| this.run_session(what, id, window, cx)),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.act("playtime.remove-session", json!({ "session": id }), cx)
-                }));
-            div()
-                .flex()
-                .gap_1()
-                .children(back)
-                .when(!s.removed, |d| d.child(edit).child(remove))
         });
-        help::row(
+        let buttons: Vec<_> = buttons.collect();
+        let row = help::row(
             Label::new(format!("play-times-session-{n}"), data::when(s.started))
-                .detail(detail.join(" · "))
+                .detail(said.join(" · "))
                 .badge(badge, false)
                 .help(help)
                 .dim(s.removed),
-            div().children(buttons),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(length.clone().map(|l| {
+                    div()
+                        .pr_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(l)
+                }))
+                .children(buttons),
+        );
+        let copied: Vec<String> = std::iter::once(data::when(s.started))
+            .chain(said)
+            .chain(length)
+            .collect();
+        let (this, id, copied) = (cx.entity().downgrade(), s.session, copied.join(" · "));
+        menus::context(
+            div()
+                .id(ElementId::NamedInteger(
+                    "play-times-session".into(),
+                    n as u64,
+                ))
+                .child(row),
+            move |menu, _, cx| session_menu(menu, &this, id, &dos, &copied, cx),
         )
+        .into_any_element()
     }
 
-    /// The sessions: the last few, or all of them, and adding one.
+    /// A month over its sessions: how many, and how long.
+    fn month(&self, month: (i32, i32), played: &Played) -> AnyElement {
+        let of = self.picked(played).filter(|s| month_of(s) == month);
+        let (count, minutes) = totals(of);
+        let name = tf(
+            "play-times-month",
+            &[
+                ("month", month.1.into()),
+                ("year", month.0.to_string().into()),
+            ],
+        );
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .border_t_1()
+            .border_color(theme::edge())
+            .bg(theme::control())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(tf("play-times-month-count", &[("count", count.into())])),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(span(minutes)),
+            )
+            .into_any_element()
+    }
+
+    /// The button that picks whose computer's sessions show.
+    fn computer_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let now = self.computer;
+        controls::button("play-times-computer")
+            .ghost()
+            .small()
+            .label(now.words())
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for which in Computer::ALL {
+                    let this = this.clone();
+                    menu = menu.item(controls::menu_choice(which.words(), which == now).on_click(
+                        move |_, _, cx| {
+                            this.update(cx, |this, cx| {
+                                this.computer = which;
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    /// The sessions by month: the last few, or all of them, and adding one.
     fn sessions(&self, played: &Played, cx: &mut Context<Self>) -> AnyElement {
         let listed = self.listed(played);
-        let count = |removed: bool| {
-            let of = played.sessions.iter();
-            of.filter(|s| s.removed == removed).count()
-        };
-        let gone = count(true);
-        let all = count(false) + if self.removed { gone } else { 0 };
+        let gone = played
+            .sessions
+            .iter()
+            .filter(|s| s.removed && self.computer.takes(s))
+            .count();
+        let all = self.picked(played).count();
         let link =
             |id: &'static str, label: String| controls::button(id).ghost().small().label(label);
         let more = (all > FEW).then(|| {
@@ -656,6 +861,7 @@ impl PlayTimes {
                 cx.notify();
             }))
         });
+        let computer = Self::several_computers(played).then(|| self.computer_button(cx));
         let end = self.form_of(Of::NewSession, cx).unwrap_or_else(|| {
             help::plain(
                 div()
@@ -673,22 +879,53 @@ impl PlayTimes {
                                 this.start(Of::NewSession, window, cx)
                             })),
                     )
+                    .children(computer)
                     .children(more)
                     .children(removed),
             )
         });
-        help::rows()
-            .when(listed.is_empty(), |d| {
-                d.child(help::note(t("play-times-no-sessions"), theme::text_dim()))
+        let this = cx.entity().downgrade();
+        let shown = (self.computer != Computer::All).then(|| {
+            let back = this.clone();
+            sift::InUse::new(self.computer.words(), move |_, cx| {
+                back.update(cx, |p, cx| p.show_all_computers(cx)).ok();
             })
-            .children(
-                listed
-                    .iter()
-                    .enumerate()
-                    .map(|(n, s)| self.session(n, s, cx)),
-            )
+        });
+        let chips = sift::bar(
+            "play-times-in-use",
+            shown.into_iter().collect(),
+            move |_, cx| {
+                this.update(cx, |p, cx| p.show_all_computers(cx)).ok();
+            },
+        );
+        let empty = match self.computer {
+            Computer::All => "play-times-no-sessions",
+            Computer::This => "play-times-none-here",
+            Computer::Other => "play-times-none-elsewhere",
+        };
+        let mut rows = Vec::new();
+        let mut month = None;
+        for (n, s) in listed.iter().enumerate() {
+            let of = month_of(s);
+            if month != Some(of) {
+                month = Some(of);
+                rows.push(self.month(of, played));
+            }
+            rows.push(self.session(n, s, cx));
+        }
+        help::rows()
+            .children(chips.map(help::plain))
+            .when(listed.is_empty(), |d| {
+                d.child(help::note(t(empty), theme::text_dim()))
+            })
+            .children(rows)
             .child(end)
             .into_any_element()
+    }
+
+    fn show_all_computers(&mut self, cx: &mut Context<Self>) {
+        self.computer = Computer::All;
+        cx.notify();
     }
 }
 
@@ -726,6 +963,66 @@ impl Render for PlayTimes {
     }
 }
 
+/// A menu's items for what a row offers: edits first, then copy, then what takes away.
+fn row_items(
+    menu: PopupMenu,
+    dos: &[Do],
+    busy: bool,
+    copied: &str,
+    run: impl Fn(Do, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    let item = |what: Do| {
+        let run = run.clone();
+        controls::menu_item(what.icon(), what.words(), what == Do::Remove)
+            .disabled(busy)
+            .on_click(move |_, window, cx| run(what, window, cx))
+    };
+    let mut menu = menu;
+    let mut first = dos.to_vec();
+    first.sort_by_key(|d| *d != Do::Edit);
+    for &what in first.iter().filter(|d| **d != Do::Remove) {
+        menu = menu.item(item(what));
+    }
+    menu = menu.item(menus::copy_item(t("play-times-copy"), copied));
+    match dos.contains(&Do::Remove) {
+        true => menu.separator().item(item(Do::Remove)),
+        false => menu,
+    }
+}
+
+fn number_menu(
+    menu: PopupMenu,
+    this: &WeakEntity<PlayTimes>,
+    n: Number,
+    dos: &[Do],
+    copied: &str,
+    cx: &App,
+) -> PopupMenu {
+    let busy = this.upgrade().is_some_and(|t| t.read(cx).busy);
+    let this = this.clone();
+    row_items(menu, dos, busy, copied, move |what, window, cx| {
+        this.update(cx, |t, cx| t.run_number(what, n, window, cx))
+            .ok();
+    })
+}
+
+fn session_menu(
+    menu: PopupMenu,
+    this: &WeakEntity<PlayTimes>,
+    id: Option<i64>,
+    dos: &[Do],
+    copied: &str,
+    cx: &App,
+) -> PopupMenu {
+    let busy = this.upgrade().is_some_and(|t| t.read(cx).busy);
+    let this = this.clone();
+    row_items(menu, dos, busy, copied, move |what, window, cx| {
+        let Some(id) = id else { return };
+        this.update(cx, |t, cx| t.run_session(what, id, window, cx))
+            .ok();
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +1050,56 @@ mod tests {
         let start = local::parse("2026-12-22 23:12").unwrap();
         assert_eq!(until(start, start + 600), "23:22");
         assert_eq!(until(start, start + 3600), "23 Dec 2026, 00:12");
+    }
+
+    #[test]
+    fn a_session_offers_what_can_be_done_with_it() {
+        let s = Session {
+            session: Some(1),
+            ..Session::default()
+        };
+        assert_eq!(session_dos(&s), [Do::Edit, Do::Remove]);
+        let changed = Session {
+            was_started: Some(5),
+            ..s.clone()
+        };
+        assert_eq!(
+            session_dos(&changed),
+            [Do::AsRecorded, Do::Edit, Do::Remove]
+        );
+        let removed = Session {
+            removed: true,
+            ..s.clone()
+        };
+        assert_eq!(session_dos(&removed), [Do::PutBack]);
+        let running = Session { running: true, ..s };
+        assert!(session_dos(&running).is_empty());
+        assert!(session_dos(&Session::default()).is_empty());
+    }
+
+    #[test]
+    fn a_months_sessions_add_up_without_the_removed() {
+        let at = |text: &str, minutes, removed, session| Session {
+            session,
+            started: local::parse(text).unwrap(),
+            minutes,
+            removed,
+            ..Session::default()
+        };
+        let all = [
+            at("2026-12-20 10:00", 30, false, Some(1)),
+            at("2026-12-02 10:00", 60, true, Some(2)),
+            at("2026-12-01 10:00", 15, false, None),
+            at("2026-11-30 23:59", 5, false, Some(3)),
+        ];
+        assert_eq!(month_of(&all[0]), (2026, 12));
+        assert_eq!(month_of(&all[3]), (2026, 11));
+        let december = all.iter().filter(|s| month_of(s) == (2026, 12));
+        assert_eq!(totals(december), (2, 45));
+        let this: Vec<_> = all.iter().filter(|s| Computer::This.takes(s)).collect();
+        assert_eq!(this.len(), 3);
+        let other: Vec<_> = all.iter().filter(|s| Computer::Other.takes(s)).collect();
+        assert_eq!(other.len(), 1);
     }
 
     #[test]

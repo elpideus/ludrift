@@ -290,7 +290,9 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
   offered as an update (Update removes the older builds no game names). "Latest" of a source can be
   picked for a game or as the default: it's the source's newest build at each start. A source can be
   updated by itself (picking its Latest turns that on): the newest build comes, and the older ones go,
-  except those a game or the default names. Any build Ludrift owns can
+  except those a game or the default names. A build of the system's packages is kept by its folder's
+  name, so it stays picked when the package is updated. A default that isn't on the PC any more is
+  told on the page, with the build games use instead. Any build Ludrift owns can
   be removed; the games naming it are asked to move to a newer one or the default first. Pin a
   version per game, roll back, remember the last version that worked. Official and custom versions in
   one list. Lives in the **Settings panel, "Compatibility" section**. The version for one game is picked

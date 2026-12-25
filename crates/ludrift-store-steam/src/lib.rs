@@ -1293,18 +1293,32 @@ fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> O
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
         });
-    // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build
-    let wanted = chosen.or_else(|| ludrift_core::prefs::Prefs::load().runtime)?;
+    // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build. One
+    // that isn't here any more is stood in for by the same build as for games outside Steam
+    let default = || {
+        let default = cx.call("runtimes.default", serde_json::Value::Null).ok()?;
+        let build = match default["gone"].is_string() {
+            true => &default["runtime"]["id"],
+            false => &default["chosen"],
+        };
+        build.as_str().map(str::to_string)
+    };
+    let wanted = chosen.or_else(default)?;
     // Valve's latest: Steam fetches it itself
     if wanted == "valve" {
         let tools = ludrift_steam::compat_tools(root);
         return ludrift_steam::newest_valve_proton(&tools).map(str::to_string);
     }
-    // a source's latest is the build that is now, whatever Steam's tools are called
-    let latest = cx
+    let named = cx
         .call("runtimes.named", serde_json::json!({ "name": wanted }))
-        .is_ok_and(|v| v["latest"] == true);
-    let here = (!latest).then(|| steam_name_for(root, &wanted)).flatten();
+        .unwrap_or_default();
+    // a source's latest is the build that is now, whatever Steam's tools are called; one that's here
+    // is in Steam's list by the same name as in Ludrift's
+    let here = match named["name"].as_str().filter(|_| named["here"] == true) {
+        _ if named["latest"] == true => None,
+        Some(listed) => steam_name_for(root, listed),
+        None => steam_name_for(root, &wanted),
+    };
     here.or_else(|| {
         // one that isn't on this PC (a preset's): fetched, and linked into Steam's tools
         let got = cx
@@ -1644,6 +1658,125 @@ mod dev {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stand-ins for the builds and the default Ludrift tells of, with the tools in a Steam's folder:
+    /// `tools.of` is the one a game starts with.
+    struct Tools {
+        root: std::path::PathBuf,
+        default: serde_json::Value,
+    }
+
+    impl Module for Tools {
+        fn info(&self) -> ModuleInfo {
+            ModuleInfo {
+                id: "tools",
+                name: "",
+                summary: "",
+            }
+        }
+        fn register(&self, r: &mut Registrar) {
+            use serde_json::{Value, json};
+            let default = self.default.clone();
+            r.action(action(
+                "runtimes.default",
+                "",
+                Safety::Reads,
+                move |_, _: Value| Ok(default.clone()),
+            ));
+            // the game picks what its id says
+            r.action(action("settings.view", "", Safety::Reads, |_, i: Value| {
+                let picked = match i["steam_id"].as_u64() {
+                    Some(1) => "proton-cachyos-slr",
+                    Some(2) => "proton-cachyos",
+                    _ => "",
+                };
+                Ok(json!({ "settings": [{ "key": "runtime", "value": picked }] }))
+            }));
+            r.action(action(
+                "runtimes.named",
+                "",
+                Safety::Reads,
+                |_, i: Value| {
+                    Ok(match i["name"].as_str().unwrap() {
+                        "proton-cachyos-slr" => json!({ "id": "proton-cachyos-slr", "here": true,
+                        "name": "proton-cachyos-11.0-20261223 (steam linux runtime)" }),
+                        "proton-cachyos" => {
+                            json!({ "name": "Proton-CachyOS", "here": false, "latest": true })
+                        }
+                        name => json!({ "name": name, "here": false, "latest": false }),
+                    })
+                },
+            ));
+            r.action(action(
+                "runtimes.ensure",
+                "",
+                Safety::Reads,
+                |_, i: Value| match i["name"].as_str().unwrap() {
+                    "proton-cachyos" => {
+                        Ok(json!({ "name": "proton-cachyos-11.0-20261225-x86_64" }))
+                    }
+                    name => Err(ActionError::failed(format!("no build called {name}"))),
+                },
+            ));
+            let root = self.root.clone();
+            r.action(action(
+                "tools.of",
+                "",
+                Safety::Reads,
+                move |cx, i: Value| Ok(steam_tool(cx, &root, i["app"].as_u64().unwrap())),
+            ));
+        }
+    }
+
+    #[test]
+    fn a_game_starts_with_the_build_steam_has_under_a_name_of_its_own() {
+        use serde_json::json;
+        let d = tempfile::tempdir().unwrap();
+        for (tool, shown) in [
+            (
+                "Cachy-SLR",
+                "proton-cachyos-11.0-20261223 (steam linux runtime)",
+            ),
+            ("new-cachyos", "proton-cachyos-11.0-20261225-x86_64"),
+            ("GE-Proton10-29", "GE-Proton10-29"),
+        ] {
+            let folder = d.path().join("compatibilitytools.d").join(tool);
+            std::fs::create_dir_all(&folder).unwrap();
+            let vdf = format!(
+                "\"compatibilitytools\"\n{{\n\"compat_tools\"\n{{\n\"{tool}\"\n{{\n\
+                 \"display_name\" \"{shown}\"\n}}\n}}\n}}\n"
+            );
+            std::fs::write(folder.join("compatibilitytool.vdf"), vdf).unwrap();
+        }
+        let tool = |default: serde_json::Value, app: u64| {
+            let engine = ludrift_core::Engine::builder()
+                .boxed(Box::new(Tools {
+                    root: d.path().to_path_buf(),
+                    default,
+                }))
+                .build()
+                .unwrap();
+            let tool = engine.call(
+                ludrift_core::Caller::Window,
+                "tools.of",
+                json!({ "app": app }),
+            );
+            tool.unwrap().as_str().map(str::to_string)
+        };
+        let none = json!({ "chosen": null, "gone": null, "runtime": { "id": "GE-Proton10-29" } });
+        // a package's build by its folder; the source of nearly that name is its latest
+        assert_eq!(tool(none.clone(), 1).as_deref(), Some("Cachy-SLR"));
+        assert_eq!(tool(none.clone(), 2).as_deref(), Some("new-cachyos"));
+        // no default: Steam picks
+        assert_eq!(tool(none, 3), None);
+        let package = json!({ "chosen": "proton-cachyos-slr", "gone": null,
+            "runtime": { "id": "proton-cachyos-slr" } });
+        assert_eq!(tool(package, 3).as_deref(), Some("Cachy-SLR"));
+        // a default that isn't here any more: what stands in for it, as everywhere
+        let gone = "proton-cachyos-11.0-20261204 (steam linux runtime)";
+        let gone = json!({ "chosen": gone, "gone": gone, "runtime": { "id": "GE-Proton10-29" } });
+        assert_eq!(tool(gone, 3).as_deref(), Some("GE-Proton10-29"));
+    }
 
     #[test]
     fn live_progress_is_what_steam_downloaded() {

@@ -32,6 +32,9 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Build {
+    /// What games' settings and the default name it by.
+    pub id: String,
+    /// What it's listed as.
     pub name: String,
     pub kind: String,
     pub source: String,
@@ -50,6 +53,7 @@ impl Build {
     /// A build known only by its name.
     pub fn named(name: &str) -> Build {
         Build {
+            id: name.into(),
             name: name.into(),
             kind: "proton".into(),
             source: String::new(),
@@ -172,7 +176,9 @@ pub struct ProtonBuilds {
     /// The default build chosen (None: the newest GE-Proton; a source's id: its latest).
     chosen: Option<String>,
     /// The build the default is now.
-    default_now: Option<String>,
+    default_now: Option<Build>,
+    /// The build chosen isn't here any more: `default_now` stands in for it.
+    gone: Option<String>,
     /// The source whose latest is the default, while no build of it is here.
     missing: Option<String>,
     /// That source was just picked: its newest build is fetched at once.
@@ -228,6 +234,7 @@ impl ProtonBuilds {
             listed: false,
             chosen: None,
             default_now: None,
+            gone: None,
             missing: None,
             fetch_missing: false,
             for_default: false,
@@ -310,7 +317,8 @@ impl ProtonBuilds {
                 if let Ok(v) = r {
                     let text = |v: &Value| v.as_str().map(str::to_string);
                     this.chosen = text(&v["chosen"]);
-                    this.default_now = text(&v["runtime"]["name"]);
+                    this.default_now = Build::deserialize(&v["runtime"]).ok();
+                    this.gone = text(&v["gone"]);
                     this.missing = text(&v["missing"]);
                     if std::mem::take(&mut this.fetch_missing) && this.busy.is_none() {
                         this.get_missing(cx);
@@ -497,8 +505,16 @@ impl ProtonBuilds {
     fn games_of(&self, b: &Build) -> Vec<String> {
         let folder = b.folder();
         let latest = self.latest.iter().filter(|(_, build)| **build == b.name);
-        let names = [Some(&b.name), Some(&folder), b.release.as_ref()];
-        let names = names.into_iter().flatten().chain(latest.map(|(id, _)| id));
+        let names = [
+            Some(&b.id),
+            Some(&b.name),
+            Some(&folder),
+            b.release.as_ref(),
+        ];
+        // (a source's id is its latest, also when a build's folder is called so)
+        let own = names.into_iter().flatten();
+        let own = own.filter(|n| !self.sources.iter().flatten().any(|s| s.id == **n));
+        let names = own.chain(latest.map(|(id, _)| id));
         let mut games: Vec<String> = Vec::new();
         for game in names.filter_map(|n| self.used.get(n)).flatten() {
             if !games.contains(game) {
@@ -793,12 +809,21 @@ impl ProtonBuilds {
             Some(id) => match self.sources.iter().flatten().find(|s| s.id == id) {
                 Some(s) if s.keep_new => Some(t("proton-builds-auto-is-on")),
                 Some(_) => Some(t("proton-builds-auto-is-off")),
-                // a build by its name stays
-                None => return String::new(),
+                // a build by its name stays, but for a package's
+                None => {
+                    let build = self.default_now.as_ref().filter(|b| b.id == id);
+                    return match build.is_some_and(|b| b.source == "steam-system") {
+                        true => t("proton-builds-moved-by-system").into(),
+                        false => String::new(),
+                    };
+                }
             },
         };
         let now = self.default_now.as_ref().filter(|_| self.missing.is_none());
-        let now = now.map(|n| tf("proton-picker-latest-now", &[("name", n.as_str().into())]));
+        let now = now.map(|b| {
+            let name = [("name", b.name.as_str().into())];
+            tf("proton-picker-latest-now", &name)
+        });
         now.into_iter()
             .chain(latest.map(String::from))
             .collect::<Vec<_>>()
@@ -891,7 +916,9 @@ impl ProtonBuilds {
                 cx.listener(move |this, _, _, cx| this.ask_remove(folder.clone(), Place::Here, cx)),
             )
         });
-        let default = self.missing.is_none() && self.default_now.as_ref() == Some(&b.name);
+        // (what stands in for one that isn't here isn't the default)
+        let stands_in = self.missing.is_some() || self.gone.is_some();
+        let default = !stands_in && self.default_now.as_ref().is_some_and(|d| d.id == b.id);
         let row = marked_row(
             self.logo(format!("logo-runtime-{}", b.name), build_source(b)),
             Label::new(format!("runtime-{}", b.name), b.name.clone())
@@ -902,6 +929,41 @@ impl ProtonBuilds {
         .id(SharedString::from(format!("build-row-{}", b.name)));
         let menu = self.menu_of(b, Place::Here, cx);
         menus::context(row, move |m, _, _| menu.items(m, None)).into_any_element()
+    }
+
+    /// The default isn't here any more: what games run with instead, and the way to pick another.
+    fn gone_row(&self) -> Option<AnyElement> {
+        let now = self.default_now.as_ref().map(|b| b.name.as_str());
+        let text = gone_note(self.gone.as_deref()?, now);
+        let picker = self.picker.clone();
+        let pick = controls::button("pick-default")
+            .small()
+            .label(t("proton-builds-pick"))
+            .on_click(move |_, window, cx| {
+                picker.update(cx, |p, cx| p.show(true, window, cx));
+            });
+        Some(help::plain(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .w_full()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(theme::warning()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(theme::text_soft())
+                        .child(text),
+                )
+                .child(div().flex_none().child(pick)),
+        ))
     }
 
     /// The default is the latest of a source with no build here: it's on its way, or a button
@@ -1195,11 +1257,12 @@ impl ProtonBuilds {
     fn menu_of(&self, b: &Build, place: Place, cx: &Context<Self>) -> BuildMenu {
         BuildMenu {
             view: cx.entity().downgrade(),
+            id: b.id.clone(),
             name: b.name.clone(),
             key: b.folder(),
             path: b.path.display().to_string(),
             // the default already, or no build Windows games can run with
-            default: b.kind == "proton" && self.chosen.as_deref() != Some(b.name.as_str()),
+            default: b.kind == "proton" && self.chosen.as_deref() != Some(b.id.as_str()),
             remove: b.removable && self.busy.is_none(),
             place,
         }
@@ -1209,6 +1272,7 @@ impl ProtonBuilds {
 /// The right-click menu of a build that's here.
 struct BuildMenu {
     view: gpui_kit::WeakEntity<ProtonBuilds>,
+    id: String,
     name: String,
     /// What `runtimes remove` takes.
     key: String,
@@ -1222,11 +1286,11 @@ impl BuildMenu {
     /// `page`: its release's, where that's known.
     fn items(&self, mut menu: PopupMenu, page: Option<&str>) -> PopupMenu {
         if self.default {
-            let (view, name) = (self.view.clone(), self.name.clone());
+            let (view, id) = (self.view.clone(), self.id.clone());
             let set = controls::menu_item(IconName::Check, t("proton-builds-set-default"), false);
             menu = menu.item(set.on_click(move |_, _, cx| {
-                let name = name.clone();
-                view.update(cx, |this, cx| this.set_default(name, cx)).ok();
+                let id = id.clone();
+                view.update(cx, |this, cx| this.set_default(id, cx)).ok();
             }));
         }
         menu = menu
@@ -1504,6 +1568,16 @@ fn inner_note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElemen
     inner(div().text_xs().text_color(color).child(text.into())).into_any_element()
 }
 
+/// The default isn't on this PC: what games run with instead (none here: umu fetches its own).
+fn gone_note(gone: &str, now: Option<&str>) -> String {
+    let instead = match now {
+        Some(now) => tf("proton-builds-gone-now", &[("name", now.into())]),
+        None => t("proton-builds-gone-umu").into(),
+    };
+    let gone = tf("proton-builds-gone", &[("name", gone.into())]);
+    format!("{gone} {instead}")
+}
+
 /// What an update did, in a line.
 fn updated_note(done: &Updated) -> String {
     let mut parts = vec![tf(
@@ -1552,6 +1626,7 @@ impl Render for ProtonBuilds {
             rows.push(help::note(n.clone(), theme::accent()));
         }
         rows.push(self.default_row(cx));
+        rows.extend(self.gone_row());
         rows.extend(self.missing_row(cx));
         // newer builds of the sources this PC has builds from
         for u in self.updates.clone() {
@@ -1631,6 +1706,18 @@ mod tests {
             let said = "GE-Proton11-19 is here. Removed GE-Proton11-16. Kept GE-Proton11-18: ";
             assert!(note.starts_with(said), "{note}");
         }
+    }
+
+    #[test]
+    fn a_default_that_isnt_here_says_what_games_use() {
+        assert_eq!(
+            gone_note("proton-cachyos-slr", Some("GE-Proton11-18")),
+            "proton-cachyos-slr isn't on this PC. Games use GE-Proton11-18 instead."
+        );
+        assert_eq!(
+            gone_note("GE-Proton11-18", None),
+            "GE-Proton11-18 isn't on this PC. Games use UMU-Proton instead."
+        );
     }
 
     #[test]

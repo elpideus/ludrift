@@ -586,10 +586,7 @@ pub fn compat_tools(steam_root: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = crate::appinfo::app_info(steam_root, 891390)
         .map(|a| a.compat_tools)
         .unwrap_or_default();
-    for dir in [
-        steam_root.join("compatibilitytools.d"),
-        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
-    ] {
+    for dir in [steam_root.join("compatibilitytools.d"), system_tools()] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -613,6 +610,17 @@ pub fn compat_tools(steam_root: &Path) -> Vec<(String, String)> {
     });
     out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// Where the system's packages put compatibility tools, for every Steam there is.
+/// `LUDRIFT_SYSTEM_TOOLS_DIR` says another folder (tests).
+pub fn system_tools() -> PathBuf {
+    std::env::var_os("LUDRIFT_SYSTEM_TOOLS_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            || PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+            PathBuf::from,
+        )
 }
 
 /// Steam's name for the newest of Valve's numbered Protons, among the tools it offers.

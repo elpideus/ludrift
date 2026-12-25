@@ -81,7 +81,7 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<Stri
         let list = cx.call("runtimes.list", serde_json::Value::Null).ok()?;
         list.as_array()?
             .iter()
-            .find(|r| r["name"].as_str() == Some(wanted))
+            .find(|r| r["id"].as_str() == Some(wanted))
             .and_then(|r| r["path"].as_str().map(str::to_string))
     });
     let path = chosen.or_else(|| {
@@ -90,7 +90,7 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<Stri
         // stays while something starts with it
         let name = default["missing"]
             .as_str()
-            .or(default["runtime"]["name"].as_str());
+            .or(default["runtime"]["id"].as_str());
         let ensured = name.and_then(|name| {
             cx.call("runtimes.ensure", serde_json::json!({ "name": name }))
                 .inspect_err(|e| eprintln!("ludrift: {name} can't be fetched ({e})"))

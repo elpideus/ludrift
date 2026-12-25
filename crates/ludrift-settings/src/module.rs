@@ -273,6 +273,14 @@ fn follow_latest(cx: &ludrift_core::Context, build: &str) {
     }
 }
 
+/// What a game's settings keep of the build picked for it: the build's id, when it's here by the
+/// name given (a system package's listed name changes with each version).
+fn kept_as(cx: &ludrift_core::Context, build: &str) -> Option<String> {
+    let named = cx.call("runtimes.named", serde_json::json!({ "name": build }));
+    let named = named.ok().filter(|n| n["latest"] != true)?;
+    named["id"].as_str().map(str::to_string)
+}
+
 /// Fills the choices of a page that depend on the PC: its graphics cards ([`with_cards`]), and
 /// "Proton / Wine": each source's latest ([`Latest`]), the Proton builds Ludrift offers, and for a
 /// Steam game also Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when
@@ -296,11 +304,12 @@ fn with_choices(
             let Some(name) = r["name"].as_str() else {
                 continue;
             };
-            here.push(name.to_string());
+            let id = r["id"].as_str().unwrap_or(name);
+            here.extend([id, name].map(str::to_string));
             if r["kind"] == "wine" {
                 continue;
             }
-            builds.push((name.to_string(), name.to_string()));
+            builds.push((id.to_string(), name.to_string()));
         }
     }
     let mut latest = Latest::all(cx);
@@ -330,15 +339,23 @@ fn with_choices(
     );
     choices.extend(
         builds
-            .into_iter()
-            .map(|(value, label)| Choice::new(Value::str(&value), label)),
+            .iter()
+            .map(|(value, label)| Choice::new(Value::str(value), label.clone())),
     );
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
             // one the game names that isn't here (a preset's): listed too, and fetched before the
             // game starts
-            let name = item.value.as_str().to_string();
+            let mut name = item.value.as_str().to_string();
+            // (named by what it's shown as, which changes for a system package's)
+            if let Some((id, _)) = builds
+                .iter()
+                .find(|(id, label)| *label == name && *id != name)
+            {
+                name.clone_from(id);
+                item.value = Value::str(id);
+            }
             if let Some(l) = latest.iter().find(|l| l.id == name) {
                 page.missing_build = (!l.here).then_some(name);
                 continue;
@@ -451,7 +468,7 @@ fn build_of(
         .or_else(default)?;
     let wanted = build_key(&name);
     let build = builds.as_array()?.iter().find(|b| {
-        ["name", "release"]
+        ["id", "name", "release"]
             .iter()
             .any(|k| b[*k].as_str().is_some_and(|n| build_key(n) == wanted))
     })?;
@@ -757,7 +774,7 @@ impl Module for SettingsModule {
             "settings.set",
             "Changes some of a game's settings (null removes the game's own value, so it follows the defaults).",
             Safety::Changes,
-            |cx, i: SetInput| {
+            |cx, mut i: SetInput| {
                 let which = crate::page::Which {
                     game: i.game,
                     steam_id: i.steam_id,
@@ -767,6 +784,11 @@ impl Module for SettingsModule {
                     dir: i.dir,
                 };
                 let paths = Paths::new();
+                if let Some(Some(build)) = i.values.get_mut("runtime")
+                    && let Some(id) = build.as_str().and_then(|b| kept_as(cx, b))
+                {
+                    *build = id.into();
+                }
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
                 if let Some(Some(build)) = i.values.get("runtime") {
                     follow_latest(cx, build.as_str().unwrap_or_default());

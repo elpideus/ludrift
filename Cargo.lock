@@ -5541,6 +5541,7 @@ version = "0.4.1"
 dependencies = [
  "libc",
  "ludrift-core",
+ "ludrift-settings",
  "ludrift-steam",
  "schemars",
  "serde",

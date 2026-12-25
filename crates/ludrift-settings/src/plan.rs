@@ -298,10 +298,30 @@ pub fn build(
     if r.on("low_latency") {
         set("PROTON_DXVK_LOWLATENCY", "1".into());
     }
-    let cap = r.num("frame_cap");
-    if cap > 0.0 {
-        set("DXVK_FRAME_RATE", format!("{}", cap as i64));
-        set("VKD3D_FRAME_RATE", format!("{}", cap as i64));
+    // DXVK's own options (DirectX 8 to 11, and how a DirectX 12 game's frames are shown)
+    let mut dxvk: Vec<String> = Vec::new();
+    let cap = r.num("frame_cap") as i64;
+    if cap > 0 {
+        // DXVK 3 reads the option and no longer the variable, which is all DXVK 2 has for every game
+        set("DXVK_FRAME_RATE", cap.to_string());
+        dxvk.push(format!("dxvk.maxFrameRate={cap}"));
+        set("VKD3D_FRAME_RATE", cap.to_string());
+    }
+    // VSync, forced underneath the game: by MangoHud when it's loaded (further down), else by DXVK
+    let vsync = r.text("vsync");
+    let mangohud = r.on("mangohud");
+    if !mangohud && matches!(vsync.as_str(), "off" | "on" | "fast") {
+        // DirectX 10 to 12, then 8 and 9
+        for option in ["dxgi.syncInterval", "d3d9.presentInterval"] {
+            dxvk.push(format!("{option}={}", u8::from(vsync == "on")));
+        }
+        if vsync == "fast" {
+            // by its name since DXVK 2.1, and those before it
+            for of in ["dxvk", "dxgi", "d3d9"] {
+                dxvk.push(format!("{of}.tearFree=True"));
+            }
+            set("VKD3D_SWAPCHAIN_PRESENT_MODE", "MAILBOX".into());
+        }
     }
     // the game's own settings from its profile
     for def in schema
@@ -337,37 +357,25 @@ pub fn build(
         Err(e) => plan.notes.push(format!("environment: {e}")),
     }
 
-    // VSync, forced underneath the game: by MangoHud when it's loaded, else by DXVK
-    let mangohud = r.on("mangohud");
-    let vsync = r.text("vsync");
+    // DXVK takes the last of two values for an option: yours, typed as a variable, go after these
+    if !dxvk.is_empty() {
+        let typed = env.iter().rev().find(|(k, _)| k == "DXVK_CONFIG");
+        dxvk.extend(typed.map(|(_, v)| v.clone()).filter(|v| !v.is_empty()));
+        env.push(("DXVK_CONFIG".into(), dxvk.join(";")));
+    }
     let mut mh_extra: Vec<String> = Vec::new();
-    match vsync.as_str() {
-        "off" | "on" | "fast" if mangohud => {
-            mh_extra.push(format!(
-                "vsync={}",
-                match vsync.as_str() {
-                    "off" => 1,
-                    "on" => 3,
-                    _ => 2,
-                }
-            ));
-            if vsync != "fast" {
-                mh_extra.push(format!("gl_vsync={}", if vsync == "on" { 1 } else { 0 }));
+    if mangohud && matches!(vsync.as_str(), "off" | "on" | "fast") {
+        mh_extra.push(format!(
+            "vsync={}",
+            match vsync.as_str() {
+                "off" => 1,
+                "on" => 3,
+                _ => 2,
             }
+        ));
+        if vsync != "fast" {
+            mh_extra.push(format!("gl_vsync={}", if vsync == "on" { 1 } else { 0 }));
         }
-        "off" | "on" | "fast" => {
-            let opt = match vsync.as_str() {
-                "off" => "dxgi.syncInterval=0",
-                "on" => "dxgi.syncInterval=1",
-                _ => "dxgi.syncInterval=0;dxgi.tearFree=True",
-            };
-            let joined = match env.iter().rev().find(|(k, _)| k == "DXVK_CONFIG") {
-                Some((_, old)) if !old.is_empty() => format!("{old};{opt}"),
-                _ => opt.to_string(),
-            };
-            env.push(("DXVK_CONFIG".into(), joined));
-        }
-        _ => {}
     }
     // MangoHud hidden (Right Shift+F12 shows it). read_cfg keeps ~/.config/MangoHud/MangoHud.conf,
     // and a MANGOHUD_CONFIG of yours stays in front.
@@ -722,6 +730,7 @@ mod tests {
             Some("render_preset_k")
         );
         assert_eq!(p.env_value("DXVK_FRAME_RATE"), Some("60"));
+        assert_eq!(p.env_value("DXVK_CONFIG"), Some("dxvk.maxFrameRate=60"));
         assert_eq!(
             p.mouse,
             Some(MouseAction {
@@ -757,7 +766,10 @@ mod tests {
         let p = build(&schema, &r, &info, &c, &[], &Host::default());
         assert!(!p.argv.contains(&"-force-d3d11".to_string()));
         assert_eq!(p.argv.last().map(String::as_str), Some("-force-vulkan"));
-        assert_eq!(p.env_value("DXVK_CONFIG"), Some("dxgi.syncInterval=0"));
+        assert_eq!(
+            p.env_value("DXVK_CONFIG"),
+            Some("dxgi.syncInterval=0;d3d9.presentInterval=0")
+        );
 
         let p = plan_for(
             &[
@@ -772,6 +784,30 @@ mod tests {
             p.env_value("MANGOHUD_CONFIG"),
             Some("read_cfg,vsync=3,gl_vsync=1")
         );
+    }
+
+    #[test]
+    fn a_cap_and_vsync_share_dxvks_options_and_yours_win() {
+        let of = |values: &[(&str, Value)]| plan_for(values, "", &Host::default());
+        let p = of(&[
+            ("frame_cap", Value::Int(157)),
+            ("vsync", "on".into()),
+            ("env", "DXVK_CONFIG=dxgi.syncInterval=2".into()),
+        ]);
+        assert_eq!(
+            p.env_value("DXVK_CONFIG"),
+            Some(
+                "dxvk.maxFrameRate=157;dxgi.syncInterval=1;d3d9.presentInterval=1;dxgi.syncInterval=2"
+            )
+        );
+        let p = of(&[("vsync", "fast".into())]);
+        assert_eq!(p.env_value("VKD3D_SWAPCHAIN_PRESENT_MODE"), Some("MAILBOX"));
+        let options = p.env_value("DXVK_CONFIG").unwrap();
+        assert!(options.contains("dxvk.tearFree=True"), "{options}");
+        // MangoHud does it then: DXVK is left alone
+        let p = of(&[("vsync", "fast".into()), ("mangohud", true.into())]);
+        assert_eq!(p.env_value("DXVK_CONFIG"), None);
+        assert_eq!(p.env_value("VKD3D_SWAPCHAIN_PRESENT_MODE"), None);
     }
 
     #[test]

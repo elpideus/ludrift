@@ -1,18 +1,26 @@
 //! Ludrift's own notifications, drawn by Ludrift as Steam draws its own (event `notification.new`:
 //! Steam's, told as Ludrift's). Each shows as a toast in the bottom-right corner of the screen, above
 //! a fullscreen game (on Wayland a layer-shell surface on the overlay layer; on X11 a pop-up window),
-//! and stays in the Notifications panel of the window. Nothing goes through the desktop's
-//! notification service: its Do Not Disturb doesn't hide them, and they look like Ludrift.
+//! and stays in the Alerts panel of the window, under the day it came. Nothing goes through the
+//! desktop's notification service: its Do Not Disturb doesn't hide them, and they look like Ludrift.
 
-use crate::controls;
+use crate::controls::{self, menu_item};
+use crate::data;
+use crate::downloads_view;
+use crate::goto;
 use crate::i18n::{t, tf};
+use crate::menus;
 use crate::theme;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement as _, Styled, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px, size,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FontWeight,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
+    prelude::*, px, size,
 };
 use ludrift_core::Notification;
 use serde::{Deserialize, Serialize};
@@ -25,6 +33,8 @@ const TOAST_TIME: Duration = Duration::from_secs(6);
 const TOAST_HELD: Duration = Duration::from_secs(30);
 /// How many the panel keeps.
 const KEEP: usize = 100;
+/// From how many on the panel offers to show one kind only.
+const LONG: usize = 8;
 /// A conversation's message joins its notice when that one is this recent (seconds).
 const JOIN_WITHIN: u64 = 10 * 60;
 const TOAST_W: f32 = 380.;
@@ -69,6 +79,43 @@ impl Notice {
             )
         } else {
             self.title.clone()
+        }
+    }
+}
+
+/// What a notice is about, for the panel's filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A friend's or a group's messages.
+    Message,
+    /// About a game.
+    Game,
+    Other,
+}
+
+impl Kind {
+    fn words(kind: Option<Kind>) -> &'static str {
+        t(match kind {
+            None => "notices-all",
+            Some(Kind::Message) => "notices-messages",
+            Some(Kind::Game) => "notices-games",
+            Some(Kind::Other) => "notices-other",
+        })
+    }
+}
+
+impl Notice {
+    /// The setting or sign-in it asks for, when it does.
+    fn fix(&self) -> Option<goto::Goto> {
+        goto::fix_for(&format!("{} {}", self.title, self.body))
+    }
+
+    pub fn kind(&self) -> Kind {
+        let chat = |g: &str| g.starts_with("steam:chat:") || g.starts_with("steam:group:");
+        match &self.group {
+            Some(group) if chat(group) => Kind::Message,
+            _ if self.game.is_some() => Kind::Game,
+            _ => Kind::Other,
         }
     }
 }
@@ -122,6 +169,42 @@ pub fn ago(at: u64, now: u64) -> String {
     }
 }
 
+/// The heading a notice stands under: "Today", "Yesterday", else its date, without the year while
+/// it's this one.
+pub fn day(at: u64, now: u64) -> String {
+    let of = |secs: u64| ludrift_core::local::of(secs as i64);
+    let date = |secs: u64| {
+        let d = of(secs);
+        (d.year, d.month, d.day)
+    };
+    let today = of(now);
+    // noon, so a day back is the day before whatever the clocks did
+    let noon = now.saturating_sub(today.hour as u64 * 3600 + today.minute as u64 * 60) + 12 * 3600;
+    if date(at) == date(now) {
+        return t("notices-today").into();
+    }
+    if date(at) == date(noon.saturating_sub(86_400)) {
+        return t("notices-day-before").into();
+    }
+    let words = data::day(at as i64);
+    match words.strip_suffix(&format!(" {}", today.year)) {
+        Some(short) => short.to_string(),
+        None => words,
+    }
+}
+
+/// A row's time under its day: how long ago today, else the time of day.
+fn when(at: u64, now: u64) -> String {
+    let (then, today) = (
+        ludrift_core::local::of(at as i64),
+        ludrift_core::local::of(now as i64),
+    );
+    match (then.year, then.month, then.day) == (today.year, today.month, today.day) {
+        true => ago(at, now),
+        false => format!("{:02}:{:02}", then.hour, then.minute),
+    }
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -140,6 +223,8 @@ pub struct Notices {
     /// Newest first.
     pub list: Vec<Notice>,
     last_id: u64,
+    /// The one kind the panel shows, while the user asks for one.
+    only: Option<Kind>,
     /// Waiting for the toast, oldest first.
     queue: VecDeque<u64>,
     /// The notice the toast shows, and since when.
@@ -167,6 +252,7 @@ impl Notices {
         Notices {
             list,
             last_id,
+            only: None,
             queue: VecDeque::new(),
             showing: None,
             held: false,
@@ -245,7 +331,24 @@ impl Notices {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.list.clear();
         self.queue.clear();
+        self.only = None;
         self.save();
+        self.dismiss(cx);
+    }
+
+    /// One goes, from the panel and from the screen.
+    pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.queue.retain(|q| *q != id);
+        self.list.retain(|n| n.id != id);
+        self.save();
+        if self.showing.is_some_and(|(s, _)| s == id) {
+            self.dismiss(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_only(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
+        self.only = kind;
         cx.notify();
     }
 
@@ -377,6 +480,208 @@ impl Notices {
             });
         }
     }
+}
+
+/// What can be done with one notice; its first item is what a click does.
+fn row_menu(
+    notices: &Entity<Notices>,
+    id: u64,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
+    let list = notices.downgrade();
+    move |mut menu, _, cx| {
+        let Some(list) = list.upgrade() else {
+            return menu;
+        };
+        let Some(notice) = list.read(cx).kept().find(|n| n.id == id).cloned() else {
+            return menu;
+        };
+        if notice.game.is_some() {
+            let list = list.clone();
+            menu = menu.item(
+                menu_item(Icon::new(Lucide::Gamepad2), t("notices-show-game"), false)
+                    .on_click(move |_, _, cx| list.update(cx, |n, cx| n.open(id, cx))),
+            );
+        }
+        if let Some(to) = notice.fix() {
+            menu = menu.item(
+                menu_item(Icon::new(Lucide::Settings), to.label(), false)
+                    .on_click(move |_, window, cx| goto::open(to, window, cx)),
+            );
+        }
+        let text = format!("{}\n{}", notice.heading(), notice.body);
+        menu.item(menus::copy_item(t("notices-copy"), text.trim_end()))
+            .item(PopupMenuItem::separator())
+            .item(
+                menu_item(Icon::new(Lucide::X), t("notices-remove"), true)
+                    .on_click(move |_, _, cx| list.update(cx, |n, cx| n.remove(id, cx))),
+            )
+    }
+}
+
+/// One notice's line in the panel.
+fn row(notices: &Entity<Notices>, n: &Notice, now: u64) -> AnyElement {
+    let id = n.id;
+    let opener = notices.clone();
+    let line = div()
+        .id(("notice", id as usize))
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .p_2()
+        .rounded_lg()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
+        .on_click(move |_, _, cx| opener.update(cx, |list, cx| list.open(id, cx)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    controls::line("heading", n.heading())
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child(when(n.at, now)),
+                ),
+        )
+        .when(!n.body.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(theme::text_soft())
+                    .line_clamp(5)
+                    .child(n.body.clone()),
+            )
+        })
+        // one that asks for a setting or a sign-in: a button that goes there
+        .children(n.fix().map(|to| {
+            div().flex().pt_1().child(goto::button(
+                SharedString::from(format!("alert-fix-{id}")),
+                to,
+            ))
+        }));
+    menus::context(line, row_menu(notices, id)).into_any_element()
+}
+
+/// The kinds side by side, the one in use raised.
+fn kinds(notices: &Entity<Notices>, there: &[Kind], only: Option<Kind>) -> AnyElement {
+    let choices = std::iter::once(None).chain(there.iter().copied().map(Some));
+    div()
+        .flex()
+        .flex_none()
+        .gap_0p5()
+        .p_0p5()
+        .mb_1()
+        .rounded_lg()
+        .bg(theme::control())
+        .children(choices.enumerate().map(|(i, kind)| {
+            let list = notices.clone();
+            let on = only == kind;
+            div()
+                .id(("notices-kind", i))
+                .flex_1()
+                .flex()
+                .justify_center()
+                .py_1()
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.bg(theme::card()).font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!on, |d| {
+                    d.text_color(theme::text_dim())
+                        .hover(|d| d.text_color(theme::text()))
+                })
+                .child(Kind::words(kind))
+                .on_click(move |_, _, cx| list.update(cx, |n, cx| n.show_only(kind, cx)))
+        }))
+        .into_any_element()
+}
+
+/// What the Alerts panel holds: the notices under the days they came, newest first. A long list of
+/// several kinds can show one of them only. A right click beside the rows clears them all.
+pub fn panel(notices: &Entity<Notices>, cx: &App) -> AnyElement {
+    let list = notices.read(cx);
+    let all: Vec<&Notice> = list.kept().collect();
+    if all.is_empty() {
+        return downloads_view::empty(
+            Lucide::Bell,
+            t("notices-empty"),
+            t("notices-empty-text"),
+            None,
+        );
+    }
+    let mut there = vec![Kind::Message, Kind::Game, Kind::Other];
+    there.retain(|k| all.iter().any(|n| n.kind() == *k));
+    let only = list.only;
+    let filters = only.is_some() || (all.len() > LONG && there.len() > 1);
+    let now = now();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if filters {
+        rows.push(kinds(notices, &there, only));
+    }
+    let mut heading = String::new();
+    for n in all.iter().filter(|n| only.is_none_or(|k| n.kind() == k)) {
+        let day = day(n.at, now);
+        if day != heading {
+            rows.push(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_dim())
+                    .child(day.clone())
+                    .into_any_element(),
+            );
+            heading = day;
+        }
+        rows.push(row(notices, n, now));
+    }
+    if heading.is_empty() {
+        rows.push(
+            div()
+                .p_2()
+                .text_sm()
+                .text_color(theme::text_dim())
+                .child(t("notices-none-of-kind"))
+                .into_any_element(),
+        );
+    }
+    let body = div()
+        .id("notices")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scrollbar()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .children(rows);
+    let clearer = notices.clone();
+    let whole = div()
+        .id("notices-whole")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(body);
+    menus::context(whole, move |menu, _, _| {
+        let clearer = clearer.clone();
+        menu.item(
+            menu_item(Icon::new(Lucide::CircleMinus), t("notices-clear"), true)
+                .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx))),
+        )
+    })
+    .into_any_element()
 }
 
 /// The toast's window: bottom right, above everything (a fullscreen game too), never taking the
@@ -530,6 +835,7 @@ impl Render for Toast {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Close)
+                            .tooltip(t("notices-dismiss"))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 close.update(cx, |n, cx| n.dismiss(cx));
@@ -602,6 +908,36 @@ mod tests {
         }
         assert_eq!(list.len(), KEEP);
         assert_eq!(list[0].title, format!("n{}", KEEP + 4));
+    }
+
+    #[test]
+    fn a_notice_is_a_message_a_games_or_another() {
+        let (mut list, mut last) = (Vec::new(), 0);
+        add(
+            &mut list,
+            &note("Ana", "hi", Some("steam:group:1:2")),
+            1,
+            &mut last,
+        );
+        let mut game = note("Cuphead", "Update ready.", Some("window:steam:268910"));
+        game.game = Some("steam:268910".into());
+        add(&mut list, &game, 2, &mut last);
+        add(&mut list, &note("Ludrift", "Updated.", None), 3, &mut last);
+        let kinds: Vec<Kind> = list.iter().map(Notice::kind).collect();
+        assert_eq!(kinds, [Kind::Other, Kind::Game, Kind::Message]);
+    }
+
+    #[test]
+    fn notices_stand_under_their_days() {
+        // (January: no clocks change)
+        let now = 1_800_000_000;
+        assert_eq!(day(now, now), "Today");
+        assert_eq!(day(now - 86_400, now), "Yesterday");
+        let earlier = day(now - 5 * 86_400, now);
+        assert!(earlier.ends_with(" Jan"), "{earlier}");
+        assert!(day(now - 400 * 86_400, now).ends_with(" 2025"));
+        assert_eq!(when(now - 30, now), "now");
+        assert_eq!(when(now - 86_400, now).len(), "23:10".len());
     }
 
     #[test]

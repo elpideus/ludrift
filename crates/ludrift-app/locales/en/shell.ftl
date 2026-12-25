@@ -63,7 +63,4 @@ shell-ai-approve = Approve
 shell-update = Update
 shell-updates = Updates
 shell-update-all = Update all
-shell-notifications = Notifications
-shell-clear = Clear
-shell-nothing-yet = Nothing yet.
 shell-add-download = Add a link or a torrent

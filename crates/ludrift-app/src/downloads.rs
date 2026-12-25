@@ -48,6 +48,17 @@ pub struct Link {
     pub why: Option<String>,
     /// Unix seconds.
     pub finished: Option<u64>,
+    pub from: Origin,
+    /// The game it's for (`gog:1207660973`), for a game's installers.
+    pub game: Option<String>,
+}
+
+/// Where a download comes from. A torrent's file or a store's own link have no address to show.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Origin {
+    /// A web, FTP or magnet link.
+    pub url: Option<String>,
 }
 
 impl Link {

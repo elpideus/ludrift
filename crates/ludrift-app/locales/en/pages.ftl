@@ -156,13 +156,29 @@ pages-deck = Deck: { $rating }
 pages-close = Close
 
 # A price list (a game's page, the Store).
-offers-cheapest = Cheapest
+offers-cheapest-official = Cheapest at an official store
+offers-cheapest-key = Cheapest, at a key shop
 offers-every = All { $count }
 offers-officials = Official stores { $count }
 offers-all = All { $count } sellers
 offers-fewer = Fewer
-offers-official-tip = Official store: the publisher's own, or one it authorizes.
-offers-code-tip = A code to enter at the seller; the price counts it. Click to copy.
+offers-official-tip =
+    Official store.
+    The publisher's own, or one it authorizes.
+offers-code-tip =
+    Enter it at the shop; the price counts it.
+    Click to copy.
+offers-copy-code = Copy code
+offers-only-keys = Key shops only
+offers-kinds-tip =
+    Official: the publisher's own or authorized.
+    Key shops resell keys without the publisher.
+    A key can be tied to a region, or revoked.
+    Refunds are up to the shop.
+offers-kinds-aks-tip =
+    Shared-account offers are left out.
+    Prices count card fees and the code shown.
+offers-lowest-tip = The lowest price { $source } has seen for it.
 
 # News on a game's page.
 pages-news-steam = Steam { $count }

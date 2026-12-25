@@ -6,7 +6,7 @@
 
 ## What works today
 
-- **The round of 25 Dec 2026** (your list of that day; in the changelog under Unreleased):
+- **The round of 25 Dec 2026** (your list of that day; in the changelog under 0.5.0):
   - **Reload** (`library.refresh` with `anew`; the button over the library's list, F5, Ctrl+K): asks each store what
     the account has now. Steam's own files don't tell of a new game, so Ludrift's Steam starts out of sight for about
     half a minute, is asked, and closes (`ludrift-store-steam/src/owned.rs`); a Steam game that starts comes first.
@@ -33,7 +33,7 @@
   - **GOG, Epic Games:** only their own page takes codes (GOG's checks that a person is there), so it opens in the
     browser with the code in its address.
   - Checked in the real Steam up to the message itself, without sending it. **Not yet done with a real code.**
-- **Releases and updates** (since 17 Dec 2026; 0.4.1 is of 24 Dec): GitHub checks every push (format, lints,
+- **Releases and updates** (since 17 Dec 2026; 0.5.0 is of 25 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
   releases (Settings → About → Updates: automatic by default, tell me, or off), the new version

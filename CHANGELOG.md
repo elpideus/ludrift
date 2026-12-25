@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.5.0 - 2026-12-25
 
 - **Redeem a code.** A Steam code gets you its game without leaving Ludrift; GOG's and Epic Games' open their own
   page with the code filled in. It's on the Store page, in the library's right-click menu and in Ctrl+K.

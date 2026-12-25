@@ -118,7 +118,7 @@ prefs-panel-ai-offered =
     }
 
 ## Compatibility
-prefs-panel-compatibility = Compatibility
+prefs-panel-compatibility = Builds
 prefs-panel-source-steam = Ludrift's Steam
 prefs-panel-source-steam-system = Steam (system)
 prefs-panel-source-system = System

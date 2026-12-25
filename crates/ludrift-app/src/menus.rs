@@ -94,3 +94,67 @@ pub fn link_items(menu: PopupMenu, url: impl Into<String>) -> PopupMenu {
     )
     .item(copy_item(t("menus-copy-link"), url))
 }
+
+#[cfg(test)]
+mod gone {
+    use super::*;
+    use gpui_kit::component::Root;
+    use gpui_kit::{
+        AppContext, HeadlessAppContext, IntoElement, MouseButton, MouseDownEvent, PlatformInput,
+        Render, div, point, prelude::FluentBuilder, px, size,
+    };
+
+    /// A row with a menu, while it's there.
+    struct Row(bool);
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().when(self.0, |el| {
+                el.child(context(div().id("row").size_full(), |menu, _, _| {
+                    menu.item(copy_item("Copy", "it"))
+                }))
+            })
+        }
+    }
+
+    #[test]
+    fn a_menu_whose_row_went_isnt_open() {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        cx.update(gpui_kit::init);
+        let mut row = None;
+        let window = cx
+            .open_window(size(px(400.), px(300.)), |window, cx| {
+                let view = cx.new(|_| Row(true));
+                row = Some(view.clone());
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .unwrap();
+        let event = PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Right,
+            position: point(px(200.), px(100.)),
+            click_count: 1,
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| w.dispatch_event(event, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(open());
+        let row = row.unwrap();
+        cx.update(|cx| {
+            row.update(cx, |row, cx| {
+                row.0 = false;
+                cx.notify();
+            })
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+        assert!(!open());
+    }
+}

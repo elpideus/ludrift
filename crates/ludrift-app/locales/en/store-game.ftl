@@ -20,13 +20,12 @@ store-game-videos-reviews = Reviews
 store-game-views = { $count } views
 store-game-on-youtube = From YouTube. A video plays here.
 store-game-scores = Scores
-store-game-scores-scale = Every score out of 100.
 store-game-score-players = { $source } players
 store-game-score-recent = { $source } players, last 30 days
 store-game-score-critics = { $source } critics
 store-game-score-count = { $count } reviews
 # the score you give a game yourself
-your-rating = Your Rating
+your-rating = Your rating
 your-rating-clear = Clear
 store-game-players = Players
 store-game-playing-now = playing now

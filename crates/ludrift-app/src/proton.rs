@@ -20,9 +20,9 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, DismissEvent, Div, Entity, EventEmitter, FontWeight,
     IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, Rgba, SharedString,
-    Subscription, Window, div, list, prelude::*, px,
+    Stateful, Subscription, Window, div, list, prelude::*, px,
 };
 use ludrift_core::{Engine, ProtonFault, ProtonReport, ProtonReports};
 use serde_json::{Value, json};
@@ -496,7 +496,17 @@ impl ProtonDb {
             ),
             _ => None,
         };
-        let narrowed = self.wanted.narrows();
+        let clear = self.wanted.narrows().then(|| {
+            let words = Wanted {
+                query: self.wanted.query.clone(),
+                order: self.wanted.order,
+                ..Wanted::default()
+            };
+            match self.wanted == words {
+                true => t("pages-clear-search"),
+                false => t("proton-clear"),
+            }
+        });
         div()
             .flex()
             .flex_col()
@@ -511,11 +521,11 @@ impl ProtonDb {
                     .text_sm()
                     .text_color(theme::text_soft())
                     .child(why)
-                    .children(narrowed.then(|| {
+                    .children(clear.map(|words| {
                         controls::button("proton-clear")
                             .outline()
                             .small()
-                            .label(t("proton-clear"))
+                            .label(words)
                             .on_click(cx.listener(|w, _, window, cx| w.clear(window, cx)))
                     }))
             }))
@@ -546,8 +556,22 @@ pub fn medal(tier: &str) -> Rgba {
     }
 }
 
+/// A medal's colour for words and icons: dark enough to read on the light theme's cards.
+pub fn medal_ink(tier: &str) -> Rgba {
+    let c = medal(tier);
+    match theme::is_light() {
+        true => Rgba {
+            r: c.r * 0.5,
+            g: c.g * 0.5,
+            b: c.b * 0.5,
+            a: c.a,
+        },
+        false => c,
+    }
+}
+
 /// A medal as a small filled label.
-fn medal_tag(tier: &str) -> AnyElement {
+pub(crate) fn medal_tag(tier: &str) -> AnyElement {
     div()
         .flex_none()
         .px_2()
@@ -709,7 +733,7 @@ fn report(r: &ProtonReport) -> AnyElement {
                 .child(data::date(r.at)),
         );
     if let Some((icon, name)) = device_name(r.device.as_deref()) {
-        top = top.child(chip(id("device"), icon, name, theme::text_dim()));
+        top = top.child(chip(id("device"), icon, name, theme::text_soft()));
     }
     if let Some(p) = &r.proton {
         top = top.child(chip(id("build"), Lucide::Atom, p.clone(), theme::text()));
@@ -765,7 +789,7 @@ fn report(r: &ProtonReport) -> AnyElement {
                 id(&format!("tweak-{n}")),
                 Lucide::Wrench,
                 w.clone(),
-                theme::text_dim(),
+                theme::text_soft(),
             )
         })
         .chain(r.faults.iter().enumerate().map(|(n, f)| {
@@ -830,7 +854,7 @@ fn report(r: &ProtonReport) -> AnyElement {
                     .items_start()
                     .gap_1p5()
                     .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(div().pt(px(1.)).child(Icon::new(Lucide::Cpu).xsmall()))
                     .child(div().flex_1().min_w_0().child(hardware.join(" · "))),
             )
@@ -871,35 +895,17 @@ fn reports_shape() -> AnyElement {
         .into_any_element()
 }
 
-/// A filter as a pill: its words and how many it lets through.
+/// A filter over the reports, and what a click makes of it.
 fn pill(
-    id: &'static str,
-    label: &str,
-    count: usize,
-    on: bool,
+    chip: Stateful<Div>,
     click: impl Fn(&mut ProtonDb, &mut Context<ProtonDb>) + 'static,
     cx: &mut Context<ProtonDb>,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .rounded_full()
-        .border_1()
-        .border_color(if on { theme::accent() } else { theme::edge() })
-        .text_xs()
-        .text_color(if on { theme::accent() } else { theme::text() })
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::hover()))
-        .child(format!("{label} {count}"))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+    chip.on_click(cx.listener(move |this, _, _, cx| {
+        click(this, cx);
+        cx.notify();
+    }))
+    .into_any_element()
 }
 
 impl Render for ProtonDb {
@@ -934,7 +940,8 @@ impl Render for ProtonDb {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_dim())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text_soft())
                             .child(self.name.clone()),
                     ),
             )
@@ -957,7 +964,7 @@ impl Render for ProtonDb {
 
         // the game's medal, from every report
         let summary = summary.map(|s| {
-            let tint = medal(&s.tier);
+            let (tint, ink) = (medal(&s.tier), medal_ink(&s.tier));
             div()
                 .flex()
                 .items_center()
@@ -967,24 +974,24 @@ impl Render for ProtonDb {
                 .bg(Rgba { a: 0.10, ..tint })
                 .border_1()
                 .border_color(Rgba { a: 0.45, ..tint })
-                .child(Icon::new(Lucide::Atom).text_color(tint))
+                .child(Icon::new(Lucide::Atom).text_color(ink))
                 .child(
                     div()
                         .text_base()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(tint)
+                        .text_color(ink)
                         .child(s.tier.to_uppercase()),
                 )
                 .child(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_color(theme::text_soft())
                         .child(tf(
                             "proton-summary",
                             &[
                                 ("total", s.total.into()),
-                                ("trend", s.trending_tier.to_uppercase().into()),
+                                ("trend", crate::pages::capitalised(&s.trending_tier).into()),
                                 ("confidence", s.confidence.clone().into()),
                             ],
                         )),
@@ -1004,34 +1011,45 @@ impl Render for ProtonDb {
             .flex_wrap()
             .gap_1p5()
             .child(pill(
-                "proton-all",
-                t("proton-filter-all"),
-                total,
-                self.wanted.device == Device::All,
+                sift::choice(
+                    "proton-all",
+                    None,
+                    t("proton-filter-all"),
+                    Some(total),
+                    self.wanted.device == Device::All,
+                ),
                 |w, _| w.wanted.device = Device::All,
                 cx,
             ))
             .child(pill(
-                "proton-deck",
-                t("proton-deck"),
-                deck,
-                self.wanted.device == Device::Deck,
+                sift::choice(
+                    "proton-deck",
+                    None,
+                    t("proton-deck"),
+                    Some(deck),
+                    self.wanted.device == Device::Deck,
+                ),
                 |w, _| w.wanted.device = Device::Deck,
                 cx,
             ))
             .child(pill(
-                "proton-desktop",
-                t("proton-desktop"),
-                total - deck,
-                self.wanted.device == Device::Desktop,
+                sift::choice(
+                    "proton-desktop",
+                    None,
+                    t("proton-desktop"),
+                    Some(total - deck),
+                    self.wanted.device == Device::Desktop,
+                ),
                 |w, _| w.wanted.device = Device::Desktop,
                 cx,
             ))
             .child(pill(
-                "proton-options",
-                t("proton-filter-options"),
-                with_options,
-                self.wanted.with_options,
+                sift::switch(
+                    "proton-options",
+                    t("proton-filter-options"),
+                    Some(with_options),
+                    self.wanted.with_options,
+                ),
                 |w, _| w.wanted.with_options = !w.wanted.with_options,
                 cx,
             ));
@@ -1119,7 +1137,9 @@ impl Render for ProtonDb {
                             .relative()
                             .flex_1()
                             .min_h_0()
-                            .pr_2()
+                            // (the scrollbar goes in the window's margin)
+                            .mr(px(-12.))
+                            .pr(px(12.))
                             .overflow_hidden()
                             .child(
                                 fade::swap(

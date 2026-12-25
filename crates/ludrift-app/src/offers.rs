@@ -11,6 +11,7 @@ use crate::help;
 use crate::i18n::{t, tf};
 use crate::menus;
 use crate::remote;
+use crate::sift;
 use crate::theme;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenu;
@@ -68,43 +69,30 @@ impl RenderOnce for Offers {
 
         // All / Official, when there's a choice
         let pills = (officials > 0 && officials < p.offers.len()).then(|| {
-            let pill = |id: &str, label: String, on: bool, to: bool| {
+            let pill = |id: &str, label: &'static str, count: usize, on: bool, to: bool| {
                 let state = official_only.clone();
-                div()
-                    .id(SharedString::from(format!("{key}-{id}")))
-                    .px_2()
-                    .py(px(2.))
-                    .rounded_full()
-                    .border_1()
-                    .text_xs()
-                    .cursor_pointer()
-                    .border_color(if on { theme::accent() } else { theme::edge() })
-                    .text_color(if on {
-                        theme::accent()
-                    } else {
-                        theme::text_dim()
+                let id = SharedString::from(format!("{key}-{id}"));
+                sift::choice(id, None, label, Some(count), on).on_click(move |_, _, cx| {
+                    state.update(cx, |v, cx| {
+                        *v = to;
+                        cx.notify();
                     })
-                    .hover(|s| s.bg(theme::hover()))
-                    .child(label)
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |v, cx| {
-                            *v = to;
-                            cx.notify();
-                        })
-                    })
+                })
             };
             div()
                 .flex()
                 .gap_1p5()
                 .child(pill(
                     "every",
-                    tf("offers-every", &[("count", p.offers.len().into())]),
+                    t("offers-every"),
+                    p.offers.len(),
                     !only,
                     false,
                 ))
                 .child(pill(
                     "officials",
-                    tf("offers-officials", &[("count", officials.into())]),
+                    t("offers-officials"),
+                    officials,
                     only,
                     true,
                 ))
@@ -202,13 +190,13 @@ impl RenderOnce for Offers {
                             .items_center()
                             .gap_1()
                             .cursor_pointer()
-                            .hover(|s| s.text_color(theme::text()))
+                            .hover(|s| s.text_color(theme::accent()))
                             .on_click({
                                 let page = page.clone();
                                 move |_, _, _| crate::pages::open(&page)
                             })
-                            .child(source)
-                            .child(Icon::new(IconName::ExternalLink).xsmall());
+                            .child(Icon::new(IconName::ExternalLink).xsmall())
+                            .child(source);
                         menus::context(link, move |menu, _, _| {
                             menus::link_items(menu, page.clone())
                         })

@@ -57,6 +57,8 @@ pub struct View {
     pub installers: Option<(&'static str, &'static str)>,
     /// The selected game's last start failed.
     pub failed: bool,
+    /// The same: it was started, and crashed.
+    pub crashed: bool,
     /// The selected game runs, and its window does this.
     pub running: Option<ludrift_core::playing::Look>,
     /// The first few installed games have an update.
@@ -678,11 +680,14 @@ pub fn render_in(
         });
         cx.run_until_parked();
     }
-    if view.failed {
+    if view.failed || view.crashed {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 if let Some(id) = l.selected {
-                    let why = "Steam is busy (an install or a game): try again when it's done.";
+                    let why = match view.crashed {
+                        true => "It crashed after 3 s (signal 11).",
+                        false => "Steam is busy (an install or a game): try again when it's done.",
+                    };
                     ludrift_app::play::fail(id, why.into());
                     cx.notify();
                 }

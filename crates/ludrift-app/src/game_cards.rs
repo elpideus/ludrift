@@ -8,7 +8,7 @@ use crate::help;
 use crate::i18n::{t, tf};
 use crate::menus;
 use crate::page_menus;
-use crate::pages;
+use crate::pages::{self, card};
 use crate::sift::{self, Way};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -23,32 +23,6 @@ use gpui_kit::{
 };
 use ludrift_core::{Critics, Dlc, GameDetails, Players, Score, Video};
 use std::cmp::Ordering;
-
-/// A card as the game page's: its title, then its parts.
-pub(crate) fn card(title: &'static str, icon: Lucide) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_xl()
-        .bg(theme::card())
-        .border_1()
-        .border_color(theme::edge())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(icon).small().text_color(theme::text_dim()))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                ),
-        )
-}
 
 pub(crate) fn note(text: impl Into<SharedString>) -> gpui_kit::Div {
     div()
@@ -126,26 +100,15 @@ pub(crate) fn videos_card(
             let on = k == shown;
             let library = library.clone();
             let k = k.to_string();
-            div()
-                .id(SharedString::from(format!("videos-{k}")))
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .border_1()
-                .border_color(if on { theme::accent() } else { theme::edge() })
-                .text_xs()
-                .text_color(if on { theme::accent() } else { theme::text() })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::hover()))
-                .child(format!("{words} {n}"))
-                .on_click(move |_, _, cx| {
-                    library
-                        .update(cx, |l, cx| {
-                            l.buying.video_kind = Some(k.clone());
-                            cx.notify();
-                        })
-                        .ok();
-                })
+            let id = SharedString::from(format!("videos-{k}"));
+            sift::choice(id, None, words, Some(n), on).on_click(move |_, _, cx| {
+                library
+                    .update(cx, |l, cx| {
+                        l.buying.video_kind = Some(k.clone());
+                        cx.notify();
+                    })
+                    .ok();
+            })
         }));
     // as many to a row as fit, about 240 wide (less the card's padding and a little slack)
     let room = width - 32. - 14.;
@@ -245,7 +208,7 @@ pub(crate) fn videos_card(
             menus::context(tile, move |menu, _, _| page_menus::video(menu, &of))
         });
     Some(
-        card(t("store-game-videos"), Lucide::MonitorPlay)
+        card(t("store-game-videos"))
             .child(tabs)
             .child(div().flex().flex_wrap().gap_3().children(tiles))
             .child(source(
@@ -306,7 +269,7 @@ pub(crate) fn score_mark(score: u32, wide: f32) -> gpui_kit::Div {
                 .w_full()
                 .h(px(3.))
                 .rounded_full()
-                .bg(theme::control())
+                .bg(theme::edge())
                 .child(
                     div()
                         .h_full()
@@ -319,7 +282,7 @@ pub(crate) fn score_mark(score: u32, wide: f32) -> gpui_kit::Div {
 
 /// The Scores card.
 pub(crate) fn scores_card() -> gpui_kit::Div {
-    card(t("store-game-scores"), Lucide::ThumbsUp)
+    card(t("store-game-scores"))
 }
 
 /// What players and critics think, every score out of 100: Steam's players (all time and
@@ -344,10 +307,7 @@ pub(crate) fn scores(
                 .gap_3()
                 .p_1p5()
                 .child(score_mark(score, 60.))
-                .child(note(match &r.summary {
-                    Some(s) => format!("{s} · {}", data::count(r.reviews)),
-                    None => data::count(r.reviews),
-                }))
+                .child(in_words(r.summary.as_deref(), Some(r.reviews)))
                 .into_any_element(),
         );
     }
@@ -359,11 +319,26 @@ pub(crate) fn scores(
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().flex().flex_col().gap_1().children(rows))
-            .child(note(t("store-game-scores-scale")))
+            .gap_1()
+            .children(rows)
             .into_any_element(),
     )
+}
+
+/// What a score means in its source's words, and from how many reviews.
+pub(crate) fn in_words(label: Option<&str>, count: Option<u64>) -> gpui_kit::Div {
+    let count = count.map(|n| {
+        tf(
+            "store-game-score-count",
+            &[("count", data::count(n).into())],
+        )
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_x_2()
+        .children(label.map(|l| note(l.to_owned()).text_color(theme::text_soft())))
+        .children(count.map(note))
 }
 
 /// One source's score: its mark, who gave it, and in what words.
@@ -373,19 +348,6 @@ fn score_row(i: usize, s: &Score, score: u32, cx: &mut App) -> AnyElement {
         (src, "players", false) => tf("store-game-score-players", &[("source", src.into())]),
         (src, _, _) => tf("store-game-score-critics", &[("source", src.into())]),
     };
-    let what: Vec<String> = [
-        s.label.clone(),
-        s.count.map(|n| {
-            tf(
-                "store-game-score-count",
-                &[("count", data::count(n).into())],
-            )
-            .to_string()
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
     let icon = s.url.as_ref().and_then(|u| crate::remote::favicon(u, cx));
     let url = s.url.clone();
     let there = url.clone();
@@ -425,36 +387,13 @@ fn score_row(i: usize, s: &Score, score: u32, cx: &mut App) -> AnyElement {
                         }))
                         .child(who),
                 )
-                .when(!what.is_empty(), |d| d.child(note(what.join(" · ")))),
+                .child(in_words(s.label.as_deref(), s.count)),
         );
     menus::context(row, move |menu, _, _| match &there {
         Some(url) => menus::link_items(menu, url.clone()),
         None => menu,
     })
     .into_any_element()
-}
-
-/// A small switch among others ("Months", "30 days"): on, it's filled.
-pub(crate) fn toggle(
-    id: &'static str,
-    words: &'static str,
-    on: bool,
-    pick: impl Fn(&mut App) + 'static,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .px_2()
-        .py(px(2.))
-        .rounded_full()
-        .text_xs()
-        .cursor_pointer()
-        .when(on, |d| d.bg(theme::control()).text_color(theme::text()))
-        .when(!on, |d| {
-            d.text_color(theme::text_dim())
-                .hover(|d| d.text_color(theme::text()))
-        })
-        .child(words)
-        .on_click(move |_, _, cx| pick(cx))
 }
 
 /// How many play it: now, the day's peak, the record, and over time (months, or the last 30 days).
@@ -531,19 +470,20 @@ pub(crate) fn players_card(
                 .tooltip_value(|_, _, v| data::count(v.max(0.) as u64).into()),
         )
     });
-    let toggle = |label: &'static str, on: bool, value: bool| {
+    let span = |label: &'static str, on: bool, value: bool| {
         let library = library.clone();
-        toggle(label, t(label), on, move |cx| {
+        let pick = move |cx: &mut App| {
             library
                 .update(cx, |l, cx| {
                     l.buying.recent_players = value;
                     cx.notify();
                 })
                 .ok();
-        })
+        };
+        (label, t(label), on, pick)
     };
     Some(
-        card(t("store-game-players"), Lucide::UsersRound)
+        card(t("store-game-players"))
             .children(now)
             .child(
                 div()
@@ -561,8 +501,10 @@ pub(crate) fn players_card(
                         .child(note(t("store-game-average-players")))
                         .child(div().flex_1())
                         .when(!p.recent.is_empty(), |d| {
-                            d.child(toggle("store-game-span-months", monthly, false))
-                                .child(toggle("store-game-span-days", !monthly, true))
+                            d.child(sift::sides([
+                                span("store-game-span-months", monthly, false),
+                                span("store-game-span-days", !monthly, true),
+                            ]))
                         }),
                 )
             })
@@ -765,16 +707,14 @@ impl DlcCard {
             (DlcShown::ToGet, "dlc-to-get", t("game-cards-dlc-to-get")),
         ];
         (is(true) && is(false)).then(|| {
-            div()
-                .flex()
-                .gap_1()
-                .children(choices.map(|(which, id, words)| {
-                    let pick = self.change(move |b| {
-                        b.dlc_shown = which;
-                        b.dlc_all = false;
-                    });
-                    toggle(id, words, self.which == which, pick)
-                }))
+            let sides = choices.map(|(which, id, words)| {
+                let pick = self.change(move |b| {
+                    b.dlc_shown = which;
+                    b.dlc_all = false;
+                });
+                (id, words, self.which == which, pick)
+            });
+            div().flex().child(sift::sides(sides))
         })
     }
 
@@ -901,7 +841,7 @@ impl RenderOnce for DlcCard {
         let summary = self.summary();
         let filters = self.filters();
         let sorting = (self.all.len() > DLC_FIRST).then(|| self.sorting());
-        card(t("game-cards-dlc"), Lucide::Puzzle)
+        card(t("game-cards-dlc"))
             .child(
                 div()
                     .flex()

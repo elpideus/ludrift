@@ -2379,6 +2379,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_game_in_two_stores_is_under_both() {
+        let game = |id: i64, stores: &[&str]| -> Game {
+            serde_json::from_value(serde_json::json!({ "id": id, "name": "A game",
+                "stores": stores, "last_played": null, "rating": null }))
+            .unwrap()
+        };
+        let games = [
+            game(1, &["gog", "steam"]),
+            game(2, &["steam"]),
+            game(3, &["gog"]),
+            // no store tells: one of your own
+            game(4, &[]),
+        ];
+        let games: Vec<&Game> = games.iter().collect();
+        let groups = |only: &[&str]| -> Vec<(String, Vec<i64>)> {
+            group(&games, Group::Store, only)
+                .into_iter()
+                .map(|(key, _, games)| (key, games.iter().map(|g| g.id).collect()))
+                .collect()
+        };
+        assert_eq!(
+            groups(&[]),
+            [
+                ("steam".into(), vec![1, 2]),
+                ("gog".into(), vec![1, 3]),
+                ("custom".into(), vec![4])
+            ]
+        );
+        // only GOG's games are shown: they aren't under Steam as well
+        assert_eq!(groups(&["gog"]), [("gog".into(), vec![1, 3])]);
+    }
+
+    #[test]
     fn only_an_uninstall_of_your_own_copy_can_drop_it() {
         let info = |stores: &[(&str, bool)], preferred: Option<&str>| -> GameInfo {
             let copies: Vec<_> = stores

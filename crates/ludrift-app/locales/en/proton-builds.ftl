@@ -1,4 +1,4 @@
-## Settings → Compatibility: the Proton builds Windows games run with
+## Settings → Proton and Wine: the Proton builds Windows games run with
 proton-builds-default = Default build
 proton-builds-default-help = Windows games that don't pick a build of their own run with this one.
 proton-builds-newest-ge = Newest GE-Proton
@@ -15,9 +15,9 @@ proton-builds-auto-is-off = Auto-update is off
 proton-builds-moved-by-steam = Steam updates it
 proton-builds-moved-by-system = The system updates it
 proton-builds-update = Update
-proton-builds-update-detail = Newer { $source }, after { $old } · { $size }
+proton-builds-update-detail = { $size } · Newer { $source }, after { $old }
 proton-builds-by-itself = comes by itself
-proton-builds-update-tip = Gets { $name }. Older { $source } builds no game uses are removed.
+proton-builds-update-tip = Gets { $name }. The older { $source } builds Ludrift got are removed, except any in use.
 proton-builds-updated = { $name } is here.
 proton-builds-removed = Removed { $names }.
 proton-builds-default-moved = It's the default build now.
@@ -40,7 +40,10 @@ proton-builds-remove-ask = { $count ->
 }
 proton-builds-give-newest = { $name } (newest)
 proton-builds-give-newest-get = { $name } (newest, { $size } to get)
-proton-builds-give-default = The default build
+proton-builds-give-default = The default build ({ $name })
+proton-builds-remove-default = Games that follow the default use { $name }. They will use { $then } instead.
+proton-builds-remove-default-too = It's also the default: games that follow it get the same build.
+proton-builds-remove-followed-too = Games that follow the default use it too. They will use { $then }.
 proton-builds-cancel = Cancel
 proton-builds-removed-one = Removed { $name }.
 proton-builds-moved = { $count ->
@@ -63,7 +66,7 @@ proton-builds-auto = Auto-update
 proton-builds-auto-detail = The newest build replaces the older ones. Picking Latest turns it on.
 proton-builds-auto-help =
     When a source you have builds of has a newer one, Ludrift gets it while no game runs.
-    The older ones then go, except any that a game or the default is set to by name, or that's in use.
+    The older ones then go, except any that a game or the default is set to by name, that's in use, or that you added yourself.
     Off, Latest is the newest build already here.
 proton-builds-auto-turn-on = Turn on auto-update
 proton-builds-auto-turn-off = Turn off auto-update

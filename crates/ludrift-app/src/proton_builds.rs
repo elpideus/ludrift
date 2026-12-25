@@ -20,11 +20,13 @@ use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit, ParentElement,
-    Render, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FontWeight,
+    IntoElement, ObjectFit, ParentElement, Render, SharedString, Subscription, WeakEntity, Window,
+    div, prelude::*, px, rgb,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -133,6 +135,14 @@ struct Replacements {
     games: Vec<String>,
     newer: Option<String>,
     newest: Option<Release>,
+    /// It's the default by its name: the build its games get becomes that.
+    default: bool,
+    /// Games that follow the default run with it.
+    followed: bool,
+    /// What those run with once it's gone (None: UMU-Proton).
+    then: Option<String>,
+    /// Why it can't be removed now.
+    in_use: Option<String>,
 }
 
 /// What removing a build did.
@@ -150,7 +160,7 @@ enum Place {
     Source,
 }
 
-/// A build games name, about to go: where they go is asked under the row clicked.
+/// A build games run with, about to go: what they get is asked, or told, under the row clicked.
 struct Asking {
     /// The build, as `runtimes remove` takes it (its folder's name).
     key: String,
@@ -158,6 +168,19 @@ struct Asking {
     r: Replacements,
     /// The source's newest, being fetched to take its place.
     fetching: Option<String>,
+}
+
+/// What an answer of the engine changes.
+type Change = Box<dyn FnOnce(&mut ProtonBuilds, &mut Context<ProtonBuilds>)>;
+
+/// A row's right-click menu is open. It would go when its row moves, and the click meant for it would
+/// land on what's there then: the rows stay as they are until it closes.
+struct Held {
+    /// The jobs there were as it opened: a row on its way is another height.
+    jobs: BTreeSet<String>,
+    /// What came in meanwhile.
+    changes: Vec<Change>,
+    _closes: [Subscription; 2],
 }
 
 /// A source's releases, once asked for.
@@ -200,8 +223,11 @@ pub struct ProtonBuilds {
     used: BTreeMap<String, Vec<String>>,
     /// A release being fetched (an update's, or one picked).
     busy: Option<String>,
-    /// A build games name, about to be removed.
+    /// A build is being removed, or looked at for that.
+    removing: bool,
+    /// A build games run with, about to be removed.
     asking: Option<Asking>,
+    held: Option<Held>,
     /// The pictures of where builds come from, by source id (`runtimes.logos`).
     logos: BTreeMap<String, PathBuf>,
     /// The bytes files shared between Windows games save.
@@ -246,7 +272,9 @@ impl ProtonBuilds {
             updates: Vec::new(),
             used: BTreeMap::new(),
             busy: None,
+            removing: false,
             asking: None,
+            held: None,
             logos: BTreeMap::new(),
             shared: 0,
             note: None,
@@ -254,8 +282,7 @@ impl ProtonBuilds {
         };
         s.load(cx);
         // fetched the first time: the marks stand in meanwhile
-        data::call(
-            &s.engine,
+        s.call(
             "runtimes.logos",
             Value::Null,
             cx,
@@ -264,6 +291,65 @@ impl ProtonBuilds {
             },
         );
         s
+    }
+
+    /// Runs an action off the UI thread, then hands its answer to `done`: at once, or when the open
+    /// menu closes.
+    fn call<T: DeserializeOwned + Send + 'static>(
+        &self,
+        action: &'static str,
+        input: Value,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) {
+        data::call(
+            &self.engine,
+            action,
+            input,
+            cx,
+            |this: &mut Self, r, cx| match &mut this.held {
+                Some(held) => held.changes.push(Box::new(|this, cx| done(this, r, cx))),
+                None => done(this, r, cx),
+            },
+        );
+    }
+
+    /// A row's menu opens: the rows stay as they are.
+    fn hold<M: EventEmitter<DismissEvent>>(&mut self, menu: &Entity<M>, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        self.held = Some(Held {
+            jobs: (self.jobs.read(cx).running.iter())
+                .map(|j| j.name.clone())
+                .collect(),
+            changes: Vec::new(),
+            _closes: [
+                cx.subscribe(menu, |this, _, _: &DismissEvent, cx| this.let_go(cx)),
+                cx.observe_release(menu, |this, _, cx| this.let_go(cx)),
+            ],
+        });
+    }
+
+    /// It closed: what came in meanwhile shows.
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            for change in held.changes {
+                change(self, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The user does something here: no menu is open any more, and what was said last is over.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        self.note = None;
+        self.error = None;
+        self.asking.take_if(|a| a.r.in_use.is_some());
+    }
+
+    /// Something is being fetched or removed: one at a time.
+    fn working(&self) -> bool {
+        self.busy.is_some() || self.removing
     }
 
     /// Where builds come from, drawn, in the place `place` names.
@@ -296,8 +382,7 @@ impl ProtonBuilds {
     /// hour).
     fn load(&self, cx: &mut Context<Self>) {
         self.picker.update(cx, |p, cx| p.load_builds(cx));
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.list",
             Value::Null,
             cx,
@@ -308,8 +393,7 @@ impl ProtonBuilds {
                 }
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.default",
             Value::Null,
             cx,
@@ -326,8 +410,7 @@ impl ProtonBuilds {
                 }
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.sources",
             Value::Null,
             cx,
@@ -335,8 +418,7 @@ impl ProtonBuilds {
                 this.sources = Some(r.unwrap_or_default());
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.latest",
             Value::Null,
             cx,
@@ -350,8 +432,7 @@ impl ProtonBuilds {
                 this.latest = latest.collect();
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.sizes",
             Value::Null,
             cx,
@@ -359,8 +440,7 @@ impl ProtonBuilds {
                 this.sizes = r.unwrap_or_default();
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "settings.builds",
             Value::Null,
             cx,
@@ -368,8 +448,7 @@ impl ProtonBuilds {
                 this.used = r.unwrap_or_default();
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.updates",
             Value::Null,
             cx,
@@ -377,8 +456,7 @@ impl ProtonBuilds {
                 this.updates = r.unwrap_or_default();
             },
         );
-        data::call(
-            &self.engine,
+        self.call(
             "prefix.shared",
             Value::Null,
             cx,
@@ -392,8 +470,7 @@ impl ProtonBuilds {
         self.releases
             .entry(source.clone())
             .or_insert(Listed::Looking);
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.available",
             json!({ "source": source }),
             cx,
@@ -417,6 +494,7 @@ impl ProtonBuilds {
 
     /// Folds a source out (asking for its releases the first time, or after a failure) or in.
     fn toggle(&mut self, source: String, cx: &mut Context<Self>) {
+        self.let_go(cx);
         if !self.open.remove(&source) {
             self.open.insert(source.clone());
             if !matches!(self.releases.get(&source), Some(Listed::Got(_))) {
@@ -430,10 +508,8 @@ impl ProtonBuilds {
     /// Sets the default build ("": the newest GE-Proton; a source's id: its latest, fetched now
     /// when no build of it is here).
     fn set_default(&mut self, name: String, cx: &mut Context<Self>) {
-        self.note = None;
-        self.error = None;
-        data::call(
-            &self.engine,
+        self.begin(cx);
+        self.call(
             "runtimes.set-default",
             json!({ "name": name }),
             cx,
@@ -450,12 +526,10 @@ impl ProtonBuilds {
         let Some(source) = self.missing.clone() else {
             return;
         };
-        self.note = None;
-        self.error = None;
+        self.begin(cx);
         self.for_default = true;
         self.busy = Some(self.source_name(&source));
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.available",
             json!({ "source": source }),
             cx,
@@ -475,14 +549,13 @@ impl ProtonBuilds {
 
     /// Turns a source's Auto-update on or off.
     fn keep_new(&mut self, source: &str, on: bool, cx: &mut Context<Self>) {
+        self.begin(cx);
         // the switch moves at once
         let mut sources = self.sources.iter_mut().flatten();
         if let Some(s) = sources.find(|s| s.id == source) {
             s.keep_new = on;
         }
-        self.error = None;
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.keep-new",
             json!({ "source": source, "on": on }),
             cx,
@@ -526,16 +599,18 @@ impl ProtonBuilds {
 
     /// A release on its way: fetched here, or by Auto-update or a game's start.
     fn coming(&self, name: &str, cx: &App) -> bool {
-        self.busy.as_deref() == Some(name) || self.jobs.read(cx).get(name).is_some()
+        let job = match &self.held {
+            Some(held) => held.jobs.contains(name),
+            None => self.jobs.read(cx).get(name).is_some(),
+        };
+        job || self.busy.as_deref() == Some(name)
     }
 
     /// Fetches one release of a source.
     fn get(&mut self, source: String, name: String, cx: &mut Context<Self>) {
+        self.begin(cx);
         self.busy = Some(name.clone());
-        self.note = None;
-        self.error = None;
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.install",
             json!({ "source": source, "name": name }),
             cx,
@@ -552,11 +627,9 @@ impl ProtonBuilds {
 
     /// Brings a source's newest build; the older ones no game names go.
     fn update(&mut self, u: &Update, cx: &mut Context<Self>) {
+        self.begin(cx);
         self.busy = Some(u.newest.name.clone());
-        self.note = None;
-        self.error = None;
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.update",
             json!({ "source": u.source }),
             cx,
@@ -573,28 +646,35 @@ impl ProtonBuilds {
         cx.notify();
     }
 
-    /// Removes a build; when games name it, asks first where they go.
+    /// Removes a build; when games name it, or follow the default to it, asks first.
     fn ask_remove(&mut self, key: String, place: Place, cx: &mut Context<Self>) {
-        self.note = None;
-        self.error = None;
+        self.begin(cx);
+        if self.working() {
+            return;
+        }
+        self.removing = true;
         self.asking = None;
         let asked = key.clone();
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.replacements",
             json!({ "name": key }),
             cx,
-            move |this: &mut ProtonBuilds, r: Result<Replacements, String>, cx| match r {
-                Ok(r) if r.games.is_empty() => this.remove(asked, None, cx),
-                Ok(r) => {
-                    this.asking = Some(Asking {
-                        key: asked,
-                        place,
-                        r,
-                        fetching: None,
-                    })
+            move |this: &mut ProtonBuilds, r: Result<Replacements, String>, cx| {
+                this.removing = false;
+                match r {
+                    Ok(r) if r.in_use.is_none() && r.games.is_empty() && !r.followed => {
+                        this.remove(asked, None, cx)
+                    }
+                    Ok(r) => {
+                        this.asking = Some(Asking {
+                            key: asked,
+                            place,
+                            r,
+                            fetching: None,
+                        })
+                    }
+                    Err(e) => this.error = Some(e),
                 }
-                Err(e) => this.error = Some(e),
             },
         );
         cx.notify();
@@ -603,13 +683,17 @@ impl ProtonBuilds {
     /// Removes a build. `games_to`: the build its games get first (a release not here is fetched;
     /// empty: the default build).
     fn remove(&mut self, key: String, games_to: Option<String>, cx: &mut Context<Self>) {
-        self.note = None;
-        self.error = None;
+        self.begin(cx);
+        if self.working() {
+            return;
+        }
+        self.removing = true;
         // the newest, fetched first: its bar shows where the question was
         let fetching = self.asking.as_ref().and_then(|a| {
             let n = a.r.newest.as_ref().filter(|n| !n.installed)?;
             (games_to.as_deref() == Some(n.name.as_str())).then(|| n.name.clone())
         });
+        let fetches = fetching.is_some();
         match (&mut self.asking, fetching) {
             (Some(a), Some(name)) => {
                 a.fetching = Some(name.clone());
@@ -617,13 +701,15 @@ impl ProtonBuilds {
             }
             _ => self.asking = None,
         }
-        data::call(
-            &self.engine,
+        self.call(
             "runtimes.remove",
             json!({ "name": key, "games_to": games_to }),
             cx,
-            |this: &mut ProtonBuilds, r: Result<Removed, String>, cx| {
-                this.busy = None;
+            move |this: &mut ProtonBuilds, r: Result<Removed, String>, cx| {
+                this.removing = false;
+                if fetches {
+                    this.busy = None;
+                }
                 this.asking = None;
                 match r {
                     Ok(done) => this.note = Some(removed_note(&done)),
@@ -636,8 +722,10 @@ impl ProtonBuilds {
         cx.notify();
     }
 
-    /// Where the games of a build about to go are asked to go: the closest newer build here, the
-    /// source's newest (fetched when it isn't here), or the default build.
+    /// What the games of a build about to go get instead is asked: the closest newer build here, the
+    /// source's newest (fetched when it isn't here), or the default build. With none that name it, what
+    /// the ones on the default get is told, before it goes. While a game runs with it, that's all there
+    /// is to say.
     fn ask_row(&self, a: &Asking, cx: &mut Context<Self>) -> AnyElement {
         let indent = |el: gpui_kit::Div| match a.place {
             Place::Source => inner(el),
@@ -653,96 +741,130 @@ impl ProtonBuilds {
         if let Some(name) = &a.fetching {
             return indent(self.progress(name, cx)).into_any_element();
         }
-        let button = |id: String, label: String, to: Option<String>, cx: &mut Context<Self>| {
-            let key = a.key.clone();
-            controls::button(ElementId::from(SharedString::from(id)))
-                .outline()
-                .small()
-                .label(label)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.remove(key.clone(), to.clone(), cx)),
-                )
+        if let Some(why) = a.r.in_use.clone() {
+            let said = div().text_sm().text_color(theme::danger()).child(why);
+            return indent(said).into_any_element();
+        }
+        let named = !a.r.games.is_empty();
+        let name = || ("name", a.r.name.as_str().into());
+        // umu brings its own when there's none
+        let umu = || self.source_name("umu-proton");
+        let then = a.r.then.clone().unwrap_or_else(umu);
+        let text = match named {
+            true => tf(
+                "proton-builds-remove-ask",
+                &[
+                    ("count", a.r.games.len().into()),
+                    ("games", a.r.games.join(", ").into()),
+                    name(),
+                ],
+            ),
+            false => {
+                let then = ("then", then.as_str().into());
+                tf("proton-builds-remove-default", &[name(), then])
+            }
         };
-        let mut choices: Vec<AnyElement> = Vec::new();
-        // the newest may be the closer newer build itself
-        let folder_of = |name: &str| {
-            self.builds
-                .iter()
-                .find(|b| b.name == name)
-                .map(|b| b.folder())
+        let choices = match named {
+            true => self.replacing(a, &then, cx),
+            false => {
+                let key = a.key.clone();
+                let remove = controls::button("remove-default")
+                    .danger()
+                    .small()
+                    .label(t("prefs-panel-remove"))
+                    .off(self.working())
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.remove(key.clone(), None, cx)),
+                    );
+                vec![remove.into_any_element()]
+            }
         };
-        let newest = a.r.newest.as_ref().filter(|n| {
-            a.r.newer.is_none()
-                || n.folder.is_none()
-                || n.folder != a.r.newer.as_deref().and_then(folder_of)
+        let cancel = controls::button("give-cancel")
+            .ghost()
+            .small()
+            .label(t("proton-builds-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.asking = None;
+                cx.notify();
+            }));
+        // the default moves too
+        let too = (named && a.r.followed).then(|| match a.r.default {
+            true => t("proton-builds-remove-default-too").to_string(),
+            false => {
+                let then = [("then", then.as_str().into())];
+                tf("proton-builds-remove-followed-too", &then)
+            }
         });
-        if let Some(newer) = &a.r.newer {
-            let label = match (&a.r.newest, newest) {
-                (Some(_), None) => tf(
-                    "proton-builds-give-newest",
-                    &[("name", newer.as_str().into())],
-                ),
-                _ => newer.clone(),
-            };
-            choices.push(
-                button("give-newer".into(), label, Some(newer.clone()), cx).into_any_element(),
-            );
-        }
-        if let Some(n) = newest {
-            let label = if n.installed {
-                tf(
-                    "proton-builds-give-newest",
-                    &[("name", n.name.as_str().into())],
-                )
-            } else {
-                tf(
-                    "proton-builds-give-newest-get",
-                    &[
-                        ("name", n.name.as_str().into()),
-                        ("size", data::size(n.size_bytes).into()),
-                    ],
-                )
-            };
-            choices.push(
-                button("give-newest".into(), label, Some(n.name.clone()), cx).into_any_element(),
-            );
-        }
-        choices.push(
-            button(
-                "give-default".into(),
-                t("proton-builds-give-default").to_string(),
-                Some(String::new()),
-                cx,
-            )
-            .into_any_element(),
-        );
-        choices.push(
-            controls::button("give-cancel")
-                .ghost()
-                .small()
-                .label(t("proton-builds-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.asking = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
         indent(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().child(tf(
-                    "proton-builds-remove-ask",
-                    &[
-                        ("count", a.r.games.len().into()),
-                        ("games", a.r.games.join(", ").into()),
-                        ("name", a.r.name.as_str().into()),
-                    ],
-                )))
-                .child(div().flex().flex_wrap().gap_2().children(choices)),
+                .child(div().text_sm().child(text))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(choices)
+                        .child(cancel),
+                )
+                .children(too.map(|too| div().text_sm().text_color(theme::text_soft()).child(too))),
         )
         .into_any_element()
+    }
+
+    /// The builds that can take a build's place for its games, each a button that removes it then.
+    /// `then`: what the default is without it.
+    fn replacing(&self, a: &Asking, then: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let button =
+            |id: &'static str, label: String, to: String| {
+                let key = a.key.clone();
+                controls::button(id)
+                    .outline()
+                    .small()
+                    .label(label)
+                    .off(self.working())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remove(key.clone(), Some(to.clone()), cx)
+                    }))
+                    .into_any_element()
+            };
+        let folder_of = |name: &str| {
+            let build = self.builds.iter().find(|b| b.name == name);
+            build.map(|b| b.folder())
+        };
+        // the newest may be the closer newer build itself
+        let newest = a.r.newest.as_ref().filter(|n| {
+            a.r.newer.is_none()
+                || n.folder.is_none()
+                || n.folder != a.r.newer.as_deref().and_then(folder_of)
+        });
+        let mut choices = Vec::new();
+        if let Some(newer) = &a.r.newer {
+            let label = match (&a.r.newest, newest) {
+                (Some(_), None) => {
+                    let name = [("name", newer.as_str().into())];
+                    tf("proton-builds-give-newest", &name)
+                }
+                _ => newer.clone(),
+            };
+            choices.push(button("give-newer", label, newer.clone()));
+        }
+        if let Some(n) = newest {
+            let name = ("name", n.name.as_str().into());
+            let label = match n.installed {
+                true => tf("proton-builds-give-newest", &[name]),
+                false => {
+                    let size = ("size", data::size(n.size_bytes).into());
+                    tf("proton-builds-give-newest-get", &[name, size])
+                }
+            };
+            choices.push(button("give-newest", label, n.name.clone()));
+        }
+        let default = tf("proton-builds-give-default", &[("name", then.into())]);
+        choices.push(button("give-default", default, String::new()));
+        choices
     }
 
     /// The question under a row, when it's that build's.
@@ -758,7 +880,9 @@ impl ProtonBuilds {
 
     /// A release on its way: its name, how far, a bar.
     fn progress(&self, name: &str, cx: &App) -> gpui_kit::Div {
-        let fraction = self.jobs.read(cx).get(name).map_or(0.0, |j| j.fraction());
+        // (one that ended while the rows are held is done)
+        let gone = if self.held.is_some() { 1. } else { 0. };
+        let fraction = self.jobs.read(cx).get(name).map_or(gone, |j| j.fraction());
         div()
             .flex()
             .flex_col()
@@ -862,7 +986,7 @@ impl ProtonBuilds {
             .small()
             .label(t("proton-builds-update"))
             .tooltip(tip)
-            .off(self.busy.is_some())
+            .off(self.working())
             .on_click(cx.listener(move |this, _, _, cx| this.update(&u, cx))),
         )
         .into_any_element()
@@ -911,7 +1035,7 @@ impl ProtonBuilds {
             .small()
             .icon(Icon::new(Lucide::Trash))
             .tooltip(t("prefs-panel-remove"))
-            .off(self.busy.is_some())
+            .off(self.working())
             .on_click(
                 cx.listener(move |this, _, _, cx| this.ask_remove(folder.clone(), Place::Here, cx)),
             )
@@ -928,7 +1052,7 @@ impl ProtonBuilds {
         )
         .id(SharedString::from(format!("build-row-{}", b.name)));
         let menu = self.menu_of(b, Place::Here, cx);
-        menus::context(row, move |m, _, _| menu.items(m, None)).into_any_element()
+        with_menu(row, menu.view.clone(), move |m| menu.items(m, None))
     }
 
     /// The default isn't here any more: what games run with instead, and the way to pick another.
@@ -986,7 +1110,7 @@ impl ProtonBuilds {
                 .primary()
                 .small()
                 .label(t("proton-builds-get-now"))
-                .off(self.busy.is_some())
+                .off(self.working())
                 .on_click(cx.listener(|this, _, _, cx| this.get_missing(cx)))
         });
         let title = tf("proton-builds-missing", &[("source", name.into())]);
@@ -1116,7 +1240,7 @@ impl ProtonBuilds {
             )
             .child(auto);
         let (view, src) = (cx.entity().downgrade(), src.clone());
-        menus::context(row, move |menu, _, _| {
+        with_menu(row, view.clone(), move |menu| {
             let (fold, auto) = (view.clone(), view.clone());
             let (id, kept) = (src.id.clone(), src.id.clone());
             let turn = match on {
@@ -1144,7 +1268,6 @@ impl ProtonBuilds {
                 );
             menus::link_items(menu.separator(), src.page.clone())
         })
-        .into_any_element()
     }
 
     /// One release of a folded-out source: its name, date and size, then Get or Here.
@@ -1189,7 +1312,7 @@ impl ProtonBuilds {
                     .small()
                     .icon(Icon::new(Lucide::Trash))
                     .tooltip(t("prefs-panel-remove"))
-                    .off(self.busy.is_some())
+                    .off(self.working())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ask_remove(folder.clone(), Place::Source, cx)
                     })),
@@ -1210,7 +1333,7 @@ impl ProtonBuilds {
             .small()
             .icon(IconName::Plus)
             .label(t("proton-builds-get"))
-            .off(self.busy.is_some())
+            .off(self.working())
             .on_click(cx.listener(move |this, _, _, cx| this.get(source.clone(), name.clone(), cx)))
             .into_any_element()
         };
@@ -1230,9 +1353,9 @@ impl ProtonBuilds {
         .id(SharedString::from(format!("release-row-{}", r.name)));
         let view = cx.entity().downgrade();
         let here = build.map(|b| self.menu_of(b, Place::Source, cx));
-        let get = (!r.installed && self.busy.is_none()).then(|| source.to_string());
+        let get = (!r.installed && !self.working()).then(|| source.to_string());
         let r = r.clone();
-        menus::context(row, move |menu, _, _| {
+        with_menu(row, view.clone(), move |menu| {
             if let Some(here) = &here {
                 return here.items(menu, Some(&r.page));
             }
@@ -1242,7 +1365,14 @@ impl ProtonBuilds {
                     let get = controls::menu_item(IconName::Plus, t("proton-builds-get"), false);
                     menu.item(get.on_click(move |_, _, cx| {
                         let (source, name) = (source.clone(), name.clone());
-                        view.update(cx, |this, cx| this.get(source, name, cx)).ok();
+                        view.update(cx, |this, cx| {
+                            // another may have begun while the menu was open, or ended
+                            this.let_go(cx);
+                            if !this.working() {
+                                this.get(source, name, cx);
+                            }
+                        })
+                        .ok();
                     }))
                 }
                 None => menu,
@@ -1250,7 +1380,6 @@ impl ProtonBuilds {
             let menu = menu.item(menus::copy_item(t("proton-builds-copy-name"), &*r.name));
             with_page(menu, &r.page)
         })
-        .into_any_element()
     }
 
     /// What can be done with a build here, for its right-click menu.
@@ -1263,7 +1392,7 @@ impl ProtonBuilds {
             path: b.path.display().to_string(),
             // the default already, or no build Windows games can run with
             default: b.kind == "proton" && self.chosen.as_deref() != Some(b.id.as_str()),
-            remove: b.removable && self.busy.is_none(),
+            remove: b.removable && !self.working(),
             place,
         }
     }
@@ -1271,7 +1400,7 @@ impl ProtonBuilds {
 
 /// The right-click menu of a build that's here.
 struct BuildMenu {
-    view: gpui_kit::WeakEntity<ProtonBuilds>,
+    view: WeakEntity<ProtonBuilds>,
     id: String,
     name: String,
     /// What `runtimes remove` takes.
@@ -1311,6 +1440,20 @@ impl BuildMenu {
         }
         menu
     }
+}
+
+/// A row with a right-click menu, which keeps the rows where they are while it's open.
+fn with_menu(
+    row: gpui_kit::Stateful<gpui_kit::Div>,
+    view: WeakEntity<ProtonBuilds>,
+    items: impl Fn(PopupMenu) -> PopupMenu + 'static,
+) -> AnyElement {
+    menus::context(row, move |menu, _, cx| {
+        let this = cx.entity();
+        view.update(cx, |builds, cx| builds.hold(&this, cx)).ok();
+        items(menu)
+    })
+    .into_any_element()
 }
 
 /// A release's page, when its site has one.
@@ -1565,7 +1708,7 @@ fn inner(child: impl IntoElement) -> gpui_kit::Div {
 
 /// A line of text under a folded-out source.
 fn inner_note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElement {
-    inner(div().text_xs().text_color(color).child(text.into())).into_any_element()
+    inner(div().text_sm().text_color(color).child(text.into())).into_any_element()
 }
 
 /// The default isn't on this PC: what games run with instead (none here: umu fetches its own).
@@ -1692,6 +1835,10 @@ impl Render for ProtonSources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::HeadlessAppContext;
+    use ludrift_core::{Module, ModuleInfo, Registrar, Safety, action};
+    use std::sync::Mutex;
+    use std::time::Duration;
 
     #[test]
     fn an_update_says_why_a_build_stays() {
@@ -1706,6 +1853,187 @@ mod tests {
             let said = "GE-Proton11-19 is here. Removed GE-Proton11-16. Kept GE-Proton11-18: ";
             assert!(note.starts_with(said), "{note}");
         }
+    }
+
+    /// The engine's part: the builds here, which of them the default is, what a game runs with, and
+    /// what was removed.
+    #[derive(Clone, Default)]
+    struct Pc(Arc<Mutex<State>>);
+
+    #[derive(Default)]
+    struct State {
+        here: Vec<&'static str>,
+        default: &'static str,
+        in_use: Option<&'static str>,
+        asked: usize,
+        removed: Vec<String>,
+    }
+
+    impl Module for Pc {
+        fn info(&self) -> ModuleInfo {
+            ModuleInfo {
+                id: "pc",
+                name: "",
+                summary: "",
+            }
+        }
+
+        fn register(&self, r: &mut Registrar) {
+            let pc = self.0.clone();
+            r.action(action(
+                "runtimes.list",
+                "",
+                Safety::Reads,
+                move |_, _: Value| {
+                    let build = |name: &&str| {
+                        json!({ "id": name, "name": name, "source": "ludrift", "kind": "proton",
+                        "path": format!("/runtimes/{name}"), "removable": true })
+                    };
+                    Ok(json!(
+                        pc.lock()
+                            .unwrap()
+                            .here
+                            .iter()
+                            .map(build)
+                            .collect::<Vec<_>>()
+                    ))
+                },
+            ));
+            let pc = self.0.clone();
+            r.action(action(
+                "runtimes.replacements",
+                "",
+                Safety::Reads,
+                move |_, i: Value| {
+                    let mut pc = pc.lock().unwrap();
+                    pc.asked += 1;
+                    Ok(
+                        json!({ "name": i["name"], "games": [], "newer": null, "newest": null,
+                    "default": false, "followed": i["name"] == pc.default, "then": "GE-Proton11-17",
+                    "in_use": pc.in_use }),
+                    )
+                },
+            ));
+            let pc = self.0.clone();
+            r.action(action(
+                "runtimes.remove",
+                "",
+                Safety::Reads,
+                move |_, i: Value| {
+                    let mut pc = pc.lock().unwrap();
+                    let name = i["name"].as_str().unwrap().to_string();
+                    pc.here.retain(|b| *b != name);
+                    pc.removed.push(name.clone());
+                    Ok(json!({ "name": name, "moved": [], "to": null }))
+                },
+            ));
+        }
+    }
+
+    struct Menu;
+    impl EventEmitter<DismissEvent> for Menu {}
+
+    fn page() -> (HeadlessAppContext, Entity<ProtonBuilds>, Pc) {
+        let pc = Pc::default();
+        pc.0.lock().unwrap().here = vec!["GE-Proton11-18", "GE-Proton11-17"];
+        let engine = Engine::builder().boxed(Box::new(pc.clone())).build();
+        let engine = Arc::new(engine.unwrap());
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(crate::assets::Assets), || Ok(None));
+        let view = cx.update(|cx| {
+            let jobs = cx.new(|_| Jobs::default());
+            cx.new(|cx| ProtonBuilds::new(engine, jobs, cx))
+        });
+        settle(&mut cx);
+        (cx, view, pc)
+    }
+
+    /// Lets the answers come: some actions have a thread of their own.
+    fn settle(cx: &mut HeadlessAppContext) {
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn the_rows_stay_as_they_are_while_a_menu_is_open() {
+        let (mut cx, view, pc) = page();
+        let menu = cx.update(|cx| cx.new(|_| Menu));
+        let comes = |name: &'static str, cx: &mut HeadlessAppContext| {
+            pc.0.lock().unwrap().here.push(name);
+            view.update(cx, |b, cx| b.load(cx));
+            settle(cx);
+            view.update(cx, |b, _| b.builds.len())
+        };
+        view.update(&mut cx, |b, cx| b.hold(&menu, cx));
+        assert_eq!(comes("GE-Proton11-19", &mut cx), 2);
+        menu.update(&mut cx, |_, cx| cx.emit(DismissEvent));
+        settle(&mut cx);
+        assert_eq!(view.update(&mut cx, |b, _| b.builds.len()), 3);
+        assert_eq!(comes("GE-Proton11-20", &mut cx), 4);
+        // one that went without a word lets go too, and so does what the user does next
+        view.update(&mut cx, |b, cx| b.hold(&menu, cx));
+        assert_eq!(comes("GE-Proton11-21", &mut cx), 4);
+        drop(menu);
+        // (what was dropped is let go after the next change)
+        view.update(&mut cx, |_, cx| cx.notify());
+        settle(&mut cx);
+        assert_eq!(view.update(&mut cx, |b, _| b.builds.len()), 5);
+        let menu = cx.update(|cx| cx.new(|_| Menu));
+        view.update(&mut cx, |b, cx| b.hold(&menu, cx));
+        assert_eq!(comes("GE-Proton11-22", &mut cx), 5);
+        view.update(&mut cx, |b, cx| {
+            b.toggle("ge-proton".into(), cx);
+            assert_eq!(b.builds.len(), 6);
+        });
+    }
+
+    #[test]
+    fn a_removal_is_one_at_a_time_and_the_defaults_is_asked_first() {
+        let (mut cx, view, pc) = page();
+        let ask = |name: &str, b: &mut ProtonBuilds, cx: &mut Context<ProtonBuilds>| {
+            b.ask_remove(name.into(), Place::Here, cx)
+        };
+        pc.0.lock().unwrap().default = "GE-Proton11-18";
+        // pressed twice
+        view.update(&mut cx, |b, cx| {
+            ask("GE-Proton11-18", b, cx);
+            ask("GE-Proton11-18", b, cx);
+            assert!(b.working());
+        });
+        settle(&mut cx);
+        assert_eq!(pc.0.lock().unwrap().asked, 1);
+        view.update(&mut cx, |b, cx| {
+            assert!(b.asking.is_some() && !b.working());
+            b.remove("GE-Proton11-18".into(), None, cx);
+            b.remove("GE-Proton11-18".into(), None, cx);
+            // one that's fetched meanwhile isn't over when the removal is
+            b.busy = Some("GE-Proton11-19".into());
+        });
+        settle(&mut cx);
+        assert_eq!(pc.0.lock().unwrap().removed, ["GE-Proton11-18"]);
+        view.update(&mut cx, |b, cx| {
+            assert!(b.asking.is_none() && !b.removing && b.note.is_some());
+            assert_eq!(b.busy.take().as_deref(), Some("GE-Proton11-19"));
+            // a game runs with it: nothing is asked
+            pc.0.lock().unwrap().in_use = Some("GE-Proton11-17 is in use by Hades.");
+            ask("GE-Proton11-17", b, cx);
+        });
+        settle(&mut cx);
+        view.update(&mut cx, |b, cx| {
+            // said where it was clicked, until the next click
+            let said = b.asking.as_ref().and_then(|a| a.r.in_use.as_deref());
+            assert_eq!(said, Some("GE-Proton11-17 is in use by Hades."));
+            assert!(!b.working());
+            b.toggle("ge-proton".into(), cx);
+            assert!(b.asking.is_some());
+            b.begin(cx);
+            assert!(b.asking.is_none());
+        });
+        assert_eq!(pc.0.lock().unwrap().removed.len(), 1);
     }
 
     #[test]

@@ -1162,12 +1162,14 @@ mod tests {
         let played = Cell::new(false);
         let sees = |c: &mut std::process::Command| {
             let mut child = c.spawn().unwrap();
-            // what it was started with shows a moment later
-            let env = format!("/proc/{}/environ", child.id());
-            while std::fs::read(&env).unwrap().is_empty() {
+            // what it was started with shows a moment later: until then it has this one's, then none,
+            // or can't be read
+            let process = PathBuf::from(format!("/proc/{}", child.id()));
+            let read = |what: &str| std::fs::read(process.join(what)).unwrap_or_default();
+            let own = std::fs::read("/proc/self/cmdline").unwrap();
+            while read("cmdline") == own || read("environ").is_empty() {
                 std::thread::yield_now();
             }
-            let process = PathBuf::from(format!("/proc/{}", child.id()));
             let seen = |b: &Path| uses(&process, &[b.into()]);
             let seen = (seen(&build), seen(&other));
             played.set(plays(&process, std::slice::from_ref(&build)));
@@ -1201,7 +1203,15 @@ mod tests {
         assert_eq!(sees(sleep().env("WINEPREFIX", steams)), (true, false));
         // its own program
         let program = build.join("files/bin/wineserver");
-        std::fs::copy("/usr/bin/sleep", &program).unwrap();
+        // copied by another program: one this one wrote can't start while a test beside this holds it
+        let mut copy = std::process::Command::new("cp");
+        assert!(
+            copy.arg("/usr/bin/sleep")
+                .arg(&program)
+                .status()
+                .unwrap()
+                .success()
+        );
         let mut c = std::process::Command::new(&program);
         assert_eq!(sees(c.arg("30")), (true, false));
         assert!(played.get());

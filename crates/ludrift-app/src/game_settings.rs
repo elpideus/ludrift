@@ -506,14 +506,14 @@ impl GameSettings {
                         div()
                             .w(px(if number { 96. } else { self.text_width }))
                             .when(s.mono, |d| d.font_family(theme::mono_font()))
-                            .child(Input::new(&state).small().when_some(
+                            .child(menus::text_box(Input::new(&state).small().when_some(
                                 s.unit.clone(),
                                 |i, unit| {
                                     i.suffix(
                                         div().text_xs().text_color(theme::text_dim()).child(unit),
                                     )
                                 },
-                            )),
+                            ))),
                     )
                     .child(picker)
                     .into_any_element()
@@ -578,7 +578,7 @@ impl GameSettings {
                 div()
                     .w(px(self.text_width))
                     .when(s.mono, |d| d.font_family(theme::mono_font()))
-                    .child(Input::new(&state).small())
+                    .child(menus::text_box(Input::new(&state).small()))
                     .into_any_element()
             }
         }

@@ -130,3 +130,54 @@ fn a_right_click_on_the_column_opens_its_menu() {
     let (x, y) = ((left + 64.) as u32 * scale, 604 * scale);
     assert_eq!(hex(&menu, x, y), DARK_FLYOUT);
 }
+
+#[test]
+fn a_game_under_two_stores_is_chosen_under_both() {
+    let (left, _) = column();
+    let click = |y: f32| View {
+        then_click: Some((left + 120., y)),
+        by_store: true,
+        ..games()
+    };
+    // Syberia, the second game under Steam and under Epic
+    let Some([plain, first, second]) = all([
+        View {
+            by_store: true,
+            ..games()
+        },
+        click(191.),
+        click(360.),
+    ]) else {
+        return;
+    };
+    let page = (left + 400., 20., WINDOW_SIZE.0 - 20., 300.);
+    assert!(!same(&plain, &first, page), "it isn't on the page");
+    assert!(same(&first, &second, page), "the second didn't answer");
+}
+
+#[test]
+fn an_open_menu_keeps_the_games_in_their_places() {
+    let (left, right) = column();
+    let menu = |comes: bool| View {
+        right: Some((left + 100., 120.)),
+        comes,
+        ..games()
+    };
+    let Some([still, came, closed]) = all([
+        menu(false),
+        menu(true),
+        View {
+            // beside the menu: it closes
+            then_click: Some((right + 500., 700.)),
+            ..menu(true)
+        },
+    ]) else {
+        return;
+    };
+    // the first games, and the menu over them
+    let there = (left, 90., right, 500.);
+    assert!(same(&still, &came, there), "the menu's game moved");
+    // then the new one is there, first
+    let under = (left, 230., right, 270.);
+    assert!(!same(&came, &closed, under), "the new game didn't come");
+}

@@ -129,6 +129,10 @@ pub struct View {
     /// The stores were just asked again: "new" games came, "nothing", or some couldn't be asked
     /// ("out"); see [`ludrift_app::reloading::rehearse`].
     pub reloaded: Option<&'static str>,
+    /// The pretend games are on Epic too, and the library is grouped by store.
+    pub by_store: bool,
+    /// A game comes into the library, first in the list, after the right click.
+    pub comes: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
@@ -389,6 +393,12 @@ pub fn render_in(
                             ..Default::default()
                         }),
                     );
+                }
+                if view.by_store {
+                    l.group = ludrift_app::data::Group::Store;
+                    for g in &mut l.games {
+                        g.stores = vec!["steam".into(), "epic".into()];
+                    }
                 }
                 l.selected = Some(view.select.unwrap_or(1));
                 if view.checking {
@@ -801,6 +811,18 @@ pub fn render_in(
     }
     if let Some(at) = view.right {
         click(&mut cx, window.into(), gpui_kit::MouseButton::Right, at)?;
+    }
+    if view.comes {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let game = serde_json::json!({ "id": 9, "name": "Abzu", "stores": ["steam"],
+                    "installed": true });
+                l.games
+                    .insert(0, serde_json::from_value(game).expect("a game"));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
     }
     let last = view.last_click.filter(|_| view.popped.is_none());
     for p in [view.then_click, last].into_iter().flatten() {

@@ -151,7 +151,12 @@ fn library_column(
     let visible = library.visible();
     let count = visible.len();
     let total = library.games.len() + library.hidden.len();
-    let body: AnyElement = if awaited(library) {
+    let shape_of = |rows: &[data::Row]| lines_shape(library.layout, shell.cover_width.get(), rows);
+    // an open menu stays on its game: the list changes under it once it closes
+    let held = Some(shell.game_rows.take())
+        .filter(|rows| menus::open() && !rows.is_empty())
+        .filter(|rows| shape_of(rows) == shell.rows_shape.get());
+    let body: AnyElement = if held.is_none() && awaited(library) {
         div()
             .flex_1()
             .min_h_0()
@@ -160,34 +165,21 @@ fn library_column(
                 Layout::Covers | Layout::Grid => shapes::covers(per_row, shell.cover_width.get()),
             })
             .into_any_element()
-    } else if let Some(error) = &library.error {
+    } else if let (None, Some(error)) = (&held, &library.error) {
         message(t("pages-library-unreadable"), error)
-    } else if total == 0 {
+    } else if held.is_none() && total == 0 {
         column::no_games(cx)
-    } else if count == 0 {
+    } else if held.is_none() && count == 0 {
         column::nothing(library, cx)
     } else {
         let per_row = match library.layout {
             Layout::List => 1,
             Layout::Covers | Layout::Grid => per_row,
         };
-        let rows = library.rows(&visible, per_row);
+        let holds = held.is_some();
+        let rows = held.unwrap_or_else(|| library.rows(&visible, per_row));
         // the lines are measured again only when their shape changes; the scroll stays near
-        let shape = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            library.layout.hash(&mut h);
-            theme::is_dense().hash(&mut h);
-            // whole pixels (`cover_width`)
-            (shell.cover_width.get() as u32).hash(&mut h);
-            for r in &rows {
-                match r {
-                    data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
-                    data::Row::Games(ids) => (1u8, ids.len()).hash(&mut h),
-                }
-            }
-            h.finish()
-        };
+        let shape = shape_of(&rows);
         if shape != shell.rows_shape.get() {
             shell.rows_shape.set(shape);
             let top = shell.games_list.logical_scroll_top();
@@ -197,7 +189,7 @@ fn library_column(
                 offset_in_item: top.offset_in_item,
             });
         }
-        if library.to_top.take() {
+        if !holds && library.to_top.take() {
             shell.games_list.scroll_to(gpui_kit::ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -269,11 +261,11 @@ fn library_column(
                 .items_center()
                 .gap_2()
                 .child(
-                    div().flex_1().min_w_0().child(
+                    div().flex_1().min_w_0().child(menus::text_box(
                         Input::new(&shell.search)
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).small()),
-                    ),
+                    )),
                 )
                 .child(column::filters_button(there.clone(), filtered))
                 .when(room != Room::Tight, |d| {
@@ -300,6 +292,23 @@ fn library_column(
         .children(troubles)
         .child(div().flex_1().min_h_0().flex().flex_col().child(body));
     menus::context(column, menu)
+}
+
+/// What the heights of the column's lines rest on.
+fn lines_shape(layout: Layout, cover_width: f32, rows: &[data::Row]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    layout.hash(&mut h);
+    theme::is_dense().hash(&mut h);
+    // whole pixels (`cover_width`)
+    (cover_width as u32).hash(&mut h);
+    for r in rows {
+        match r {
+            data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
+            data::Row::Games(ids) => (1u8, ids.len()).hash(&mut h),
+        }
+    }
+    h.finish()
 }
 
 /// No games to show yet, but some may come: the library is being read, or it is the first start and
@@ -363,8 +372,9 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
             if !lacking.is_empty() {
                 this.library.update(cx, |l, _| l.want_missing(lacking));
             }
-            // the arrows go on from the row a game was clicked in (one in two stores has two)
-            let line = div().w_full().on_mouse_down(
+            // (a game in two stores has a line under both: an id for each)
+            let line = div().id(("line", ix)).w_full().on_mouse_down(
+                // the arrows go on from the one it was clicked in
                 gpui_kit::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.library.read(cx).row.set(ix)),
             );

@@ -1443,7 +1443,7 @@ impl Versions {
         let field = self
             .manifests
             .get(&d.id)
-            .map(|f| div().w(px(230.)).child(Input::new(f).small()));
+            .map(|f| menus::text_box(Input::new(f).small()).w(px(230.)));
         let (number, manifest, link) = (d.id.to_string(), d.manifest.clone(), d.page.clone());
         let row = help::row(
             Label::new(

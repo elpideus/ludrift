@@ -185,6 +185,8 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 2).then(|| (n[0], n[1]))
         }),
+        by_store: has("by-store"),
+        comes: has("comes"),
         media: has("media"),
         leftover: has("leftover"),
         cancelling: has("cancelling"),

@@ -911,11 +911,18 @@ impl Pictures {
 
     // ---- changing the game's picture ----
 
-    /// Changes the kind's picture; `what`: the picture's address (else "").
-    fn act(&mut self, action: &'static str, input: Value, what: String, cx: &mut Context<Self>) {
+    /// Changes the picture of a kind; `what`: the picture's address (else "").
+    fn act(
+        &mut self,
+        action: &'static str,
+        kind: Kind,
+        input: Value,
+        what: String,
+        cx: &mut Context<Self>,
+    ) {
         let mut input = input;
         input["game"] = format!("#{}", self.game).into();
-        input["kind"] = self.kind.key().into();
+        input["kind"] = kind.key().into();
         self.busy = Some(what);
         self.error = None;
         self.call(action, input, cx, |this, r: Result<Value, String>, cx| {
@@ -933,23 +940,31 @@ impl Pictures {
 
     fn choose(&mut self, p: &Picture, cx: &mut Context<Self>) {
         if self.busy.is_none() {
-            self.act("art.choose", json!({ "picture": p.url }), p.url.clone(), cx);
+            let input = json!({ "picture": p.url });
+            self.act("art.choose", self.kind, input, p.url.clone(), cx);
         }
     }
 
+    /// Asks for a file of one's own, for the kind that shows now: another may by the time it's
+    /// chosen.
     fn choose_file(&mut self, cx: &mut Context<Self>) {
+        let kind = self.kind;
         pick(
             true,
             t("pictures-file-prompt"),
             cx,
-            |this: &mut Pictures, r, cx| match r {
-                Ok(file) => {
-                    let file = file.display().to_string();
-                    this.act("art.choose", json!({ "picture": file }), String::new(), cx)
-                }
-                Err(e) => this.error = Some(e),
-            },
+            move |this: &mut Pictures, r, cx| this.file_chosen(kind, r, cx),
         )
+    }
+
+    fn file_chosen(&mut self, kind: Kind, file: Result<PathBuf, String>, cx: &mut Context<Self>) {
+        match file {
+            Ok(file) => {
+                let input = json!({ "picture": file.display().to_string() });
+                self.act("art.choose", kind, input, String::new(), cx)
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
     /// The kind's picture, as it's shown now.
@@ -965,7 +980,11 @@ impl Pictures {
 
     // ---- one seen larger ----
 
-    fn open_larger(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a picture larger, wherever it is in the list by now.
+    fn open_larger(&mut self, p: &Picture, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(n) = self.pictures().iter().position(|o| o.url == p.url) else {
+            return;
+        };
         if self.larger.is_none() {
             self.focused = window.focused(cx).map(|f| (window.window_handle(), f));
         }
@@ -1241,7 +1260,7 @@ impl Pictures {
                     .tooltip(t("pictures-show-none-tip"))
                     .off(busy || none)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.act("art.clear", json!({}), String::new(), cx)
+                        this.act("art.clear", this.kind, json!({}), String::new(), cx)
                     })),
             )
             .child(
@@ -1252,7 +1271,7 @@ impl Pictures {
                     .tooltip(t("pictures-store-tip"))
                     .off(busy || !by_hand)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.act("art.unchoose", json!({}), String::new(), cx)
+                        this.act("art.unchoose", this.kind, json!({}), String::new(), cx)
                     })),
             );
         div()
@@ -1705,7 +1724,7 @@ impl Pictures {
         let thumb = self.thumb(n, p, cx);
         // (without its first frame, the same sign is all there is of it)
         let blank = matches!(self.stills.get(&p.thumb), Some(Still::Failed));
-        let picked = p.clone();
+        let (picked, larger) = (p.clone(), p.clone());
         let tile = lay
             .cell(n)
             .id(("picture", n))
@@ -1766,7 +1785,7 @@ impl Pictures {
                     .group_hover("picture", |s| s.visible())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.open_larger(n, window, cx)
+                        this.open_larger(&larger, window, cx)
                     })),
                 t("pictures-larger"),
             ));
@@ -1784,7 +1803,7 @@ impl Pictures {
                     ),
                 ),
             };
-            let weak = entity.clone();
+            let (weak, larger) = (entity.clone(), picture.clone());
             let menu = menu.item(
                 controls::menu_item(
                     Icon::new(Lucide::Maximize2),
@@ -1792,7 +1811,7 @@ impl Pictures {
                     false,
                 )
                 .on_click(move |_, window, cx| {
-                    weak.update(cx, |this, cx| this.open_larger(n, window, cx))
+                    weak.update(cx, |this, cx| this.open_larger(&larger, window, cx))
                         .ok();
                 }),
             );
@@ -2372,6 +2391,65 @@ mod tests {
         });
         cx.run_until_parked();
         view.update(&mut cx, |p, _| assert_eq!(p.pictures()[0].url, "any-0"));
+    }
+
+    #[test]
+    fn a_file_is_for_the_kind_it_was_asked_for() {
+        let (mut cx, view, _) = asked(true);
+        let put = Rc::new(Cell::new(None));
+        let heard = put.clone();
+        cx.update(|cx| {
+            rehearse(
+                move |action, input| {
+                    if action == "art.choose" {
+                        heard.set(Some(input.clone()));
+                    }
+                    Some(Ok(json!({})))
+                },
+                cx,
+            )
+        });
+        view.update(&mut cx, |p, cx| {
+            // the background's pictures show by the time a file for the cover is chosen
+            p.show(Kind::Hero, cx);
+            p.file_chosen(Kind::Cover, Ok("/home/me/doom.png".into()), cx);
+        });
+        cx.run_until_parked();
+        let put = put.take().expect("nothing was put there");
+        assert_eq!(put["kind"], Kind::Cover.key());
+        assert_eq!(put["picture"], "/home/me/doom.png");
+    }
+
+    #[test]
+    fn a_picture_is_seen_larger_wherever_it_moved_to() {
+        let (mut cx, view, _) = asked(true);
+        cx.update(gpui_kit::init);
+        let shown = view.clone();
+        let window = cx
+            .open_window(gpui_kit::size(px(800.), px(600.)), |_, _| shown)
+            .unwrap();
+        let larger = |url: &str, cx: &mut HeadlessAppContext| {
+            let p = Picture {
+                url: url.into(),
+                ..Picture::default()
+            };
+            cx.update_window(window.into(), |_, window, cx| {
+                view.update(cx, |v, cx| v.open_larger(&p, window, cx))
+            })
+            .unwrap();
+            view.update(cx, |v, _| v.larger)
+        };
+        // the menu was opened on it while it was the fourth
+        view.update(&mut cx, |p, _| {
+            let Some(Ok(found)) = &mut p.list_mut().found else {
+                panic!("no pictures")
+            };
+            found.pictures.swap(3, 9);
+        });
+        assert_eq!(larger("any-3", &mut cx), Some(9));
+        view.update(&mut cx, |p, cx| p.close_larger(cx));
+        // and one that isn't there any more isn't another one
+        assert_eq!(larger("gone", &mut cx), None);
     }
 
     #[test]

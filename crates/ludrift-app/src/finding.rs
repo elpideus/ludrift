@@ -19,7 +19,7 @@ pub struct Name {
     /// that's another way.
     reads: Vec<Read>,
     /// What it's sorted by: without a leading "The" or "A", its numbers in order (2 before 10).
-    order: String,
+    pub(crate) order: String,
 }
 
 /// One way a name reads: its words in lower case, without accents and punctuation, and the first
@@ -64,7 +64,7 @@ impl Name {
 
 /// Text in lower case, without accents, one space between its words. A sign inside a word
 /// ("Assassin's", "Batman™") is left out; others part words.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let part = |out: &mut String| {
         if !out.is_empty() && !out.ends_with(' ') {

@@ -675,7 +675,7 @@ impl Library {
     /// background.
     pub fn new(engine: Arc<Engine>, cx: &mut Context<Self>) -> Library {
         let view = crate::looks::Looks::load().library;
-        let library = Library {
+        let mut library = Library {
             engine,
             games: Vec::new(),
             hidden: Vec::new(),
@@ -1007,10 +1007,12 @@ impl Library {
     /// Lists the games again; with `refresh`, also asks the stores in the background for what they
     /// know (the games already known show meanwhile, and are listed again when the stores have
     /// answered). A game bought a moment ago takes [`Library::ask_again`].
-    pub fn reload(&self, refresh: bool, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if refresh {
+            self.reloading.reading = true;
             self.call::<Value>("library.refresh", Value::Null, cx, |this, _, cx| {
-                this.reload(false, cx)
+                this.reload(false, cx);
+                this.read(cx);
             });
         }
         self.call(

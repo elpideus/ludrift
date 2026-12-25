@@ -322,7 +322,7 @@ fn gamemode_twice(s: &Seen) -> Option<Say> {
         return None;
     }
     words.retain(|w| !is(w));
-    say("Ludrift tells GameMode of the game itself: gamemoderun isn't needed.").map(|a| {
+    say("Ludrift turns GameMode on by itself: gamemoderun isn't needed.").map(|a| {
         a.offer(
             "Remove it",
             &[("run_before", Value::str(shell_words::join(words)))],
@@ -421,8 +421,7 @@ fn vsync_own(s: &Seen) -> Option<Say> {
         return None;
     }
     say(
-        "Turn VSync off in the game's own options. This one takes its place, \
-         and some games add a queue or a limit with theirs.",
+        "Keep VSync off in the game's own options: this one replaces it, and the game's can add delay.",
     )
 }
 
@@ -442,7 +441,7 @@ fn dlss_heavy(s: &Seen) -> Option<Say> {
         return None;
     }
     say(format!(
-        "{preset} was made for RTX 40 and 50 cards. This one runs it much slower than K."
+        "{preset} was made for RTX 40 and 50 cards. Yours runs it much slower than K."
     ))
     .map(|a| a.offer("Use K", &[("dlss_preset", "K".into())]))
 }
@@ -481,7 +480,7 @@ fn gamescope_idle(s: &Seen) -> Option<Say> {
     {
         return None;
     }
-    say("The game draws at the screen's full size: Gamescope doesn't make it faster. A lower render scale does.")
+    say("Gamescope makes a game faster only when it draws less than the screen shows.")
         .map(|a| a.offer("Draw at 75%", &[("render_scale", Value::Int(75))]))
 }
 

@@ -249,7 +249,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  Players' reports often name some. What each does is up to the game.",
             )
             .words("launch options parameters command line skip intro")
-            .placeholder("-skipintro")
+            .placeholder("e.g. -skipintro")
             .mono()
             .local_only()
             .in_presets(),
@@ -260,7 +260,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  They win over the ones these settings set.",
             )
             .words("launch options envvar %command% dxvk_config proton_")
-            .placeholder("PROTON_ENABLE_NVAPI=1")
+            .placeholder("e.g. PROTON_ENABLE_NVAPI=1")
             .mono()
             .local_only()
             .in_presets(),
@@ -271,7 +271,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  If one of them isn't installed, the game doesn't start.",
             )
             .words("launch options run before wrapper prefix gamemode gamemoderun taskset cores")
-            .placeholder("taskset -c 0-7")
+            .placeholder("e.g. taskset -c 0-7")
             .mono()
             .local_only(),
         B::new(
@@ -358,7 +358,7 @@ pub fn builtin() -> Vec<SettingDef> {
             ])
             .editable()
             .mono()
-            .placeholder("nodxr,single_queue")
+            .placeholder("e.g. nodxr,single_queue")
             .help(
                 "Options of vkd3d-proton, which runs DirectX 12 games on Vulkan.\n\
                  Only when a DirectX 12 game hangs or crashes, or a player's report names one.\n\
@@ -429,7 +429,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  Empty: the game's own.",
             )
             .words("size ultrawide 4k 1440p 1080p window")
-            .placeholder("2560x1440")
+            .placeholder("e.g. 2560x1440")
             .when("engine=unity|unreal", "Only for Unity and Unreal games"),
         B::new("gamescope", SCREEN, "Gamescope", Toggle, false)
             .help(
@@ -470,7 +470,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  Empty: the render scale decides.",
             )
             .words("resolution old game 4:3 upscaling")
-            .placeholder("800x600")
+            .placeholder("e.g. 800x600")
             .when("gamescope", gs),
         B::new("upscaler", SCREEN, "Upscaler", Choice, "fsr")
             .choices(&[
@@ -530,7 +530,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  --hdr-enabled lets a game show HDR on a screen that does. gamescope --help lists the rest.",
             )
             .words("hdr arguments flags")
-            .placeholder("--hdr-enabled")
+            .placeholder("e.g. --hdr-enabled")
             .mono()
             .local_only()
             .when("gamescope", gs),
@@ -607,7 +607,7 @@ pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
                      The game starts in that file's folder.",
                 )
                 .words("exe executable path file")
-                .placeholder("/games/Game/prefix/drive_c/Game/Launcher.exe")
+                .placeholder("e.g. /games/Game/prefix/drive_c/Game/Launcher.exe")
                 .mono()
                 .local_only(),
             B::new("wine_prefix", START, "Wine prefix", Text, "")
@@ -616,7 +616,7 @@ pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
                      Change it only when the folder moved: in another one the game starts as new.",
                 )
                 .words("folder drive_c saves registry")
-                .placeholder("/games/Game/prefix")
+                .placeholder("e.g. /games/Game/prefix")
                 .mono()
                 .local_only(),
             B::new("proton", START, "Proton", Text, "")
@@ -625,7 +625,7 @@ pub fn runner_settings(runner: Runner) -> Vec<SettingDef> {
                      ProtonPlus’s “Latest” folders follow new releases.",
                 )
                 .words("compatibility layer version ge-proton")
-                .placeholder("~/.local/share/Steam/compatibilitytools.d/GE-Proton Latest")
+                .placeholder("e.g. ~/.local/share/Steam/compatibilitytools.d/GE-Proton Latest")
                 .mono()
                 .local_only(),
             B::new("umu_game_id", START, "umu game id", Text, "umu-default")

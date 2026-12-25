@@ -14,10 +14,25 @@ game-settings-none = (none)
 game-settings-this-game = This game
 game-settings-all-games = All games
 game-settings-preset = Preset: { $preset }
+# Resting on those: where the value comes from, then what it stands in for
+game-settings-from-game = Set for this game.
+game-settings-from-all-games = From your defaults for every game.
+game-settings-from-preset = From this game's preset { $preset }.
+game-settings-as-default = The same as Ludrift's default.
+game-settings-instead-of = Instead of “{ $default }”
+game-settings-instead-of-nothing = Empty by default
 game-settings-suggested = Suggested: { $value }. { $why }
 game-settings-from-community = From the community profile. { $why }
 game-settings-use = Use
-game-settings-reset = Reset
+game-settings-reset = Reset to default
+# In its right-click menu
+game-settings-use-suggested = Use the suggested { $value }
+game-settings-copy-value = Copy value
+game-settings-copy-both = Copy name and value
+# The advice under it
+game-settings-advice-hide = Hide this advice for this game
+game-settings-advice-hide-all = Hide it for every game
+game-settings-advice-show = Show its advice again
 game-settings-custom = Custom
 game-settings-custom-type = Custom…
 game-settings-not-a-number = { $label }: { $value } isn't a number.

@@ -206,6 +206,9 @@ pub struct Shell {
     pub(crate) details_scroll: gpui_kit::ScrollHandle,
     /// The picture shown over the window, for its keys.
     pub(crate) lightbox_focus: gpui_kit::FocusHandle,
+    /// Something stands over the window (a dialog, a question…), and the focus of the topmost.
+    covered: bool,
+    over_focus: gpui_kit::FocusHandle,
     /// The games' list (its scroll, the heights of its lines): scrolls to the one chosen by the
     /// arrows.
     pub(crate) games_list: gpui_kit::ListState,
@@ -409,6 +412,8 @@ impl Shell {
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
             lightbox_focus: cx.focus_handle(),
+            covered: false,
+            over_focus: cx.focus_handle(),
             games_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
             game_rows: Default::default(),
             rows_shape: Default::default(),
@@ -1720,7 +1725,29 @@ impl Shell {
     // ---- the keys (crate::keys) ----
 
     fn next_focus(&mut self, _: &keys::NextFocus, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_next(cx);
+        self.move_focus(Window::focus_next, window, cx);
+    }
+
+    /// Moves the focus by `step`. While something stands over the window it stays in there: what's
+    /// under it can't be reached.
+    fn move_focus(
+        &self,
+        step: fn(&mut Window, &mut gpui_kit::App),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        step(window, cx);
+        if !self.covered {
+            return;
+        }
+        let first = window.focused(cx);
+        while !self.over_focus.contains_focused(window, cx) {
+            step(window, cx);
+            // once around: nothing in there takes the focus
+            if window.focused(cx) == first {
+                break;
+            }
+        }
     }
 
     fn previous_focus(
@@ -1729,7 +1756,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus_prev(cx);
+        self.move_focus(Window::focus_prev, window, cx);
     }
 
     pub(crate) fn find_game(
@@ -2216,6 +2243,24 @@ impl Render for Shell {
                 .update(cx, |l, cx| l.show_store_game(shown, cx));
         }
         self.settle_trailer(cx);
+        // drawn first: what's under them waits
+        self.clip_players.borrow_mut().covered = false;
+        let over = [
+            self.lightbox_view(window, cx),
+            self.palette_view(cx),
+            self.setup_view(window, cx),
+            self.confirm(cx),
+            crate::libraries::question(self, cx),
+            self.dialog
+                .as_ref()
+                .map(|(d, _)| d.clone().into_any_element()),
+            self.question(cx),
+            self.approval(cx),
+        ];
+        let mut over: Vec<_> = over.into_iter().flatten().collect();
+        let top = over.pop();
+        self.covered = top.is_some();
+        self.clip_players.borrow_mut().covered = self.covered;
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => match store_game {
@@ -2285,14 +2330,14 @@ impl Render for Shell {
                 .child(self.rail(window, cx))
                 .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
                 .children(panel)
-                .children(self.lightbox_view(window, cx))
-                .children(self.palette_view(cx))
-                .children(self.setup_view(window, cx))
-                .children(self.confirm(cx))
-                .children(crate::libraries::question(self, cx))
-                .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
-                .children(self.question(cx))
-                .children(self.approval(cx));
+                .children(over)
+                .children(top.map(|top| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .track_focus(&self.over_focus)
+                        .child(top)
+                }));
         float::follow(root, cx)
     }
 }

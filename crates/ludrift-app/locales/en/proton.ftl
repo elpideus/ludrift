@@ -24,3 +24,4 @@ proton-text-options = Launch options: { $options }
 proton-text-changes = Changed: { $changes }
 proton-none = No reports here.
 proton-more = More reports
+proton-again = Try again

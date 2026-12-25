@@ -105,7 +105,8 @@ pub struct View {
     /// or "installing-muted": the same with an installer at work. "pictures": the Pictures tab of the
     /// pretend game's settings, with pretend pictures; more states in [`pictures`]. "versions", with
     /// ":steam", ":gog", ":epic", ":password", ":working", ":none" or ":loading": the Versions tab of a
-    /// pretend game's settings by itself (alone: of the game `game` of the library).
+    /// pretend game's settings by itself (alone: of the game `game` of the library). "proton:" and a
+    /// game as the engine names it ("proton:steam:268910"): its reports on ProtonDB (uses the network).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -694,6 +695,9 @@ pub fn render_in(
             shell.update(cx, |s, cx| match d {
                 d if d.starts_with("pictures") => s.game_settings_at("pictures", cx),
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
+                d if d.starts_with("proton:") => {
+                    s.proton_reports(d["proton:".len()..].into(), "A game".into(), cx)
+                }
                 d => s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx),
             })
         })

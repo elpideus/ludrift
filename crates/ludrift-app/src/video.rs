@@ -156,7 +156,7 @@ pub struct VideoView {
     image: Option<Arc<RenderImage>>,
     seq: u64,
     /// It was played (or moved in): its frames show instead of the poster.
-    started: bool,
+    pub(crate) started: bool,
     hovered: bool,
     /// A bar being dragged, and where it is (0 to 1).
     scrub: Option<(Bar, f32)>,

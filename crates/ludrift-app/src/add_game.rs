@@ -11,6 +11,7 @@ use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
 use crate::panels::{modal, radio};
+use crate::proton_picker::{For, Picked, ProtonPicker};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -20,7 +21,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
     ExternalPaths, IntoElement, ParentElement, Render, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
@@ -137,16 +138,15 @@ pub struct AddGame {
     /// The libraries whose drive is there, and the one picked.
     places: Vec<Place>,
     to: Option<String>,
-    /// The Proton builds on this PC, and the one picked (none: the default).
-    builds: Vec<String>,
-    runtime: Option<String>,
+    /// The Proton build it runs with (none picked: the default).
+    proton: Entity<ProtonPicker>,
     language: Option<String>,
     /// The ids of the parts that are on.
     on: BTreeSet<String>,
     own_window: bool,
     error: Option<String>,
     busy: bool,
-    _subs: [Subscription; 2],
+    _subs: [Subscription; 3],
 }
 
 impl EventEmitter<DismissEvent> for AddGame {}
@@ -173,24 +173,6 @@ impl AddGame {
                 this.places.retain(|p| p.there);
                 let first = this.places.iter().find(|p| p.preferred);
                 this.to = first.or(this.places.first()).map(|p| p.folder.clone());
-            },
-        );
-        #[derive(Deserialize)]
-        struct Build {
-            name: String,
-            kind: String,
-        }
-        dialog.ask(
-            "runtimes.list",
-            Value::Null,
-            window,
-            cx,
-            |this, r: Result<Vec<Build>, String>, _, _| {
-                let builds = r.unwrap_or_default().into_iter();
-                this.builds = builds
-                    .filter(|b| b.kind == "proton")
-                    .map(|b| b.name)
-                    .collect();
             },
         );
         if let Some(file) = file {
@@ -259,6 +241,11 @@ impl AddGame {
         cx: &mut Context<Self>,
     ) -> AddGame {
         let name = cx.new(|cx| InputState::new(window, cx));
+        let proton = cx.new(|cx| {
+            let mut picker = ProtonPicker::new(engine.clone(), For::NewGame, cx);
+            picker.offer_here(t("add-game-proton-default").into(), String::new(), cx);
+            picker
+        });
         let subs = [
             cx.subscribe_in(&name, window, |this, _, e: &InputEvent, window, cx| {
                 match e {
@@ -268,6 +255,10 @@ impl AddGame {
                 }
             }),
             cx.observe(&jobs, |_, _, cx| cx.notify()),
+            cx.subscribe(&proton, |_, proton, Picked(build), cx| {
+                let first = t("add-game-proton-default").into();
+                proton.update(cx, |p, cx| p.offer_here(first, build.clone(), cx));
+            }),
         ];
         AddGame {
             engine,
@@ -276,8 +267,7 @@ impl AddGame {
             name,
             places: Vec::new(),
             to: None,
-            builds: Vec::new(),
-            runtime: None,
+            proton,
             language: None,
             on: BTreeSet::new(),
             own_window: false,
@@ -406,7 +396,7 @@ impl AddGame {
                 struct Game {
                     id: i64,
                 }
-                let runtime = self.runtime.clone().filter(|_| look.kind == "windows");
+                let runtime = self.runtime(cx).filter(|_| look.kind == "windows");
                 self.ask(
                     "game.add",
                     json!({ "name": name, "program": look.file, "runtime": runtime }),
@@ -432,10 +422,16 @@ impl AddGame {
         cx.notify();
     }
 
+    /// The Proton build picked for it (none: the default).
+    fn runtime(&self, cx: &App) -> Option<String> {
+        let build = self.proton.read(cx).current();
+        (!build.is_empty()).then(|| build.to_string())
+    }
+
     fn install(&mut self, name: String, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         let own_window = self.own_window || !look.by_itself;
         let mut input = json!({ "file": look.file, "name": name, "own_window": own_window,
-            "to": self.to, "runtime": self.runtime });
+            "to": self.to, "runtime": self.runtime(cx) });
         if !own_window || look.repack {
             input["language"] = json!(self.language);
             input["parts"] = json!((!look.parts.is_empty()).then_some(&self.on));
@@ -626,46 +622,8 @@ impl AddGame {
         )
     }
 
-    fn proton_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.builds.is_empty() {
-            return None;
-        }
-        let entity = cx.entity().downgrade();
-        let (builds, picked) = (self.builds.clone(), self.runtime.clone());
-        let label = picked
-            .clone()
-            .unwrap_or_else(|| t("add-game-proton-default").into());
-        Some(line(
-            t("add-game-proton"),
-            controls::button("add-game-proton")
-                .outline()
-                .small()
-                .dropdown_caret(true)
-                .max_w(px(FIELD))
-                .accessibility_label(label.clone())
-                .child(controls::line("add-game-proton-name", label))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for build in std::iter::once(None).chain(builds.iter().cloned().map(Some)) {
-                        let entity = entity.clone();
-                        let words = build
-                            .clone()
-                            .unwrap_or_else(|| t("add-game-proton-default").into());
-                        menu = menu.item(controls::menu_choice(words, build == picked).on_click(
-                            move |_, _, cx| {
-                                let build = build.clone();
-                                entity
-                                    .update(cx, |this, cx| {
-                                        this.runtime = build;
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            },
-                        ));
-                    }
-                    menu
-                })
-                .into_any_element(),
-        ))
+    fn proton_line(&self) -> AnyElement {
+        line(t("add-game-proton"), self.proton.clone().into_any_element())
     }
 
     /// The library it goes to, when there's a choice.
@@ -832,7 +790,7 @@ impl AddGame {
         if asked {
             body.extend(self.language_line(look, cx));
         }
-        body.extend(self.proton_line(cx));
+        body.push(self.proton_line());
         if asked {
             body.extend(self.parts(look, cx));
         }
@@ -1125,7 +1083,7 @@ impl Render for AddGame {
             Step::Program(look) => {
                 let mut body = vec![dim(file_name(&look.file)), self.name_line()];
                 if look.kind != "linux" {
-                    body.extend(self.proton_line(cx));
+                    body.push(self.proton_line());
                 }
                 (t("add-game-title").to_string(), body)
             }

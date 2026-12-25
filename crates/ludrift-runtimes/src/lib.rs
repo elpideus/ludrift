@@ -1520,6 +1520,37 @@ fn shared() -> Value {
     })
 }
 
+/// The bytes each build Ludrift can remove takes, by its folder. Counted once: a build's files don't
+/// change once it's unpacked.
+fn sizes(all: &[Runtime]) -> BTreeMap<PathBuf, u64> {
+    type Counted = BTreeMap<PathBuf, (std::time::SystemTime, u64)>;
+    static COUNTED: std::sync::Mutex<Counted> = std::sync::Mutex::new(Counted::new());
+    let mut sizes = BTreeMap::new();
+    for build in all.iter().filter(|r| r.removable) {
+        let Ok(since) = std::fs::metadata(&build.path).and_then(|m| m.modified()) else {
+            continue;
+        };
+        let known = COUNTED
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&build.path).copied());
+        let size = match known.filter(|(then, _)| *then == since) {
+            Some((_, size)) => size,
+            None => {
+                let Ok(size) = ludrift_core::files::size(&build.path) else {
+                    continue;
+                };
+                if let Ok(mut counted) = COUNTED.lock() {
+                    counted.insert(build.path.clone(), (since, size));
+                }
+                size
+            }
+        };
+        sizes.insert(build.path.clone(), size);
+    }
+    sizes
+}
+
 /// The Proton and Wine manager.
 pub struct RuntimesModule;
 
@@ -1538,6 +1569,17 @@ impl Module for RuntimesModule {
             "Lists the Proton and Wine builds Ludrift can use: its own, its Steam's, and the system's.",
             Safety::Reads,
             |_, _: NoInput| Ok(installed(&Prefs::load().steam_home(), &runtimes_dir())),
+        ));
+        r.action(action(
+            "runtimes.sizes",
+            "Shows how many bytes each build Ludrift can remove takes, by its folder.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                Ok(sizes(&installed(
+                    &Prefs::load().steam_home(),
+                    &runtimes_dir(),
+                )))
+            },
         ));
         r.action(action(
             "runtimes.default",
@@ -1559,7 +1601,7 @@ impl Module for RuntimesModule {
             "runtimes.set-default",
             "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton). A source's id stands for its newest build, which Ludrift then keeps up to date.",
             Safety::Changes,
-            |_, input: DefaultInput| {
+            |cx, input: DefaultInput| {
                 let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
                 let name = input.name.trim();
                 let proton = SOURCES.iter().any(|s| s.id == name && s.kind == Kind::Proton);
@@ -1576,11 +1618,15 @@ impl Module for RuntimesModule {
                 }
                 let mut prefs = Prefs::load();
                 prefs.runtime = (!name.is_empty()).then(|| name.to_string());
-                if proton {
-                    // a latest that never moves isn't one
-                    upkeep::keep_new(&mut prefs, name, true);
-                }
+                // a latest that never moves isn't one
+                let turned_on = proton && upkeep::keep_new(&mut prefs, name, true);
                 prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
+                if turned_on {
+                    cx.emit(Event::new(
+                        "runtimes.changed",
+                        serde_json::json!({ "keep_new": name, "on": true }),
+                    ));
+                }
                 Ok(serde_json::json!({ "runtime": prefs.runtime }))
             },
         ));

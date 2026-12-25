@@ -123,7 +123,7 @@ impl Sift {
     }
 }
 
-/// What a game costs to sort and limit by; none: not known (not on sale yet).
+/// What a game costs to sort and limit by; none: not known (not sold yet).
 fn price(i: &StoreItem) -> Option<f64> {
     if i.free { Some(0.) } else { i.price }
 }

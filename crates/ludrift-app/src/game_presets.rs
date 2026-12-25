@@ -112,7 +112,7 @@ impl GameSettings {
                         );
                         // asked for by its release tag, it may be listed under another name: the
                         // game (its preset) names it so from now on. A source's latest stays that.
-                        let listed = got["name"].as_str().filter(|n| *n != build);
+                        let listed = got["id"].as_str().filter(|n| *n != build);
                         match listed.filter(|_| got["latest"] != true) {
                             Some(listed) => this.set("runtime", json!(listed), cx),
                             None => this.load("settings.view", this.which.clone(), cx),

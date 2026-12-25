@@ -95,6 +95,7 @@ mod tests {
 
     fn build(folder: &str, from: Option<&'static str>, published: Option<&str>) -> Runtime {
         Runtime {
+            id: folder.into(),
             name: folder.into(),
             kind: Kind::Proton,
             source: if from.is_some() { "ludrift" } else { "valve" },

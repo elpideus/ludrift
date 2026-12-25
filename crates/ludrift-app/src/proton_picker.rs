@@ -18,8 +18,8 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    Anchor, AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    Anchor, AnyElement, Context, Entity, EventEmitter, Focusable as _, FontWeight, IntoElement,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -132,7 +132,7 @@ pub(crate) fn natural(name: &str) -> Vec<(u64, String)> {
 fn build_of<'a>(offer: &Offer, builds: &'a [Build]) -> Option<&'a Build> {
     builds
         .iter()
-        .find(|b| b.name == offer.value)
+        .find(|b| b.id == offer.value)
         .or_else(|| builds.iter().find(|b| key(&b.name) == key(&offer.label)))
 }
 
@@ -297,7 +297,7 @@ impl ProtonPicker {
             cx,
             |this: &mut ProtonPicker, r: Result<Value, String>, _| {
                 this.default_now = r.ok().and_then(|v| {
-                    let now = v["missing"].as_str().or(v["runtime"]["name"].as_str());
+                    let now = v["missing"].as_str().or(v["runtime"]["id"].as_str());
                     now.map(str::to_string)
                 });
             },
@@ -336,7 +336,7 @@ impl ProtonPicker {
         let builds = self.builds.iter().filter(|b| b.kind == "proton");
         self.offers = std::iter::once(offer("", first.to_string()))
             .chain(latest.map(|l| offer(&l.id, latest_of(&l.name))))
-            .chain(builds.map(|b| offer(&b.name, b.name.clone())))
+            .chain(builds.map(|b| offer(&b.id, b.name.clone())))
             .collect();
     }
 
@@ -873,7 +873,10 @@ fn bubble(id: &'static str, text: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
 impl Render for ProtonPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (picker, view) = (cx.entity(), cx.entity());
+        // typed in at once, also when something else opened the list
+        let search = self.search.as_ref().map(|s| s.focus_handle(cx));
         Popover::new("proton-picker")
+            .when_some(search, |p, search| p.track_focus(&search))
             // the list is wider than the button: it goes where there's room
             .anchor(match self.what {
                 For::NewGame => Anchor::TopLeft,

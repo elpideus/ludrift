@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime};
 
 pub mod base;
 pub mod latest;
+mod packages;
 pub mod share;
 pub mod tools;
 pub mod umu;
@@ -39,6 +40,10 @@ pub enum Kind {
 /// A build on this PC.
 #[derive(Clone, Debug, Serialize)]
 pub struct Runtime {
+    /// What a game's settings and the default name it by, however its name changes ([`packages`]):
+    /// its name, but for a system package's.
+    pub id: String,
+    /// The name it's listed under.
     pub name: String,
     pub kind: Kind,
     /// Where it comes from: ludrift, steam (Ludrift's Steam's compatibility tools), steam-system
@@ -60,9 +65,14 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Whether `name` is this build: its listed name, its folder's, or its release's.
+    /// Whether `name` is this build: its id, its listed name, its folder's, or its release's. A
+    /// source's id is its [`latest`], whatever a build is called.
     fn is(&self, name: &str) -> bool {
-        self.name == name || folder_of(&self.path) == name || self.release.as_deref() == Some(name)
+        !latest::is(name)
+            && (self.id == name
+                || self.name == name
+                || folder_of(&self.path) == name
+                || self.release.as_deref() == Some(name))
     }
 }
 
@@ -109,12 +119,16 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
             let name = std::fs::read_to_string(path.join("compatibilitytool.vdf"))
                 .ok()
                 .and_then(|t| vdf_value(&t, "display_name"))
-                .unwrap_or(folder);
+                .unwrap_or_else(|| folder.clone());
             // `version`: "<unix time> <name>"
             let version = std::fs::read_to_string(path.join("version"))
                 .ok()
                 .and_then(|t| t.split_whitespace().nth(1).map(str::to_string));
             Some(Runtime {
+                id: match source {
+                    "steam-system" => packages::id_of(&folder),
+                    _ => name.clone(),
+                },
                 from: removable.then(|| source_of(&path)).flatten(),
                 release: removable.then(|| release_of(&path)).flatten(),
                 published: removable.then(|| noted(&path, 2)).flatten(),
@@ -149,11 +163,7 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
             .into_iter()
             .filter(|r| !ours(&r.path)),
     );
-    all.extend(scan(
-        Path::new("/usr/share/steam/compatibilitytools.d"),
-        "steam-system",
-        false,
-    ));
+    all.extend(scan(&ludrift_steam::system_tools(), "steam-system", false));
     for lib in ludrift_steam::libraries(&steam) {
         all.extend(
             // Ludrift's Steam's own: removed through it (`steam.remove-proton`)
@@ -165,6 +175,7 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
     }
     if Path::new("/usr/bin/wine").exists() {
         all.push(Runtime {
+            id: "System Wine".into(),
             name: "System Wine".into(),
             kind: Kind::Wine,
             source: "system",
@@ -179,19 +190,19 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
     all
 }
 
+/// The Proton build here that the preferences name as the default.
+fn default_named<'a>(all: &'a [Runtime], preferred: Option<&str>) -> Option<&'a Runtime> {
+    build_here(all, preferred?).filter(|r| r.kind == Kind::Proton)
+}
+
 /// The Proton build for Windows games that don't pick one: the one named in the preferences (a build,
 /// or a source's [`latest`]), else the newest GE-Proton (Ludrift's first, then Steam's), else Proton Experimental. `None`: umu picks
 /// (it fetches its own UMU-Proton).
 pub fn default_runtime(all: &[Runtime], preferred: Option<&str>) -> Option<Runtime> {
-    let protons: Vec<&Runtime> = all.iter().filter(|r| r.kind == Kind::Proton).collect();
-    if let Some(name) = preferred
-        && let Some(r) = match latest::is(name) {
-            true => latest::here(all, name).filter(|r| r.kind == Kind::Proton),
-            false => protons.iter().copied().find(|r| r.name == name),
-        }
-    {
-        return Some(r.clone());
+    if let Some(named) = default_named(all, preferred) {
+        return Some(named.clone());
     }
+    let protons: Vec<&Runtime> = all.iter().filter(|r| r.kind == Kind::Proton).collect();
     let ge = |r: &&&Runtime| {
         let n = r.version.as_deref().unwrap_or(&r.name).to_ascii_lowercase();
         n.contains("ge-proton") || r.name.to_ascii_lowercase().contains("proton-ge")
@@ -952,7 +963,9 @@ fn one_at_a_time() -> Result<OneAtATime, String> {
 /// A build a game names, ready to use.
 #[derive(Debug, Serialize)]
 pub struct Ensured {
-    /// Its name, as `runtimes list` shows it.
+    /// What names this very build in a game's settings, as `runtimes list` shows it.
+    pub id: String,
+    /// The name it's listed under.
     pub name: String,
     pub path: PathBuf,
     /// It was downloaded just now.
@@ -978,6 +991,7 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
     let ready = |r: Runtime, fetched| {
         upkeep::given(&r.path);
         Ensured {
+            id: r.id,
             name: r.name,
             path: r.path,
             fetched,
@@ -1016,6 +1030,7 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
         .find(|r| r.path == path)
         .map_or(
             Ensured {
+                id: release.name.clone(),
                 name: release.name.clone(),
                 path: path.clone(),
                 fetched,
@@ -1032,7 +1047,10 @@ const NO_VALVES: &str = "Ludrift's Steam has none of Valve's numbered Protons ye
 fn build_here<'a>(all: &'a [Runtime], name: &str) -> Option<&'a Runtime> {
     match latest::is(name) {
         true => latest::here(all, name),
-        false => all.iter().find(|r| r.is(name)),
+        false => all
+            .iter()
+            .find(|r| r.id == name)
+            .or_else(|| all.iter().find(|r| r.is(name))),
     }
 }
 
@@ -1302,14 +1320,15 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
         Some(t) if names.iter().any(|n| n == t) => {
             return Err(format!("{} can't take its own place", build.name));
         }
-        Some(t) => Some(ensure(cx, t)?.name),
+        Some(t) => Some(ensure(cx, t)?),
         None => None,
     };
+    let (to_id, to) = to.map(|r| (r.id, r.name)).unzip();
     let moved: Vec<String> = match games_to {
         Some(_) => cx
             .call(
                 "settings.move-build",
-                serde_json::json!({ "from": names, "to": to }),
+                serde_json::json!({ "from": names, "to": to_id }),
             )
             .map(|v| serde_json::from_value(v).unwrap_or_default())
             .map_err(|e| format!("the games weren't given another build: {e}"))?,
@@ -1317,7 +1336,7 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
     };
     let mut prefs = Prefs::load();
     if prefs.runtime.as_ref().is_some_and(|d| names.contains(d)) {
-        prefs.runtime = to.clone();
+        prefs.runtime = to_id;
         prefs
             .save()
             .map_err(|e| format!("preferences not saved: {e}"))?;
@@ -1588,12 +1607,18 @@ impl Module for RuntimesModule {
             |_, _: NoInput| {
                 let prefs = Prefs::load();
                 let all = installed(&prefs.steam_home(), &runtimes_dir());
-                let latest = prefs.runtime.as_deref().filter(|n| latest::is(n));
+                let chosen = prefs.runtime.as_deref();
+                let named = default_named(&all, chosen);
+                let away = chosen.filter(|_| named.is_none());
+                let build = named.filter(|_| !chosen.is_some_and(latest::is));
                 Ok(serde_json::json!({
-                    "runtime": default_runtime(&all, prefs.runtime.as_deref()),
-                    "chosen": prefs.runtime,
+                    "runtime": default_runtime(&all, chosen),
+                    // a build by its id, else what the preferences say
+                    "chosen": build.map(|b| b.id.as_str()).or(chosen),
                     // a source's latest with no build here yet: a start brings it
-                    "missing": latest.filter(|n| latest::here(&all, n).is_none()),
+                    "missing": away.filter(|n| latest::is(n)),
+                    // a build that isn't here any more: `runtime` stands in for it
+                    "gone": away.filter(|n| !latest::is(n)),
                 }))
             },
         ));
@@ -1605,19 +1630,18 @@ impl Module for RuntimesModule {
                 let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
                 let name = input.name.trim();
                 let proton = SOURCES.iter().any(|s| s.id == name && s.kind == Kind::Proton);
-                if name == latest::VALVE && latest::here(&all, name).is_none() {
+                let named = default_named(&all, Some(name));
+                if name == latest::VALVE && named.is_none() {
                     return Err(failed(NO_VALVES.into()));
                 }
-                if !(name.is_empty()
-                    || proton
-                    || name == latest::VALVE
-                    || !latest::is(name)
-                        && all.iter().any(|r| r.kind == Kind::Proton && r.name == name))
-                {
-                    return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)")));
-                }
+                let kept = match named {
+                    _ if name.is_empty() => None,
+                    _ if proton || name == latest::VALVE => Some(name.to_string()),
+                    Some(build) if !latest::is(name) => Some(build.id.clone()),
+                    _ => return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)"))),
+                };
                 let mut prefs = Prefs::load();
-                prefs.runtime = (!name.is_empty()).then(|| name.to_string());
+                prefs.runtime = kept;
                 // a latest that never moves isn't one
                 let turned_on = proton && upkeep::keep_new(&mut prefs, name, true);
                 prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
@@ -1855,11 +1879,19 @@ impl Module for RuntimesModule {
                     (None, None) => input.name.as_str(),
                 };
                 Ok(serde_json::json!({
+                    // what names the very build that's here in a game's settings
+                    "id": here.map(|r| &r.id),
                     "name": name,
                     "here": here.is_some(),
                     "latest": latest::is(&input.name),
                 }))
             },
+        ));
+        r.action(action(
+            "runtimes.steady-names",
+            "Names the builds of the system's packages by their folders where the default or a game names one by its listed name, which changes with each version. The window does this when it starts.",
+            Safety::Changes,
+            |cx, _: NoInput| packages::steady(cx).map_err(failed),
         ));
         r.action(action(
             "runtimes.remove",
@@ -1998,6 +2030,7 @@ mod tests {
         assert_eq!(natural("UMU-Proton-9.0-3", "UMU-Proton-11.0-2e"), Less);
         assert_eq!(natural("Proton-Sarek10-29", "Proton-Sarek10-29"), Equal);
         let b = |folder: &str, source: &'static str| Runtime {
+            id: folder.into(),
             name: folder.into(),
             kind: Kind::Proton,
             source,
@@ -2051,6 +2084,7 @@ mod tests {
     #[test]
     fn the_default_is_the_newest_ge_proton() {
         let r = |name: &str, source: &'static str, version: &str| Runtime {
+            id: name.into(),
             name: name.into(),
             kind: Kind::Proton,
             source,
@@ -2083,6 +2117,54 @@ mod tests {
             "Proton - Experimental"
         );
         assert!(default_runtime(&[], None).is_none());
+    }
+
+    #[test]
+    fn a_packages_build_is_known_by_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let slr = |day: &str| format!("proton-cachyos-11.0-{day} (steam linux runtime)");
+        proton(d.path(), "proton-cachyos-slr", &slr("20261204"));
+        // another of its packages, in a folder with a source's id for a name
+        proton(d.path(), "proton-cachyos", "proton-cachyos-11.0-20261204");
+        let here = || {
+            let mut all = scan(d.path(), "steam-system", false);
+            all.extend(scan(&d.path().join("ludrift"), "ludrift", true));
+            all
+        };
+        let default = |name: &str| default_runtime(&here(), Some(name)).map(|r| r.name);
+        let ids = |all: &[Runtime]| all.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(&here()),
+            ["proton-cachyos (system)", "proton-cachyos-slr"]
+        );
+        assert_eq!(default("proton-cachyos-slr"), Some(slr("20261204")));
+        // as it was kept before
+        assert_eq!(default(&slr("20261204")), Some(slr("20261204")));
+
+        // an update keeps the folder and changes the name
+        proton(d.path(), "proton-cachyos-slr", &slr("20261223"));
+        proton(
+            &d.path().join("ludrift"),
+            "GE-Proton10-29",
+            "GE-Proton10-29",
+        );
+        assert_eq!(default("proton-cachyos-slr"), Some(slr("20261223")));
+        assert!(default_named(&here(), Some(&slr("20261204"))).is_none());
+
+        // the source's id means its latest, which the package's build isn't
+        assert!(build_here(&here(), "proton-cachyos").is_none());
+        assert!(!here().iter().any(|r| r.is("proton-cachyos")));
+        assert_eq!(
+            default("proton-cachyos (system)").as_deref(),
+            Some("proton-cachyos-11.0-20261204")
+        );
+        // nor when it's listed by its folder's name
+        std::fs::remove_file(d.path().join("proton-cachyos/compatibilitytool.vdf")).unwrap();
+        assert!(build_here(&here(), "proton-cachyos").is_none());
+        assert_eq!(
+            default("proton-cachyos (system)").as_deref(),
+            Some("proton-cachyos")
+        );
     }
 
     #[test]

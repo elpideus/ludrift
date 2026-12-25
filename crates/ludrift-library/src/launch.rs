@@ -247,11 +247,11 @@ pub(crate) fn builds_needed(
     Ok(needed)
 }
 
-/// The build a game names, fetched first when it isn't on this PC (a preset's), by the name it's
-/// listed under. Where it can't be fetched, the game starts with the default build.
+/// The build a game names, fetched first when it isn't on this PC (a preset's), by its id in
+/// `runtimes.list`. Where it can't be fetched, the game starts with the default build.
 fn fetched(cx: &Context, game: &str, build: String) -> String {
     match cx.call("runtimes.ensure", serde_json::json!({ "name": build })) {
-        Ok(v) => v["name"].as_str().map_or(build, str::to_string),
+        Ok(v) => v["id"].as_str().map_or(build, str::to_string),
         Err(e) => {
             eprintln!(
                 "ludrift: {game} names {build}, which can't be fetched ({e}): the default build"

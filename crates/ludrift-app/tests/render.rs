@@ -49,6 +49,9 @@ fn scratch() -> &'static std::path::Path {
             }
             // SAFETY: as above
             unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
+            // no Proton of this PC's packages (SAFETY: as above)
+            let system = d.path().join("SYSTEM");
+            unsafe { std::env::set_var("LUDRIFT_SYSTEM_TOOLS_DIR", system) };
             // no picture arrives while a test draws (SAFETY: as above)
             unsafe { std::env::set_var("LUDRIFT_OFFLINE", "1") };
             // the same screen on every PC: a game's settings advise by it (SAFETY: as above)

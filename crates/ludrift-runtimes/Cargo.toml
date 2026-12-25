@@ -16,4 +16,5 @@ sha2 = "0.11"
 ureq.workspace = true
 
 [dev-dependencies]
+ludrift-settings.workspace = true
 tempfile.workspace = true

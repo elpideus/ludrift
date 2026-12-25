@@ -98,7 +98,14 @@ fn release(at: &Path, source: &str, name: &str, ending: &str) {
 #[test]
 fn a_source_is_kept_up_to_date() {
     let d = tempfile::tempdir().unwrap();
-    for what in ["CONFIG", "DATA", "CACHE", "STATE", "RUNTIME"] {
+    for what in [
+        "CONFIG",
+        "DATA",
+        "CACHE",
+        "STATE",
+        "RUNTIME",
+        "SYSTEM_TOOLS",
+    ] {
         // SAFETY: the only test here, before it starts anything
         unsafe { std::env::set_var(format!("LUDRIFT_{what}_DIR"), d.path().join(what)) };
     }
@@ -237,7 +244,7 @@ fn a_source_is_kept_up_to_date() {
     assert_eq!(default("missing"), Value::Null);
     assert_eq!(
         call("runtimes.named", json!({ "name": "proton-em" })).unwrap(),
-        json!({ "name": "proton-EM-10.0-30", "here": true, "latest": true })
+        json!({ "id": "proton-EM-10.0-30", "name": "proton-EM-10.0-30", "here": true, "latest": true })
     );
 
     // Valve's come with Steam's games

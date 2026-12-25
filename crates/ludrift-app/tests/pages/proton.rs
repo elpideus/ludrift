@@ -20,11 +20,24 @@ fn builds() {
     }
 }
 
-/// Whether something is drawn around a spot of the picker's list.
-fn drawn(image: &RgbaImage, (x, y): (f32, f32)) -> bool {
+/// Whether a spot of the picker's list has a pixel like this around it.
+fn around(image: &RgbaImage, (x, y): (f32, f32), like: impl Fn(u32) -> bool) -> bool {
     let scale = image.width() / WINDOW_SIZE.0 as u32;
-    let around = |at: f32| (at as u32 - 6) * scale..(at as u32 + 6) * scale;
-    around(x).any(|x| around(y).any(|y| hex(image, x, y) != DARK_FLYOUT))
+    let near = |at: f32| (at as u32 - 6) * scale..(at as u32 + 6) * scale;
+    near(x).any(|x| near(y).any(|y| like(hex(image, x, y))))
+}
+
+/// Whether something is drawn there.
+fn drawn(image: &RgbaImage, at: (f32, f32)) -> bool {
+    around(image, at, |pixel| pixel != DARK_FLYOUT)
+}
+
+/// Whether it's a tick, in the accent's colour: a long name ends there too, in grey.
+fn ticked(image: &RgbaImage, at: (f32, f32)) -> bool {
+    around(image, at, |pixel| {
+        let [_, r, g, b] = pixel.to_be_bytes();
+        r.max(g).max(b) - r.min(g).min(b) > 40
+    })
 }
 
 #[test]
@@ -46,6 +59,32 @@ fn a_sources_builds_start_with_its_latest() {
     assert_eq!(latest, [true, false]);
     let newest = ticks("names-newest", "GE-Proton9-2").unwrap();
     assert_eq!(newest, [false, true]);
+}
+
+/// Under GE-Proton's two builds, Proton-CachyOS: its Latest, then the system package's build.
+const PACKAGE_TICK: (f32, f32) = (1068., 566.);
+
+#[test]
+fn a_packages_build_is_ticked_by_its_folder_and_by_its_name() {
+    builds();
+    let package = scratch().join("SYSTEM/proton-cachyos-slr");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("proton"), "#!/bin/sh\n").unwrap();
+    let name = "proton-cachyos-11.0-20261204 (steam linux runtime)";
+    let vdf = format!("\"display_name\" \"{name}\"\n");
+    std::fs::write(package.join("compatibilitytool.vdf"), vdf).unwrap();
+    let picked = |id: &'static str, build: &str| {
+        let set = format!("runtime = \"{build}\"");
+        let image = game_with(id, &set, "compat", Some(PICKER))?;
+        Some(ticked(&image, PACKAGE_TICK))
+    };
+    let Some(folder) = picked("names-folder", "proton-cachyos-slr") else {
+        return;
+    };
+    assert!(folder);
+    assert_eq!(picked("names-name", name), Some(true));
+    // the source of nearly that name is another choice
+    assert_eq!(picked("names-source", "proton-cachyos"), Some(false));
 }
 
 #[test]

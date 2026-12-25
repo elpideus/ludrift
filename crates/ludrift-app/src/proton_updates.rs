@@ -74,6 +74,13 @@ pub fn start(engine: &Arc<Engine>, notices: Entity<Notices>, cx: &mut App) {
         }
     })
     .detach();
+    // a system package's build is named by what an update of it doesn't change
+    let names = engine.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = names.call(Caller::Window, "runtimes.steady-names", Value::Null) {
+            log::info!("Proton builds: {e}");
+        }
+    });
     let engine = engine.clone();
     cx.spawn(async move |cx| {
         let mut due = Instant::now() + FIRST;

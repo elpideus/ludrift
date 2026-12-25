@@ -41,7 +41,7 @@ pub fn of(cx: &Context, game: &GameInfo) -> String {
         None => json!({ "name": name }),
     };
     if let Ok(mut page) = cx.call("settings.view", which) {
-        name_latest(cx, &mut page);
+        name_build(cx, &mut page);
         let changed = changed_settings(&page);
         let _ = writeln!(t, "\n## Changed settings");
         let _ = write!(
@@ -94,8 +94,9 @@ fn this_pc(pc: &Value) -> String {
     t
 }
 
-/// A game that follows a source's latest Proton: the build that is now says more.
-fn name_latest(cx: &Context, page: &mut Value) {
+/// A game that follows a source's latest Proton, or the system's package of one: the build that is
+/// now says more.
+fn name_build(cx: &Context, page: &mut Value) {
     let settings = page["settings"].as_array_mut();
     let Some(build) = settings
         .into_iter()
@@ -106,9 +107,9 @@ fn name_latest(cx: &Context, page: &mut Value) {
     };
     let named = cx.call("runtimes.named", json!({ "name": build["value"] }));
     if let Ok(now) = named
-        && now["latest"] == true
         && now["here"] == true
         && let (Some(id), Some(name)) = (build["value"].as_str(), now["name"].as_str())
+        && (now["latest"] == true || now["id"] == id && name != id)
     {
         build["value"] = format!("{id}, now {name}").into();
     }

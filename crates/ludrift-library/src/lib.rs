@@ -290,6 +290,15 @@ struct RefreshInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct BuildsInput {
+    /// Also the builds the user's own ways to start games point to, and an error when something can't
+    /// be read: to know that nothing needs a build.
+    #[serde(default)]
+    whole: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LaunchInput {
     /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
     game: String,
@@ -1497,9 +1506,12 @@ impl Module for LibraryModule {
             "game.builds",
             "Lists the Proton builds installed games start with because their store asks for them (their settings pick none), each with its games.",
             Safety::Reads,
-            |cx, _: NoInput| {
+            |cx, i: BuildsInput| {
                 let conn = open()?;
-                launch::stores_builds(cx, &conn).map_err(failed)
+                match i.whole {
+                    true => launch::builds_needed(cx, &conn).map_err(failed),
+                    false => launch::stores_builds(cx, &conn).map_err(failed),
+                }
             },
         ));
         r.action(action(

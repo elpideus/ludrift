@@ -1266,7 +1266,17 @@ fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> O
         });
     // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build
     let wanted = chosen.or_else(|| ludrift_core::prefs::Prefs::load().runtime)?;
-    steam_name_for(root, &wanted).or_else(|| {
+    // Valve's latest: Steam fetches it itself
+    if wanted == "valve" {
+        let tools = ludrift_steam::compat_tools(root);
+        return ludrift_steam::newest_valve_proton(&tools).map(str::to_string);
+    }
+    // a source's latest is the build that is now, whatever Steam's tools are called
+    let latest = cx
+        .call("runtimes.named", serde_json::json!({ "name": wanted }))
+        .is_ok_and(|v| v["latest"] == true);
+    let here = (!latest).then(|| steam_name_for(root, &wanted)).flatten();
+    here.or_else(|| {
         // one that isn't on this PC (a preset's): fetched, and linked into Steam's tools
         let got = cx
             .call("runtimes.ensure", serde_json::json!({ "name": wanted }))

@@ -219,7 +219,7 @@ pub fn builtin() -> Vec<SettingDef> {
         // its choices are filled when a page is shown (the builds on this PC)
         B::new("runtime", START, "Proton / Wine", Choice, "")
             .choices(&[("", "Default")])
-            .help("The build a Windows game runs with. Default: the one in Ludrift's Settings → Proton and Wine.")
+            .help("The build a Windows game runs with. Default: the one in Ludrift's Settings → Proton and Wine. Latest: the newest one of a source. Ludrift gets it when it comes out and removes the older ones nothing uses.")
             .local_only()
             .in_presets(),
         B::new("game_args", START, "Game arguments", Text, "")

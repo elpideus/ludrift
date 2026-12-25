@@ -7,11 +7,12 @@
 //! build is also linked into Ludrift's own Steam's `compatibilitytools.d`, so its games can use it.
 //!
 //! [`base`] prepares the Windows folder new games start from; [`share`] stores what's the same in
-//! several games' folders once.
+//! several games' folders once. [`latest`] is a source's newest build under one name, and `upkeep`
+//! keeps a source's builds up to date and takes the older ones away.
 
 use ludrift_core::prefs::Prefs;
 use ludrift_core::{
-    ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, Safety, action,
+    ActionError, Context, Event, Module, ModuleInfo, NoInput, Registrar, STOPPED, Safety, action,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 pub mod base;
+pub mod latest;
 pub mod share;
 pub mod tools;
 pub mod umu;
+mod upkeep;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +54,9 @@ pub struct Runtime {
     /// The release it is, by its source's name for it, when its folder is called otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+    /// The day that release came out (2026-12-24), when Ludrift noted it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
 impl Runtime {
@@ -94,8 +100,12 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
         .flatten()
         .map(|e| e.path())
         .filter_map(|path| {
-            let kind = kind_of(&path)?;
             let folder = path.file_name()?.to_string_lossy().to_string();
+            // one being unpacked or removed
+            if folder.starts_with('.') {
+                return None;
+            }
+            let kind = kind_of(&path)?;
             let name = std::fs::read_to_string(path.join("compatibilitytool.vdf"))
                 .ok()
                 .and_then(|t| vdf_value(&t, "display_name"))
@@ -107,6 +117,7 @@ fn scan(dir: &Path, source: &'static str, removable: bool) -> Vec<Runtime> {
             Some(Runtime {
                 from: removable.then(|| source_of(&path)).flatten(),
                 release: removable.then(|| release_of(&path)).flatten(),
+                published: removable.then(|| noted(&path, 2)).flatten(),
                 name,
                 kind,
                 source,
@@ -162,20 +173,24 @@ pub fn installed(steam_home: &Path, ludrift: &Path) -> Vec<Runtime> {
             removable: false,
             from: None,
             release: None,
+            published: None,
         });
     }
     all
 }
 
-/// The Proton build for Windows games that don't pick one: the one named in the preferences, else
-/// the newest GE-Proton (Ludrift's first, then Steam's), else Proton Experimental. `None`: umu picks
+/// The Proton build for Windows games that don't pick one: the one named in the preferences (a build,
+/// or a source's [`latest`]), else the newest GE-Proton (Ludrift's first, then Steam's), else Proton Experimental. `None`: umu picks
 /// (it fetches its own UMU-Proton).
 pub fn default_runtime(all: &[Runtime], preferred: Option<&str>) -> Option<Runtime> {
     let protons: Vec<&Runtime> = all.iter().filter(|r| r.kind == Kind::Proton).collect();
     if let Some(name) = preferred
-        && let Some(r) = protons.iter().find(|r| r.name == name)
+        && let Some(r) = match latest::is(name) {
+            true => latest::here(all, name).filter(|r| r.kind == Kind::Proton),
+            false => protons.iter().copied().find(|r| r.name == name),
+        }
     {
-        return Some((*r).clone());
+        return Some(r.clone());
     }
     let ge = |r: &&&Runtime| {
         let n = r.version.as_deref().unwrap_or(&r.name).to_ascii_lowercase();
@@ -247,6 +262,18 @@ impl Host {
             Host::Forgejo { site, repo } => {
                 format!("{site}/api/v1/repos/{repo}/releases/tags/{tag}")
             }
+        }
+    }
+
+    /// Its project's releases, for people; the one with a tag.
+    fn page(&self, tag: Option<&str>) -> String {
+        let all = match self {
+            Host::GitHub(repo) => format!("https://github.com/{repo}/releases"),
+            Host::Forgejo { site, repo } => format!("{site}/{repo}/releases"),
+        };
+        match tag.filter(|t| is_tag(t)) {
+            Some(tag) => format!("{all}/tag/{tag}"),
+            None => all,
         }
     }
 
@@ -400,7 +427,8 @@ fn source_of(path: &Path) -> Option<&'static str> {
         .map(|s| s.id)
 }
 
-/// In a build Ludrift installed: the source it came from, then the release it is.
+/// In a build Ludrift installed: the source it came from, then the release it is, then the day that
+/// came out.
 const FROM: &str = ".ludrift-source";
 
 /// A line of what Ludrift noted in a build when installing it.
@@ -439,6 +467,8 @@ pub struct Release {
     pub published: String,
     pub size_bytes: u64,
     pub url: String,
+    /// Its page at its project's.
+    pub page: String,
     /// Already in Ludrift's Runtimes folder.
     pub installed: bool,
     /// The folder it's in there, when it is.
@@ -491,12 +521,11 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
             })?;
             let file = asset.get("name")?.as_str()?;
             let base = base_name(file);
-            let name = r
+            let tag = r
                 .get("tag_name")
                 .and_then(Value::as_str)
-                .filter(|t| !t.is_empty() && !src.by_archive)
-                .unwrap_or(base)
-                .to_string();
+                .filter(|t| !t.is_empty());
+            let name = tag.filter(|_| !src.by_archive).unwrap_or(base).to_string();
             let folder = installed_folder(ludrift, &name, base).map(|p| folder_of(&p));
             Some(Release {
                 source: src.id,
@@ -513,6 +542,7 @@ fn parse_releases(src: &'static Source, json: &Value, ludrift: &Path) -> Vec<Rel
                     .collect(),
                 size_bytes: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
                 url: asset.get("browser_download_url")?.as_str()?.to_string(),
+                page: src.host.page(tag),
                 archive: base.to_string(),
             })
         })
@@ -632,33 +662,66 @@ pub struct Installed {
     pub linked_to_steam: bool,
 }
 
+/// Where a build is unpacked, in the Runtimes folder: it gets its own name once it's whole.
+const UNPACKING: &str = ".unpacking";
+/// What a build is called while it's removed: one half removed is no build.
+const GONE: &str = ".gone-";
+
 /// Unpacks a downloaded archive into the Runtimes folder and, for Proton, links it into Steam's
-/// compatibility tools (when `steam_tools` is given). The archive's one top folder is the build.
+/// compatibility tools (when `steam_tools` is given). The archive's one top folder is the build;
+/// `note` says where it came from ([`FROM`]). It's there once it's whole: one that breaks, or that
+/// `stopped` ends (with [`STOPPED`]), leaves nothing.
 pub fn install_archive(
     archive: &Path,
     ludrift: &Path,
+    note: &str,
     steam_tools: Option<&Path>,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Installed, String> {
-    std::fs::create_dir_all(ludrift).map_err(|e| format!("{}: {e}", ludrift.display()))?;
-    let before: Vec<PathBuf> = list_dirs(ludrift);
-    let status = std::process::Command::new("tar")
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(ludrift)
-        .status()
+    let told = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let part = ludrift.join(UNPACKING);
+    let unpacked = (|| {
+        // what an earlier one left behind, when it was cut short
+        for dir in list_dirs(ludrift) {
+            let name = folder_of(&dir);
+            if name == UNPACKING || name.starts_with(GONE) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+        std::fs::create_dir_all(&part).map_err(|e| told(&part, e))?;
+        let mut why = String::new();
+        let status = ludrift_core::runner::follow(
+            std::process::Command::new("tar")
+                .arg("-xf")
+                .arg(archive)
+                .arg("-C")
+                .arg(&part),
+            stopped,
+            |line| why = line.to_string(),
+        )
         .map_err(|e| format!("can't run tar: {e}"))?;
-    if !status.success() {
-        return Err(format!("{} didn't unpack ({status})", archive.display()));
-    }
-    let path = list_dirs(ludrift)
-        .into_iter()
-        .find(|d| !before.contains(d))
-        .ok_or_else(|| "the archive held no new folder".to_string())?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
+        if !status.success() {
+            return Err(match stopped() {
+                true => STOPPED.to_string(),
+                false => format!("{} didn't unpack ({status}): {why}", archive.display()),
+            });
+        }
+        let new = list_dirs(&part)
+            .into_iter()
+            .find(|d| kind_of(d).is_some())
+            .ok_or("the archive held no Proton or Wine build")?;
+        let mark = new.join(FROM);
+        std::fs::write(&mark, note).map_err(|e| told(&mark, e))?;
+        let path = ludrift.join(folder_of(&new));
+        if path.symlink_metadata().is_ok() {
+            return Err(format!("{} is there already.", path.display()));
+        }
+        std::fs::rename(&new, &path).map_err(|e| told(&path, e))?;
+        Ok(path)
+    })();
+    let _ = std::fs::remove_dir_all(&part);
+    let path = unpacked?;
+    let name = folder_of(&path);
     let mut linked_to_steam = false;
     if let Some(tools) = steam_tools
         && kind_of(&path) == Some(Kind::Proton)
@@ -714,85 +777,154 @@ pub fn install(
 
 /// Downloads a release and installs it (see [`install`]).
 fn install_release(cx: &Context, release: &Release, link_steam: bool) -> Result<Installed, String> {
-    let ludrift = runtimes_dir();
     let downloads = ludrift_core::dirs::cache().join("runtimes");
-    std::fs::create_dir_all(&downloads).map_err(|e| format!("{}: {e}", downloads.display()))?;
+    let installed = fetch(cx, release, &downloads, &|| false)
+        .and_then(|archive| unpack(release, &archive, link_steam, &|| false))
+        .inspect_err(|_| ended(cx, release))?;
+    arrived(cx, release, &installed);
+    Ok(installed)
+}
+
+/// Tells how far a release is (`runtimes.progress`).
+fn progress(cx: &Context, release: &Release, done: u64) {
+    cx.emit(Event::new(
+        "runtimes.progress",
+        serde_json::json!({ "name": release.name, "done": done, "total": release.size_bytes }),
+    ));
+}
+
+/// Tells that a release won't be here after all: Downloads stops showing it.
+fn ended(cx: &Context, release: &Release) {
+    cx.emit(Event::new(
+        "runtimes.progress",
+        serde_json::json!({ "name": release.name, "done": 0, "total": release.size_bytes, "ok": false }),
+    ));
+}
+
+/// Tells that a release is here.
+fn arrived(cx: &Context, release: &Release, installed: &Installed) {
+    progress(cx, release, release.size_bytes.max(1));
+    cx.emit(Event::new(
+        "runtimes.changed",
+        serde_json::json!({ "installed": installed.name }),
+    ));
+}
+
+/// Downloads a release's archive into a folder and gives where it is. One that's there whole already
+/// is taken as it is. `stopped` ends it with [`STOPPED`].
+fn fetch(
+    cx: &Context,
+    release: &Release,
+    folder: &Path,
+    stopped: &dyn Fn() -> bool,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let file_name = release.url.rsplit('/').next().unwrap_or("runtime.tar");
-    let archive = downloads.join(file_name);
-    let part = archive.with_extension("part");
-    let progress = |done: u64| {
-        cx.emit(Event::new(
-            "runtimes.progress",
-            serde_json::json!({ "name": release.name, "done": done, "total": release.size_bytes }),
-        ));
+    // a name of its own: the download engine writes to the archive's own name as it goes
+    let whole = folder.join(format!("{file_name}.whole"));
+    let complete = |p: &Path| {
+        let size = std::fs::metadata(p).map_or(0, |m| m.len());
+        size > 0 && (release.size_bytes == 0 || size == release.size_bytes)
     };
+    if complete(&whole) {
+        return Ok(whole);
+    }
     // through Ludrift's download engine (many connections, resuming) when it's here; it tells the
     // progress itself
     let fetched = cx
         .call(
             "downloads.fetch",
-            serde_json::json!({ "url": release.url, "folder": downloads, "name": release.name }),
+            serde_json::json!({ "url": release.url, "folder": folder, "name": release.name }),
         )
         .ok()
         .and_then(|v| v["path"].as_str().map(PathBuf::from))
-        .filter(|p| {
-            let size = std::fs::metadata(p).map_or(0, |m| m.len());
-            release.size_bytes == 0 || size == release.size_bytes
-        });
-    if let Some(file) = fetched {
-        std::fs::rename(&file, &part).map_err(|e| format!("{}: {e}", file.display()))?;
-        progress(release.size_bytes.max(1));
-    } else {
-        let mut resp = agent(Duration::from_secs(3600))
-            .get(&release.url)
-            .call()
-            .map_err(|e| format!("can't download {}: {e}", release.name))?;
-        let mut reader = resp.body_mut().as_reader();
-        let mut out =
-            std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut buf = vec![0u8; 1 << 16];
-        let (mut done, mut told) = (0u64, 0u64);
-        loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| format!("download of {} broke: {e}", release.name))?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])
-                .map_err(|e| format!("{}: {e}", part.display()))?;
-            done += n as u64;
-            // about every 2 %
-            if release.size_bytes > 0 && done - told > release.size_bytes / 50 {
-                told = done;
-                progress(done);
-            }
+        .filter(|p| complete(p));
+    let file = match fetched {
+        Some(file) => file,
+        None => {
+            let part = folder.join(format!("{file_name}.part"));
+            download(cx, release, &part, stopped).inspect_err(|_| {
+                let _ = std::fs::remove_file(&part);
+            })?;
+            part
         }
-        if release.size_bytes > 0 && done != release.size_bytes {
-            std::fs::remove_file(&part).ok();
-            return Err(format!(
-                "{}: got {done} bytes of {}",
-                release.name, release.size_bytes
-            ));
-        }
-        progress(done);
+    };
+    std::fs::rename(&file, &whole).map_err(|e| format!("{}: {e}", whole.display()))?;
+    Ok(whole)
+}
+
+/// Downloads a release's archive over one connection.
+fn download(
+    cx: &Context,
+    release: &Release,
+    to: &Path,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if stopped() {
+        return Err(STOPPED.into());
     }
-    std::fs::rename(&part, &archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let mut resp = agent(Duration::from_secs(3600))
+        .get(&release.url)
+        .call()
+        .map_err(|e| format!("can't download {}: {e}", release.name))?;
+    let mut reader = resp.body_mut().as_reader();
+    let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut buf = vec![0u8; 1 << 16];
+    let (mut done, mut told) = (0u64, 0u64);
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("download of {} broke: {e}", release.name))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+        done += n as u64;
+        // about every 2 %
+        if release.size_bytes > 0 && done - told > release.size_bytes / 50 {
+            if stopped() {
+                return Err(STOPPED.into());
+            }
+            told = done;
+            // it's done once it's unpacked
+            progress(cx, release, done.min(release.size_bytes - 1));
+        }
+    }
+    if release.size_bytes > 0 && done != release.size_bytes {
+        return Err(format!(
+            "{}: got {done} bytes of {}",
+            release.name, release.size_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// Unpacks a release's archive as one of Ludrift's builds. The archive goes, unless `stopped` ended
+/// it: the next try has it already.
+fn unpack(
+    release: &Release,
+    archive: &Path,
+    link_steam: bool,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Installed, String> {
     let steam_tools = link_steam.then(|| ludrift_steam_root().join("compatibilitytools.d"));
-    let result = install_archive(&archive, &ludrift, steam_tools.as_deref());
-    std::fs::remove_file(&archive).ok();
-    let installed = result?;
     // where it came from: its updates come from there
-    std::fs::write(
-        installed.path.join(FROM),
-        format!("{}\n{}\n", release.source, release.name),
-    )
-    .ok();
-    cx.emit(Event::new(
-        "runtimes.changed",
-        serde_json::json!({ "installed": installed.name }),
-    ));
-    Ok(installed)
+    let note = format!(
+        "{}\n{}\n{}\n",
+        release.source, release.name, release.published
+    );
+    let result = install_archive(
+        archive,
+        &runtimes_dir(),
+        &note,
+        steam_tools.as_deref(),
+        stopped,
+    );
+    if !result.as_ref().is_err_and(|e| e == STOPPED) {
+        std::fs::remove_file(archive).ok();
+    }
+    result
 }
 
 /// Installs one at a time, in this process and between Ludrift's processes (the window, a game's
@@ -825,6 +957,8 @@ pub struct Ensured {
     pub path: PathBuf,
     /// It was downloaded just now.
     pub fetched: bool,
+    /// The name asked for is a source's [`latest`]: this is the build it is now.
+    pub latest: bool,
 }
 
 /// Makes sure the build a game names is here: one Ludrift can use already (by its name or its
@@ -840,13 +974,26 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
         let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
         build_here(&all, name).cloned()
     };
-    let ready = |r: Runtime, fetched| Ensured {
-        name: r.name,
-        path: r.path,
-        fetched,
+    let latest = latest::is(name);
+    let ready = |r: Runtime, fetched| {
+        upkeep::given(&r.path);
+        Ensured {
+            name: r.name,
+            path: r.path,
+            fetched,
+            latest,
+        }
     };
     if let Some(r) = here() {
-        return Ok(ready(r, false));
+        let path = r.path.clone();
+        let got = ready(r, false);
+        // an update may have taken it away just now, for a newer one
+        if path.is_dir() {
+            return Ok(got);
+        }
+    }
+    if name == latest::VALVE {
+        return Err(NO_VALVES.into());
     }
     let _one = one_at_a_time()?;
     // another install may have brought it meanwhile
@@ -872,18 +1019,21 @@ pub fn ensure(cx: &Context, name: &str) -> Result<Ensured, String> {
                 name: release.name.clone(),
                 path: path.clone(),
                 fetched,
+                latest,
             },
             |r| ready(r, fetched),
         ))
 }
 
-/// The build here that `name` means: by any of its names, else the newest of the source it's the id of.
+/// Valve's numbered Protons come with Steam's games, not from Ludrift.
+const NO_VALVES: &str = "Ludrift's Steam has none of Valve's numbered Protons yet. It gets one when a Steam game needs it.";
+
+/// The build here that `name` means: a source's [`latest`] by its id, else the build with that name.
 fn build_here<'a>(all: &'a [Runtime], name: &str) -> Option<&'a Runtime> {
-    all.iter().find(|r| r.is(name)).or_else(|| {
-        all.iter()
-            .filter(|r| r.from == Some(name))
-            .max_by(|a, b| natural(&folder_of(&a.path), &folder_of(&b.path)))
-    })
+    match latest::is(name) {
+        true => latest::here(all, name),
+        false => all.iter().find(|r| r.is(name)),
+    }
 }
 
 /// The release a game names, by its tag or its archive's name: among each source's recent ones,
@@ -983,114 +1133,16 @@ fn updates_of(
         .collect()
 }
 
-/// What updating a source did.
-#[derive(Debug, Serialize)]
-pub struct Updated {
-    /// The newest build, now here, by the name it's listed under.
-    pub name: String,
-    /// The source's older builds that went: no game named them.
-    pub removed: Vec<String>,
-    /// The ones kept, with the games that name them.
-    pub kept: Vec<Kept>,
-    /// Windows games' default build was one that went: it's the new one now.
-    pub default_moved: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Kept {
-    pub name: String,
-    pub games: Vec<String>,
-}
-
-/// Brings a source's newest build, then removes its older builds that no game names (their
-/// prepared prefixes go too). The default build follows when it was one of them. Without the
-/// settings module to say what games name, the older builds stay.
-pub fn update(cx: &Context, src: &'static Source) -> Result<Updated, String> {
-    let newest = available(src)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("{} has no releases", src.name))?;
-    let _one = one_at_a_time()?;
-    let path = match installed_folder(&runtimes_dir(), &newest.name, &newest.archive) {
-        Some(path) => path,
-        None => install_release(cx, &newest, true)?.path,
-    };
-    let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
-    let name = all
-        .iter()
-        .find(|r| r.path == path)
-        .map_or_else(|| newest.name.clone(), |r| r.name.clone());
-    let older: Vec<&Runtime> = all
-        .iter()
-        .filter(|r| r.from == Some(src.id) && r.removable && r.path != path)
-        .collect();
-    let named = builds_by(cx, "settings.builds").map(|mut named| {
-        // and the ones their stores ask for: they'd be fetched again at the next start
-        for (build, games) in builds_by(cx, "game.builds").unwrap_or_default() {
-            named.entry(build).or_default().extend(games);
-        }
-        named
-    });
-    let mut prefs = Prefs::load();
-    let default_moved = prefs
-        .runtime
-        .as_ref()
-        .is_some_and(|d| older.iter().any(|r| &r.name == d));
-    if default_moved {
-        prefs.runtime = Some(name.clone());
-        prefs
-            .save()
-            .map_err(|e| format!("preferences not saved: {e}"))?;
-    }
-    let tools = ludrift_steam_root().join("compatibilitytools.d");
-    let (mut removed, mut kept) = (Vec::new(), Vec::new());
-    for r in older {
-        let folder = r
-            .path
-            .file_name()
-            .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let games = named.as_ref().map(|n| games_of(n, r));
-        match games {
-            Some(g) if g.is_empty() => {
-                remove(&runtimes_dir(), &tools, &folder)?;
-                removed.push(r.name.clone());
-            }
-            g => kept.push(Kept {
-                name: r.name.clone(),
-                games: g.unwrap_or_default(),
-            }),
-        }
-    }
-    if !removed.is_empty() {
-        base::tidy(&Prefs::load().prefixes());
-        cx.emit(Event::new(
-            "runtimes.changed",
-            serde_json::json!({ "removed": removed }),
-        ));
-    }
-    Ok(Updated {
-        name,
-        removed,
-        kept,
-        default_moved,
-    })
-}
-
 /// The builds games name, with those games, as an action tells them.
-fn builds_by(cx: &Context, action: &str) -> Option<BTreeMap<String, Vec<String>>> {
-    let told = cx.call(action, Value::Null).ok()?;
+fn builds_by(cx: &Context, action: &str, input: Value) -> Option<BTreeMap<String, Vec<String>>> {
+    let told = cx.call(action, input).ok()?;
     serde_json::from_value(told).ok()
 }
 
-/// The games that name a build, by any of its names.
-fn games_of(named: &BTreeMap<String, Vec<String>>, build: &Runtime) -> Vec<String> {
+/// The games that name a build, by the names that mean it.
+fn games_of(named: &BTreeMap<String, Vec<String>>, means: impl Fn(&str) -> bool) -> Vec<String> {
     let mut games: Vec<String> = Vec::new();
-    for g in named
-        .iter()
-        .filter(|(n, _)| build.is(n))
-        .flat_map(|(_, g)| g)
-    {
+    for g in named.iter().filter(|(n, _)| means(n)).flat_map(|(_, g)| g) {
         if !games.contains(g) {
             games.push(g.clone());
         }
@@ -1159,9 +1211,19 @@ fn removable_build(all: &[Runtime], name: &str) -> Result<Runtime, String> {
         .ok_or_else(|| format!("{name} isn't a build Ludrift can remove (only its own, and Valve's Proton in its Steam)"))
 }
 
-/// The games that name a build (their own settings or presets), by any of its names.
-fn games_naming(cx: &Context, build: &Runtime) -> Vec<String> {
-    games_of(&builds_by(cx, "settings.builds").unwrap_or_default(), build)
+/// The names a game or the default can mean this build by: its own, and its source's [`latest`] while
+/// it's the last one of its source here.
+fn names_of(all: &[Runtime], build: &Runtime) -> Vec<String> {
+    let mut names = vec![build.name.clone()];
+    names.extend(Some(folder_of(&build.path)).filter(|f| *f != build.name));
+    names.extend(build.release.clone());
+    names.extend(
+        build
+            .from
+            .filter(|id| all.iter().filter(|r| r.from == Some(id)).count() == 1)
+            .map(String::from),
+    );
+    names
 }
 
 /// What could take a build's place for the games that name it, before it's removed.
@@ -1199,6 +1261,7 @@ pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
         .filter(|r| r.from.is_some() && r.from == build.from && r.removable && r.path != build.path)
         .collect();
     let newer = closest_newer(&build, &others, rank).map(|r| r.name.clone());
+    let names = names_of(&all, &build);
     let newest = releases
         .into_iter()
         .zip(at)
@@ -1206,8 +1269,10 @@ pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
         .filter(|(_, p)| p.as_deref() != Some(build.path.as_path()))
         .map(|(r, _)| r);
     Ok(Replacements {
-        games: games_naming(cx, &build),
-        default: Prefs::load().runtime.as_ref().is_some_and(|d| build.is(d)),
+        games: builds_by(cx, "settings.builds", Value::Null)
+            .map(|named| games_of(&named, |n| names.iter().any(|m| m == n)))
+            .unwrap_or_default(),
+        default: Prefs::load().runtime.is_some_and(|d| names.contains(&d)),
         name: build.name,
         newer,
         newest,
@@ -1232,12 +1297,7 @@ pub struct Removed {
 pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<Removed, String> {
     let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
     let build = removable_build(&all, name)?;
-    let folder = folder_of(&build.path);
-    let mut names = vec![build.name.clone()];
-    if folder != build.name {
-        names.push(folder.clone());
-    }
-    names.extend(build.release.clone());
+    let names = names_of(&all, &build);
     let to = match games_to.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) if names.iter().any(|n| n == t) => {
             return Err(format!("{} can't take its own place", build.name));
@@ -1275,7 +1335,7 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
         .map_err(|e| e.to_string())?;
     } else {
         let tools = ludrift_steam_root().join("compatibilitytools.d");
-        remove(&runtimes_dir(), &tools, &folder)?;
+        remove(&runtimes_dir(), &tools, &folder_of(&build.path))?;
     }
     base::tidy(&Prefs::load().prefixes());
     cx.emit(Event::new(
@@ -1292,6 +1352,17 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
 
 /// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
 pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf, String> {
+    remove_unless(ludrift, steam_tools, name, &|| false).map(|_| ludrift.join(name))
+}
+
+/// [`remove`], unless `wanted` says something took the build at the last moment: it's asked once
+/// nothing new can take it, and the build is put back. Gives whether it went.
+fn remove_unless(
+    ludrift: &Path,
+    steam_tools: &Path,
+    name: &str,
+    wanted: &dyn Fn() -> bool,
+) -> Result<bool, String> {
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(format!("“{name}” isn't a runtime name"));
     }
@@ -1302,12 +1373,25 @@ pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf,
             ludrift.display()
         ));
     }
+    // at once: what's half removed isn't taken for a build, and goes with the next install
+    let gone = ludrift.join(format!("{GONE}{name}"));
+    let _ = std::fs::remove_dir_all(&gone);
+    let told = |e: std::io::Error| format!("{}: {e}", path.display());
+    std::fs::rename(&path, &gone).map_err(told)?;
+    if wanted() {
+        std::fs::rename(&gone, &path).map_err(told)?;
+        return Ok(false);
+    }
     let link = steam_tools.join(name);
     if std::fs::read_link(&link).is_ok_and(|t| t == path) {
         std::fs::remove_file(&link).ok();
     }
-    std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    match std::fs::remove_dir_all(&gone) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", gone.display()))
+        }
+        _ => Ok(true),
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1338,15 +1422,25 @@ struct UpdateInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EnsureInput {
-    /// The build's name, as a game's settings name it (GE-Proton10-25).
+    /// The build's name, as a game's settings name it (GE-Proton10-25), or a source's id for its
+    /// newest.
     name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DefaultInput {
-    /// The Proton build's name, as `runtimes list` shows it; empty: back to the newest GE-Proton.
+    /// The Proton build's name, as `runtimes list` shows it, or a source's id (`runtimes latest`) for
+    /// its newest build at each start; empty: back to the newest GE-Proton.
     name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct KeepNewInput {
+    /// The source, as `runtimes sources` lists them.
+    source: String,
+    on: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1451,25 +1545,41 @@ impl Module for RuntimesModule {
             Safety::Reads,
             |_, _: NoInput| {
                 let prefs = Prefs::load();
-                let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+                let all = installed(&prefs.steam_home(), &runtimes_dir());
+                let latest = prefs.runtime.as_deref().filter(|n| latest::is(n));
                 Ok(serde_json::json!({
                     "runtime": default_runtime(&all, prefs.runtime.as_deref()),
                     "chosen": prefs.runtime,
+                    // a source's latest with no build here yet: a start brings it
+                    "missing": latest.filter(|n| latest::here(&all, n).is_none()),
                 }))
             },
         ));
         r.action(action(
             "runtimes.set-default",
-            "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton).",
+            "Sets the Proton build Windows games use when they don't pick one (empty: the newest GE-Proton). A source's id stands for its newest build, which Ludrift then keeps up to date.",
             Safety::Changes,
             |_, input: DefaultInput| {
                 let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
                 let name = input.name.trim();
-                if !name.is_empty() && !all.iter().any(|r| r.kind == Kind::Proton && r.name == name) {
+                let proton = SOURCES.iter().any(|s| s.id == name && s.kind == Kind::Proton);
+                if name == latest::VALVE && latest::here(&all, name).is_none() {
+                    return Err(failed(NO_VALVES.into()));
+                }
+                if !(name.is_empty()
+                    || proton
+                    || name == latest::VALVE
+                    || !latest::is(name)
+                        && all.iter().any(|r| r.kind == Kind::Proton && r.name == name))
+                {
                     return Err(failed(format!("no Proton build called “{name}” (see: ludrift runtimes list)")));
                 }
                 let mut prefs = Prefs::load();
                 prefs.runtime = (!name.is_empty()).then(|| name.to_string());
+                if proton {
+                    // a latest that never moves isn't one
+                    upkeep::keep_new(&mut prefs, name, true);
+                }
                 prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
                 Ok(serde_json::json!({ "runtime": prefs.runtime }))
             },
@@ -1493,6 +1603,10 @@ impl Module for RuntimesModule {
             Safety::Changes,
             |cx, i: UmuInput| {
                 let dir = runtimes_dir();
+                if let Some(proton) = &i.proton {
+                    // a game is about to start with it
+                    upkeep::given(Path::new(proton));
+                }
                 let path = match umu::find(&dir) {
                     Some(path) => path,
                     None => {
@@ -1538,6 +1652,7 @@ impl Module for RuntimesModule {
                 if folder.parent() != Some(Prefs::load().prefixes().as_path()) {
                     return Err(ActionError::BadInput("The folder isn't one of Ludrift's.".into()));
                 }
+                upkeep::given(Path::new(&i.proton));
                 base::start(cx, Path::new(&i.proton), &folder, &i.name).map_err(failed)?;
                 Ok(serde_json::json!({ "folder": folder }))
             },
@@ -1582,14 +1697,49 @@ impl Module for RuntimesModule {
             "Lists where Proton and Wine builds can be downloaded from.",
             Safety::Reads,
             |_, _: NoInput| {
+                let kept = Prefs::load().runtimes_kept_new;
                 Ok(SOURCES
                     .iter()
                     .map(|s| {
                         serde_json::json!({ "id": s.id, "name": s.name, "kind": s.kind,
-                            "site": s.host.site() })
+                            "site": s.host.site(), "page": s.host.page(None),
+                            "keep_new": kept.iter().any(|k| k == s.id) })
                     })
                     .collect::<Vec<_>>())
             },
+        ));
+        r.action(action(
+            "runtimes.latest",
+            "Lists what can stand for a source's newest build in a game's settings or as the default, and the build each is now.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let prefs = Prefs::load();
+                let all = installed(&prefs.steam_home(), &runtimes_dir());
+                Ok(latest::list(&all, &prefs.runtimes_kept_new))
+            },
+        ));
+        r.action(action(
+            "runtimes.keep-new",
+            "Turns updating a source's builds by itself on or off. On: its newest build is fetched when it comes out, and its older ones are removed, except those a game is set to.",
+            Safety::Changes,
+            |cx, i: KeepNewInput| {
+                let src = source(Some(&i.source)).map_err(failed)?;
+                let mut prefs = Prefs::load();
+                if upkeep::keep_new(&mut prefs, src.id, i.on) {
+                    prefs.save().map_err(|e| failed(format!("preferences not saved: {e}")))?;
+                    cx.emit(Event::new(
+                        "runtimes.changed",
+                        serde_json::json!({ "keep_new": src.id, "on": i.on }),
+                    ));
+                }
+                Ok(serde_json::json!({ "source": src.id, "keep_new": i.on }))
+            },
+        ));
+        r.action(action(
+            "runtimes.update-kept",
+            "Brings the newest build of every source that updates by itself, then removes their older builds that nothing uses. The window does this a few times a day; it waits while a game runs.",
+            Safety::Changes,
+            |cx, _: NoInput| upkeep::update_kept(cx).map_err(failed),
         ));
         r.action(action(
             "runtimes.logos",
@@ -1633,10 +1783,10 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.update",
-            "Brings a source's newest build, then removes its older builds no game names (the default build follows).",
+            "Brings a source's newest build, then removes its older builds that nothing uses (the default build follows).",
             Safety::Changes,
             |cx, input: UpdateInput| {
-                update(cx, source(Some(&input.source)).map_err(failed)?).map_err(failed)
+                upkeep::update(cx, source(Some(&input.source)).map_err(failed)?).map_err(failed)
             },
         ));
         r.action(action(
@@ -1647,7 +1797,7 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.named",
-            "Shows what a build's name stands for here (its listed name, its folder's, its release's, or a source's id for its newest): the name it's listed under, and whether it's here.",
+            "Shows what a build's name stands for here (its listed name, its folder's, its release's, or a source's id for its newest): the name it's listed under, whether it's here, and whether it's a source's latest.",
             Safety::Reads,
             |_, input: EnsureInput| {
                 let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
@@ -1658,7 +1808,11 @@ impl Module for RuntimesModule {
                     (None, Some(s)) => s.name,
                     (None, None) => input.name.as_str(),
                 };
-                Ok(serde_json::json!({ "name": name, "here": here.is_some() }))
+                Ok(serde_json::json!({
+                    "name": name,
+                    "here": here.is_some(),
+                    "latest": latest::is(&input.name),
+                }))
             },
         ));
         r.action(action(
@@ -1783,7 +1937,7 @@ mod tests {
             // the newest of a source: any will do
             ("dw-proton", "Honkai: Star Rail"),
         ]);
-        let mine = |n: &str| games_of(&named, build_here(&all, n).unwrap());
+        let mine = |n: &str| games_of(&named, |m| build_here(&all, n).unwrap().is(m));
         let mut both = mine(old);
         both.sort();
         assert_eq!(both, ["Another", "Honkai Impact 3rd"]);
@@ -1806,6 +1960,7 @@ mod tests {
             removable: true,
             from: Some("ge-proton"),
             release: None,
+            published: None,
         };
         let gone = b("GE-Proton10-24", "ludrift");
         let (old, near, far) = (
@@ -1858,6 +2013,7 @@ mod tests {
             removable: source == "ludrift",
             from: None,
             release: None,
+            published: None,
         };
         let all = vec![
             r("Proton - Experimental", "valve", "experimental-11.0"),
@@ -2011,6 +2167,7 @@ mod tests {
             published: String::new(),
             size_bytes: 1,
             url: String::new(),
+            page: String::new(),
             installed,
             folder: None,
             archive: name.into(),
@@ -2069,7 +2226,27 @@ mod tests {
         assert!(ok);
         let ludrift = d.path().join("Runtimes");
         let tools = d.path().join("compatibilitytools.d");
-        let got = install_archive(&archive, &ludrift, Some(&tools)).unwrap();
+        let note = "ge-proton\nGE-Proton10-25\n2026-11-30\n";
+        // what an install that was cut short left goes
+        std::fs::create_dir_all(ludrift.join(UNPACKING).join("GE-Proton10-25")).unwrap();
+        std::fs::create_dir_all(ludrift.join(format!("{GONE}GE-Proton9-1"))).unwrap();
+        // one that's stopped, or that breaks, leaves nothing that looks like a build
+        let install =
+            |file: &Path, stopped| install_archive(file, &ludrift, note, Some(&tools), &|| stopped);
+        let broken = d.path().join("broken.tar.gz");
+        std::fs::write(&broken, "no archive").unwrap();
+        assert!(
+            install(&broken, false)
+                .unwrap_err()
+                .contains("didn't unpack")
+        );
+        assert_eq!(install(&broken, true).unwrap_err(), STOPPED);
+        assert!(list_dirs(&ludrift).is_empty());
+        let got = install(&archive, false).unwrap();
+        let listed = scan(&ludrift, "ludrift", true).remove(0);
+        assert_eq!(listed.from, Some("ge-proton"));
+        assert_eq!(listed.published.as_deref(), Some("2026-11-30"));
+        assert!(install(&archive, false).unwrap_err().contains("already"));
         assert_eq!(got.name, "GE-Proton10-25");
         assert!(got.linked_to_steam);
         assert!(
@@ -2078,6 +2255,9 @@ mod tests {
         );
 
         assert!(remove(&ludrift, &tools, "../etc").is_err());
+        // a game took it at the last moment: it's put back, as it was
+        assert!(!remove_unless(&ludrift, &tools, "GE-Proton10-25", &|| true).unwrap());
+        assert!(tools.join("GE-Proton10-25/proton").is_file());
         remove(&ludrift, &tools, "GE-Proton10-25").unwrap();
         assert!(!ludrift.join("GE-Proton10-25").exists());
         assert!(

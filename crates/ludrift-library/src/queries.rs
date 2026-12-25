@@ -179,6 +179,39 @@ pub fn installed_outside_steam(conn: &Connection) -> rusqlite::Result<Vec<(Copy,
     Ok(out)
 }
 
+/// A program the user starts a game with: an own game's, or an own way to start one.
+pub struct OwnProgram {
+    /// The game's name.
+    pub game: String,
+    /// The game's folder: a program may be named as seen from there.
+    pub folder: Option<PathBuf>,
+    /// None: the game's own, with other arguments.
+    pub program: Option<PathBuf>,
+    /// As JSON.
+    pub args: String,
+}
+
+/// The programs the user starts games with (a game with several copies: once for each).
+pub fn own_programs(conn: &Connection) -> rusqlite::Result<Vec<OwnProgram>> {
+    conn.prepare(
+        "SELECT g.name, e.install_dir, w.program, w.args FROM ways w
+         JOIN games g ON g.id = w.game LEFT JOIN entries e ON e.game = g.id
+         UNION ALL
+         SELECT COALESCE(g.name, c.program), e.install_dir, c.program, c.args FROM custom c
+         LEFT JOIN entries e ON e.store = 'custom' AND e.store_id = c.store_id
+         LEFT JOIN games g ON g.id = e.game",
+    )?
+    .query_map([], |r| {
+        Ok(OwnProgram {
+            game: r.get(0)?,
+            folder: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
+            program: r.get::<_, Option<String>>(2)?.map(PathBuf::from),
+            args: r.get(3)?,
+        })
+    })?
+    .collect()
+}
+
 /// The folders of the installed games, with their sizes.
 pub fn install_dirs(conn: &Connection) -> rusqlite::Result<Vec<(PathBuf, u64)>> {
     let mut stmt = conn.prepare(

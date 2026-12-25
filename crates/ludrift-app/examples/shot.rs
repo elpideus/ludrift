@@ -23,7 +23,8 @@
 //! SHOT_POPPED=settings|downloads|alerts|game draws that panel in a window of its own (game: with
 //! SHOT_TAB).
 //! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
-//! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
+//! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo;
+//! SHOT_LOGO=maker|bottom-left|center|none says where it sits (none: it's cleared).
 //!
 //! Settings, a game's settings, Downloads, Alerts and Stats open where `window.toml` in
 //! `LUDRIFT_CONFIG_DIR` says (`[windows.downloads]`: width, height, x, y, maximized).
@@ -128,6 +129,9 @@ fn main() {
         popped: std::env::var("SHOT_POPPED")
             .ok()
             .map(|p| &*Box::leak(p.into_boxed_str())),
+        logo: std::env::var("SHOT_LOGO")
+            .ok()
+            .map(|l| &*Box::leak(l.into_boxed_str())),
         hero: std::env::var("SHOT_HERO").ok().map(|h| {
             let mut parts = h
                 .splitn(2, ',')

@@ -28,6 +28,9 @@ const PAUSE: Duration = Duration::from_secs(3);
 const PLAYING: Duration = Duration::from_secs(10);
 /// So many games in a row whose sites don't answer: there's no network. The next search goes on.
 const SILENT: usize = 4;
+/// So many games wait to be looked at first: of a long list scrolled through, the rest take their
+/// turn with the others.
+const FIRST: usize = 40;
 /// How many pictures of a kind are tried before it counts as having none.
 const TRIED: usize = 3;
 
@@ -120,6 +123,10 @@ fn join(games: Option<&[i64]>) -> bool {
             line.first.retain(|g| !games.contains(g));
             for g in games.iter().rev() {
                 line.first.push_front(*g);
+            }
+            if line.first.len() > FIRST {
+                line.first.truncate(FIRST);
+                line.all = true;
             }
         }
     }

@@ -440,13 +440,13 @@ impl RenderOnce for Picture {
     }
 }
 
-/// A picture as large as its own shape asks (`sized` says within what), fading in once it's read:
-/// a logo. Nothing stands for it meanwhile; `or` shows when there is no such picture.
+/// A picture as large as its own shape asks (`sized` says how large, from its own width and height),
+/// fading in once it's read: a logo. Nothing stands for it meanwhile; `or` shows when there is no such picture.
 #[derive(IntoElement)]
 pub struct Loose {
     id: ElementId,
     file: SharedString,
-    sized: Box<dyn FnOnce(gpui_kit::Img) -> gpui_kit::Img>,
+    sized: Box<dyn FnOnce(gpui_kit::Img, (f32, f32)) -> gpui_kit::Img>,
     or: AnyElement,
 }
 
@@ -454,7 +454,7 @@ pub fn loose(
     id: impl Into<ElementId>,
     file: impl Into<SharedString>,
     or: impl IntoElement,
-    sized: impl FnOnce(gpui_kit::Img) -> gpui_kit::Img + 'static,
+    sized: impl FnOnce(gpui_kit::Img, (f32, f32)) -> gpui_kit::Img + 'static,
 ) -> Loose {
     Loose {
         id: id.into(),
@@ -495,7 +495,12 @@ impl RenderOnce for Loose {
                 if t < 1. {
                     window.request_animation_frame();
                 }
-                (self.sized)(img(file)).opacity(t).into_any_element()
+                let own = window
+                    .use_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(&*file)), cx)
+                    .and_then(Result::ok)
+                    .map(|i| i.size(0))
+                    .map_or((0., 0.), |s| (s.width.0 as f32, s.height.0 as f32));
+                (self.sized)(img(file), own).opacity(t).into_any_element()
             }
         }
     }

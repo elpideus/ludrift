@@ -1111,8 +1111,8 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
     let click = |x, y| Some(((x, y), (x, y)));
     // the button on the second picture, which shows while the pointer is over it
     let larger = |keys| View {
-        hover: Some((580., 430.)),
-        drag: click(618., 502.),
+        hover: Some((580., 500.)),
+        drag: click(618., 572.),
         keys,
         ..pictures
     };
@@ -1122,8 +1122,8 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         pictures,
         // "Style", then "Blurred"
         View {
-            drag: click(432., 326.),
-            then_click: Some((450., 471.)),
+            drag: click(432., 396.),
+            then_click: Some((450., 541.)),
             ..pictures
         },
         larger(&[]),
@@ -1143,7 +1143,7 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         unreachable!()
     };
     // (in the third picture's place: a shape, nothing, a picture)
-    let at = |image| hex(image, 1403, 889);
+    let at = |image| hex(image, 1403, 1029);
     assert_ne!(at(loading), at(keyless));
     assert_ne!(at(loading), at(list));
     assert_ne!(at(list), at(blurred));

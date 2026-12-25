@@ -241,13 +241,20 @@ pub fn page(
                         .overflow_y_scrollbar()
                         // whether the buy bar sticks changes as it scrolls
                         .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                        .child(pages::hero_of(
-                            hero.as_deref(),
-                            logo.as_deref(),
-                            &item.name,
+                        .child(crate::hero::draw(
+                            crate::hero::Hero {
+                                name: &item.name,
+                                art: hero.as_deref(),
+                                logo: logo.as_deref(),
+                                bare: false,
+                                place: shell.library.read(cx).logo_place,
+                                spot: d.as_ref().and_then(|d| d.logo_spot.as_ref()),
+                                coming: details_come,
+                            },
                             ground,
                             wide,
-                            d.as_ref().and_then(|d| d.logo_spot.as_ref()),
+                            &shell.library,
+                            cx,
                         ))
                         .child(main_bar)
                         .child(

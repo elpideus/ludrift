@@ -6,6 +6,7 @@
 
 use crate::i18n::{t, tf};
 use gpui_kit::Context;
+use ludrift_core::prefs::LogoPlace;
 use ludrift_core::{
     Caller, Engine, GameDetails, News, Prices, Review, ReviewPage, ReviewQuery, StoreItem, Trailer,
 };
@@ -47,6 +48,43 @@ pub struct Game {
     pub rating: Option<u8>,
     #[serde(default)]
     pub art: Art,
+    /// The kinds of pictures (cover, hero, logo, icon) said to show none of.
+    #[serde(default)]
+    pub cleared: Vec<String>,
+    /// Where its logo sits on its page, when that was said for this game.
+    #[serde(default)]
+    pub logo_place: Option<LogoPlace>,
+}
+
+impl Game {
+    fn picture_mut(&mut self, kind: &str) -> Option<&mut Option<String>> {
+        match kind {
+            "cover" => Some(&mut self.art.cover),
+            "hero" => Some(&mut self.art.hero),
+            "logo" => Some(&mut self.art.logo),
+            "icon" => Some(&mut self.art.icon),
+            _ => None,
+        }
+    }
+
+    /// Whether it has no picture of a kind, and none was said to show.
+    pub fn lacks(&self, kind: &str) -> bool {
+        let picture = match kind {
+            "cover" => &self.art.cover,
+            "hero" => &self.art.hero,
+            "logo" => &self.art.logo,
+            _ => &self.art.icon,
+        };
+        picture.is_none() && !self.cleared.iter().any(|k| k == kind)
+    }
+}
+
+/// A picture found elsewhere for a game none of whose stores has it (`art.found`).
+#[derive(Debug, Deserialize)]
+struct FoundArt {
+    game: i64,
+    kind: String,
+    picture: String,
 }
 
 /// One store copy (`game.info`).
@@ -413,8 +451,17 @@ pub struct Library {
     rating: Option<(i64, Option<u8>, gpui_kit::Task<()>)>,
     /// Web pictures being fetched (or that failed: not asked again this session).
     fetching: HashSet<String>,
+    /// Where logos sit, for the games with no place of their own (Settings).
+    pub logo_place: LogoPlace,
+    /// Games that lack a picture someone looks at, to have it looked for (the ones looked at last
+    /// come last), and those it was asked for already.
+    lacking: Vec<i64>,
+    looked_for: HashSet<i64>,
     /// Each background picture's colour, for the page's tint (none: it doesn't read).
     pub tints: HashMap<String, Option<u32>>,
+    /// Logos as they read on a page of dark colours (true) or light ones: their files (`None`: being
+    /// looked at).
+    pub inks: HashMap<(String, bool), Option<String>>,
     /// What's being asked for about each game, of what has no place of its own to say so.
     pub coming: HashSet<(i64, Part)>,
     /// The Store's game whose page is shown (its stand-in id, see [`store_id`], and its name): the
@@ -595,7 +642,11 @@ impl Library {
             folded: false,
             rating: None,
             fetching: HashSet::new(),
+            logo_place: LogoPlace::default(),
+            lacking: Vec::new(),
+            looked_for: HashSet::new(),
             tints: HashMap::new(),
+            inks: HashMap::new(),
             coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
@@ -626,6 +677,13 @@ impl Library {
                 }
             });
         }
+        // shown as they're found: listing every game again for each would be a lot
+        let (found_tx, found) = std::sync::mpsc::channel::<FoundArt>();
+        self.engine.subscribe("art.found", move |event| {
+            if let Ok(f) = serde_json::from_value(event.data.clone()) {
+                found_tx.send(f).ok();
+            }
+        });
         cx.spawn(async move |this, cx| {
             let mut looked = std::time::Instant::now();
             loop {
@@ -641,6 +699,13 @@ impl Library {
                     l.tick_media(cx);
                     if !checked.is_empty() {
                         l.checking = count_checks(l.checking, &checked);
+                        // what the stores don't have, of every game: the new ones too
+                        l.look_for_art(l.checking == 0, cx);
+                        cx.notify();
+                    }
+                    l.look_for_art(false, cx);
+                    for f in found.try_iter() {
+                        l.show_found(f);
                         cx.notify();
                     }
                     if !news {
@@ -744,7 +809,11 @@ impl Library {
             folded: false,
             rating: None,
             fetching: HashSet::new(),
+            logo_place: LogoPlace::default(),
+            lacking: Vec::new(),
+            looked_for: HashSet::new(),
             tints: HashMap::new(),
+            inks: HashMap::new(),
             coming: HashSet::new(),
             store_game: None,
             buying: Buying::default(),
@@ -853,6 +922,18 @@ impl Library {
             Value::Null,
             cx,
             |this, result: Result<Menu, String>, _| this.menu = result.ok(),
+        );
+        #[derive(Deserialize)]
+        struct Pictures {
+            logo_place: LogoPlace,
+        }
+        self.call(
+            "art.settings",
+            Value::Null,
+            cx,
+            |this, result: Result<Pictures, String>, _| {
+                this.logo_place = result.map(|p| p.logo_place).unwrap_or_default();
+            },
         );
         self.call(
             "library.list",
@@ -1003,6 +1084,13 @@ impl Library {
             move |this, result: Result<GameInfo, String>, _| {
                 if this.selected == Some(id) {
                     this.info = result.ok();
+                    if let Some(i) = &this.info
+                        && ["cover", "hero", "logo", "icon"]
+                            .iter()
+                            .any(|k| i.game.lacks(k))
+                    {
+                        this.want_missing([id]);
+                    }
                 }
             },
         );
@@ -1565,12 +1653,34 @@ impl Library {
         .detach();
     }
 
+    /// Looks at how a logo's file reads on the page's colours, off the window's thread.
+    pub fn want_ink(&mut self, file: String, dark: bool, cx: &mut Context<Self>) {
+        let key = (file, dark);
+        if self.inks.contains_key(&key) {
+            return;
+        }
+        self.inks.insert(key.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let file = key.0.clone();
+            let cache = ludrift_core::dirs::cache().join("logos");
+            let read = async move { crate::tint::logo_on(dark, file.as_ref(), &cache) };
+            let ink = cx.background_executor().spawn(read).await;
+            this.update(cx, |l, cx| {
+                l.inks.insert(key, Some(ink.display().to_string()));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Fetches the web pictures of games on screen (Epic's and GOG's art) into Ludrift's cache, then
-    /// shows the local copies. Each address is asked once.
+    /// shows the local copies. Each address is asked once; one that gives nothing any more is no
+    /// picture, and another is looked for.
     pub fn want_art(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         #[derive(Deserialize)]
         struct Fetched {
-            path: String,
+            path: Option<String>,
         }
         for url in urls {
             if !url.starts_with("https://") || !self.fetching.insert(url.clone()) {
@@ -1583,25 +1693,115 @@ impl Library {
                 cx,
                 move |this, result: Result<Fetched, String>, _| {
                     let Ok(f) = result else { return };
-                    let swap = |a: &mut Option<String>| {
-                        if a.as_deref() == Some(url.as_str()) {
-                            *a = Some(f.path.clone());
+                    let mut without = Vec::new();
+                    for g in this.shown_games() {
+                        for kind in ["cover", "hero", "logo", "icon"] {
+                            if let Some(p) = g.picture_mut(kind)
+                                && p.as_deref() == Some(url.as_str())
+                            {
+                                *p = f.path.clone();
+                                if f.path.is_none() {
+                                    without.push(g.id);
+                                }
+                            }
                         }
-                    };
-                    for g in this
-                        .games
-                        .iter_mut()
-                        .chain(this.hidden.iter_mut())
-                        .chain(this.info.iter_mut().map(|i| &mut i.game))
-                    {
-                        swap(&mut g.art.cover);
-                        swap(&mut g.art.hero);
-                        swap(&mut g.art.logo);
-                        swap(&mut g.art.icon);
                     }
+                    for id in &without {
+                        this.looked_for.remove(id);
+                    }
+                    this.want_missing(without);
                 },
             );
         }
+    }
+
+    /// Every copy of a game that something draws.
+    fn shown_games(&mut self) -> impl Iterator<Item = &mut Game> {
+        self.games
+            .iter_mut()
+            .chain(self.hidden.iter_mut())
+            .chain(self.info.iter_mut().map(|i| &mut i.game))
+    }
+
+    /// Has the pictures these games lack looked for, before the other games' (each asked once).
+    pub fn want_missing(&mut self, games: impl IntoIterator<Item = i64>) {
+        for id in games {
+            if self.looked_for.insert(id) {
+                self.lacking.push(id);
+            }
+        }
+    }
+
+    /// Looks for what the stores don't have (`art.look`), of the games that were seen to lack some,
+    /// or of `every` one: Ludrift looks at one at a time, slowly, and tells of each it finds.
+    fn look_for_art(&mut self, every: bool, cx: &mut Context<Self>) {
+        let seen = std::mem::take(&mut self.lacking);
+        let ask = |games: Vec<String>, cx: &mut Context<Self>| {
+            let input = serde_json::json!({ "games": games });
+            // (a search that couldn't be made: the next refresh asks again)
+            self.call("art.look", input, cx, |_, _: Result<Value, String>, _| {});
+        };
+        if !seen.is_empty() {
+            ask(seen.iter().rev().map(|id| format!("#{id}")).collect(), cx);
+        }
+        if every {
+            ask(Vec::new(), cx);
+        }
+    }
+
+    /// Shows a picture that was found, where there's still none.
+    fn show_found(&mut self, f: FoundArt) {
+        for g in self.shown_games().filter(|g| g.id == f.game) {
+            if g.lacks(&f.kind)
+                && let Some(p) = g.picture_mut(&f.kind)
+            {
+                *p = Some(f.picture.clone());
+            }
+        }
+    }
+
+    /// Where a game's logo sits: its own place, else the one in Settings.
+    pub fn logo_place_of(&self, game: &Game) -> LogoPlace {
+        game.logo_place.unwrap_or(self.logo_place)
+    }
+
+    /// Puts a game's logo somewhere (`None`: as Settings says).
+    pub fn place_logo(&mut self, id: i64, place: Option<LogoPlace>, cx: &mut Context<Self>) {
+        for g in self.shown_games().filter(|g| g.id == id) {
+            g.logo_place = place;
+        }
+        let input = serde_json::json!({ "game": format!("#{id}"), "place": place });
+        self.change_picture("art.logo-place", input, cx);
+    }
+
+    /// Shows none of a kind of picture for a game.
+    pub fn clear_picture(&mut self, id: i64, kind: &'static str, cx: &mut Context<Self>) {
+        for g in self.shown_games().filter(|g| g.id == id) {
+            if let Some(p) = g.picture_mut(kind) {
+                *p = None;
+            }
+            g.cleared.push(kind.into());
+        }
+        let input = serde_json::json!({ "game": format!("#{id}"), "kind": kind });
+        self.change_picture("art.clear", input, cx);
+    }
+
+    /// Lets a kind of picture of a game come from its stores again.
+    pub fn restore_picture(&mut self, id: i64, kind: &'static str, cx: &mut Context<Self>) {
+        let input = serde_json::json!({ "game": format!("#{id}"), "kind": kind });
+        self.change_picture("art.unchoose", input, cx);
+    }
+
+    /// Changes a game's pictures; the library's own news of it bring the result. One that failed is
+    /// said, and what's shown is as it was.
+    fn change_picture(&mut self, action: &'static str, input: Value, cx: &mut Context<Self>) {
+        self.call(action, input, cx, |this, r: Result<Value, String>, cx| {
+            if let Err(e) = r {
+                this.notice = Some(e);
+                this.reload(false, cx);
+            }
+        });
+        cx.notify();
     }
 
     /// Installs a game into a library (none: the one there is).
@@ -1947,6 +2147,8 @@ fn waits(action: &str) -> bool {
             | "versions.switch"
             | "game.move"
             | "game.uninstall"
+            // a search for pictures goes on for as long as games lack some
+            | "art.look"
     )
 }
 

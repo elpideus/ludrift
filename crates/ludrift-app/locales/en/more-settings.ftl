@@ -12,6 +12,16 @@ more-settings-sync-others = { $count ->
    *[other] With { $count } computers: { $names }.
 }
 more-settings-pictures-title = Pictures
+more-settings-logo-place = Logo position
+more-settings-logo-place-help = Where a game's logo sits on its page. A game can have a place of its own: right-click its picture there, or see Pictures in its settings.
+more-settings-elsewhere = Look elsewhere for missing pictures
+more-settings-elsewhere-help = What none of a game's stores has comes from Steam, when it has the same game, then from SteamGridDB, with your key. The store's own shows again as soon as there is one.
+    Off, only the stores' pictures and the ones you picked show. What was found is kept.
+more-settings-elsewhere-left = { $count ->
+    [one] One game left to look at.
+   *[other] { $count } games left to look at.
+}
+more-settings-elsewhere-key = With a SteamGridDB key, which is free, more are found.
 more-settings-key = SteamGridDB key
 more-settings-key-where = Yours, from steamgriddb.com → Preferences → API. Only you can read the file it's kept in.
 more-settings-key-hint = The key

@@ -1026,12 +1026,10 @@ impl Module for LibraryModule {
                 if std::env::var_os("LUDRIFT_OFFLINE").is_some() {
                     return Ok(elsewhere::Searched::default());
                 }
-                let games = i
-                    .games
-                    .iter()
-                    .map(|g| with_game(g, |_, id| Ok(id)))
-                    .collect::<Result<Vec<i64>, _>>()?;
-                let games = (!games.is_empty()).then_some(&games[..]);
+                // (one that has left the library meanwhile lacks nothing)
+                let named = |g: &String| with_game(g, |_, id| Ok(id)).ok();
+                let games: Vec<i64> = i.games.iter().filter_map(named).collect();
+                let games = (!i.games.is_empty()).then_some(&games[..]);
                 let told = |f: &elsewhere::Found| {
                     cx.emit(Event::new("art.found", serde_json::json!(f)));
                 };

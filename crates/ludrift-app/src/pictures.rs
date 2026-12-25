@@ -1,13 +1,13 @@
 //! A game's pictures, chosen by hand (`art.*`): for each kind (cover, background, logo, icon),
-//! SteamGridDB's to pick from (with a key), a picture file of one's own, or the store's again. A
-//! picture picked here stays, whatever the stores or an update bring.
+//! SteamGridDB's to pick from (with a key), a picture file of one's own, none, or the store's again.
+//! What's picked here stays, whatever the stores or an update bring. And where the logo sits.
 //!
 //! It's a tab of the game's settings ([`crate::game_tabs`]). What narrows the pictures is
 //! [`crate::picture_filters`]'s. Only the rows near the view are drawn, so
 //! only their pictures are fetched; the next page is asked for as the last row comes near.
 
 use crate::controls::{self, Off as _};
-use crate::data;
+use crate::data::{self, Library};
 use crate::downloads::pick;
 use crate::fade;
 use crate::goto::{self, Goto};
@@ -15,23 +15,26 @@ use crate::help;
 use crate::i18n::{t, tf};
 use crate::keys::CloseTop;
 use crate::looks::Looks;
+use crate::menus;
 use crate::picture_filters::{Hidden, Kind, Moving, Wanted, language_name, style_name};
 use crate::remote;
+use crate::shell::Shell;
 use crate::theme;
 use crate::video::{Setup, VideoView};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, FontWeight,
     Global, ImgResourceLoader, IntoElement, ObjectFit, ParentElement, Pixels, Render, RenderImage,
-    Resource, Rgba, SharedString, Window, anchored, canvas, deferred, div, img, point, prelude::*,
-    px,
+    Resource, Rgba, SharedString, WeakEntity, Window, anchored, canvas, deferred, div, img, point,
+    prelude::*, px,
 };
 use ludrift_core::Engine;
+use ludrift_core::prefs::LogoPlace;
 use ludrift_video::{Options, Player};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -59,6 +62,8 @@ const KEY_LOOK: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 struct Picture {
+    /// SteamGridDB's number for it.
+    id: u64,
     url: String,
     thumb: String,
     width: u32,
@@ -82,17 +87,54 @@ struct Page {
     every_language: bool,
 }
 
-/// Whether a SteamGridDB key is set (`art.settings`).
+/// Whether a SteamGridDB key is set, and where logos sit (`art.settings`).
 #[derive(Deserialize)]
-struct KeySet {
+struct Said {
+    #[serde(default)]
     steamgriddb_key: bool,
+    #[serde(default)]
+    logo_place: LogoPlace,
 }
 
 /// A game's picture of a kind as it's shown now (`art.shown`).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 struct Now {
     from: String,
     picture: Option<String>,
+    store: Option<String>,
+    spare: bool,
+}
+
+impl Now {
+    /// It was said here, not by the stores: it can be taken back.
+    fn by_hand(&self) -> bool {
+        matches!(self.from.as_str(), "hand" | "none")
+    }
+
+    /// Where it comes from, in a line.
+    fn line(&self) -> String {
+        match (self.from.as_str(), &self.picture) {
+            ("none", _) => t("pictures-now-cleared").into(),
+            ("hand", Some(p)) if !p.starts_with("http") => {
+                let file = Path::new(p).file_name().unwrap_or_default();
+                let file = file.to_string_lossy().into_owned();
+                tf("pictures-now-file", &[("file", file.into())])
+            }
+            ("hand", _) => t("pictures-now-picked").into(),
+            (_, None) => t("pictures-now-none").into(),
+            ("steam", _) => t("pictures-now-spare-steam").into(),
+            ("steamgriddb", _) if self.spare => t("pictures-now-spare-griddb").into(),
+            ("steamgriddb", _) => t("pictures-now-griddb").into(),
+            _ => match &self.store {
+                Some(s) => tf(
+                    "pictures-now-from",
+                    &[("store", data::store_label(s).into())],
+                ),
+                None => t("pictures-now-store").into(),
+            },
+        }
+    }
 }
 
 /// What was found of a kind: the pages asked for so far.
@@ -187,6 +229,9 @@ pub struct Pictures {
     kind: Kind,
     lists: [List; 4],
     now: HashMap<String, Now>,
+    /// Where logos sit (Settings), and this game's (`None`: as there).
+    place_said: LogoPlace,
+    place_own: Option<LogoPlace>,
     error: Option<String>,
     /// There's no SteamGridDB key: it's looked for one now and then.
     keyless: bool,
@@ -217,6 +262,141 @@ pub fn rehearse(
     cx: &mut App,
 ) {
     cx.set_global(Rehearsed(Rc::new(answers)));
+}
+
+/// The kind the next Pictures tab of a game begins with.
+#[derive(Default)]
+struct Begin(Option<(i64, Kind)>);
+impl Global for Begin {}
+
+/// Opens the settings of the game whose page is shown at its pictures of a kind.
+fn open_at(shell: &WeakEntity<Shell>, game: i64, kind: Kind, cx: &mut App) {
+    cx.set_global(Begin(Some((game, kind))));
+    shell
+        .update(cx, |s, cx| s.game_settings_at("pictures", cx))
+        .ok();
+}
+
+// ---- where a logo sits ----
+
+pub(crate) fn place_name(place: LogoPlace) -> &'static str {
+    t(match place {
+        LogoPlace::Maker => "pictures-logo-place-maker",
+        LogoPlace::BottomLeft => "pictures-logo-place-bottom-left",
+        LogoPlace::Center => "pictures-logo-place-center",
+    })
+}
+
+/// "As in Settings (bottom left)"
+fn place_as_said(said: LogoPlace) -> String {
+    let place = place_name(said).to_lowercase();
+    tf("pictures-logo-place-as-said", &[("place", place.into())])
+}
+
+/// The places a game's logo can have, the one it has ticked: `own` of its own, else as `said` in
+/// Settings. `pick` puts it there.
+fn place_items(
+    mut menu: PopupMenu,
+    (said, own): (LogoPlace, Option<LogoPlace>),
+    pick: impl Fn(Option<LogoPlace>, &mut App) + 'static,
+) -> PopupMenu {
+    let pick = Rc::new(pick);
+    let choice = |label: SharedString, place: Option<LogoPlace>| {
+        let pick = pick.clone();
+        controls::menu_choice(label, own == place).on_click(move |_, _, cx| pick(place, cx))
+    };
+    menu = menu
+        .item(choice(place_as_said(said).into(), None))
+        .item(PopupMenuItem::separator());
+    for place in [LogoPlace::Maker, LogoPlace::BottomLeft, LogoPlace::Center] {
+        menu = menu.item(choice(place_name(place).into(), Some(place)));
+    }
+    menu
+}
+
+/// What can be done with the pictures on a game's page: where its logo sits, another logo or
+/// background, none of them, or the ones its sources have again. For the menu of whatever stands for
+/// the game whose page is shown.
+pub fn picture_items(
+    menu: PopupMenu,
+    game: i64,
+    library: &WeakEntity<Library>,
+    shell: &WeakEntity<Shell>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(l) = library.upgrade() else {
+        return menu;
+    };
+    let (g, said) = {
+        let l = l.read(cx);
+        let Some(g) = l.game(game).cloned() else {
+            return menu;
+        };
+        (g, l.logo_place)
+    };
+    let cleared = |kind: Kind| g.cleared.iter().any(|k| k == kind.key());
+    // (without a logo it's the name that sits there)
+    let menu = match cleared(Kind::Logo) {
+        true => menu,
+        false => {
+            let (weak, own) = (library.clone(), g.logo_place);
+            menu.submenu(t("pictures-logo-place"), window, cx, move |menu, _, _| {
+                let weak = weak.clone();
+                place_items(menu, (said, own), move |place, cx| {
+                    weak.update(cx, |l, cx| l.place_logo(game, place, cx)).ok();
+                })
+            })
+        }
+    };
+    let change = |kind: Kind, words: &'static str| {
+        let shell = shell.clone();
+        controls::menu_item(Icon::new(Lucide::Image), t(words), false)
+            .on_click(move |_, _, cx| open_at(&shell, game, kind, cx))
+    };
+    let mut menu = menu
+        .item(change(Kind::Logo, "pictures-change-logo"))
+        .item(change(Kind::Hero, "pictures-change-background"));
+    let mut ends = Vec::new();
+    for (kind, there, clear, back) in [
+        (
+            Kind::Logo,
+            g.art.logo.is_some(),
+            "pictures-no-logo",
+            "pictures-logo-back",
+        ),
+        (
+            Kind::Hero,
+            g.art.hero.is_some(),
+            "pictures-no-background",
+            "pictures-background-back",
+        ),
+    ] {
+        let weak = library.clone();
+        if cleared(kind) {
+            ends.push(
+                controls::menu_item(Icon::new(Lucide::Undo2), t(back), false).on_click(
+                    move |_, _, cx| {
+                        weak.update(cx, |l, cx| l.restore_picture(game, kind.key(), cx))
+                            .ok();
+                    },
+                ),
+            );
+        } else if there {
+            ends.push(
+                controls::menu_item(Icon::new(Lucide::ImageOff), t(clear), false).on_click(
+                    move |_, _, cx| {
+                        weak.update(cx, |l, cx| l.clear_picture(game, kind.key(), cx))
+                            .ok();
+                    },
+                ),
+            );
+        }
+    }
+    if !ends.is_empty() {
+        menu = menu.item(PopupMenuItem::separator());
+    }
+    ends.into_iter().fold(menu, PopupMenu::item)
 }
 
 // ---- how the pictures are laid out ----
@@ -349,6 +529,17 @@ fn facts(p: &Picture) -> String {
     .join(" · ")
 }
 
+/// A picture's page on SteamGridDB.
+fn page_of(kind: Kind, id: u64) -> Option<String> {
+    let kind = match kind {
+        Kind::Cover => "grid",
+        Kind::Hero => "hero",
+        Kind::Logo => "logo",
+        Kind::Icon => "icon",
+    };
+    (id > 0).then(|| format!("https://www.steamgriddb.com/{kind}/{id}"))
+}
+
 fn by(p: &Picture) -> Option<String> {
     let author = p.author.as_deref()?;
     Some(tf("pictures-by", &[("author", author.into())]))
@@ -359,6 +550,16 @@ fn dim(text: impl Into<SharedString>) -> gpui_kit::Div {
         .text_sm()
         .text_color(theme::text_dim())
         .child(text.into())
+}
+
+/// Where Ludrift shows a kind of picture.
+fn used_for(kind: Kind) -> &'static str {
+    t(match kind {
+        Kind::Cover => "pictures-cover-used",
+        Kind::Hero => "pictures-background-used",
+        Kind::Logo => "pictures-logo-used",
+        Kind::Icon => "pictures-icon-used",
+    })
 }
 
 impl Pictures {
@@ -393,12 +594,18 @@ impl Pictures {
             languages: BTreeSet::new(),
             every_language: false,
         };
+        let begin = match cx.default_global::<Begin>().0.take() {
+            Some((of, kind)) if of == game => kind,
+            _ => Kind::Cover,
+        };
         let mut p = Pictures {
             engine,
             game,
-            kind: Kind::Cover,
+            kind: begin,
             lists: [list(), list(), list(), list()],
             now: HashMap::new(),
+            place_said: LogoPlace::default(),
+            place_own: None,
             error: None,
             keyless: false,
             busy: None,
@@ -412,7 +619,8 @@ impl Pictures {
             place: Rc::default(),
         };
         p.look(cx);
-        p.show(Kind::Cover, cx);
+        p.look_place(cx);
+        p.show(begin, cx);
         p
     }
 
@@ -470,6 +678,46 @@ impl Pictures {
                 Err(e) => this.error = Some(e),
             },
         );
+    }
+
+    /// Asks where logos sit, and this game's.
+    fn look_place(&self, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        struct Own {
+            #[serde(default)]
+            logo_place: Option<LogoPlace>,
+        }
+        let game = json!({ "game": format!("#{}", self.game) });
+        self.call("game.info", game, cx, |this, r: Result<Own, String>, _| {
+            this.place_own = r.ok().and_then(|o| o.logo_place);
+        });
+        self.call(
+            "art.settings",
+            json!({}),
+            cx,
+            |this, r: Result<Said, String>, _| {
+                this.place_said = r.map(|s| s.logo_place).unwrap_or_default();
+            },
+        );
+    }
+
+    /// Puts the logo somewhere (`None`: as in Settings).
+    fn put_logo(&mut self, place: Option<LogoPlace>, cx: &mut Context<Self>) {
+        self.place_own = place;
+        self.error = None;
+        let input = json!({ "game": format!("#{}", self.game), "place": place });
+        self.call(
+            "art.logo-place",
+            input,
+            cx,
+            |this, r: Result<Value, String>, cx| {
+                if let Err(e) = r {
+                    this.error = Some(e);
+                    this.look_place(cx);
+                }
+            },
+        );
+        cx.notify();
     }
 
     /// Shows a kind's choices, asking for them the first time.
@@ -549,7 +797,7 @@ impl Pictures {
             "art.settings",
             json!({}),
             cx,
-            |this, r: Result<KeySet, String>, cx| {
+            |this, r: Result<Said, String>, cx| {
                 let given = r.map_or(true, |s| s.steamgriddb_key);
                 if !given {
                     this.keyless = true;
@@ -693,31 +941,15 @@ impl Pictures {
         )
     }
 
-    /// The address of the kind's picture, when it isn't the store's.
-    fn chosen(&self) -> Option<&str> {
-        let now = self.now.get(self.kind.key())?;
-        now.picture.as_deref().filter(|_| now.from != "store")
+    /// The kind's picture, as it's shown now.
+    fn now(&self) -> Option<&Now> {
+        self.now.get(self.kind.key())
     }
 
-    /// Where the kind's picture comes from now, in a line.
-    fn now_line(&self) -> SharedString {
-        let Some(now) = self.now.get(self.kind.key()) else {
-            return "".into();
-        };
-        match (now.from.as_str(), &now.picture) {
-            ("hand", Some(p)) if !p.starts_with("http") => {
-                let file = Path::new(p).file_name().unwrap_or_default();
-                tf(
-                    "pictures-now-file",
-                    &[("file", file.to_string_lossy().into_owned().into())],
-                )
-                .into()
-            }
-            ("hand", _) => t("pictures-now-picked").into(),
-            ("steamgriddb", _) => t("pictures-now-griddb").into(),
-            (_, Some(_)) => t("pictures-now-store").into(),
-            (_, None) => t("pictures-now-none").into(),
-        }
+    /// The address of the kind's picture, when it isn't the store's.
+    fn chosen(&self) -> Option<&str> {
+        let now = self.now()?;
+        now.picture.as_deref().filter(|_| now.from != "store")
     }
 
     // ---- one seen larger ----
@@ -903,6 +1135,7 @@ impl Pictures {
                 controls::button(SharedString::from(format!("pictures-{}", kind.key())))
                     .small()
                     .label(label)
+                    .tooltip(used_for(kind))
                     .when(self.kind == kind, |b| b.primary())
                     .when(self.kind != kind, |b| b.ghost())
                     .on_click(cx.listener(move |this, _, _, cx| this.show(kind, cx)))
@@ -910,38 +1143,147 @@ impl Pictures {
             .into_any_element()
     }
 
-    /// Where the kind's picture comes from now; or what went wrong.
-    fn status(&self) -> AnyElement {
-        let (text, color) = match &self.error {
-            Some(e) => (e.clone().into(), theme::danger()),
-            None => (self.now_line(), theme::text_dim()),
+    /// The kind's picture as it's shown now: where it's from, and what else it can be.
+    fn current(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (wide, high) = match self.kind {
+            Kind::Cover => (48., 72.),
+            Kind::Hero => (174., 56.),
+            Kind::Logo => (144., 56.),
+            Kind::Icon => (56., 56.),
         };
-        controls::line("pictures-now", text)
+        let inner = matches!(self.kind, Kind::Logo | Kind::Icon);
+        let now = self.now();
+        let picture = now.and_then(|n| n.picture.clone());
+        let preview = div()
+            .relative()
+            .flex_none()
+            .w(px(wide))
+            .h(px(high))
+            .rounded_md()
+            .overflow_hidden()
+            .bg(plate(self.kind, None))
+            .when(now.is_some() && picture.is_none(), |d| {
+                let d = d.border_1().border_color(theme::edge());
+                d.flex().items_center().justify_center().child(
+                    Icon::new(Lucide::ImageOff)
+                        .size(px(18.))
+                        .text_color(theme::text_dim()),
+                )
+            })
+            .when_some(picture, |d, p| {
+                let id = SharedString::from(format!("pictures-now-{}", self.kind.key()));
+                let shown = fade::picture(id, Some(p)).rounded_md();
+                d.when(inner, |d| d.p_1p5()).child(match inner {
+                    true => shown.fit(ObjectFit::Contain).plain(),
+                    false => shown,
+                })
+            });
+        let (text, color) = match (&self.error, now) {
+            (Some(e), _) => (e.clone(), theme::danger()),
+            (None, Some(now)) => (now.line(), theme::text()),
+            (None, None) => (String::new(), theme::text()),
+        };
+        let words = div()
             .flex_1()
-            .h(px(20.))
-            .line_height(px(20.))
-            .text_sm()
-            .text_color(color)
+            .min_w(px(200.))
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(
+                controls::line("pictures-now", text)
+                    .h(px(20.))
+                    .line_height(px(20.))
+                    .text_sm()
+                    .text_color(color),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(used_for(self.kind)),
+            );
+        let busy = self.busy.is_some();
+        let by_hand = now.is_some_and(Now::by_hand);
+        let none = now.is_none_or(|n| n.from == "none" || n.picture.is_none());
+        let buttons = div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .gap_1p5()
+            .child(
+                controls::button("pictures-file")
+                    .outline()
+                    .small()
+                    .label(t("pictures-file"))
+                    .off(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))),
+            )
+            .child(
+                controls::button("pictures-show-none")
+                    .outline()
+                    .small()
+                    .label(t("pictures-show-none"))
+                    .tooltip(t("pictures-show-none-tip"))
+                    .off(busy || none)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.act("art.clear", json!({}), String::new(), cx)
+                    })),
+            )
+            .child(
+                controls::button("pictures-store")
+                    .outline()
+                    .small()
+                    .label(t("pictures-store"))
+                    .tooltip(t("pictures-store-tip"))
+                    .off(busy || !by_hand)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.act("art.unchoose", json!({}), String::new(), cx)
+                    })),
+            );
+        div()
+            .w_full()
+            .min_h(px(92.))
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .rounded_xl()
+            .bg(theme::card())
+            .child(preview)
+            .child(words)
+            .child(buttons)
             .into_any_element()
     }
 
-    /// Your own file, and the store's again.
-    fn sources(&self, cx: &mut Context<Self>) -> [Button; 2] {
-        let busy = self.busy.is_some();
-        [
-            controls::button("pictures-file")
-                .ghost()
-                .label(t("pictures-file"))
-                .off(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))),
-            controls::button("pictures-store")
-                .ghost()
-                .label(t("pictures-store"))
-                .off(busy || self.chosen().is_none())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.act("art.unchoose", json!({}), String::new(), cx)
-                })),
-        ]
+    /// Where the logo sits on the game's page.
+    fn place(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (said, own) = (self.place_said, self.place_own);
+        let entity = cx.entity().downgrade();
+        let label = own.map_or_else(|| place_as_said(said), |p| place_name(p).into());
+        let button = controls::button("pictures-logo-place")
+            .outline()
+            .small()
+            .dropdown_caret(true)
+            .label(label)
+            .dropdown_menu(move |menu, _, _| {
+                let entity = entity.clone();
+                place_items(menu, (said, own), move |place, cx| {
+                    entity.update(cx, |this, cx| this.put_logo(place, cx)).ok();
+                })
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .child(
+                help::Label::new("pictures-logo-place-label", t("pictures-logo-place"))
+                    .help(t("pictures-logo-place-help")),
+            )
+            .child(button)
+            .into_any_element()
     }
 
     /// A filter's button: what it's on, or its name.
@@ -1413,7 +1755,47 @@ impl Pictures {
                     })),
                 t("pictures-larger"),
             ));
-        help::hover(tile, tip).into_any_element()
+        let (entity, picture, kind) = (cx.entity().downgrade(), p.clone(), self.kind);
+        let now = chosen || self.busy.is_some();
+        menus::context(help::hover(tile, tip), move |menu, _, _| {
+            let (weak, picked) = (entity.clone(), picture.clone());
+            let menu = match now {
+                true => menu,
+                false => menu.item(
+                    controls::menu_item(IconName::Check, t("pictures-use"), false).on_click(
+                        move |_, _, cx| {
+                            weak.update(cx, |this, cx| this.choose(&picked, cx)).ok();
+                        },
+                    ),
+                ),
+            };
+            let weak = entity.clone();
+            let menu = menu.item(
+                controls::menu_item(
+                    Icon::new(Lucide::Maximize2),
+                    t("pictures-open-larger"),
+                    false,
+                )
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| this.open_larger(n, window, cx))
+                        .ok();
+                }),
+            );
+            let menu = menu.item(PopupMenuItem::separator());
+            let menu = match page_of(kind, picture.id) {
+                Some(page) => menu.item(
+                    controls::menu_item(
+                        IconName::ExternalLink,
+                        t("pictures-on-steamgriddb"),
+                        false,
+                    )
+                    .on_click(move |_, _, _| crate::pages::open(&page)),
+                ),
+                None => menu,
+            };
+            menu.item(menus::copy_item(t("menus-copy-link"), picture.url.clone()))
+        })
+        .into_any_element()
     }
 
     /// The pictures: the rows near the view, in the room of all of them.
@@ -1825,31 +2207,17 @@ impl Render for Pictures {
         let keyless = self.list().wants_key();
         let filters = (!keyless).then(|| self.filters(cx));
         let tabs = self.tabs(cx);
-        let status = self.status();
-        let [file, store] = self.sources(cx);
+        let current = self.current(cx);
+        let place = (self.kind == Kind::Logo).then(|| self.place(cx));
         let list = self.body(600., (high * 0.5).clamp(200., 420.), window, cx);
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(tabs))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .gap_1()
-                            .child(file.small())
-                            .child(store.small()),
-                    ),
-            )
-            .child(div().flex().child(status))
+            .child(tabs)
+            .child(current)
+            .children(place)
             .children(filters)
             .child(list)
             .children(self.overlay(window, cx))
@@ -2023,6 +2391,57 @@ mod tests {
             assert!(!p.keyless);
             assert_eq!(p.pictures().len(), 50);
         });
+    }
+
+    #[test]
+    fn the_tab_says_where_a_picture_is_from() {
+        let now = |v: Value| -> Now { serde_json::from_value(v).unwrap() };
+        let line = |v: Value| now(v).line();
+        assert_eq!(
+            line(json!({ "from": "hand", "picture": "/home/me/Pictures/doom.png" })),
+            "Your file doom.png"
+        );
+        assert_eq!(
+            line(json!({ "from": "hand", "picture": "https://x/a.png" })),
+            "Picked here"
+        );
+        assert_eq!(
+            line(json!({ "from": "store", "store": "epic", "picture": "/c.jpg" })),
+            "From Epic Games"
+        );
+        assert!(line(json!({ "from": "store", "picture": null })).starts_with("None"));
+        assert!(line(json!({ "from": "none", "picture": null })).contains("you chose"));
+        let found = json!({ "from": "steam", "picture": "/l.png", "spare": true });
+        assert!(line(found.clone()).starts_with("From Steam"));
+        // only what was said by hand can be taken back
+        assert!(!now(found).by_hand());
+        assert!(now(json!({ "from": "none" })).by_hand());
+        assert_eq!(
+            page_of(Kind::Cover, 12).as_deref(),
+            Some("https://www.steamgriddb.com/grid/12")
+        );
+        assert_eq!(page_of(Kind::Logo, 0), None);
+    }
+
+    #[test]
+    fn a_tab_begins_with_the_kind_asked_for() {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(crate::assets::Assets), || Ok(None));
+        let kind_of = |game: i64, cx: &mut HeadlessAppContext| {
+            cx.update(|cx| {
+                rehearse(|_, _| Some(Ok(json!({}))), cx);
+                let engine = Arc::new(Engine::builder().build().unwrap());
+                let view = cx.new(|cx| Pictures::new(engine, game, cx));
+                view.read(cx).kind
+            })
+        };
+        cx.update(|cx| cx.set_global(Begin(Some((7, Kind::Logo)))));
+        // another game's isn't it; and it's for once
+        assert_eq!(kind_of(7, &mut cx), Kind::Logo);
+        assert_eq!(kind_of(7, &mut cx), Kind::Cover);
+        cx.update(|cx| cx.set_global(Begin(Some((7, Kind::Logo)))));
+        assert_eq!(kind_of(8, &mut cx), Kind::Cover);
     }
 
     #[test]

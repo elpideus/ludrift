@@ -757,38 +757,8 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             cx.advance_clock(Duration::from_millis(250));
         }
     }
-    if let Some((x, y)) = view.right {
-        let position = gpui_kit::point(px(x), px(y));
-        let button = gpui_kit::MouseButton::Right;
-        for e in [
-            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
-                position,
-                ..Default::default()
-            }),
-            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
-                button,
-                position,
-                click_count: 1,
-                ..Default::default()
-            }),
-            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
-                button,
-                position,
-                click_count: 1,
-                ..Default::default()
-            }),
-        ] {
-            cx.update_window(window.into(), |_, w, cx| {
-                w.dispatch_event(e, cx);
-            })
-            .map_err(|e| e.to_string())?;
-            cx.run_until_parked();
-        }
-        for _ in 0..4 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(50));
-            cx.advance_clock(Duration::from_millis(250));
-        }
+    if let Some(at) = view.right {
+        click(&mut cx, window.into(), gpui_kit::MouseButton::Right, at)?;
     }
     let last = view.last_click.filter(|_| view.popped.is_none());
     for p in [view.then_click, last].into_iter().flatten() {
@@ -841,6 +811,46 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())
+}
+
+/// A button pressed and let go at a point (logical pixels), and the answer waited for.
+fn click(
+    cx: &mut HeadlessAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    button: gpui_kit::MouseButton,
+    (x, y): (f32, f32),
+) -> Result<(), String> {
+    let position = gpui_kit::point(px(x), px(y));
+    for e in [
+        gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ] {
+        cx.update_window(window, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+    }
+    for _ in 0..4 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+        cx.advance_clock(Duration::from_millis(250));
+    }
+    Ok(())
 }
 
 /// The Versions tab on the ground its window gives it.
@@ -922,6 +932,21 @@ fn versions(
         })
         .map_err(|e| e.to_string())?;
         cx.run_until_parked();
+    }
+    // a box clicked and typed into (the search)
+    if let Some(at) = view.then_click {
+        click(cx, window.into(), gpui_kit::MouseButton::Left, at)?;
+    }
+    for key in view.keys {
+        let stroke = gpui_kit::Keystroke::parse(key).map_err(|e| e.to_string())?;
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_keystroke(stroke, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+    }
+    if let Some(at) = view.right {
+        click(cx, window.into(), gpui_kit::MouseButton::Right, at)?;
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())

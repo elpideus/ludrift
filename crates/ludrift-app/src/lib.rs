@@ -76,6 +76,7 @@ pub mod more_settings;
 pub mod notices;
 pub mod offers;
 pub mod open;
+pub mod page_menus;
 pub mod pages;
 pub mod palette;
 pub mod panel_window;

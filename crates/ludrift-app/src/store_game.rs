@@ -162,7 +162,7 @@ pub fn page(
         shapes::arriving(
             "card-verdict",
             loads(verdict.as_ref().map(Option::is_none)),
-            pages::verdict_card(verdict.as_ref(), game_ref).map(|c| c.into_any_element()),
+            pages::verdict_card(verdict.as_ref(), game_ref),
             shapes::verdict,
         ),
         shapes::arriving(

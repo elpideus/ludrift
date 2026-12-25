@@ -37,8 +37,8 @@ pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus
 pages-no-game-selected = No game selected
-pages-last-played = Last played { $date }
-pages-played-last = { $playtime } · last played { $date }
+pages-time-played = Time played
+pages-last-played = Last played
 pages-play = Play
 pages-install = Install
 pages-stop = Stop
@@ -58,6 +58,21 @@ pages-favourite = Favourite
 pages-unfavourite = Unfavourite
 pages-game-settings = Game settings
 pages-didnt-start = It didn't start. { $why }
+pages-didnt-start-next = What to try:
+pages-didnt-start-build = another Proton build
+pages-didnt-start-reports = what other players changed
+pages-first-start = Its Windows folder is being made, with the parts Windows games ask for (Visual C++, DirectX). This happens once.
+pages-waits-its-turn = Others in Downloads come first. It starts after them.
+pages-ahead-coming-hint =
+    The next version, downloaded before its release.
+    The game can be played meanwhile.
+pages-minimised-tip = Its window is minimised.
+pages-stuck-tip =
+    Its window hasn't answered for a while.
+    Stop ends the game.
+pages-gone-tip =
+    Its window is gone, and the game still runs.
+    Stop ends it.
 pages-copy-report = Copy report
 pages-copy-report-hint = What to share when asking for help
 pages-more = More
@@ -91,6 +106,11 @@ pages-review-played = { $playtime } played
 pages-review-helpful = { $helpful } found it helpful
 pages-review-less = Show less
 pages-no-reviews-match = No reviews match.
+pages-reviews-clear = Clear the filters
+pages-reviews-hours-tip = Only from players with 10 hours or more.
+pages-reviews-bombs-tip =
+    Reviews from a sudden wave about something else.
+    Steam leaves them out.
 pages-more-reviews = More reviews
 pages-about = About
 pages-about-from = Source: { $site }
@@ -118,6 +138,10 @@ pages-verdict-great = Runs great here
 pages-verdict-should = Should run
 pages-verdict-struggle = Might struggle
 pages-verdict-wont = Won't work
+pages-verdict-great-means = It plays well on Linux, and this PC is enough.
+pages-verdict-should-means = Nothing known stops it. How well isn't sure.
+pages-verdict-struggle-means = Expect problems: too little PC, or players say so.
+pages-verdict-wont-means = By what's known, it doesn't run on Linux.
 pages-graphics = Graphics
 pages-memory = Memory
 pages-video-memory = Video memory
@@ -126,7 +150,20 @@ pages-meets-recommended = Meets the recommended requirement.
 pages-meets-minimum = Meets the minimum only.
 pages-below-minimum = Below the minimum.
 pages-cant-tell = Can't tell.
-pages-check-tip = { $how } Needs: { $need }.
+# What the game asks for, by level: "16 GB"
+pages-check-minimum = Minimum: { $need }.
+pages-check-recommended = Recommended: { $need }.
+pages-check-copied = { $part }: { $have } (needs { $need })
+pages-this-pc = This PC
+pages-it-needs = It needs
+pages-minimum-only = The minimum only
+pages-too-little = Below the minimum
+pages-not-compared = Not compared
+pages-memory-from = As the system tells it.
+pages-video-memory-from = As the graphics card's driver tells it.
+pages-storage-from = The most free in one of Ludrift's libraries.
+pages-graphics-from = By a rough table of how fast cards are.
+pages-graphics-unknown = Ludrift's table of cards lacks one of the two.
 # one library and its free space, in a list under the line above
 pages-library-free = { $folder }: { $free } free
 pages-native-linux = Native Linux
@@ -141,7 +178,12 @@ pages-anticheat-tip = { $names }: { $how }.
 pages-no-anticheat = No anti-cheat known
 pages-no-anticheat-tip = AreWeAntiCheatYet lists none for it.
 pages-deck-tip = Steam Deck: { $rating }.
-pages-hardware-estimate = Hardware compared by estimate.
+pages-hardware-estimate = Compared by estimate
+pages-hardware-estimate-how =
+    What it needs: read from its store page's text.
+    Graphics cards: by a rough table of their speed.
+    How it really runs: players' reports on ProtonDB.
+pages-anticheat-advice = Only the game's makers can change that: no setting or Proton build does.
 
 ## Prices
 pages-prices = Prices
@@ -151,6 +193,11 @@ pages-official-stores = Official stores, from { $source }
 pages-lowest-ever = Lowest ever: { $price }
 pages-deck = Deck: { $rating }
 pages-close = Close
+pages-close-key = Close (Esc)
+pages-previous = Previous
+pages-next = Next
+pages-previous-key = Previous (←)
+pages-next-key = Next (→)
 
 # A price list (a game's page, the Store).
 offers-cheapest = Cheapest
@@ -171,5 +218,3 @@ pages-news-open = Open the post
 pages-news-from-steam = Steam
 pages-news-site = Open the post
 pages-read-more = Read more
-pages-min-short = min
-pages-yours-needed = THIS PC / THE GAME

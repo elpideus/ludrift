@@ -119,6 +119,8 @@ pub struct View {
     pub paused: bool,
     /// A Proton build comes at the same time, and two games are done.
     pub beside: bool,
+    /// The third pretend game's Windows folder is being made.
+    pub preparing: bool,
     /// The stores are being asked for new games (the library column's mark); with no games, the
     /// first start.
     pub checking: bool,
@@ -453,6 +455,14 @@ pub fn render_in(
                 serde_json::json!({ "name": name, "what": what, "done": 1, "total": 1, "ok": true }),
             );
         }
+    }
+    if view.preparing {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Warframe", "what": "prepare", "done": 40, "total": 100 }),
+        ));
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.paused {
         engine.emit(&ludrift_core::Event::new(

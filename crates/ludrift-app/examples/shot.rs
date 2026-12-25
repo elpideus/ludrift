@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -107,6 +107,7 @@ fn main() {
         speeds: has("speeds"),
         paused: has("paused"),
         beside: has("beside"),
+        preparing: has("preparing"),
         kept: true,
         saves: false,
         store_id: None,
@@ -137,7 +138,7 @@ fn main() {
         dialog: std::env::var("SHOT_DIALOG")
             .ok()
             .map(|d| &*Box::leak(d.into_boxed_str())),
-        select: None,
+        select: has("preparing").then_some(3),
         keys: std::env::var("SHOT_KEYS").map_or(&[][..], |k| {
             let words: Vec<&'static str> = k
                 .split_whitespace()

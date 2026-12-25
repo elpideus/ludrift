@@ -19,6 +19,8 @@ fn a_covers_menu_acts_on_its_own_game_not_the_one_on_the_page() {
     std::fs::create_dir_all(&programs).unwrap();
     // no other picture is drawn while the scratch library has games
     let turn = turn();
+    // (another test leaves the first one's "It didn't start" on its page, behind the question)
+    ludrift_app::play::forget_failure(1);
     let engine = ludrift_modules::engine().unwrap();
     // the pretend games, in the scratch library too: what the menu asks of them has an answer
     let games = ["Cuphead", "Syberia", "Warframe"];
@@ -55,6 +57,38 @@ fn a_covers_menu_acts_on_its_own_game_not_the_one_on_the_page() {
     // it names the game clicked, whichever is on the page
     assert!(second == second_on_page);
     assert!(second != first);
+}
+
+/// The pretend game's shown picture, the first line of its menu from there, and a blank of the
+/// rail, darker while the viewer is over the window.
+const PICTURE: (f32, f32) = (714., 510.);
+const VIEW_LARGE: (f32, f32) = (40., 18.);
+const RAIL_BLANK: (f32, f32) = (50., 560.);
+
+#[test]
+fn a_pictures_menu_shows_it_large() {
+    // the second game: another test leaves the first one's "It didn't start" over its page
+    let menu = View {
+        pretend: true,
+        media: true,
+        select: Some(2),
+        right: Some(PICTURE),
+        ..View::default()
+    };
+    let Ok(open) = draw(menu) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let large = draw(View {
+        then_click: Some((PICTURE.0 + VIEW_LARGE.0, PICTURE.1 + VIEW_LARGE.1)),
+        ..menu
+    })
+    .unwrap();
+    let scale = open.width() / ludrift_app::WINDOW_SIZE.0 as u32;
+    let rail =
+        |w: &RgbaImage| *w.get_pixel(RAIL_BLANK.0 as u32 * scale, RAIL_BLANK.1 as u32 * scale);
+    // a right click alone opens nothing over the window
+    assert_ne!(rail(&open), rail(&large));
 }
 
 /// A pretend game's page scrolled past its big picture, over the page.

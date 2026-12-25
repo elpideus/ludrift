@@ -341,7 +341,7 @@ pub struct Finished {
     pub at: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Jobs {
     pub running: Vec<Job>,
     /// The latest finished jobs, newest first (this session).

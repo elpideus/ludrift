@@ -24,7 +24,7 @@ use gpui_kit::{
 };
 use ludrift_core::Notification;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -225,6 +225,8 @@ pub struct Notices {
     last_id: u64,
     /// The one kind the panel shows, while the user asks for one.
     only: Option<Kind>,
+    /// Those the user sees for the first time since the panel opened: marked as new in it.
+    fresh: HashSet<u64>,
     /// Waiting for the toast, oldest first.
     queue: VecDeque<u64>,
     /// The notice the toast shows, and since when.
@@ -253,6 +255,7 @@ impl Notices {
             list,
             last_id,
             only: None,
+            fresh: HashSet::new(),
             queue: VecDeque::new(),
             showing: None,
             held: false,
@@ -319,13 +322,33 @@ impl Notices {
         cx.notify();
     }
 
-    /// The panel was looked at: all read.
+    /// The panel opens, on every kind: one filtered since the last time would hide what's new.
+    pub fn opens(&mut self) {
+        self.only = None;
+        self.fresh.clear();
+    }
+
+    /// The panel was looked at: what it shows is read.
     pub fn mark_read(&mut self, cx: &mut Context<Self>) {
-        if self.unread() > 0 {
-            self.list.iter_mut().for_each(|n| n.read = true);
+        if self.look() {
             self.save();
             cx.notify();
         }
+    }
+
+    /// Whether something was new.
+    fn look(&mut self) -> bool {
+        let only = self.only;
+        let new = (self.list.iter_mut())
+            .filter(|n| !n.passing && !n.read)
+            .filter(|n| only.is_none_or(|k| n.kind() == k));
+        let mut any = false;
+        for n in new {
+            n.read = true;
+            self.fresh.insert(n.id);
+            any = true;
+        }
+        any
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -608,9 +631,13 @@ fn kinds(notices: &Entity<Notices>, there: &[Kind], only: Option<Kind>) -> AnyEl
 
 /// What the Alerts panel holds: the notices under the days they came, newest first. A long list of
 /// several kinds can show one of them only. A right click beside the rows clears them all.
-pub fn panel(notices: &Entity<Notices>, cx: &App) -> AnyElement {
+/// `still`: the notices as they were, to be shown instead of those there now.
+pub fn panel(notices: &Entity<Notices>, still: Option<&[Notice]>, cx: &App) -> AnyElement {
     let list = notices.read(cx);
-    let all: Vec<&Notice> = list.kept().collect();
+    let all: Vec<&Notice> = match still {
+        Some(still) => still.iter().collect(),
+        None => list.kept().collect(),
+    };
     if all.is_empty() {
         return downloads_view::empty(
             Lucide::Bell,
@@ -947,6 +974,27 @@ mod tests {
         assert_eq!(ago(0, 7200), "2 h ago");
         assert_eq!(ago(0, 90_000), "yesterday");
         assert_eq!(ago(0, 4 * 86_400), "4 days ago");
+    }
+
+    #[test]
+    fn the_panel_opens_on_every_kind_and_only_what_it_shows_is_read() {
+        let mut n = Notices::new(None);
+        add(
+            &mut n.list,
+            &note("Ana", "hi", Some("steam:chat:1")),
+            1,
+            &mut n.last_id,
+        );
+        n.only = Some(Kind::Other);
+        assert!(!n.look());
+        assert_eq!(n.unread(), 1);
+        n.opens();
+        assert!(n.look());
+        assert_eq!(n.unread(), 0);
+        // it stays marked as new while the panel is open
+        assert!(n.fresh.contains(&1) && !n.look());
+        n.opens();
+        assert!(n.fresh.is_empty());
     }
 
     #[test]

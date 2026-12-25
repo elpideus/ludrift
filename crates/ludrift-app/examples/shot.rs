@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|alerts|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing] [alerts] [moves]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -21,7 +21,7 @@
 //! versions[:steam|gog|epic|password|working|none|loading] the Versions tab of a game's settings by
 //! itself: of a pretend game of that store, or (alone) of the one SHOT_GAME names.
 //! SHOT_POPPED=settings|downloads|alerts|game draws that panel in a window of its own (game: with
-//! SHOT_TAB).
+//! SHOT_TAB); toast: a notification as it comes over the screen.
 //! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo;
 //! SHOT_LOGO=maker|bottom-left|center|none says where it sits (none: it's cleared).
@@ -58,6 +58,7 @@ fn main() {
         Some("downloads") => Some(Panel::Downloads),
         Some("settings") => Some(Panel::Settings),
         Some("game") => Some(Panel::Game),
+        Some("alerts") => Some(Panel::Notifications),
         _ => None,
     };
     let has = |word: &str| args.iter().any(|a| a == word);
@@ -188,6 +189,8 @@ fn main() {
         media: has("media"),
         leftover: has("leftover"),
         cancelling: has("cancelling"),
+        alerts: has("alerts"),
+        moves: has("moves"),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

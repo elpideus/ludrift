@@ -221,6 +221,9 @@ pub struct Shell {
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
     pub(crate) links: Entity<crate::downloads::Links>,
+    /// What Downloads and Alerts list while a right-click menu is open (see [`still`]).
+    pub(crate) still_downloads: Option<(Jobs, crate::downloads::Links)>,
+    still_notices: Option<Vec<crate::notices::Notice>>,
     /// The dialog over everything, while one of these is open: adding a download, a game's
     /// installers.
     dialog: Option<(gpui_kit::AnyView, Subscription)>,
@@ -236,7 +239,7 @@ pub struct Shell {
     /// Scrolls a Store game's page (its buy bar sticks past the banner).
     pub(crate) store_scroll: gpui_kit::ScrollHandle,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
-    pub(crate) notices: Entity<crate::notices::Notices>,
+    pub notices: Entity<crate::notices::Notices>,
     /// The trailer playing in the game page's media, while that item is shown.
     pub(crate) trailer: Option<Trailer>,
     /// A YouTube video playing over the window.
@@ -245,6 +248,17 @@ pub struct Shell {
     /// whether this drawing used them: those it didn't are dropped after it (they stop).
     pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What a list shows while a right-click menu is open: what it had when the menu opened, read with
+/// `now`. A row that moved would take its menu with it, and the click would land on what's under it.
+pub(crate) fn still<T>(kept: &mut Option<T>, now: impl FnOnce() -> T) {
+    match menus::open() {
+        true => {
+            kept.get_or_insert_with(now);
+        }
+        false => *kept = None,
+    }
 }
 
 /// A trailer in the media: which game and item it belongs to, its player, its shape once known.
@@ -391,6 +405,8 @@ impl Shell {
         ];
         Shell {
             library,
+            still_downloads: None,
+            still_notices: None,
             search,
             status,
             status_shown: None,
@@ -1708,6 +1724,9 @@ impl Shell {
     /// What a click on a rail item does.
     fn open_rail(&mut self, item: RailItem, cx: &mut Context<Self>) {
         self.click(item);
+        if self.panel == Some(Panel::Notifications) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         // the Clips page reads its folders again each time it opens
         if item.kind() == Kind::Page(Page::Clips)
             && let Some(clips) = &self.clips
@@ -2088,6 +2107,9 @@ impl Shell {
     /// Puts Downloads, Stats or Alerts in a window of its own.
     pub fn pop_out_panel(&mut self, p: Panel, cx: &mut Context<Self>) {
         use gpui_kit::{TitlebarOptions, WindowOptions, size};
+        if p == Panel::Notifications && self.panel != Some(p) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         self.panel = None;
         cx.notify();
         let shell = cx.entity().downgrade();
@@ -2158,7 +2180,11 @@ impl Shell {
             cx.listener(|this, _, _, cx| this.close_panel(cx)),
             cx,
         );
-        float::filled(popped, bar, crate::notices::panel(&notices, cx))
+        still(&mut self.still_notices, || {
+            notices.read(cx).kept().cloned().collect()
+        });
+        let still = self.still_notices.as_deref();
+        float::filled(popped, bar, crate::notices::panel(&notices, still, cx))
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -19,7 +19,7 @@ use crate::notices;
 use crate::open::Open;
 use crate::pages;
 use crate::panels;
-use crate::shell::{Panel, Shell};
+use crate::shell::{Panel, Shell, still};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1843,11 +1843,14 @@ impl Shell {
     ) -> AnyElement {
         // what the cards get: the window less its margins
         let width = float::room(Panel::Downloads, popped, window, cx).0 - 32.;
-        let (jobs, links, library) = (
-            self.jobs.read(cx),
-            self.links.read(cx),
-            self.library.read(cx),
-        );
+        still(&mut self.still_downloads, || {
+            (self.jobs.read(cx).clone(), self.links.read(cx).clone())
+        });
+        let (jobs, links) = match &self.still_downloads {
+            Some((jobs, links)) => (jobs, links),
+            None => (self.jobs.read(cx), self.links.read(cx)),
+        };
+        let library = self.library.read(cx);
         let hands = Hands {
             library: self.library.clone(),
             jobs: self.jobs.clone(),

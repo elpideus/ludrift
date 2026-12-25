@@ -182,14 +182,15 @@ if(!s||s.m_bIsInitialized===false) return null;
 return s.allApps.filter(g=>g.app_type===1&&g.subscribed_to&&!g.third_party_mod).map(g=>[g.appid,g.display_name||'']);
 })()"#;
 
-/// Whether the parts Ludrift drives are at hand: in webpack's modules (the scripts find them), or
-/// kept on the page by [`find_parts`]. Steam's notification store is also on `window`.
+/// Which parts are at hand, by their names in `window.__ludriftParts`, where [`find_parts`] keeps
+/// them. `webpack`: the manager and the notifications are in webpack's modules (the scripts find
+/// them). Steam's notification store is also on `window`.
 const HAVE_PARTS: &str = r#"(()=>{
-if(window.webpackChunksteamui) return true;
+if(window.webpackChunksteamui) return ['webpack'];
 const p=window.__ludriftParts||(window.__ludriftParts={});
 const n=window.NotificationStore;
 try{ if(!p.notifications&&n&&typeof n.DispatchNextToast==='function'&&typeof n.GetNotificationTargets==='function'&&n.m_mapAppOverlayToasts) p.notifications=n; }catch(e){}
-return !!(p.manager&&p.notifications);
+return Object.keys(p);
 })()"#;
 
 /// One method of each of the interface's stores on `window`: each was written in one of the
@@ -212,20 +213,33 @@ for(const k of Object.getOwnPropertyNames(window)){
 return out;
 })()"#;
 
-/// Keeps the parts among the objects it's given (by their method names) on the page; true once it
-/// has them all.
+/// Keeps the parts among the objects it's given (by their method names) on the page, and names those
+/// it has.
 const KEEP_PARTS: &str = r#"function(...objects){
 const p=window.__ludriftParts||(window.__ludriftParts={});
 for(const v of objects){ try{
   if(!p.manager&&typeof v.InstallApp==='function'&&typeof v.OnShowInstallWizard==='function') p.manager=v;
   if(!p.notifications&&typeof v.DispatchNextToast==='function'&&typeof v.GetNotificationTargets==='function'&&v.m_mapAppOverlayToasts) p.notifications=v;
+  if(!p.codes&&typeof v.RegisterCDKey==='function') p.codes=v;
 }catch(e){} }
-return !!(p.manager&&p.notifications);
+return Object.keys(p);
 }"#;
+
+/// The parts installs, launches and notifications need.
+const USUAL: [&str; 2] = ["manager", "notifications"];
+
+/// Whether the parts `wanted` are among those a page has ([`HAVE_PARTS`], [`KEEP_PARTS`]).
+fn has(page: &Value, wanted: &[&str]) -> bool {
+    let there = |name: &str| page.as_array().is_some_and(|a| a.iter().any(|p| p == name));
+    wanted
+        .iter()
+        .all(|w| there(w) || (USUAL.contains(w) && there("webpack")))
+}
 
 /// Finds the parts of Steam's interface Ludrift drives and keeps them on its page, in
 /// `window.__ludriftParts`: `manager` (installs and launches) and `notifications` (Steam's
-/// notification store). Done once per run of Steam's interface; safe to call again.
+/// notification store). Done once per run of Steam's interface; safe to call again. Its service for
+/// codes (`codes`) is only looked for when one is redeemed ([`redeem`]).
 ///
 /// Until December 2026 the interface was webpack modules, which the scripts look through
 /// themselves. Since then it's ES modules, whose variables the page can't reach. The debugging
@@ -233,27 +247,32 @@ return !!(p.manager&&p.notifications);
 /// a method of each store the interface puts on `window`, and looks through each such module's
 /// objects for the parts, by their method names.
 pub fn find_parts(page: &str) -> Result<(), String> {
-    let mut s = Session::open(page, Duration::from_secs(60))?;
-    let have = s.call(
-        "Runtime.evaluate",
-        json!({ "expression": HAVE_PARTS, "returnByValue": true }),
-    )?;
-    if have["result"]["value"] == true {
-        return Ok(());
-    }
-    let found = search_modules(&mut s);
-    let _ = s.call(
-        "Runtime.releaseObjectGroup",
-        json!({ "objectGroup": "ludrift-parts" }),
-    );
-    match found? {
+    match find(page, &USUAL)? {
         true => Ok(()),
         false => Err("Steam changed: its install manager wasn't found".into()),
     }
 }
 
-/// [`find_parts`]'s search: true once the parts are on the page.
-fn search_modules(s: &mut Session) -> Result<bool, String> {
+/// Finds these parts; false: they aren't there.
+fn find(page: &str, wanted: &[&str]) -> Result<bool, String> {
+    let mut s = Session::open(page, Duration::from_secs(60))?;
+    let have = s.call(
+        "Runtime.evaluate",
+        json!({ "expression": HAVE_PARTS, "returnByValue": true }),
+    )?;
+    if has(&have["result"]["value"], wanted) {
+        return Ok(true);
+    }
+    let found = search_modules(&mut s, wanted);
+    let _ = s.call(
+        "Runtime.releaseObjectGroup",
+        json!({ "objectGroup": "ludrift-parts" }),
+    );
+    found
+}
+
+/// [`find`]'s search: true once the parts are on the page.
+fn search_modules(s: &mut Session, wanted: &[&str]) -> Result<bool, String> {
     let ids = |v: &Value| -> Vec<(String, Value)> {
         v["result"]
             .as_array()
@@ -329,7 +348,7 @@ fn search_modules(s: &mut Session) -> Result<bool, String> {
                     json!({ "objectId": method, "functionDeclaration": KEEP_PARTS,
                         "arguments": some, "returnByValue": true }),
                 )?;
-                if kept["result"]["value"] == true {
+                if has(&kept["result"]["value"], wanted) {
                     return Ok(true);
                 }
             }
@@ -725,6 +744,73 @@ try{{
     }
 }
 
+/// When Steam's Subscriber Agreement last changed and when the account last accepted it (Unix
+/// seconds). Steam's own window for codes doesn't open before the newest is accepted.
+const AGREEMENT: &str = r#"(async()=>{
+const s=window.subscriberAgreementStore;
+if(!s||typeof s.LoadSubscriberAgreementInfo!=='function'||typeof s.AcceptSSA!=='function') return null;
+const i=await s.LoadSubscriberAgreementInfo()||{};
+return {accepted:Number(i.time_ssa_accepted||0),updated:Number(i.time_ssa_updated||0)};
+})()"#;
+
+/// Whether the account accepted Steam's Subscriber Agreement as it is now.
+pub fn agreed(page: &str) -> Result<bool, String> {
+    wait_online(page, Duration::from_secs(90))?;
+    agreement(&eval(page, AGREEMENT)?)
+}
+
+fn agreement(told: &Value) -> Result<bool, String> {
+    match (told["accepted"].as_u64(), told["updated"].as_u64()) {
+        (Some(_), Some(0)) => Err("Steam didn't answer: try again in a moment.".into()),
+        (Some(accepted), Some(updated)) => Ok(accepted >= updated),
+        _ => Err("Steam changed: Ludrift can't redeem codes in it for now.".into()),
+    }
+}
+
+/// Accepts the agreement, as Steam's window for codes does: only after the user has.
+pub fn agree(page: &str) -> Result<(), String> {
+    eval(
+        page,
+        "(async()=>{await window.subscriberAgreementStore.AcceptSSA(0);return true})()",
+    )?;
+    match agreed(page)? {
+        true => Ok(()),
+        false => Err("Steam didn't take the agreement: try again in a moment.".into()),
+    }
+}
+
+/// Whether the part of Steam's interface that redeems codes is there.
+pub fn takes_codes(page: &str) -> Result<bool, String> {
+    find(page, &["codes"])
+}
+
+/// Redeems a code for the account, as Steam's own window for codes does (`Store.RegisterCDKey`):
+/// what Steam answered, for [`crate::codes`]. `{"unsure": "<why>"}`: it was sent, and no answer came.
+pub fn redeem(page: &str, code: &str) -> Result<Value, String> {
+    wait_online(page, Duration::from_secs(90))?;
+    if !takes_codes(page)? {
+        return Err("Steam changed: Ludrift can't redeem codes in it for now.".into());
+    }
+    let answer = eval(page, &redeem_script(code)?);
+    Ok(answer.unwrap_or_else(|e| json!({ "unsure": e })))
+}
+
+fn redeem_script(code: &str) -> Result<String, String> {
+    // as JSON: nothing else gets into the call
+    let code = serde_json::to_string(code).map_err(|e| e.to_string())?;
+    Ok(format!(
+        r#"(async()=>{{
+{LICENSES}
+try{{
+  const by=window.subscriberAgreementStore.CMInterface.GetServiceTransport();
+  const r=await window.__ludriftParts.codes.RegisterCDKey(by,{{activation_code:{code},is_request_from_client:true}});
+  const b=r.Body().toObject(), items=(b.purchase_receipt_info||{{}}).line_items||[];
+  return {{result:r.GetEResult(),detail:b.purchase_result_details||0,items:items.map(i=>String(i.line_item_description||''))}};
+}}catch(e){{ return {{unsure:told(e)}}; }}
+}})()"#
+    ))
+}
+
 /// Gives Steam's console a command. What it answers is in Steam's console log.
 pub fn console(page: &str, command: &str) -> Result<(), String> {
     wait_online(page, Duration::from_secs(90))?;
@@ -1023,6 +1109,73 @@ globalThis.SteamClient={{
             install_on("throw {result:16}", &[]),
             stopped("its licenses: error 16")
         );
+    }
+
+    /// Runs the script for a code in Node.js, on a Steam whose service for codes answers with
+    /// `answer`. Gives what it told, and what was sent.
+    fn redeem_on(code: &str, answer: &str) -> (Value, Value) {
+        let script = redeem_script(code).unwrap();
+        let steam = format!(
+            r#"let sent=null;
+globalThis.window={{
+  subscriberAgreementStore:{{CMInterface:{{GetServiceTransport:()=>'steam'}}}},
+  __ludriftParts:{{codes:{{RegisterCDKey:async(by,asked)=>{{ sent=[by,asked]; {answer} }}}}}}}};
+const says=(result,body)=>({{GetEResult:()=>result,Body:()=>({{toObject:()=>body}})}});
+{script}.then(r=>console.log(JSON.stringify([r,sent])));"#
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &steam])
+            .output()
+            .expect("Node.js runs Steam's side of this test");
+        serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+    }
+
+    #[test]
+    fn a_code_is_sent_as_steams_own_window_sends_it() {
+        let gave = "return says(1,{purchase_result_details:0,purchase_receipt_info:\
+            {line_items:[{packageid:7,line_item_description:'Syberia'}]}})";
+        let (told, sent) = redeem_on("AAAAA-BBBBB-CCCCC", gave);
+        assert_eq!(
+            told,
+            json!({ "result": 1, "detail": 0, "items": ["Syberia"] })
+        );
+        let asked =
+            json!({ "activation_code": "AAAAA-BBBBB-CCCCC", "is_request_from_client": true });
+        assert_eq!(sent, json!(["steam", asked]));
+        // whatever is in it stays one text
+        let odd = "'});process.exit(1);//\"`";
+        let (_, sent) = redeem_on(odd, "return says(2,{purchase_result_details:14})");
+        assert_eq!(sent[1]["activation_code"], odd);
+    }
+
+    #[test]
+    fn steam_that_says_little_or_nothing_about_a_code() {
+        let (told, _) = redeem_on("A", "return says(2,{purchase_result_details:14})");
+        assert_eq!(told, json!({ "result": 2, "detail": 14, "items": [] }));
+        let (told, _) = redeem_on("A", "throw {result:3,message:'No connection'}");
+        assert_eq!(told, json!({ "unsure": "No connection" }));
+    }
+
+    #[test]
+    fn steams_agreement_counts_as_it_is_now() {
+        let at = |accepted: u64, updated: u64| json!({ "accepted": accepted, "updated": updated });
+        assert_eq!(agreement(&at(20, 10)), Ok(true));
+        assert_eq!(agreement(&at(10, 20)), Ok(false));
+        assert_eq!(agreement(&at(0, 20)), Ok(false));
+        // it wasn't heard, or this Steam has none to ask
+        assert!(agreement(&at(0, 0)).is_err());
+        assert!(agreement(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn the_part_for_codes_is_looked_for_on_its_own() {
+        let usual = json!(["manager", "notifications"]);
+        assert!(has(&usual, &USUAL) && !has(&usual, &["codes"]));
+        assert!(has(&json!(["codes"]), &["codes"]) && !has(&json!(["codes"]), &USUAL));
+        // Steam before December 2026
+        assert!(has(&json!(["webpack"]), &USUAL) && !has(&json!(["webpack"]), &["codes"]));
+        assert!(!has(&Value::Null, &USUAL));
     }
 
     #[test]

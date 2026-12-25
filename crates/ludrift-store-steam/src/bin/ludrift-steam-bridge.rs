@@ -22,6 +22,13 @@
 //!                                                               prints the branch
 //!     ludrift-steam-bridge owned                                the account's games (JSON, null
 //!                                                               until Steam knows them)
+//!     ludrift-steam-bridge agreed                               whether the account accepted Steam's
+//!                                                               agreement as it is now (yes, no)
+//!     ludrift-steam-bridge agree                                accepts it: the user has
+//!     ludrift-steam-bridge find-codes                           whether codes can be redeemed in this
+//!                                                               Steam (yes, no)
+//!     ludrift-steam-bridge redeem                               redeems the code it reads; what Steam
+//!                                                               answered (JSON)
 //!     ludrift-steam-bridge console <command>                    gives Steam's console a command
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers; its
@@ -84,6 +91,19 @@ fn main() {
             cdp::join_with_password(&page()?, a, &password)
         }),
         ["owned"] => page().and_then(|p| cdp::owned(&p)).map(|v| v.to_string()),
+        ["agreed"] => page()
+            .and_then(|p| cdp::agreed(&p))
+            .map(|r| if r { "yes" } else { "no" }.to_string()),
+        ["agree"] => page()
+            .and_then(|p| cdp::agree(&p))
+            .map(|_| "ok".to_string()),
+        ["find-codes"] => page()
+            .and_then(|p| cdp::takes_codes(&p))
+            .map(|r| if r { "yes" } else { "no" }.to_string()),
+        ["redeem"] => page().and_then(|p| {
+            let code = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            cdp::redeem(&p, code.trim()).map(|v| v.to_string())
+        }),
         ["console", command] => page()
             .and_then(|p| cdp::console(&p, command))
             .map(|_| "ok".to_string()),
@@ -110,7 +130,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | wants-update <app> | join <app> <branch> | join-with-password <app> | owned | console <command> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | wants-update <app> | join <app> <branch> | join-with-password <app> | owned | agreed | agree | find-codes | redeem | console <command> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

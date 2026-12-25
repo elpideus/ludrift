@@ -106,6 +106,8 @@ pub struct View {
     /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
     /// the picture is of that window.
     pub popped: Option<&'static str>,
+    /// The dialog that redeems a code: "redeem", at a step "redeem:asking", with a code typed in
+    /// "redeem:AAAAA-BBBBB-CCCCC" (see `Redeem::rehearse`).
     /// The dialog that adds a game: "add-game", with a file "add-game:/path/Setup.exe"; "installing"
     /// or "installing-muted": the same with an installer at work. "pictures": the Pictures tab of the
     /// pretend game's settings, with pretend pictures; more states in [`pictures`]. "versions", with
@@ -773,6 +775,9 @@ pub fn render_in(
         cx.update_window(window.into(), |_, w, cx| {
             shell.update(cx, |s, cx| match d {
                 d if d.starts_with("pictures") => s.game_settings_at("pictures", cx),
+                d if d.starts_with("redeem") => {
+                    s.redeem_at(d.strip_prefix("redeem:").unwrap_or(""), w, cx)
+                }
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
                 d if d.starts_with("proton:") => {
                     s.proton_reports(d["proton:".len()..].into(), "A game".into(), cx)

@@ -10,6 +10,7 @@ palette-game-files = { $game } files
 palette-game-files-keywords = folder move repair check prefix windows backup uninstall remove
 palette-add-game = Add a game
 palette-add-game-keywords = install installer program custom setup exe msi
+palette-redeem-keywords = key product activate register voucher gift steam gog epic
 palette-refresh = Reload games
 palette-refresh-keywords = refresh library stores new bought check scan
 palette-installed-only = Installed only

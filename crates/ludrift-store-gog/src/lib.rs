@@ -722,6 +722,22 @@ impl Store for GogStore {
         not_looked_up(&failed)
     }
 
+    fn redeems(&self) -> Option<ludrift_core::Redeems> {
+        Some(ludrift_core::Redeems::Page)
+    }
+
+    /// On GOG's own page: its page has a check that a person redeems it.
+    fn redeem(
+        &self,
+        code: &str,
+        _ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<ludrift_core::Redeemed, String> {
+        let code = ludrift_core::codes::in_address(code);
+        Ok(ludrift_core::Redeemed::on_page(format!(
+            "https://www.gog.com/redeem/{code}"
+        )))
+    }
+
     fn signed_out(&self) -> bool {
         !signed_in()
     }

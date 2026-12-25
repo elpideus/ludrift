@@ -19,6 +19,7 @@
 pub mod action;
 pub mod beside;
 pub mod buying;
+pub mod codes;
 pub mod dirs;
 pub mod engine;
 pub mod event;
@@ -42,6 +43,7 @@ pub use action::{Action, ActionError, ActionInfo, Caller, Context, NoInput, Safe
 pub use buying::{
     Critics, PlayerPoint, Players, PriceHistory, PricePoint, Score, TimeToBeat, Video, VideoStream,
 };
+pub use codes::{Redeemed, Redeems};
 pub use engine::{AiAccess, ApprovalRequest, Approver, BuildError, Engine, EngineBuilder};
 pub use event::{Event, Events, Notification};
 pub use known::{Known, SitePage, Subject};

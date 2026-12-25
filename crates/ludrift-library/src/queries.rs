@@ -30,6 +30,9 @@ pub struct StoreReport {
     pub new: usize,
     /// The games that weren't in the library at all, by their ids.
     pub added: Vec<i64>,
+    /// The games those copies are of, whether the library had them or not.
+    #[serde(skip)]
+    pub came: Vec<i64>,
     /// Nobody is signed in to it any more: the library has games of it.
     pub signed_out: bool,
     /// Set when the store couldn't be asked; the games it didn't tell about stay as they were.
@@ -64,11 +67,12 @@ fn save(conn: &Connection, store: &dyn Store, answer: Answer) -> Result<StoreRep
     };
     Ok(match answer.games {
         Ok(games) => {
-            let (new, added) = save_store_games(conn, id, &games).map_err(sql)?;
+            let (came, added) = save_store_games(conn, id, &games).map_err(sql)?;
             StoreReport {
                 games: games.len(),
-                new,
+                new: came.len(),
                 added,
+                came,
                 error: answer.account,
                 ..report
             }
@@ -123,14 +127,14 @@ pub fn reload(
     })
 }
 
-/// Gives how many copies are new, and the games that came with them.
+/// Gives the games new copies are of, one for each copy, and those of them the library didn't have.
 fn save_store_games(
     conn: &Connection,
     store: &str,
     games: &[StoreGame],
-) -> rusqlite::Result<(usize, Vec<i64>)> {
+) -> rusqlite::Result<(Vec<i64>, Vec<i64>)> {
     let tx = conn.unchecked_transaction()?;
-    let (mut new, mut added) = (0, Vec::new());
+    let (mut came, mut added) = (Vec::new(), Vec::new());
     for g in games {
         let known: bool = tx
             .query_row(
@@ -142,7 +146,7 @@ fn save_store_games(
             .unwrap_or(false);
         let game = db::game_for_entry(&tx, store, &g.id, &g.name)?;
         if !known {
-            new += 1;
+            came.push(game);
             // the game came with this copy when it has no other
             let there: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM entries WHERE game = ?1)",
@@ -197,7 +201,7 @@ fn save_store_games(
         )?;
     }
     tx.commit()?;
-    Ok((new, added))
+    Ok((came, added))
 }
 
 // ------------------------------------------------------------------------------------------ reading

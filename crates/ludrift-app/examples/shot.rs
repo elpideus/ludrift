@@ -16,7 +16,8 @@
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
 //! SHOT_TAB=general|pictures|versions|files|compat|graphics|…|changed opens the selected game's
 //! settings at that tab (of a pretend game: `own`, one of your own; `leftover`, not installed).
-//! SHOT_DIALOG=add-game[:/a/file] opens the dialog that adds a game; pictures (or pictures-loading,
+//! SHOT_DIALOG=redeem[:asking|added|two|unsure|page|wallet|failed|out|a code] opens the dialog that
+//! redeems a code; add-game[:/a/file] the one that adds a game; pictures (or pictures-loading,
 //! -none, -no-key, -failed) the Pictures tab with pretend pictures (no network, no key);
 //! versions[:steam|gog|epic|password|working|none|loading] the Versions tab of a game's settings by
 //! itself: of a pretend game of that store, or (alone) of the one SHOT_GAME names.

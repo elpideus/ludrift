@@ -6,12 +6,14 @@
 //!
 //! - [`db`]: the SQLite database and its schema.
 //! - [`queries`]: reading and changing it.
+//! - [`codes`]: redeeming codes for games.
 //! - [`launch`]: starting games and tracking play sessions.
 //! - [`playtimes`]: how a game was played, and your edits of it.
 //! - [`model`]: what the actions take and return.
 
 pub mod art;
 pub mod care;
+pub mod codes;
 pub mod db;
 pub mod elsewhere;
 pub mod favicon;
@@ -882,6 +884,7 @@ impl Module for LibraryModule {
                 Ok(report)
             },
         ));
+        codes::register(r);
         r.action(action(
             "direct.games",
             "The games Ludrift can get straight from their makers, without an account or a launcher, for `direct.add` (may use the network for their pictures).",

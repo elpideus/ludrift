@@ -119,7 +119,7 @@ window's `events.emit` action, so the window hears about a session that another 
 
 A store module implements `ludrift_core::Store` (`games()`, `details()`, `launch()`; `dlc()` for a
 game's DLC, owned or not; `install()`, `update()`, `repair()`, `move_to()`, `uninstall()` when
-Ludrift looks after its files) and registers
+Ludrift looks after its files; `redeems()` and `redeem()` when it takes codes) and registers
 it with `r.store(…)` in its `register()`. The library module reads every registered store through
 the engine (`cx.engine().stores()`), so a new store needs no change anywhere else. See
 `crates/ludrift-store-steam` for a complete one.

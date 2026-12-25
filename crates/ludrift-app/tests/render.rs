@@ -1104,6 +1104,40 @@ fn adding_a_game_leads_to_the_makers_games() {
 }
 
 #[test]
+fn a_code_is_redeemed_in_a_dialog() {
+    let view = |dialog| View {
+        empty: true,
+        pretend: true,
+        dialog,
+        ..View::default()
+    };
+    let steps = [
+        None,
+        Some("redeem"),
+        Some("redeem:AAAAA-BBBBB-CCCCC-DDDDD"),
+        Some("redeem:out"),
+        Some("redeem:failed"),
+        Some("redeem:added"),
+        Some("redeem:two"),
+        Some("redeem:unsure"),
+        Some("redeem:page"),
+        Some("redeem:wallet"),
+    ];
+    let drawn: Result<Vec<_>, _> = steps.into_iter().map(|d| draw(view(d))).collect();
+    let Ok(drawn) = drawn else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert_eq!(hex(&drawn[0], 4, 4), DARK_GROUND);
+    assert_ne!(hex(&drawn[1], 4, 4), DARK_GROUND);
+    // each step has something of its own to say
+    for (n, one) in drawn.iter().enumerate() {
+        let same = drawn[..n].iter().any(|o| o.as_raw() == one.as_raw());
+        assert!(!same, "{:?} looks like another", steps[n]);
+    }
+}
+
+#[test]
 fn a_games_pictures_are_narrowed_and_seen_larger() {
     let view = |dialog| View {
         empty: true,

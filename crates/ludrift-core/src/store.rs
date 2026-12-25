@@ -4,6 +4,7 @@
 //! library module then reads every registered store through this trait, without knowing any of
 //! them: adding or removing a store never touches the library.
 
+use crate::codes::{Redeemed, Redeems};
 use crate::known::SitePage;
 use crate::rich::Block;
 use crate::runner::LaunchCommand;
@@ -412,6 +413,17 @@ pub trait Store: Send + Sync {
     /// accounts: false.
     fn signed_out(&self) -> bool {
         false
+    }
+    /// Where its codes for games are redeemed. `None`: it has no codes.
+    fn redeems(&self) -> Option<Redeems> {
+        None
+    }
+    /// Redeems a code ([`crate::codes::tidy`]) for the account signed in, or says which of the
+    /// store's pages does it. A code that isn't taken is an error, in words. `ask` puts a question to
+    /// the user (the store's own agreement) as in [`Store::install`]. Afterwards [`Store::games`]
+    /// lists what it gave. Blocks until it's done, which can take a minute.
+    fn redeem(&self, _code: &str, _ask: &dyn Fn(&Question) -> bool) -> Result<Redeemed, String> {
+        Err(format!("{} has no codes to redeem.", self.name()))
     }
     /// The games it can get for anyone, without an account, for the Store. Their pictures may ask the
     /// network. Empty: none.

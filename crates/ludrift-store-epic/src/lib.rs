@@ -571,6 +571,22 @@ impl Store for EpicStore {
         Ok(games_from(&owned, &installed))
     }
 
+    fn redeems(&self) -> Option<ludrift_core::Redeems> {
+        Some(ludrift_core::Redeems::Page)
+    }
+
+    /// On Epic's own page: in the browser where they're signed in to Epic's store.
+    fn redeem(
+        &self,
+        code: &str,
+        _ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<ludrift_core::Redeemed, String> {
+        let code = ludrift_core::codes::in_address(code);
+        Ok(ludrift_core::Redeemed::on_page(format!(
+            "https://store.epicgames.com/redeem?code={code}"
+        )))
+    }
+
     fn signed_out(&self) -> bool {
         !signed_in()
     }

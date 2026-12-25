@@ -7,6 +7,7 @@
 //! [`ludrift_core::Store`] and registers it, with the actions that install, sign in to and play it.
 
 pub mod cdp;
+mod codes;
 mod depots;
 mod details;
 mod dlc;
@@ -28,8 +29,8 @@ pub mod ways;
 use instance::Instance;
 
 use ludrift_core::{
-    ActionError, GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Registrar, Safety, Store,
-    StoreGame, action, dirs,
+    ActionError, GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Redeemed, Redeems,
+    Registrar, Safety, Store, StoreGame, action, dirs,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -326,9 +327,13 @@ fn license_url(url: &str) -> String {
     format!("{scheme}://{path}{query}")
 }
 
-/// A license page's text, plain: on Steam's pages only the agreement, without the page's menus.
+/// A license page's text, plain: on Steam's pages only the agreement (a game's, or Steam's own),
+/// without the page's menus.
 fn license_plain(html: &str) -> String {
-    let text = ludrift_core::text::inner_html_by_id(html, "eula_content").unwrap_or(html);
+    let text = ["eula_content", "ssa_box"]
+        .iter()
+        .find_map(|id| ludrift_core::text::inner_html_by_id(html, id))
+        .unwrap_or(html);
     ludrift_core::text::plain_from_html(text)
 }
 
@@ -648,6 +653,19 @@ impl Store for SteamStore {
 
     fn signed_out(&self) -> bool {
         ludrift_steam::active_user(&self.root).is_none()
+    }
+
+    fn redeems(&self) -> Option<Redeems> {
+        Some(Redeems::Here)
+    }
+
+    /// Steam itself, started out of sight ([`codes`]).
+    fn redeem(
+        &self,
+        code: &str,
+        ask: &dyn Fn(&ludrift_core::Question) -> bool,
+    ) -> Result<Redeemed, String> {
+        codes::redeem(&Instance::ludrift(), code, &|e| self.events.emit(&e), ask)
     }
 
     /// From Steam's public store API, cached for a week in `~/.cache/ludrift/steam/appdetails/`.
@@ -1627,6 +1645,37 @@ mod dev {
         if private.alive() {
             steam.shutdown_and_wait();
         }
+    }
+
+    /// Whether Ludrift's Steam can redeem codes as it is now, up to sending one: its parts are found,
+    /// it says whether its agreement is accepted, and its service makes the request (for a
+    /// stand-in that sends nothing) and reads an answer made here. Waits its turn as a reload does.
+    #[test]
+    #[ignore]
+    fn dev_codes_without_sending() {
+        const STAND_IN: &str = r#"(async()=>{
+const sent=[];
+const by={SendMsg(name,message,answer,options){
+  sent.push({name,body:message.Body().toObject(),options});
+  const b=answer.fromObject({purchase_result_details:14,purchase_receipt_info:{line_items:[{packageid:1,line_item_description:'Syberia'}]}});
+  return Promise.resolve({GetEResult:()=>2,Body:()=>b}); }};
+const s=window.subscriberAgreementStore, real=Object.getOwnPropertyDescriptor(s,'m_cm').value;
+const transport=typeof real.GetServiceTransport()?.SendMsg;
+const r=await window.__ludriftParts.codes.RegisterCDKey(by,{activation_code:'AAAAA-BBBBB-CCCCC',is_request_from_client:true});
+return {sent,transport,result:r.GetEResult(),read:r.Body().toObject()};
+})()"#;
+        let said = std::cell::RefCell::new(Vec::new());
+        owned::after(&Instance::ludrift(), &|_| (), |private| {
+            let agreed = bridge(private, &["agreed"]);
+            let parts = bridge(private, &["find-codes"]);
+            let made = bridge(private, &["eval", STAND_IN]);
+            said.borrow_mut().extend([agreed, parts, made]);
+            Err::<(), _>("enough".to_string())
+        })
+        .unwrap_err();
+        eprintln!("{:#?}", said.borrow());
+        assert_eq!(said.borrow().len(), 3);
+        assert!(said.borrow().iter().all(Result::is_ok));
     }
 
     /// Closes Ludrift's Steam (a [`dev_hidden_steam`] one before its time is up).

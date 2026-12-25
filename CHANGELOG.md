@@ -33,6 +33,10 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Right-click a game anywhere** to play it, change its status or rating, open its files and links, or uninstall it.
   Pictures, trailers, news, reviews, DLC, versions, play sessions, backups, downloads, alerts, prices, settings,
   libraries, stores and Proton builds have menus too.
+- **Everything reads at a glance.** The library says in words what each game is doing: running, not responding,
+  updating or waiting. The same chips, buttons and menus everywhere, with brighter text where it matters, and red
+  buttons that are readable in the light theme. A library with too little room for a game says so.
+- **A dialog keeps the Tab key to itself,** and clips behind it pause.
 - **The Play bar stays in view** as you scroll down a game's page, and the time played stands out. "Will it run here?"
   shows what this PC has beside what the game needs, and says why when a game won't work.
 - **Long lists can be searched and narrowed:** DLC (also sorted by name, price or release date), versions, ProtonDB

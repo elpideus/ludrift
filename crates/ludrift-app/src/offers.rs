@@ -130,7 +130,7 @@ impl RenderOnce for Offers {
                     d.child(
                         div()
                             .text_xs()
-                            .text_color(theme::text_dim())
+                            .text_color(theme::text_soft())
                             .child(t("offers-only-keys")),
                     )
                 })
@@ -308,7 +308,7 @@ fn best(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_xs().text_color(theme::text_dim()).child(kind))
+                .child(div().text_xs().text_color(theme::text_soft()).child(kind))
                 .child(
                     div()
                         .flex()
@@ -337,7 +337,7 @@ fn best(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
                 .children(discount(o).map(|d| {
                     div()
                         .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_color(theme::text_soft())
                         .child(format!("−{d}%"))
                 })),
         );
@@ -370,7 +370,7 @@ fn official(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_color(theme::text_soft())
                         .child(t("offers-cheapest-official")),
                 )
                 .child(
@@ -378,7 +378,11 @@ fn official(o: &Offer, currency: &str, cx: &mut App) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(controls::line("seller", o.seller.clone()).text_sm())
+                        .child(
+                            controls::line("seller", o.seller.clone())
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM),
+                        )
                         .child(badge()),
                 ),
         )
@@ -450,7 +454,7 @@ fn row(key: &str, i: usize, o: &Offer, currency: &str, cx: &mut App) -> AnyEleme
                             .items_center()
                             .gap_x_1p5()
                             .gap_y_0p5()
-                            .text_color(theme::text_dim())
+                            .text_color(theme::text_soft())
                             .text_xs()
                             .children(what.map(|w| controls::line("kind", w)))
                             .children(code.map(|c| coupon(key, i, c))),
@@ -472,7 +476,7 @@ fn row(key: &str, i: usize, o: &Offer, currency: &str, cx: &mut App) -> AnyEleme
                 .children(discount(o).map(|d| {
                     div()
                         .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_color(theme::text_soft())
                         .child(format!("−{d}%"))
                 })),
         );

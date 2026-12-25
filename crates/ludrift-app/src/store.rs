@@ -16,7 +16,7 @@ use crate::shapes;
 use crate::store_sift::{self, Has, Sift};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -645,7 +645,8 @@ impl StorePage {
                 })
                 .collect();
             while cards.len() < per_row {
-                cards.push(div().flex_1().min_w_0().into_any_element());
+                // (with a card's margins, so the others are as wide as those above)
+                cards.push(div().flex_1().min_w_0().p_1p5().into_any_element());
             }
             rows.push(div().flex().gap(px(GAP)).children(cards));
         }
@@ -676,7 +677,10 @@ impl StorePage {
                 .bg(if i == self.feature {
                     theme::accent()
                 } else {
-                    theme::edge()
+                    Rgba {
+                        a: 0.6,
+                        ..theme::text_dim()
+                    }
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.show_feature(i, cx)));
             help::hover(dot, game.name.clone())
@@ -733,8 +737,8 @@ impl StorePage {
             // the words stay readable on any picture
             .child(div().absolute().inset_0().rounded_xl().bg(linear_gradient(
                 90.,
-                linear_color_stop(Rgba { a: 0.92, ..ground }, 0.),
-                linear_color_stop(Rgba { a: 0., ..ground }, 0.65),
+                linear_color_stop(Rgba { a: 0.95, ..ground }, 0.2),
+                linear_color_stop(Rgba { a: 0., ..ground }, 0.75),
             )))
             .child(
                 div()
@@ -967,8 +971,8 @@ impl StorePage {
                                 this.go(View::Section(whole.clone()), cx)
                             })),
                     )
-                    .child(prev)
-                    .child(next),
+                    // (all of them there: nothing to turn to)
+                    .when(pages > 1, |d| d.child(prev).child(next)),
             )
             .child(grid)
             .into_any_element()
@@ -980,7 +984,12 @@ impl StorePage {
             None => return vec![coming("store-home", None, move || home_shape(per_row))],
             Some(Err(e)) => {
                 let again = again("store-home-again", cx);
-                let unread = message(t("store-unread-home"), e, Some(again));
+                let unread = message(
+                    Lucide::TriangleAlert,
+                    t("store-unread-home"),
+                    e,
+                    Some(again),
+                );
                 return direct.into_iter().chain([unread]).collect();
             }
             Some(Ok(h)) => h.clone(),
@@ -1076,7 +1085,7 @@ impl StorePage {
                     .flex_none()
                     .pt_1()
                     .text_sm()
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(c)
             }))
             .children(of.map(|words| div().pt_1().child(info("store-list-info", words))))
@@ -1121,36 +1130,42 @@ impl StorePage {
                     true => t("store-unread-search"),
                     false => t("store-unread"),
                 };
-                message(title, &e, Some(again("store-list-again", cx)))
+                message(
+                    Lucide::TriangleAlert,
+                    title,
+                    &e,
+                    Some(again("store-list-again", cx)),
+                )
             }
             Ok((_, 0)) => match &list {
                 List::Search { term, .. } => message(
+                    Lucide::Search,
                     &tf("store-nothing-found", &[("term", term.as_str().into())]),
                     t("store-nothing-found-try"),
                     Some(
                         controls::button("store-search-clear")
+                            .outline()
                             .small()
                             .label(t("store-search-clear"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.search.update(cx, |s, cx| s.set_value("", window, cx));
                                 this.leave_search(window, cx);
-                            }))
-                            .into_any_element(),
+                            })),
                     ),
                 ),
-                _ => message(t("store-nothing"), "", None),
+                _ => message(Lucide::Store, t("store-nothing"), "", None),
             },
             Ok((shown, _)) if shown.is_empty() => {
                 let page = page.clone();
                 let key = key.clone();
                 let clear = controls::button("store-filters-clear")
+                    .outline()
                     .small()
                     .label(t("store-filters-clear"))
                     .on_click(move |_, _, cx| {
                         page.update(cx, |p, cx| p.sift(&key, Sift::clear, cx)).ok();
-                    })
-                    .into_any_element();
-                message(t("store-filtered-out"), "", Some(clear))
+                    });
+                message(Lucide::Funnel, t("store-filtered-out"), "", Some(clear))
             }
             Ok((shown, _)) => self.grid("list", &shown, per_row, cx),
         });
@@ -1234,6 +1249,7 @@ impl StorePage {
                 }));
             return Some(
                 line.text_color(theme::danger())
+                    .child(Icon::new(Lucide::TriangleAlert).size(px(14.)).flex_none())
                     .child(controls::line("store-error", e.clone()).flex_1())
                     .child(close)
                     .into_any_element(),
@@ -1241,7 +1257,7 @@ impl StorePage {
         }
         let busy = self.busy?;
         Some(
-            line.text_color(theme::text_dim())
+            line.text_color(theme::text_soft())
                 .child(busy)
                 .into_any_element(),
         )
@@ -1263,7 +1279,7 @@ impl Render for StorePage {
                     let title = t("store-direct").into();
                     self.list(List::Row(id), title, None, per_row, cx)
                 }
-                None => vec![message(t("store-nothing"), "", None)],
+                None => vec![message(Lucide::Store, t("store-nothing"), "", None)],
             },
             View::Category { id, name } => {
                 let items = self
@@ -1538,12 +1554,12 @@ pub(crate) fn info(id: &'static str, words: impl Into<SharedString>) -> AnyEleme
 }
 
 /// Asks again for what the view couldn't read.
-fn again(id: &'static str, cx: &mut Context<StorePage>) -> AnyElement {
+fn again(id: &'static str, cx: &mut Context<StorePage>) -> Button {
     controls::button(id)
+        .outline()
         .small()
         .label(t("store-again"))
         .on_click(cx.listener(|this, _, _, cx| this.arrive(cx)))
-        .into_any_element()
 }
 
 /// What a part of the page shows while it loads, then what it loaded.
@@ -1752,8 +1768,8 @@ fn category_icon(name: &str) -> gpui_kit::assets::IconName {
     match name {
         "Action" => I::Swords,
         "Adventure" => I::Map,
-        "RPG" => I::Swords,
-        "Strategy" => I::Puzzle,
+        "RPG" => I::Shield,
+        "Strategy" => I::Castle,
         "Simulation" => I::Gauge,
         "Indie" => I::Sparkles,
         "Racing" => I::Car,
@@ -1782,18 +1798,22 @@ fn price_line(item: &StoreItem) -> AnyElement {
             .gap_1()
             .child(
                 Icon::new(Lucide::CalendarClock)
-                    .size(px(12.))
+                    .size(px(14.))
                     .text_color(theme::text_dim()),
             )
-            .child(dim(item
-                .release
-                .clone()
-                .unwrap_or_else(|| t("store-soon").into())))
+            .child(
+                div().text_sm().text_color(theme::text_soft()).child(
+                    item.release
+                        .clone()
+                        .unwrap_or_else(|| t("store-soon").into()),
+                ),
+            )
             .into_any_element();
     }
     if item.free {
         let free = div()
             .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::accent())
             .child(t("store-free"));
         // whose it is, beside Steam's of the same name
@@ -1914,32 +1934,16 @@ pub(crate) fn discount_badge(percent: u8) -> AnyElement {
 }
 
 /// What's said where games would be: why there are none, and what to do about it.
-fn message(title: &str, text: &str, action: Option<AnyElement>) -> AnyElement {
+fn message(icon: Lucide, title: &str, text: &str, action: Option<Button>) -> AnyElement {
     div()
-        .py_16()
+        .py_12()
         .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_center()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.to_string()),
-        )
-        .when(!text.is_empty(), |d| {
-            d.child(
-                div()
-                    .max_w(px(520.))
-                    .text_sm()
-                    .text_center()
-                    .text_color(theme::text_soft())
-                    .child(text.to_string()),
-            )
-        })
-        .children(action.map(|a| div().pt_1().child(a)))
+        .child(crate::downloads_view::empty(
+            icon,
+            title.to_string(),
+            text.to_string(),
+            action,
+        ))
         .into_any_element()
 }
 

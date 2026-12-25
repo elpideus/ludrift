@@ -1,11 +1,11 @@
 # The Store page: Steam's shop window, each game's page, what it costs in every store.
 store-title = Store
-store-search-hint = Find a game…
+store-search-hint = Find a game
 store-back = Back
 store-unread-home = The shop window couldn't be read
 store-unread = The list couldn't be read
 store-nothing = Nothing here.
-store-featured = FEATURED
+store-featured = Featured
 store-categories = Categories
 # games Ludrift downloads from their makers' own servers
 store-direct = Direct from the makers

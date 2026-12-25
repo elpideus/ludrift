@@ -5,6 +5,7 @@ use crate::controls;
 use crate::data::{self, Game, Group, Layout, Library, Sort};
 use crate::drag;
 use crate::fade;
+use crate::game_menu::{self, Main};
 use crate::i18n::{t, tf};
 use crate::jobs::Job;
 use crate::play::State;
@@ -581,7 +582,7 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
         (None, Some(c)) => Some(whole(Some(c.clone()))),
         (None, None) => None,
     };
-    div()
+    let row = div()
         .id(ElementId::from(("row", id as u64)))
         .w_full()
         .h(px(if theme::is_dense() { 34. } else { 44. }))
@@ -634,7 +635,8 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
         .on_click(cx.listener(move |this, _, window, cx| {
             window.focus(&this.games_focus, cx);
             this.library.update(cx, |l, cx| l.select(id, cx));
-        }))
+        }));
+    game_menu::around(row, id, cx.entity().downgrade())
 }
 
 fn cover(
@@ -656,7 +658,7 @@ fn cover(
         None => cover_placeholder(&name),
     };
     let group = SharedString::from(format!("cover-{id}"));
-    div()
+    let cover = div()
         .id(ElementId::from(("cover", id as u64)))
         .group(group.clone())
         .w(px(width))
@@ -715,7 +717,8 @@ fn cover(
                 }
                 l.select(id, cx);
             });
-        }))
+        }));
+    game_menu::around(cover, id, cx.entity().downgrade())
 }
 
 /// A cover without art: the game's name on a plain tile.
@@ -787,18 +790,9 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     let info = library.info.clone().filter(|i| i.game.id == game.id);
     let store = library.details.get(&game.id).cloned();
     let notice = library.notice.clone();
-    // its next version is downloaded beside it: it can be played
-    let (beside, job): (Option<&Job>, Option<&Job>) = match shell.jobs.read(cx).get(&game.name) {
-        Some(j) if j.beside() => (Some(j), None),
-        job => (None, job),
-    };
+    let (state, beside) = game_menu::doing(&game, library, shell.jobs.read(cx));
     let next = library.nexts.get(&game.id).cloned();
     let early = Early::of(beside, next, &game);
-    let job = job.map(|j| {
-        let far = (j.total > 0).then(|| j.fraction());
-        (j.doing(), far)
-    });
-    let state = library.play.of(game.id, job);
     let failure = crate::play::failure(game.id);
     // what a stopped install left, while nothing is done to the game
     let leftover = library
@@ -877,12 +871,8 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         shell.library.downgrade(),
         cx,
     );
-    let links = links_row(
-        &game,
-        info.as_ref(),
-        store.as_ref().and_then(|d| d.as_ref()),
-        cx,
-    );
+    let details = store.as_ref().and_then(|d| d.as_ref());
+    let links = links_line(links_of(&game, info.as_ref(), details), cx);
     let prices_card = prices_card(prices.as_ref());
     let top_bar = stuck.then(|| bar(cx, false));
     let main_bar = bar(cx, true);
@@ -1187,6 +1177,8 @@ fn play_bar(
         (_, None) => data::playtime(game.playtime_minutes),
     };
     let split_ways = installed && *state == State::Idle && ways.len() > 1;
+    let main_bar = play_focus.is_some();
+    let main = Main::of(state, installed, no_program);
     let play = controls::button("play")
         // where Enter in the games leads
         .when_some(play_focus, |b, f| b.track_focus(f))
@@ -1196,50 +1188,31 @@ fn play_bar(
             _ => b.primary(),
         })
         .large()
-        .map(|b| match state {
-            State::Idle if no_program => b.label(t("pages-choose-program")),
-            State::Idle if installed => b.icon(IconName::Play).label(t("pages-play")),
-            State::Idle => b
-                .icon(Icon::new(Lucide::Download))
-                .label(t("pages-install")),
-            State::Running(..) => b.icon(Icon::new(Lucide::CircleStop)).label(t("pages-stop")),
-            State::Working("installer", _) => b
-                .label(t("pages-continue"))
-                .tooltip(t("pages-continue-hint")),
-            State::Working("paused", _) => b.icon(IconName::Play).label(t("downloads-resume")),
-            State::Working(what, Some(f)) => b
+        .map(|b| match (main, state) {
+            // (these two say it all in words)
+            (Some(m @ (Main::ChooseProgram | Main::Continue)), _) => b.label(m.words()),
+            (Some(m), _) => b.icon(m.icon()).label(m.words()),
+            (None, State::Working(what, Some(f))) => b
                 .label(format!(
                     "{} {}%",
                     crate::jobs::label(what),
                     (f * 100.).floor()
                 ))
                 .loading(true),
-            State::Working(what, None) => b
+            (None, State::Working(what, None)) => b
                 .label(format!("{}…", crate::jobs::label(what)))
                 .loading(true),
-            State::Starting => b.label(t("pages-starting")).loading(true),
-            State::Stopping => b.label(t("pages-stopping")).loading(true),
-            State::Closing => b.label(t("pages-closing")).loading(true),
+            (None, State::Stopping) => b.label(t("pages-stopping")).loading(true),
+            (None, State::Closing) => b.label(t("pages-closing")).loading(true),
+            (None, _) => b.label(t("pages-starting")).loading(true),
         })
-        .on_click(cx.listener({
-            let state = state.clone();
-            move |this, _, window, cx| {
-                if state == State::Idle && no_program {
-                    let now = own.as_ref().and_then(|o| o.program.clone());
-                    return this.program_of((id, name.clone()), now, window, cx);
-                }
-                this.library.update(cx, |l, cx| match state {
-                    State::Working("installer", _) => l.installer_done(id, cx),
-                    State::Working("paused", _) => l.in_line(id, "downloads.resume", cx),
-                    State::Idle if installed => l.launch(id, cx),
-                    State::Idle => l.install(id, cx),
-                    State::Running(..) => {
-                        // Ludrift asks first: unsaved progress goes
-                        l.confirm_stop = Some(id);
-                        cx.notify();
-                    }
-                    _ => {}
-                });
+        .when(main == Some(Main::Continue), |b| {
+            b.tooltip(t("pages-continue-hint"))
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if let Some(main) = main {
+                let program = own.as_ref().and_then(|o| o.program.clone());
+                main.take((id, name.clone()), program, this, window, cx);
             }
         }));
     // the other ways to start it: the same button's other half
@@ -1295,7 +1268,9 @@ fn play_bar(
                     }),
             )
         });
-    div()
+    let bar = div()
+        // (the bar that stays at the top is another one)
+        .id(("play-bar", usize::from(main_bar)))
         .mx_4()
         .mb_4()
         .flex()
@@ -1390,7 +1365,7 @@ fn play_bar(
                     cx.notify();
                 })),
         )
-        .child(more_menu(game, info, library, cx.entity().downgrade()))
+        .child(game_menu::button(id, library, cx.entity().downgrade()))
         .child(
             controls::line("play-bar-played", played)
                 .flex_1()
@@ -1417,7 +1392,8 @@ fn play_bar(
                         .child(n),
                 )
                 .children(fix)
-        }))
+        }));
+    game_menu::around(bar, id, cx.entity().downgrade())
 }
 
 /// A version that can be downloaded before its release, in the Play bar.
@@ -1570,89 +1546,6 @@ fn didnt_start(id: i64, why: String, library: WeakEntity<Library>) -> impl IntoE
                         .ok();
                 }),
         )
-}
-
-/// The quick things about a game; the rest is in its settings.
-fn more_menu(
-    game: &Game,
-    info: Option<&data::GameInfo>,
-    library: WeakEntity<Library>,
-    shell: WeakEntity<Shell>,
-) -> impl IntoElement {
-    let id = game.id;
-    let folder = info.and_then(|i| i.folder()).map(str::to_string);
-    let steam = info.and_then(|i| i.id_on("steam")).map(str::to_string);
-    let can_uninstall = info.is_some_and(data::GameInfo::can_uninstall);
-    let can_remove = info.is_some_and(data::GameInfo::can_remove);
-    // the question is asked over the window: what's deleted, and what stays
-    let ask = move |library: &WeakEntity<Library>, uninstall: bool| {
-        let library = library.clone();
-        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            library
-                .update(cx, |l, cx| {
-                    match uninstall {
-                        true => l.confirm_uninstall = Some(id),
-                        false => l.confirm_remove = Some(id),
-                    }
-                    l.ask_rest(id, cx);
-                    cx.notify();
-                })
-                .ok();
-        }
-    };
-    controls::button("more")
-        .ghost()
-        .icon(IconName::Ellipsis)
-        .tooltip(t("pages-more"))
-        .dropdown_menu(move |mut menu, _, _| {
-            if let Some(dir) = folder.clone() {
-                menu = menu.item(
-                    controls::menu_item(IconName::FolderOpen, t("pages-open-folder"), false)
-                        .on_click(move |_, _, _| open(&dir)),
-                );
-            }
-            if let Some(app) = steam.clone() {
-                let page = format!("https://store.steampowered.com/app/{app}/");
-                menu = menu.item(
-                    controls::menu_item(IconName::ExternalLink, t("pages-steam-store-page"), false)
-                        .on_click(move |_, _, _| open(&page)),
-                );
-            }
-            let report = library.clone();
-            let settings = shell.clone();
-            menu = menu
-                .item(
-                    controls::menu_item(IconName::Copy, t("pages-copy-debug-report"), false)
-                        .on_click(move |_, _, cx| {
-                            report.update(cx, |l, cx| l.copy_report(id, cx)).ok();
-                        }),
-                )
-                .item(
-                    controls::menu_item(IconName::Settings, t("pages-settings"), false).on_click(
-                        move |_, _, cx| {
-                            settings
-                                .update(cx, |s, cx| s.game_settings_at("general", cx))
-                                .ok();
-                        },
-                    ),
-                );
-            if can_uninstall || can_remove {
-                menu = menu.item(PopupMenuItem::separator());
-            }
-            if can_uninstall {
-                menu = menu.item(
-                    controls::menu_item(Icon::new(Lucide::Trash), t("pages-uninstall"), true)
-                        .on_click(ask(&library, true)),
-                );
-            }
-            if can_remove {
-                menu = menu.item(
-                    controls::menu_item(Icon::new(Lucide::CircleMinus), t("pages-remove"), true)
-                        .on_click(ask(&library, false)),
-                );
-            }
-            menu
-        })
 }
 
 /// Opens a folder or a web page with the desktop's default program.
@@ -3573,22 +3466,20 @@ pub(crate) fn folder_link(id: &'static str, folder: &str) -> gpui_kit::Stateful<
         )
 }
 
-/// The game elsewhere: its store page, PCGamingWiki, ProtonDB, its website.
-fn links_row(
+/// The game elsewhere: its store page, PCGamingWiki, ProtonDB, its website. Each: its key (for an
+/// element's id), its words, its address.
+pub(crate) fn links_of(
     game: &Game,
     info: Option<&data::GameInfo>,
     store: Option<&GameDetails>,
-    cx: &mut App,
-) -> Option<gpui_kit::Div> {
+) -> Vec<(SharedString, SharedString, String)> {
     let steam = info
-        .and_then(|i| i.copies.iter().find(|c| c.store == "steam"))
-        .map(|c| c.store_id.clone())
+        .and_then(|i| i.id_on("steam"))
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
-    // (its key, for the element id; its words; its address)
     let mut links: Vec<(SharedString, SharedString, String)> = Vec::new();
     // where it was looked up, when its stores have no page of it
     let pages = store.map(|d| d.pages.as_slice()).unwrap_or_default();
-    match &steam {
+    match steam {
         Some(id) => {
             links.push((
                 "Steam".into(),
@@ -3623,7 +3514,7 @@ fn links_row(
     if let Some(site) = store.and_then(|d| d.website.clone()) {
         links.push(("Website".into(), t("pages-website").into(), site));
     }
-    links_line(links, cx)
+    links
 }
 
 /// Links to a game elsewhere as a row of chips, each with its site's icon: (key, words, address).

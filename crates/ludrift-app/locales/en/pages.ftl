@@ -61,11 +61,8 @@ pages-didnt-start = It didn't start. { $why }
 pages-copy-report = Copy report
 pages-copy-report-hint = What to share when asking for help
 pages-more = More
-pages-open-folder = Open folder
 pages-open-this = Open { $folder }
 pages-ways-to-start = Ways to start…
-pages-steam-store-page = Steam store page
-pages-copy-debug-report = Copy debug report
 pages-settings = Settings…
 pages-uninstall = Uninstall…
 

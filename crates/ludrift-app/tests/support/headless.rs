@@ -142,14 +142,25 @@ fn pretend_voices() -> Vec<ludrift_app::voices::Voice> {
         .to_vec()
 }
 
+/// The colours are process-wide (dark or light): renders take turns.
+pub fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Renders one view of the window. Err: no usable renderer here.
-pub fn render(mut view: View) -> Result<RgbaImage, String> {
+pub fn render(view: View) -> Result<RgbaImage, String> {
+    render_in(&turn(), view)
+}
+
+/// [`render`], in a turn that's kept for more than one picture.
+pub fn render_in(
+    _: &std::sync::MutexGuard<'static, ()>,
+    mut view: View,
+) -> Result<RgbaImage, String> {
     if view.size.0 <= 0. {
         view.size = WINDOW_SIZE;
     }
-    // the colours are process-wide (dark or light): renders take turns
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(

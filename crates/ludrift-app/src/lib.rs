@@ -57,6 +57,7 @@ pub mod game_cards;
 pub mod game_files;
 pub mod game_general;
 pub mod game_info;
+pub mod game_menu;
 pub mod game_page;
 pub mod game_presets;
 pub mod game_program;

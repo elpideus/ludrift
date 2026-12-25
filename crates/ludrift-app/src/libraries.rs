@@ -114,9 +114,8 @@ impl Library {
             move |this: &mut Library, r: Result<Vec<Place>, String>, cx| {
                 let places = r.unwrap_or_default();
                 let copy = this
-                    .info
-                    .as_ref()
-                    .filter(|i| moving && i.game.id == id)
+                    .about(id)
+                    .filter(|_| moving)
                     .and_then(|i| i.copies.iter().find(|c| c.installed));
                 let now = copy.and_then(|c| c.install_dir.as_deref());
                 let offered = choices(&places, now);

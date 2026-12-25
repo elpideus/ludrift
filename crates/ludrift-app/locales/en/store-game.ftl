@@ -42,3 +42,16 @@ store-game-span-half = 6 months
 store-game-span-year = Year
 store-game-span-all = Since release
 store-game-history-none = No prices known for this span.
+
+## Tips
+store-game-show-tip = Its page in your library.
+store-game-get-direct-tip =
+    Adds it to your library.
+    Asks where to install it.
+store-game-lowest-official-tip =
+    Lowest price seen at an official store.
+    The publisher's own, or one it authorizes.
+store-game-lowest-ever-tip = Lowest seen at any shop, key shops too.
+store-game-deck-tip =
+    Valve's rating for the Steam Deck.
+    Not a test of this PC.

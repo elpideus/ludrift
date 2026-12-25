@@ -95,17 +95,22 @@ impl Number {
         })
     }
 
-    /// The number of a record, in words.
-    fn words(self, r: &Record) -> String {
-        let date = |d: Option<i64>| d.map_or_else(|| t("play-times-unknown").into(), data::when);
+    /// The number of a record; none: it wasn't recorded.
+    fn known(self, r: &Record) -> Option<String> {
         match self {
-            Number::Total => span(r.minutes),
+            Number::Total => Some(span(r.minutes)),
             // Steam's games: played, and no start of theirs is known
-            Number::Launches if r.launches == 0 && r.minutes > 0 => t("play-times-unknown").into(),
-            Number::Launches => r.launches.to_string(),
-            Number::First => date(r.first_played),
-            Number::Last => date(r.last_played),
+            Number::Launches if r.launches == 0 && r.minutes > 0 => None,
+            Number::Launches => Some(r.launches.to_string()),
+            Number::First => r.first_played.map(data::when),
+            Number::Last => r.last_played.map(data::when),
         }
+    }
+
+    /// The same, in words.
+    fn words(self, r: &Record) -> String {
+        let unknown = || t("play-times-unknown").into();
+        self.known(r).unwrap_or_else(unknown)
     }
 }
 
@@ -134,7 +139,7 @@ impl Do {
         match self {
             Do::Edit => Icon::new(Lucide::Pencil),
             Do::AsRecorded | Do::PutBack => Icon::new(IconName::Undo2),
-            Do::Remove => Icon::new(IconName::Delete),
+            Do::Remove => Icon::new(Lucide::Trash),
         }
     }
 }
@@ -649,7 +654,10 @@ impl PlayTimes {
                     div()
                         .pr_1()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .map(|d| match n.known(&played.now) {
+                            Some(_) => d.font_weight(FontWeight::SEMIBOLD),
+                            None => d.text_color(theme::text_dim()),
+                        })
                         .child(words.clone()),
                 )
                 .children(buttons),
@@ -761,8 +769,8 @@ impl PlayTimes {
         .into_any_element()
     }
 
-    /// A month over its sessions: how many, and how long.
-    fn month(&self, month: (i32, i32), played: &Played) -> AnyElement {
+    /// A month over its sessions: how many, and how long. `top`: the card begins with it.
+    fn month(&self, month: (i32, i32), top: bool, played: &Played) -> AnyElement {
         let of = self.picked(played).filter(|s| month_of(s) == month);
         let (count, minutes) = totals(of);
         let name = tf(
@@ -781,6 +789,8 @@ impl PlayTimes {
             .border_t_1()
             .border_color(theme::edge())
             .bg(theme::control())
+            // the card's round corners don't cut what's in it
+            .when(top, |d| d.rounded_t_lg())
             .child(
                 div()
                     .flex_1()
@@ -870,6 +880,8 @@ impl PlayTimes {
                     .gap_1()
                     .child(
                         controls::button("play-times-add")
+                            // its own margin in the row's
+                            .ml(px(-8.))
                             .ghost()
                             .small()
                             .icon(IconName::Plus)
@@ -909,7 +921,7 @@ impl PlayTimes {
             let of = month_of(s);
             if month != Some(of) {
                 month = Some(of);
-                rows.push(self.month(of, played));
+                rows.push(self.month(of, chips.is_none() && rows.is_empty(), played));
             }
             rows.push(self.session(n, s, cx));
         }

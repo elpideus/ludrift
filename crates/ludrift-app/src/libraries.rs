@@ -256,7 +256,13 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                         } else {
                             theme::text_dim()
                         })
-                        .child(tf("libraries-free", &[("size", data::size(p.free).into())])),
+                        .child(tf(
+                            match full {
+                                true => "libraries-too-little",
+                                false => "libraries-free",
+                            },
+                            &[("size", data::size(p.free).into())],
+                        )),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.library.update(cx, |l, cx| {

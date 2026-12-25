@@ -12,7 +12,7 @@ pictures-count = { $count ->
        *[other] { $count } pictures
     }
 pictures-none = SteamGridDB has none of this kind for it.
-pictures-no-match = None match.
+pictures-no-match = No pictures match.
 pictures-again = Try again
 pictures-key-where = A key is free: steamgriddb.com → Preferences → API.
 pictures-key-get = Open steamgriddb.com

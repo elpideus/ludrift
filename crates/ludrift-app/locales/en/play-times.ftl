@@ -1,5 +1,5 @@
 # How a game was played, in its settings: the totals and the sessions, and editing them.
-play-times-title = Play time
+play-times-title = Playtime
 # more words a search finds it by
 play-times-find = playtime hours played edit history launched
 play-times-total = Total time

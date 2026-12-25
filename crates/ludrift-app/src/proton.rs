@@ -523,7 +523,6 @@ impl ProtonDb {
                     .child(why)
                     .children(clear.map(|words| {
                         controls::button("proton-clear")
-                            .outline()
                             .small()
                             .label(words)
                             .on_click(cx.listener(|w, _, window, cx| w.clear(window, cx)))

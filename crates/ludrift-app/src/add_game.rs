@@ -693,7 +693,7 @@ impl AddGame {
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .py_8()
+                .py_6()
                 .px_4()
                 .rounded_xl()
                 .border_1()
@@ -733,7 +733,7 @@ impl AddGame {
     fn file_line(&self, file: &Path, words: String) -> AnyElement {
         let path = file.display().to_string();
         menus::context(
-            div().id("add-game-file").child(dim(words)),
+            div().id("add-game-file").child(soft(words)),
             move |menu, _, _| {
                 menu.item(menus::folder_item(path.clone()))
                     .item(menus::copy_item(t("add-game-copy-path"), path.clone()))
@@ -995,7 +995,7 @@ impl AddGame {
                         .child(div().flex_1().min_w_0().child(t("add-game-window-open")))
                         .children(mute)
                         .into_any_element(),
-                    dim(t("add-game-window-open-about")),
+                    soft(t("add-game-window-open-about")),
                     dim(t("add-game-no-window")),
                 ],
                 true,
@@ -1025,7 +1025,7 @@ impl AddGame {
                     .h(px(6.))
                     .w_full()
                     .rounded_full()
-                    .bg(theme::control())
+                    .bg(theme::edge())
                     .child(
                         div()
                             .h_full()
@@ -1091,7 +1091,6 @@ impl AddGame {
                             controls::line("path", shown)
                                 .path()
                                 .text_xs()
-                                .font_family(theme::mono_font())
                                 .text_color(theme::text_dim()),
                         ),
                 )
@@ -1141,7 +1140,6 @@ impl AddGame {
                     }))
                     .child(
                         controls::button("add-game-clear-search")
-                            .outline()
                             .small()
                             .label(t("add-game-clear"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1392,6 +1390,15 @@ fn reading_shape(programs: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// What has to be read before going on.
+fn soft(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(theme::text_soft())
+        .child(text.into())
+        .into_any_element()
+}
+
 fn dim(text: impl Into<SharedString>) -> AnyElement {
     div()
         .text_xs()
@@ -1455,7 +1462,7 @@ fn with_program(programs: &mut Vec<Program>, path: &Path) {
 }
 
 /// Paths without the folders they all share.
-fn short_paths(paths: &[&Path]) -> Vec<String> {
+pub(crate) fn short_paths(paths: &[&Path]) -> Vec<String> {
     let mut shared = paths
         .first()
         .and_then(|p| p.parent())

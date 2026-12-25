@@ -402,7 +402,6 @@ impl Ways {
                 )
                 .child(
                     controls::button("way-choose")
-                        .ghost()
                         .small()
                         .label(t("ways-choose"))
                         .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx))),
@@ -469,6 +468,8 @@ impl Render for Ways {
             Form::Change(_) => None,
             Form::Closed => Some(help::plain(
                 controls::button("way-new")
+                    // its own margin in the row's
+                    .ml(px(-8.))
                     .ghost()
                     .small()
                     .icon(IconName::Plus)

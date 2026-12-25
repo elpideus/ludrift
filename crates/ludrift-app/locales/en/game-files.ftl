@@ -29,6 +29,6 @@ game-files-leave-find = delete
 game-files-uninstall = Uninstall
 game-files-uninstall-detail = Its game folder is deleted. It stays in your library.
 game-files-uninstall-dots = Uninstall…
-game-files-remove = Remove from the library
+game-files-remove = Remove from library
 game-files-remove-detail = It leaves the library with its playtime. Its files stay where they are.
 game-files-remove-dots = Remove…

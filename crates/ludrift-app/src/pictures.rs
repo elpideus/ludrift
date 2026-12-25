@@ -19,6 +19,7 @@ use crate::menus;
 use crate::picture_filters::{Hidden, Kind, Moving, Wanted, language_name, style_name};
 use crate::remote;
 use crate::shell::Shell;
+use crate::sift;
 use crate::theme;
 use crate::video::{Setup, VideoView};
 use gpui_kit::assets::IconName as Lucide;
@@ -1154,7 +1155,7 @@ impl Pictures {
     fn tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
-            .gap_1()
+            .gap_1p5()
             .children(Kind::ALL.map(|kind| {
                 let label = t(match kind {
                     Kind::Cover => "pictures-cover",
@@ -1162,13 +1163,15 @@ impl Pictures {
                     Kind::Logo => "pictures-logo",
                     Kind::Icon => "pictures-icon",
                 });
-                controls::button(SharedString::from(format!("pictures-{}", kind.key())))
-                    .small()
-                    .label(label)
-                    .tooltip(used_for(kind))
-                    .when(self.kind == kind, |b| b.primary())
-                    .when(self.kind != kind, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(kind, cx)))
+                let on = self.kind == kind;
+                let id = SharedString::from(format!("pictures-{}", kind.key()));
+                let tab = sift::choice(id, None, label, None, on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(kind, cx)));
+                // (the one in use says it under it)
+                match on {
+                    true => tab.into_any_element(),
+                    false => help::hover(tab, used_for(kind)).into_any_element(),
+                }
             }))
             .into_any_element()
     }
@@ -1246,7 +1249,6 @@ impl Pictures {
             .gap_1p5()
             .child(
                 controls::button("pictures-file")
-                    .outline()
                     .small()
                     .label(t("pictures-file"))
                     .off(busy)
@@ -1254,7 +1256,6 @@ impl Pictures {
             )
             .child(
                 controls::button("pictures-show-none")
-                    .outline()
                     .small()
                     .label(t("pictures-show-none"))
                     .tooltip(t("pictures-show-none-tip"))
@@ -1265,7 +1266,6 @@ impl Pictures {
             )
             .child(
                 controls::button("pictures-store")
-                    .outline()
                     .small()
                     .label(t("pictures-store"))
                     .tooltip(t("pictures-store-tip"))
@@ -1274,17 +1274,15 @@ impl Pictures {
                         this.act("art.unchoose", this.kind, json!({}), String::new(), cx)
                     })),
             );
-        div()
+        help::card()
             .w_full()
             .min_h(px(92.))
             .px_3()
             .py_2()
-            .flex()
+            .flex_row()
             .flex_wrap()
             .items_center()
             .gap_3()
-            .rounded_xl()
-            .bg(theme::card())
             .child(preview)
             .child(words)
             .child(buttons)
@@ -1901,11 +1899,11 @@ impl Pictures {
 
     /// Why there are no pictures: a key to give, say, with the way to it.
     fn trouble(&self, why: &str, high: f32, cx: &mut Context<Self>) -> AnyElement {
-        let mut lines = vec![dim(why.to_string()).into_any_element()];
+        let why_words = dim(why.to_string()).text_color(theme::text());
+        let mut lines = vec![why_words.into_any_element()];
         let mut buttons = Vec::new();
         let again = || {
             controls::button("pictures-again")
-                .outline()
                 .small()
                 .label(t("pictures-again"))
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
@@ -1966,7 +1964,6 @@ impl Pictures {
                         vec![dim(t("pictures-no-match")).into_any_element()],
                         vec![
                             controls::button("pictures-clear-all")
-                                .outline()
                                 .small()
                                 .label(t("picture-filters-clear"))
                                 .on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
@@ -2028,7 +2025,6 @@ impl Pictures {
                     .child(dim(e))
                     .child(
                         controls::button("pictures-more-again")
-                            .outline()
                             .small()
                             .label(t("pictures-again"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2073,6 +2069,10 @@ impl Pictures {
             }
         };
         let arrow = |id: &'static str, icon: IconName, forward: bool, there: bool| {
+            let tip = match forward {
+                true => "pages-next-key",
+                false => "pages-previous-key",
+            };
             div().w(px(56.)).flex().justify_center().when(there, |d| {
                 d.child(
                     controls::button(id)
@@ -2080,6 +2080,7 @@ impl Pictures {
                         .large()
                         // (white in the light theme too: it's over black)
                         .icon(Icon::new(icon).text_color(white))
+                        .tooltip(t(tip))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.step(forward, cx)
@@ -2156,7 +2157,7 @@ impl Pictures {
                         controls::button("pictures-larger-close")
                             .ghost()
                             .icon(Icon::new(Lucide::X).text_color(white))
-                            .tooltip(t("pages-close"))
+                            .tooltip(t("pages-close-key"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.close_larger(cx)

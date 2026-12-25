@@ -1220,7 +1220,7 @@ impl Shell {
                                     controls::button("confirm-ok")
                                         .map(|b| match ask {
                                             Ask::Start => b.primary(),
-                                            _ => b.danger(),
+                                            _ => controls::danger(b),
                                         })
                                         .label(yes)
                                         .on_click(cx.listener(close(Answer::Yes))),
@@ -1345,18 +1345,13 @@ impl Shell {
         let request = asks.approvals.front()?.request.clone();
         let waiting = asks.approvals.len() - 1;
         let info = &request.action;
-        let lines: Vec<String> = request
-            .input
-            .as_object()
-            .map(|m| {
-                m.iter()
-                    .map(|(k, v)| match v {
-                        serde_json::Value::String(s) => format!("{k}: {s}"),
-                        other => format!("{k}: {other}"),
-                    })
-                    .collect()
+        let lines = request.input.as_object().into_iter().flatten();
+        let lines: Vec<(String, String)> = lines
+            .map(|(k, v)| match v {
+                serde_json::Value::String(s) => (k.clone(), s.clone()),
+                other => (k.clone(), other.to_string()),
             })
-            .unwrap_or_default();
+            .collect();
         Some(
             div()
                 .absolute()
@@ -1391,29 +1386,46 @@ impl Shell {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .font_family(theme::mono_font())
                                         .text_sm()
-                                        .text_color(theme::accent())
-                                        .child(info.name.clone()),
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(info.summary.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .text_color(theme::text_soft())
-                                        .child(info.summary.clone()),
+                                        .font_family(theme::mono_font())
+                                        .text_xs()
+                                        .text_color(theme::text_dim())
+                                        .child(info.name.clone()),
                                 ),
                         )
                         .when(!lines.is_empty(), |d| {
                             d.child(
                                 div()
+                                    .id("ai-input")
+                                    .max_h(px(280.))
+                                    .overflow_y_scroll()
                                     .p_3()
                                     .rounded_lg()
-                                    .bg(theme::control())
+                                    .bg(theme::card())
+                                    .border_1()
+                                    .border_color(theme::edge())
                                     .font_family(theme::mono_font())
                                     .text_xs()
                                     .flex()
                                     .flex_col()
-                                    .children(lines.into_iter().map(|l| div().child(l))),
+                                    .gap_1()
+                                    .children(lines.into_iter().map(|(name, value)| {
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(theme::text_dim())
+                                                    .child(name),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(value))
+                                    })),
                             )
                         })
                         .child(

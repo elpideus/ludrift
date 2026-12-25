@@ -2,7 +2,7 @@
 //! of text that says all of itself when it had to be cut.
 
 use crate::help;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::switch::Switch;
@@ -16,6 +16,12 @@ use gpui_kit::{
 /// the arrow back.
 pub fn button(id: impl Into<ElementId>) -> Button {
     Button::new(id).cursor_pointer()
+}
+
+/// A button that takes something away. Its words are in the window's own red: the kit's is too pale
+/// to read on the light ground.
+pub fn danger(button: Button) -> Button {
+    button.danger().text_color(crate::theme::danger())
 }
 
 /// A switch, with the hand pointer.

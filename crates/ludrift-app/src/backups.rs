@@ -255,7 +255,6 @@ impl Backups {
                 )
                 .child(
                     controls::button(SharedString::from(format!("restore-{}", b.file)))
-                        .ghost()
                         .small()
                         .label(t("backups-restore"))
                         .tooltip(t("backups-restore-hint"))
@@ -350,7 +349,6 @@ impl Backups {
         help::row(
             Label::new("backups-now-label", t("backups-back-up")).detail(t("backups-about")),
             controls::button("backups-now")
-                .ghost()
                 .small()
                 .label(t("backups-now"))
                 .loading(self.busy)
@@ -365,7 +363,6 @@ impl Backups {
                 .detail(t("backups-reset-detail"))
                 .help(t("backups-reset-help")),
             controls::button("backups-reset")
-                .ghost()
                 .small()
                 .label(t("backups-reset-dots"))
                 .off(off)

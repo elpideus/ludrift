@@ -2,6 +2,7 @@
 //! and the likely ones to pick from, or any other file.
 
 use crate::add_game::Program as Likely;
+use crate::add_game::short_paths;
 use crate::controls::{self, Off as _};
 use crate::downloads::{error_note, pick};
 use crate::fade;
@@ -101,7 +102,15 @@ impl Program {
         cx.notify();
     }
 
-    fn row(&self, n: usize, p: &Likely, on: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// `short`: its path without the folders all of them share.
+    fn row(
+        &self,
+        n: usize,
+        p: &Likely,
+        short: String,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let path = p.path.clone();
         let (this, menu_path) = (cx.entity().downgrade(), p.path.clone());
         let row = div()
@@ -126,13 +135,10 @@ impl Program {
                     .gap_0p5()
                     .child(div().text_sm().truncate().child(p.name.clone()))
                     .child(
-                        controls::line(
-                            SharedString::from(format!("game-program-path-{n}")),
-                            shown(&p.path.display().to_string()),
-                        )
-                        .path()
-                        .text_xs()
-                        .text_color(theme::text_dim()),
+                        controls::line(SharedString::from(format!("game-program-path-{n}")), short)
+                            .path()
+                            .text_xs()
+                            .text_color(theme::text_dim()),
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.set(&path, cx)));
@@ -144,16 +150,15 @@ impl Program {
     fn choices(&self, now: Option<&Path>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let likely = self.picking.as_ref()?.clone();
         let rows = likely.map(|list| {
+            let paths: Vec<&Path> = list.iter().map(|p| p.path.as_path()).collect();
+            let rows = list.iter().zip(short_paths(&paths)).enumerate();
             help::rows()
-                .children(
-                    list.iter()
-                        .enumerate()
-                        .map(|(n, p)| self.row(n, p, now == Some(p.path.as_path()), cx)),
-                )
+                .children(rows.map(|(n, (p, short))| {
+                    self.row(n, p, short, now == Some(p.path.as_path()), cx)
+                }))
                 .into_any_element()
         });
         let other = controls::button("game-program-other")
-            .ghost()
             .small()
             .label(t("game-program-other"))
             .off(self.busy)
@@ -184,7 +189,14 @@ impl Program {
                 .when(rows.is_some() || self.error.is_none(), |d| {
                     d.child(fade::swap("game-programs", rows, || game_about::bones(2)))
                 })
-                .child(help::plain(div().flex().gap_1().child(other).child(close)))
+                .child(help::plain(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_between()
+                        .child(other)
+                        .child(close),
+                ))
                 .into_any_element(),
         )
     }
@@ -198,7 +210,6 @@ impl Render for Program {
             None => t("game-program-none").to_string(),
         };
         let change = controls::button("game-program-change")
-            .ghost()
             .small()
             .label(t("game-program-change"))
             .loading(self.busy)

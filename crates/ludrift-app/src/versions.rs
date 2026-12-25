@@ -646,7 +646,6 @@ impl Versions {
 
     fn switch_button(&self, id: String) -> Button {
         controls::button(SharedString::from(id))
-            .outline()
             .small()
             .label(t("versions-switch"))
             .off(self.working.is_some())
@@ -677,7 +676,7 @@ impl Versions {
         });
         let field = field.flatten();
         let mut lines: Vec<(String, gpui_kit::Rgba)> = Vec::new();
-        let mut say = |s: String| lines.push((s, theme::text_dim()));
+        let mut say = |s: String| lines.push((s, theme::text_soft()));
         let mut ready = false;
         let mut keeping = t("versions-keep-detail").to_string();
         match &plan {
@@ -707,7 +706,7 @@ impl Versions {
         let words = div().flex().flex_col().gap_1().children(
             lines
                 .into_iter()
-                .map(|(l, color)| div().text_xs().text_color(color).child(l)),
+                .map(|(l, color)| div().text_sm().text_color(color).child(l)),
         );
         let words = fade::swap(
             SharedString::from(format!("versions-plan-{row}")),
@@ -738,12 +737,15 @@ impl Versions {
                 .p_3()
                 .rounded_md()
                 .bg(theme::control())
+                .border_1()
+                .border_color(theme::edge())
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(
                     div()
                         .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .child(tf("versions-ask", &[("build", title.into())])),
                 )
                 .child(words)
@@ -813,7 +815,6 @@ impl Versions {
             .filter(|_| !self.is_asked("newest"))
             .map(|c| {
                 controls::button("versions-newest")
-                    .outline()
                     .small()
                     .label(t("versions-newest-button"))
                     .off(self.working.is_some())
@@ -899,13 +900,12 @@ impl Versions {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_xs()
-                                .text_color(theme::text_dim())
+                                .text_sm()
+                                .text_color(theme::text_soft())
                                 .child(text),
                         )
                         .child(
                             controls::button("versions-left-delete")
-                                .ghost()
                                 .small()
                                 .label(t("versions-delete"))
                                 .on_click(cx.listener(|this, _, _, cx| this.delete(None, cx))),
@@ -924,7 +924,6 @@ impl Versions {
         };
         let stop = switching.then(|| {
             controls::button("versions-stop")
-                .ghost()
                 .small()
                 .label(t("versions-stop"))
                 .tooltip(t("versions-stop-hint"))
@@ -1066,7 +1065,6 @@ impl Versions {
             Label::new("versions-hidden", t("versions-hidden")).detail(detail),
             div().flex().items_center().gap_2().children(field).child(
                 controls::button("versions-hidden-show")
-                    .outline()
                     .small()
                     .label(t("versions-hidden-show"))
                     .on_click(cx.listener(|this, _, _, cx| open(this, cx))),

@@ -8,13 +8,14 @@ use crate::game_settings::GameSettings;
 use crate::help;
 use crate::i18n::{t, tf};
 use crate::theme;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Window, div,
-    prelude::*, px,
+    Anchor, AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString,
+    Window, div, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -374,8 +375,7 @@ impl GameSettings {
                     }
                 };
                 menu = menu.item(
-                    PopupMenuItem::new(t("game-settings-preset-none"))
-                        .checked(picked.is_none())
+                    controls::menu_choice(t("game-settings-preset-none"), picked.is_none())
                         .on_click(pick(None)),
                 );
                 for p in &presets {
@@ -388,25 +388,29 @@ impl GameSettings {
                         p.name.clone()
                     };
                     menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(picked.as_deref() == Some(p.id.as_str()))
+                        controls::menu_choice(label, picked.as_deref() == Some(p.id.as_str()))
                             .on_click(pick(Some(p.id.clone()))),
                     );
                 }
                 menu = menu.separator();
                 let save = entity.clone();
-                menu = menu.item(PopupMenuItem::new(t("game-settings-preset-save")).on_click(
-                    move |_, window, cx| {
-                        save.update(cx, |p, cx| p.ask_name(None, window, cx)).ok();
-                    },
-                ));
+                menu = menu.item(
+                    controls::menu_item(IconName::Plus, t("game-settings-preset-save"), false)
+                        .on_click(move |_, window, cx| {
+                            save.update(cx, |p, cx| p.ask_name(None, window, cx)).ok();
+                        }),
+                );
                 if let (Some(id), Some(name)) = (&own, &own_name) {
                     let (rename, id_r) = (entity.clone(), id.clone());
                     menu = menu.item(
-                        PopupMenuItem::new(tf(
-                            "game-settings-preset-rename",
-                            &[("preset", name.as_str().into())],
-                        ))
+                        controls::menu_item(
+                            Icon::new(Lucide::Pencil),
+                            tf(
+                                "game-settings-preset-rename",
+                                &[("preset", name.as_str().into())],
+                            ),
+                            false,
+                        )
                         .on_click(move |_, window, cx| {
                             rename
                                 .update(cx, |p, cx| p.ask_name(Some(id_r.clone()), window, cx))
@@ -414,11 +418,15 @@ impl GameSettings {
                         }),
                     );
                     let (delete, id_d) = (entity.clone(), id.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(tf(
-                            "game-settings-preset-delete",
-                            &[("preset", name.as_str().into())],
-                        ))
+                    menu = menu.separator().item(
+                        controls::menu_item(
+                            Icon::new(Lucide::Trash),
+                            tf(
+                                "game-settings-preset-delete",
+                                &[("preset", name.as_str().into())],
+                            ),
+                            true,
+                        )
                         .on_click(move |_, _, cx| {
                             delete
                                 .update(cx, |p, cx| {
@@ -439,17 +447,26 @@ impl GameSettings {
                 .ghost()
                 .small()
                 .label(t("game-settings-share"))
+                .dropdown_caret(true)
                 .tooltip(t("game-settings-share-tip"))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (how, words) in [
-                        (Share::Copy, "game-settings-share-copy"),
-                        (Share::Save, "game-settings-share-save"),
-                        (Share::Submit, "game-settings-share-submit"),
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                    for (how, icon, words) in [
+                        (Share::Copy, Lucide::Copy, "game-settings-share-copy"),
+                        (Share::Save, Lucide::FileDown, "game-settings-share-save"),
+                        (
+                            Share::Submit,
+                            Lucide::ExternalLink,
+                            "game-settings-share-submit",
+                        ),
                     ] {
                         let entity = entity.clone();
-                        menu = menu.item(PopupMenuItem::new(t(words)).on_click(move |_, _, cx| {
-                            entity.update(cx, |p, cx| p.share(how, cx)).ok();
-                        }));
+                        menu = menu.item(
+                            controls::menu_item(Icon::new(icon), t(words), false).on_click(
+                                move |_, _, cx| {
+                                    entity.update(cx, |p, cx| p.share(how, cx)).ok();
+                                },
+                            ),
+                        );
                     }
                     menu
                 })
@@ -487,13 +504,9 @@ impl GameSettings {
                 .filter(|l| !l.is_empty())
                 .collect();
             return Some(
-                div()
+                help::card()
                     .mb_2()
                     .p_3()
-                    .rounded_lg()
-                    .bg(theme::card())
-                    .flex()
-                    .flex_col()
                     .gap_1()
                     .child(
                         div()
@@ -551,19 +564,20 @@ impl GameSettings {
     fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ask = self.asking.as_ref()?;
         let cancel = controls::button("game-settings-preset-cancel")
-            .ghost()
-            .small()
             .label(t("game-settings-preset-cancel"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.asking = None;
                 cx.notify();
             }));
-        let row = div().flex().items_center().gap_2();
-        let row = match ask {
-            PresetAsk::Name { input, rename } => row
+        Some(match ask {
+            PresetAsk::Name { input, rename } => div()
+                .flex()
+                .items_center()
+                .gap_2()
                 // room for the ring around the box: what scrolls cuts it off
                 .pl(px(3.))
                 .child(div().flex_1().child(Input::new(input).small()))
+                .child(cancel.ghost().small())
                 .child(
                     controls::button("game-settings-preset-name-save")
                         .primary()
@@ -575,29 +589,29 @@ impl GameSettings {
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.name_given(cx))),
                 )
-                .child(cancel),
+                .into_any_element(),
             PresetAsk::Delete(id) => {
                 let id = id.clone();
-                row.child(div().flex_1().min_w_0().text_sm().child(tf(
-                    "game-settings-preset-delete-ask",
-                    &[
-                        ("preset", self.preset_name(&id).into()),
-                        ("game", self.name.as_str().into()),
-                    ],
-                )))
-                .child(
+                let ask = help::question(
+                    tf(
+                        "game-settings-preset-delete-ask",
+                        &[
+                            ("preset", self.preset_name(&id).into()),
+                            ("game", self.name.as_str().into()),
+                        ],
+                    ),
+                    cancel,
                     controls::button("game-settings-preset-delete-yes")
-                        .danger()
-                        .small()
                         .label(t("game-settings-preset-delete-button"))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.delete_preset(id.clone(), cx)),
                         ),
-                )
-                .child(cancel)
+                );
+                help::card()
+                    .child(help::rows().child(ask))
+                    .into_any_element()
             }
-        };
-        Some(row.into_any_element())
+        })
     }
 
     /// What's over the settings themselves: the preset and Share, what they did, a profile update, the
@@ -619,8 +633,8 @@ impl GameSettings {
         if let Some(build) = &self.fetching {
             top.push(
                 div()
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .child(tf(
                         "game-settings-build-getting",
                         &[("build", self.build_words(build).into())],
@@ -673,13 +687,9 @@ impl GameSettings {
                 .collect();
             if !lines.is_empty() {
                 top.push(
-                    div()
+                    help::card()
                         .px_3()
                         .py_2()
-                        .rounded_lg()
-                        .bg(theme::card())
-                        .flex()
-                        .flex_col()
                         .gap_1()
                         .text_sm()
                         .text_color(theme::text_soft())

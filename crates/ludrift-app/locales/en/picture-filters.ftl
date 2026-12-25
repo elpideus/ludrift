@@ -40,4 +40,4 @@ picture-filters-flashing = Flashing
 picture-filters-flashing-detail = Can set off a seizure
 picture-filters-best = Best rated
 picture-filters-newest = Newest
-picture-filters-clear = Clear
+picture-filters-clear = Clear filters

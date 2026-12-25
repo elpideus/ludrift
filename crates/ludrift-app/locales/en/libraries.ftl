@@ -9,4 +9,5 @@ libraries-move-text = { $size }. To another drive it takes a while; you can stop
 libraries-which = Which library?
 libraries-voices = Which voices?
 libraries-free = { $size } free
+libraries-too-little = Too little: { $size } free
 libraries-cancel = Cancel

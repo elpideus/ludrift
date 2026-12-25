@@ -1,7 +1,14 @@
 # Settings: Sync (your library on your other computers) and Pictures (SteamGridDB).
 more-settings-sync-title = Sync
-more-settings-sync-about = Statuses, notes, collections, playtime and games' settings, with your other computers: through a folder a sync program keeps the same on each (Syncthing, Nextcloud…).
-more-settings-sync-folder = Folder
+more-settings-sync-about =
+    Shares your library with your other computers: statuses, notes, ratings, favourites, collections, playtime and games' settings.
+    Pick a folder a sync program keeps the same on each (Syncthing, Nextcloud…). Syncs every five minutes while Ludrift runs.
+    Game files and saves aren't copied.
+more-settings-sync-folder = Sync folder
+more-settings-sync-advice = Choose a folder that another computer has too. Without one, nothing is shared.
+more-settings-sync-missing = That folder isn't there now: nothing syncs until it is.
+more-settings-sync-stop-tip = The folder and what's in it stay
+more-settings-sync-stop-item = Stop syncing
 more-settings-sync-off = Off.
 more-settings-choose = Choose…
 more-settings-sync-prompt = Sync through this folder
@@ -37,6 +44,13 @@ more-settings-fetch-now = Fetch them now
 more-settings-fetched = Fetched.
 more-settings-profiles-title = Game profiles
 more-settings-profiles = Community profiles
+more-settings-profiles-about =
+    Suggestions for a game's settings, each with its reason, from people who play it.
+    Downloaded from GitHub and signed; looked for a minute after Ludrift starts, then every 12 hours.
+    They never change your values.
+more-settings-profiles-title-help =
+    What people found works for each game.
+    A profile suggests settings and says why; it never sets your values.
 more-settings-profiles-count = { $count ->
     [one] One profile. Downloaded { $ago }.
    *[other] { $count } profiles. Downloaded { $ago }.
@@ -46,9 +60,14 @@ more-settings-profiles-update = Update now
 more-settings-profiles-current = Up to date.
 more-settings-profiles-got = { $new } new, { $updates } updated.
 more-settings-profiles-auto = Take updates automatically
-more-settings-profiles-auto-what = They change suggestions, never your values.
+more-settings-profiles-auto-what =
+    Takes changed profiles as they come instead of waiting for you.
+    They change suggestions and their reasons, never your values.
+    Each can be undone for a week, in the game's settings.
 more-settings-profiles-just = just now
 more-settings-profiles-waiting = Updates wait for you: { $names }. Each game's settings shows what changes.
 more-settings-profiles-share = Share yours
-more-settings-profiles-share-how = From a game's settings: Share.
+more-settings-profiles-share-how =
+    Send what works for a game to everyone.
+    In the game's settings, Share writes its profile and opens the page to submit it.
 more-settings-profiles-open = Open the repository

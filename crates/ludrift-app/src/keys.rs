@@ -4,8 +4,8 @@
 //! - In the games (Tab reaches them, a click on one too): the arrows, Home and End choose a game,
 //!   Enter goes to its Play button.
 //! - Escape closes what's on top: the palette, a dialog, a question to confirm, a panel.
-//! - Ctrl+F the search (the Store's own when it's shown); Ctrl+1, 2, 3 the Library, Store and Clips pages; Ctrl+, Settings; Ctrl+J
-//!   Downloads; Ctrl+K the palette; F5 reads the library again.
+//! - Ctrl+F the search (the Store's own when it's shown); Ctrl+1 and 2 the Library and Store
+//!   pages; Ctrl+, Settings; Ctrl+J Downloads; Ctrl+K the palette; F5 asks the stores for new games.
 
 use gpui_kit::KeyBinding;
 
@@ -17,7 +17,6 @@ gpui_kit::actions!(
         FindGame,
         ShowLibrary,
         ShowStore,
-        ShowClips,
         ShowSettings,
         ShowDownloads,
         CloseTop,
@@ -47,7 +46,6 @@ pub fn bind(cx: &mut gpui_kit::App) {
         KeyBinding::new("ctrl-f", FindGame, shell),
         KeyBinding::new("ctrl-1", ShowLibrary, shell),
         KeyBinding::new("ctrl-2", ShowStore, shell),
-        KeyBinding::new("ctrl-3", ShowClips, shell),
         KeyBinding::new("ctrl-,", ShowSettings, shell),
         KeyBinding::new("ctrl-j", ShowDownloads, shell),
         KeyBinding::new("escape", CloseTop, shell),

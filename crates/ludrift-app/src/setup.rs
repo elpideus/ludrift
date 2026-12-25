@@ -13,7 +13,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, DismissEvent, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement, Render, SharedString, Window, div, prelude::*, px,
+    ParentElement, Render, SharedString, Window, div, prelude::*, px, relative,
 };
 use ludrift_core::Engine;
 use serde::Deserialize;
@@ -306,7 +306,7 @@ impl Setup {
                             .text_color(if m.moved {
                                 theme::accent()
                             } else {
-                                theme::text()
+                                theme::warning()
                             }),
                         )
                         .child(
@@ -321,8 +321,8 @@ impl Setup {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme::text_dim())
+                                        .text_sm()
+                                        .text_color(theme::text_soft())
                                         .child(m.note.clone()),
                                 ),
                         )
@@ -368,17 +368,16 @@ impl Setup {
         let busy = self.busy == Some("move");
         out.push(heading(t("setup-other-launchers")).into_any_element());
         out.push(
-            div()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(tf("setup-move-intro", &[("count", n.into())]))
+            what(tf("setup-move-intro", &[("count", n.into())]))
+                .child(t("setup-move-skip"))
                 .into_any_element(),
         );
-        out.push(div().text_sm().child(names.join(", ")).into_any_element());
         out.push(
             div()
                 .flex()
-                .justify_end()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().text_sm().child(names.join(", ")))
                 .child(
                     controls::button("setup-move-in")
                         .small()
@@ -432,8 +431,8 @@ impl Setup {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
-                            .text_color(theme::text_dim())
+                            .text_sm()
+                            .text_color(theme::text_soft())
                             .child(state.to_string()),
                     )
                     .children(controls),
@@ -441,8 +440,8 @@ impl Setup {
             .children(self.notes.get(which).map(|n| {
                 div()
                     .pl(px(108.))
-                    .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_sm()
+                    .text_color(theme::text_soft())
                     .child(n.clone())
             }))
             .into_any_element()
@@ -484,11 +483,13 @@ impl Setup {
                 ),
                 (true, Some(_)) => (t("setup-signed-in"), None),
             };
+        let installs = !self.steam.installed;
         let controls = button
             .map(|(label, action, done)| {
                 controls::button("setup-steam")
                     .small()
                     .label(if busy { t("setup-working") } else { label })
+                    .when(installs, |b| b.tooltip(t("setup-steam-install-tip")))
                     .off(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act("steam", action, Value::Null, done, cx)
@@ -638,31 +639,43 @@ fn launcher_shape(name: &'static str, paste: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The system check while it runs: its five lines.
+/// The system checks: two to a row, one with something to fix across the whole of it.
+fn checks() -> gpui_kit::Div {
+    div().flex().flex_wrap().gap_x_4().gap_y_1()
+}
+
+/// The system check while it runs: its five places.
 fn checks_shape() -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
+    checks()
         .children((0..5).map(|_| {
             div()
+                .w(relative(0.47))
                 .flex()
                 .items_center()
                 .gap_2()
                 .h(px(22.5))
                 .child(fade::bone().size(px(14.)).flex_none().rounded_full())
-                .child(fade::bone().w(px(180.)).h(px(11.)).rounded_sm())
+                .child(fade::bone().w(px(150.)).h(px(11.)).rounded_sm())
         }))
         .into_any_element()
 }
 
 fn heading(text: &'static str) -> gpui_kit::Div {
+    div().pt_2().font_weight(FontWeight::SEMIBOLD).child(text)
+}
+
+/// What a step is for and what comes of it, under its heading; a message's lines are paragraphs.
+fn what(text: impl Into<SharedString>) -> gpui_kit::Div {
     div()
-        .pt_2()
+        .flex()
+        .flex_col()
         .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::accent())
-        .child(text)
+        .text_color(theme::text_soft())
+        .children(
+            text.into()
+                .lines()
+                .map(|line| div().child(line.to_string())),
+        )
 }
 
 impl Render for Setup {
@@ -694,6 +707,10 @@ impl Render for Setup {
                         .flex()
                         .gap_2()
                         .items_start()
+                        .map(|d| match c.ok {
+                            true => d.w(relative(0.47)),
+                            false => d.w_full(),
+                        })
                         .child(
                             Icon::new(if c.ok {
                                 IconName::CircleCheck
@@ -704,7 +721,7 @@ impl Render for Setup {
                             .text_color(if c.ok {
                                 theme::accent()
                             } else {
-                                theme::text()
+                                theme::warning()
                             }),
                         )
                         .child(
@@ -714,20 +731,13 @@ impl Render for Setup {
                                 .flex_col()
                                 .child(div().text_sm().child(c.check.clone()))
                                 .children(c.fix.clone().map(|f| {
-                                    div().text_xs().text_color(theme::text_dim()).child(f)
+                                    div().text_sm().text_color(theme::text_soft()).child(f)
                                 })),
                         )
                 })
                 .collect()
         });
-        let checks = check_rows.map(|rows| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(rows)
-                .into_any_element()
-        });
+        let checked = check_rows.map(|rows| checks().children(rows).into_any_element());
 
         div()
             .absolute()
@@ -739,67 +749,86 @@ impl Render for Setup {
             .occlude()
             .child(
                 div()
-                    .id("setup-card")
                     .w(px(580.))
-                    // taller than the window: it scrolls
                     .max_h(window.viewport_size().height - px(32.))
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .p_5()
                     .rounded_2xl()
                     .bg(theme::flyout())
                     .border_1()
                     .border_color(theme::edge())
                     .shadow_lg()
                     .child(
+                        // the steps scroll when the window is too low; Done stays in reach
                         div()
+                            .id("setup-card")
+                            .min_h_0()
+                            .overflow_y_scroll()
                             .flex()
-                            .items_center()
-                            .gap_3()
+                            .flex_col()
+                            .gap_1p5()
+                            .p_5()
                             .child(
-                                gpui_kit::svg()
-                                    .path(crate::assets::SYMBOL)
-                                    .size(px(28.))
-                                    .text_color(theme::accent()),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        gpui_kit::svg()
+                                            .path(crate::assets::SYMBOL)
+                                            .size(px(28.))
+                                            .text_color(theme::accent()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(t("setup-title")),
+                                    ),
+                            )
+                            .child(heading(t("setup-main-folder")))
+                            .child(what(t("setup-main-folder-what")))
+                            .child(Input::new(&self.folder))
+                            .child(heading(t("setup-launchers")))
+                            .child(what(t("setup-launchers-what")))
+                            .child(steam)
+                            .child(epic)
+                            .child(gog)
+                            .children(move_in)
+                            .child(heading(t("setup-system-check")))
+                            .child(what(t("setup-system-check-what")))
+                            .child(fade::swap("setup-checks", checked, checks_shape)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .px_5()
+                            .py_3()
+                            .border_t_1()
+                            .border_color(theme::edge())
+                            .children(
+                                self.error
+                                    .clone()
+                                    .map(|e| div().text_sm().text_color(theme::danger()).child(e)),
                             )
                             .child(
                                 div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(t("setup-title")),
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(what(t("setup-later")).flex_1().min_w_0())
+                                    .child(
+                                        controls::button("setup-done")
+                                            .primary()
+                                            .label(t("setup-done"))
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.finish(cx)),
+                                            ),
+                                    ),
                             ),
-                    )
-                    .child(heading(t("setup-main-folder")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(t("setup-main-folder-what")),
-                    )
-                    .child(Input::new(&self.folder))
-                    .child(heading(t("setup-launchers")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(t("setup-launchers-what")),
-                    )
-                    .child(steam)
-                    .child(epic)
-                    .child(gog)
-                    .children(move_in)
-                    .child(heading(t("setup-system-check")))
-                    .child(fade::swap("setup-checks", checks, checks_shape))
-                    .children(self.error.clone().map(|e| div().text_sm().child(e)))
-                    .child(
-                        div().pt_3().flex().justify_end().child(
-                            controls::button("setup-done")
-                                .primary()
-                                .label(t("setup-done"))
-                                .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
-                        ),
                     ),
             )
     }

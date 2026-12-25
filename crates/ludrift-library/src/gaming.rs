@@ -125,13 +125,17 @@ pub struct Shown {
     pub has_quiet: bool,
     /// GameMode is installed.
     pub has_gamemode: bool,
+    /// Running on battery, where the performance profile isn't used.
+    pub on_battery: bool,
 }
 
 pub fn show() -> Shown {
     let session = connect(false);
+    let system = connect(true);
     Shown {
         chosen: Prefs::load().while_playing,
-        has_performance: connect(true).is_some_and(|s| power(&s).is_some()),
+        has_performance: system.as_ref().is_some_and(|s| power(s).is_some()),
+        on_battery: system.as_ref().is_some_and(on_battery),
         has_quiet: session.as_ref().is_some_and(can_quiet),
         has_gamemode: session.as_ref().is_some_and(has_gamemode),
     }

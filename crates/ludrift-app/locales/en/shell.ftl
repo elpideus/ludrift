@@ -8,6 +8,36 @@ shell-alerts = Alerts
 shell-downloads = Downloads
 shell-settings = Settings
 shell-big-picture = Big Picture
+# The rail's tips: its name and key, then what it holds (or why it's dimmed).
+shell-tip-library =
+    Library (Ctrl+1)
+    Your games.
+shell-tip-store =
+    Store (Ctrl+2)
+    Get games from the stores.
+shell-tip-stats =
+    Stats
+    Playtime charts and achievements. Not built yet.
+shell-tip-clips =
+    Clips
+    Not built yet.
+shell-tip-alerts =
+    Alerts
+    What Ludrift told you.
+shell-tip-downloads =
+    Downloads (Ctrl+J)
+    Installs, updates and links.
+shell-tip-settings =
+    Settings (Ctrl+,)
+    Ludrift's own. Each game has settings of its own.
+shell-menu-open = Open
+shell-menu-close = Close
+shell-menu-pause-all = Pause all
+shell-menu-resume-all = Resume all
+shell-menu-go-to = Go to
+shell-tip-big-picture =
+    Big Picture
+    Not built yet.
 shell-status-not-played = Not played
 shell-status-plan-to-play = Plan to play
 shell-status-playing = Playing
@@ -18,9 +48,13 @@ shell-status-abandoned = Abandoned
 shell-search-games = Search
 shell-link-not-here = Not in your library
 shell-link-not-here-text = The link is for a game you don't have here.
-shell-palette-placeholder = Command or game
+shell-palette-placeholder = Command, page, setting or game
 shell-palette-commands = Commands
+shell-palette-places = Go to
 shell-palette-games = Games
+shell-palette-settings = Settings
+shell-palette-nothing = Nothing matches “{ $query }”.
+shell-palette-nothing-hint = Games you don't own are in the Store.
 shell-this-game = this game
 shell-stop-title = Stop { $game }?
 shell-stop-text = Progress you haven't saved is lost.

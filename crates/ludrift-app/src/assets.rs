@@ -98,6 +98,8 @@ gpui_kit::assets::icon_assets!(
         EyeOff,
         RotateCcw,
         Move,
+        LogIn,
+        LogOut,
     ]
 );
 

@@ -9,10 +9,12 @@
 use crate::controls;
 use crate::i18n::t;
 use crate::looks::Looks;
+use crate::menus;
 use crate::shell::{Panel, Shell};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, CursorStyle, DragMoveEvent, FontWeight,
@@ -20,6 +22,7 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// Around the rail and the page, and between them.
 const GAP: f32 = 8.;
@@ -551,6 +554,8 @@ impl Bar {
     ) -> AnyElement {
         let (panel, popped) = (self.panel, self.popped);
         let big = place(panel, cx).maximized;
+        let pop: Press = Rc::new(pop);
+        let close: Press = Rc::new(close);
         let name = div()
             .id(SharedString::from(format!("title-{}", key(panel))))
             .flex_1()
@@ -595,6 +600,17 @@ impl Bar {
                         cx.new(|_| NoPreview)
                     })
             });
+        let name = match popped {
+            // a window of its own has the desktop's title bar to work it with
+            true => name.into_any_element(),
+            false => {
+                let (pop, close) = (pop.clone(), close.clone());
+                menus::context(name, move |menu, _, cx| {
+                    bar_menu(menu, panel, &pop, &close, cx)
+                })
+                .into_any_element()
+            }
+        };
         let button = |id: &str, icon: Icon, tip: &'static str| {
             controls::button(SharedString::from(format!("{id}-{}", key(panel))))
                 .ghost()
@@ -621,7 +637,7 @@ impl Bar {
                         Icon::new(Lucide::ExternalLink),
                         t("prefs-panel-pop-out"),
                     )
-                    .on_click(pop),
+                    .on_click(move |e, window, cx| pop(e, window, cx)),
                 )
                 .child(
                     match big {
@@ -638,15 +654,63 @@ impl Bar {
                 )
             })
             .child(
-                button("close", Icon::new(IconName::Close), t("panels-close")).on_click(
-                    move |e, window, cx| match popped {
-                        true => window.remove_window(),
-                        false => close(e, window, cx),
-                    },
-                ),
+                button(
+                    "close",
+                    Icon::new(IconName::Close),
+                    // Esc closes what floats over the page
+                    t(match popped {
+                        true => "panels-close",
+                        false => "float-close",
+                    }),
+                )
+                .on_click(move |e, window, cx| match popped {
+                    true => window.remove_window(),
+                    false => close(e, window, cx),
+                }),
             )
             .into_any_element()
     }
+}
+
+/// What a button of the bar does.
+type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The title's right-click menu: the bar's buttons, and back to where the window first was.
+fn bar_menu(menu: PopupMenu, panel: Panel, pop: &Press, close: &Press, cx: &App) -> PopupMenu {
+    let now = place(panel, cx);
+    let (pop, close) = (pop.clone(), close.clone());
+    let (size_icon, size_words) = match now.maximized {
+        true => (Lucide::Minimize2, "float-restore"),
+        false => (Lucide::Maximize2, "float-maximize"),
+    };
+    let menu = menu
+        .item(
+            controls::menu_item(
+                Icon::new(Lucide::ExternalLink),
+                t("prefs-panel-pop-out"),
+                false,
+            )
+            .on_click(move |e, window, cx| pop(e, window, cx)),
+        )
+        .item(
+            controls::menu_item(Icon::new(size_icon), t(size_words), false)
+                .on_click(move |_, _, cx| toggle_maximized(panel, cx)),
+        );
+    let menu = match now == Place::default() {
+        true => menu,
+        false => menu.item(
+            controls::menu_item(Icon::new(Lucide::RotateCcw), t("float-reset"), false).on_click(
+                move |_, _, cx| {
+                    put(panel, Place::default(), cx);
+                    cx.refresh_windows();
+                },
+            ),
+        ),
+    };
+    menu.item(PopupMenuItem::separator()).item(
+        controls::menu_item(Icon::new(IconName::Close), t("panels-close"), false)
+            .on_click(move |e, window, cx| close(e, window, cx)),
+    )
 }
 
 /// What a window holds: its bar, then `body` under it, in the panel's colours and font. Over the page

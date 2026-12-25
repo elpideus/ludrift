@@ -21,7 +21,7 @@ more-settings-elsewhere-left = { $count ->
     [one] One game left to look at.
    *[other] { $count } games left to look at.
 }
-more-settings-elsewhere-key = With a SteamGridDB key, which is free, more are found.
+more-settings-elsewhere-key = A SteamGridDB key, which is free, finds more.
 more-settings-key = SteamGridDB key
 more-settings-key-where = Yours, from steamgriddb.com → Preferences → API. Only you can read the file it's kept in.
 more-settings-key-hint = The key

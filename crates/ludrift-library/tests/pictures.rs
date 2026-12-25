@@ -134,6 +134,8 @@ fn a_games_pictures_through_the_actions() {
         (&shown()["from"], &shown()["spare"]),
         (&json!("steam"), &json!(true))
     );
+    // (by its address, not the copy of it in the cache)
+    assert_eq!(shown()["picture"], LOGO);
     // what the store has isn't looked for
     assert_eq!(info()["art"]["cover"], "/cover.jpg");
 

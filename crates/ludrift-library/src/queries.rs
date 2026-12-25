@@ -268,10 +268,7 @@ fn picture(
         let p = art.clone().filter(|p| !p.is_empty())?;
         Some((e.copy.store.clone(), p))
     });
-    let mut shown = crate::griddb::pick(kind, stores, mine.and_then(|m| m.get(kind)), rules);
-    // web art becomes its local copy once it was fetched (art.fetch)
-    shown.picture = crate::art::local(shown.picture);
-    shown
+    crate::griddb::pick(kind, stores, mine.and_then(|m| m.get(kind)), rules)
 }
 
 /// The art to show for a game, and the kinds that were said to show none.
@@ -287,7 +284,8 @@ fn best_art(
         if shown.from == "none" {
             cleared.push(kind.to_string());
         }
-        shown.picture
+        // web art becomes its local copy once it was fetched (art.fetch)
+        crate::art::local(shown.picture)
     };
     let art = Art {
         cover: of("cover"),
@@ -298,7 +296,8 @@ fn best_art(
     (art, cleared)
 }
 
-/// Where each of a game's pictures comes from now, kind by kind.
+/// Where each of a game's pictures comes from now, kind by kind (web ones by their address, which
+/// is how SteamGridDB's lists know them).
 pub fn shown(conn: &Connection, id: i64) -> Result<BTreeMap<&'static str, Shown>> {
     let row = rows(conn).map_err(sql)?.into_iter().find(|r| r.id == id);
     let row = row.ok_or_else(|| format!("no game #{id}"))?;

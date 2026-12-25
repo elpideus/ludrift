@@ -121,6 +121,11 @@ impl Now {
                 let file = file.to_string_lossy().into_owned();
                 tf("pictures-now-file", &[("file", file.into())])
             }
+            ("hand", Some(p))
+                if remote::host(p).is_some_and(|h| h.ends_with("steamgriddb.com")) =>
+            {
+                t("pictures-now-picked-griddb").into()
+            }
             ("hand", _) => t("pictures-now-picked").into(),
             (_, None) => t("pictures-now-none").into(),
             ("steam", _) => t("pictures-now-spare-steam").into(),
@@ -1154,6 +1159,10 @@ impl Pictures {
         let inner = matches!(self.kind, Kind::Logo | Kind::Icon);
         let now = self.now();
         let picture = now.and_then(|n| n.picture.clone());
+        let file = picture
+            .as_ref()
+            .and_then(|p| remote::picture(p, cx))
+            .map(|p| p.path);
         let preview = div()
             .relative()
             .flex_none()
@@ -1170,7 +1179,7 @@ impl Pictures {
                         .text_color(theme::text_dim()),
                 )
             })
-            .when_some(picture, |d, p| {
+            .when_some(file, |d, p| {
                 let id = SharedString::from(format!("pictures-now-{}", self.kind.key()));
                 let shown = fade::picture(id, Some(p)).rounded_md();
                 d.when(inner, |d| d.p_1p5()).child(match inner {
@@ -2403,7 +2412,12 @@ mod tests {
         );
         assert_eq!(
             line(json!({ "from": "hand", "picture": "https://x/a.png" })),
-            "Picked here"
+            "Picked by you"
+        );
+        let picked = "https://cdn2.steamgriddb.com/grid/a.png";
+        assert_eq!(
+            line(json!({ "from": "hand", "picture": picked })),
+            "Picked by you, from SteamGridDB"
         );
         assert_eq!(
             line(json!({ "from": "store", "store": "epic", "picture": "/c.jpg" })),

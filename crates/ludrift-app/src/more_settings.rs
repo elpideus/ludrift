@@ -451,12 +451,14 @@ impl Render for PictureSettings {
                 }),
         );
         let left = match art.left {
+            _ if !art.elsewhere => String::new(),
+            0 if !art.steamgriddb_key => t("more-settings-elsewhere-key").into(),
             0 => String::new(),
             n => tf("more-settings-elsewhere-left", &[("count", n.into())]),
         };
         let elsewhere_row = setting(
             t("more-settings-elsewhere"),
-            if art.elsewhere { &left } else { "" },
+            &left,
             t("more-settings-elsewhere-help"),
             controls::switch("art-elsewhere")
                 .checked(art.elsewhere)
@@ -467,7 +469,6 @@ impl Render for PictureSettings {
                     this.act("art.elsewhere", json!({ "on": on }), cx)
                 })),
         );
-        let wants_key = art.elsewhere && !art.steamgriddb_key;
         let trouble = art.trouble.clone().filter(|_| art.elsewhere);
         let key_row = if art.steamgriddb_key {
             setting(
@@ -525,9 +526,6 @@ impl Render for PictureSettings {
         let rows = list
             .child(place_row)
             .child(elsewhere_row)
-            .children(
-                wants_key.then(|| help::note(t("more-settings-elsewhere-key"), theme::text_dim())),
-            )
             .children(trouble.map(|e| help::note(e, theme::warning())))
             .child(key_row)
             .child(crate::help::note(

@@ -15,7 +15,7 @@ use crate::shell::Shell;
 use crate::theme;
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, IntoElement, Rgba, Role, WeakEntity, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use ludrift_core::LogoSpot;
 use ludrift_core::prefs::LogoPlace;
@@ -184,6 +184,7 @@ pub(crate) fn draw(
     let words = div()
         .text_3xl()
         .font_weight(FontWeight::BOLD)
+        .line_height(relative(1.25))
         .line_clamp(2)
         .when(seat.at != At::BottomLeft, |d| d.text_center())
         .child(hero.name.to_string());

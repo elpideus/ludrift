@@ -47,6 +47,19 @@ pub enum Updates {
     Off,
 }
 
+/// Where a game's logo sits on its page's wide art.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogoPlace {
+    /// Where its maker put it (Steam tells); at the bottom left when it isn't known.
+    #[default]
+    Maker,
+    BottomLeft,
+    Center,
+}
+
 /// The preferences file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -77,6 +90,13 @@ pub struct Prefs {
     /// The kinds of pictures (cover, hero, logo, icon) that come from SteamGridDB first, with your
     /// key; the stores' after it.
     pub art_from_steamgriddb: Vec<String>,
+    /// A picture a game's store doesn't have isn't looked for anywhere else.
+    pub art_only_from_stores: bool,
+    /// Where the logos sit on the games' pages, for those that don't say (`games.logo_place`).
+    pub logo_place: LogoPlace,
+    /// The Proton and Wine sources whose newest build Ludrift brings by itself, the older ones going
+    /// when nothing is set to them (`runtimes sources` lists their ids).
+    pub runtimes_kept_new: Vec<String>,
     /// How Ludrift keeps itself up to date.
     pub updates: Updates,
 }
@@ -229,6 +249,9 @@ mod tests {
             },
             sync_folder: Some("/home/you/Sync".into()),
             art_from_steamgriddb: vec!["cover".into()],
+            art_only_from_stores: true,
+            logo_place: LogoPlace::Center,
+            runtimes_kept_new: vec!["ge-proton".into()],
             updates: Updates::Notify,
         };
         p.save_to(&file).unwrap();

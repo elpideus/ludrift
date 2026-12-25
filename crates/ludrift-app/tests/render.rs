@@ -5,6 +5,26 @@ mod support {
     pub mod headless;
 }
 
+// each part of the window has its tests in a file of its own
+#[path = "pages/advice.rs"]
+mod advice;
+#[path = "pages/game.rs"]
+mod game;
+#[path = "pages/library.rs"]
+mod library;
+#[path = "pages/lists.rs"]
+mod lists;
+#[path = "pages/media.rs"]
+mod media;
+#[path = "pages/proton.rs"]
+mod proton;
+#[path = "pages/settings.rs"]
+mod settings;
+#[path = "pages/store.rs"]
+mod store;
+#[path = "pages/windows.rs"]
+mod windows;
+
 use image::RgbaImage;
 use ludrift_app::shell::{Page, Panel};
 use ludrift_app::{WINDOW_SIZE, theme};

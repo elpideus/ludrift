@@ -7,6 +7,7 @@
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer; SHOT_LAST_CLICK=x,y once
 //! more after that (with SHOT_POPPED: in that panel's own window).
+//! SHOT_RIGHT=x,y clicks the right button there (after SHOT_DRAG and SHOT_KEYS): the menu shows.
 //! SHOT_SIZE=WxH draws a window of that size (logical pixels).
 //! SHOT_GAME="a game" opens that game of the library.
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
@@ -169,6 +170,10 @@ fn main() {
             (n.len() == 4).then(|| ((n[0], n[1]), (n[2], n[3])))
         }),
         hover: std::env::var("SHOT_HOVER").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 2).then(|| (n[0], n[1]))
+        }),
+        right: std::env::var("SHOT_RIGHT").ok().and_then(|d| {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 2).then(|| (n[0], n[1]))
         }),

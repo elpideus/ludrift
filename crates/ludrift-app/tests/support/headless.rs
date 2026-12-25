@@ -31,6 +31,9 @@ pub struct View {
     pub drag: Option<((f32, f32), (f32, f32))>,
     /// The pointer rests here (logical pixels) before the drag, so what shows on hover shows.
     pub hover: Option<(f32, f32)>,
+    /// Clicks the right button here (logical pixels), after the first click and the keys: the menu it
+    /// opens shows; `then_click` picks from it.
+    pub right: Option<(f32, f32)>,
     /// The selected pretend game has three pictures (that don't load: only their places show).
     pub media: bool,
     /// The selected pretend game isn't installed, and a stopped install left 21 GB of it.
@@ -749,6 +752,39 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     // what a click or a key asked for comes from the network too
     if view.wait > 0. && (view.drag.is_some() || !view.keys.is_empty()) {
         for _ in 0..rounds {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.advance_clock(Duration::from_millis(250));
+        }
+    }
+    if let Some((x, y)) = view.right {
+        let position = gpui_kit::point(px(x), px(y));
+        let button = gpui_kit::MouseButton::Right;
+        for e in [
+            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                position,
+                ..Default::default()
+            }),
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            cx.update_window(window.into(), |_, w, cx| {
+                w.dispatch_event(e, cx);
+            })
+            .map_err(|e| e.to_string())?;
+            cx.run_until_parked();
+        }
+        for _ in 0..4 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(50));
             cx.advance_clock(Duration::from_millis(250));

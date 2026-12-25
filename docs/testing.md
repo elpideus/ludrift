@@ -29,7 +29,8 @@ those settings at a tab (`general`, `pictures`, `versions`, `files`, `compat`, `
 prices), and again after `SHOT_DRAG` (a click) or `SHOT_KEYS`; `SHOT_SCROLL` scrolls before the click,
 `SHOT_THEN_SCROLL` after it, and `SHOT_THEN_CLICK=x,y` clicks again once the first click has had its
 answer (`SHOT_LAST_CLICK=x,y` once more: on an item of the menu that opened, or in the panel's own
-window with `SHOT_POPPED`). `speeds` pretends a
+window with `SHOT_POPPED`). `SHOT_RIGHT=x,y` clicks the right button (the menu it opens shows, and
+`SHOT_THEN_CLICK` picks from it). `speeds` pretends a
 minute of a game's download, for the graph in Downloads. The windows over the page (Settings, a game's
 settings, Downloads, Alerts, Stats) open where `window.toml` in `LUDRIFT_CONFIG_DIR` keeps them, so a
 picture of a small or maximized one starts with writing that:

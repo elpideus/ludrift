@@ -10,22 +10,33 @@ use gpui_kit::{
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
 };
 
-/// The tip: a small card of text.
+/// The tip: a small card of text. Its first line says what it is; each line after it (when to use it,
+/// what it costs) stands apart, quieter.
 fn tip(text: SharedString) -> gpui_kit::Div {
+    let mut parts = text.lines().map(str::trim).filter(|p| !p.is_empty());
+    let first = parts.next().unwrap_or_default().to_string();
     div()
-        .max_w(px(320.))
+        .max_w(px(340.))
         .px_3()
         .py_2()
+        .flex()
+        .flex_col()
+        .gap_1p5()
         .rounded_lg()
         .bg(theme::flyout())
         .border_1()
         .border_color(theme::edge())
         .shadow_lg()
         .font_family(theme::ui_font())
-        .text_xs()
+        .text_size(px(13.))
         .line_height(relative(1.45))
         .text_color(theme::text())
-        .child(text)
+        .child(first)
+        .children(
+            parts
+                .map(|p| div().text_color(theme::text_soft()).child(p.to_string()))
+                .collect::<Vec<_>>(),
+        )
 }
 
 /// The tip as a view, for gpui's hover tooltips.
@@ -298,6 +309,52 @@ pub fn note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElement 
         .text_xs()
         .text_color(color)
         .child(text.into())
+        .into_any_element()
+}
+
+/// What an advice row's button does.
+type Take = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
+/// Advice under the setting it's about: what else to do now that it's on, or what suits this PC. Said
+/// only while it holds. `take`: the button that does it.
+pub fn advice(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    take: Option<(SharedString, Take)>,
+) -> AnyElement {
+    use gpui_kit::component::Sizable as _;
+    let id = id.into();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .bg(gpui_kit::Rgba {
+            a: 0.08,
+            ..theme::accent()
+        })
+        .child(
+            Icon::new(gpui_kit::assets::IconName::Lightbulb)
+                .size(px(14.))
+                .flex_none()
+                .text_color(theme::accent()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .line_height(relative(1.45))
+                .text_color(theme::text_soft())
+                .child(text.into()),
+        )
+        .children(take.map(|(label, act)| {
+            controls::button(id)
+                .small()
+                .label(label)
+                .on_click(move |_, window, cx| act(window, cx))
+        }))
         .into_any_element()
 }
 

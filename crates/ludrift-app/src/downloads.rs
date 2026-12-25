@@ -383,19 +383,32 @@ fn folder_line(folder: Option<&Path>, asking: bool, change: Button) -> impl Into
         .child(change.ghost().small().label(t("downloads-change")))
 }
 
+/// What went wrong, in the colour of trouble and with its icon.
+fn trouble(words: &str) -> gpui_kit::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_2()
+        .text_sm()
+        .text_color(theme::danger())
+        .child(
+            div()
+                .flex_none()
+                .pt(px(3.))
+                .child(Icon::new(Lucide::TriangleAlert).size(px(14.))),
+        )
+        .child(div().flex_1().min_w_0().child(words.to_string()))
+}
+
 pub(crate) fn error_line(error: Option<&String>) -> Option<AnyElement> {
     error.map(|e| {
         div()
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(theme::danger())
-                    .child(e.clone()),
-            )
+            .child(trouble(e))
             // one that asks for a setting or a sign-in: a button that goes there
             .children(crate::goto::fix_button("error-fix", e))
             .into_any_element()
@@ -669,7 +682,7 @@ impl Render for Installers {
         let mut body: Vec<AnyElement> = vec![
             div()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .child(t("downloads-installers-about"))
                 .into_any_element(),
         ];
@@ -690,8 +703,8 @@ impl Render for Installers {
                         rows.push(
                             div()
                                 .pt_2()
-                                .text_xs()
-                                .text_color(theme::text_dim())
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(t("downloads-extras"))
                                 .into_any_element(),
                         );
@@ -719,8 +732,8 @@ impl Render for Installers {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
+                                    .text_sm()
+                                    .text_color(theme::text_soft())
                                     .child(data::size(i.size_bytes)),
                             )
                             .into_any_element(),
@@ -1003,6 +1016,7 @@ impl DownloadSettings {
                     .w(px(24.))
                     .text_center()
                     .text_sm()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .child(value.to_string()),
             )
             .child(
@@ -1035,7 +1049,7 @@ pub(crate) fn setting(
 
 /// An error, as a line on a settings card.
 pub(crate) fn error_note(error: Option<&String>) -> Option<AnyElement> {
-    error.map(|e| crate::help::note(e.clone(), theme::danger()))
+    error.map(|e| crate::help::plain(trouble(e)))
 }
 
 impl Render for DownloadSettings {
@@ -1084,7 +1098,7 @@ impl Render for DownloadSettings {
             short(&c.folder),
             t("downloads-links-folder-about"),
             controls::button("downloads-folder")
-                .ghost()
+                .outline()
                 .small()
                 .label(t("downloads-change"))
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -1129,6 +1143,7 @@ impl Render for DownloadSettings {
             controls::button("downloads-hours")
                 .outline()
                 .small()
+                .dropdown_caret(true)
                 .label(hours_shown)
                 .dropdown_menu(move |mut menu, _, _| {
                     for value in HOURS {
@@ -1145,6 +1160,7 @@ impl Render for DownloadSettings {
             controls::button("downloads-limit")
                 .outline()
                 .small()
+                .dropdown_caret(true)
                 .label(limit)
                 .dropdown_menu(move |mut menu, _, _| {
                     for value in LIMITS {
@@ -1187,10 +1203,7 @@ impl Render for DownloadSettings {
         let rows = list
             .children(error_note(self.error.as_ref()))
             .when(!c.has_aria2, |d| {
-                d.child(crate::help::note(
-                    t("downloads-links-need-aria2"),
-                    theme::danger(),
-                ))
+                d.child(crate::help::plain(trouble(t("downloads-links-need-aria2"))))
             })
             .child(folder)
             .child(row(t("downloads-hours"), hours_row, hours_back))

@@ -8,6 +8,7 @@ use crate::controls::{self, menu_item};
 use crate::data;
 use crate::downloads_view;
 use crate::goto;
+use crate::help;
 use crate::i18n::{t, tf};
 use crate::menus;
 use crate::theme;
@@ -35,6 +36,8 @@ const TOAST_HELD: Duration = Duration::from_secs(30);
 const KEEP: usize = 100;
 /// From how many on the panel offers to show one kind only.
 const LONG: usize = 8;
+/// How many lines of one the panel shows.
+const LINES: usize = 5;
 /// A conversation's message joins its notice when that one is this recent (seconds).
 const JOIN_WITHIN: u64 = 10 * 60;
 const TOAST_W: f32 = 380.;
@@ -521,13 +524,13 @@ fn row_menu(
         if notice.game.is_some() {
             let list = list.clone();
             menu = menu.item(
-                menu_item(Icon::new(Lucide::Gamepad2), t("notices-show-game"), false)
+                menu_item(Icon::new(Lucide::Library), t("notices-show-game"), false)
                     .on_click(move |_, _, cx| list.update(cx, |n, cx| n.open(id, cx))),
             );
         }
         if let Some(to) = notice.fix() {
             menu = menu.item(
-                menu_item(Icon::new(Lucide::Settings), to.label(), false)
+                menu_item(to.icon(), to.label(), false)
                     .on_click(move |_, window, cx| goto::open(to, window, cx)),
             );
         }
@@ -541,8 +544,8 @@ fn row_menu(
     }
 }
 
-/// One notice's line in the panel.
-fn row(notices: &Entity<Notices>, n: &Notice, now: u64) -> AnyElement {
+/// One notice's line in the panel. `new`: it came since the panel was last open.
+fn row(notices: &Entity<Notices>, n: &Notice, new: bool, now: u64) -> AnyElement {
     let id = n.id;
     let opener = notices.clone();
     let line = div()
@@ -564,8 +567,20 @@ fn row(notices: &Entity<Notices>, n: &Notice, now: u64) -> AnyElement {
                     controls::line("heading", n.heading())
                         .flex_1()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD),
+                        .font_weight(match new {
+                            true => FontWeight::SEMIBOLD,
+                            false => FontWeight::MEDIUM,
+                        }),
                 )
+                .children(new.then(|| {
+                    let dot = div()
+                        .id("new")
+                        .flex_none()
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(theme::accent());
+                    help::hover(dot, t("notices-new"))
+                }))
                 .child(
                     div()
                         .flex_none()
@@ -575,13 +590,20 @@ fn row(notices: &Entity<Notices>, n: &Notice, now: u64) -> AnyElement {
                 ),
         )
         .when(!n.body.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_sm()
-                    .text_color(theme::text_soft())
-                    .line_clamp(5)
-                    .child(n.body.clone()),
-            )
+            let body = div()
+                .id("body")
+                .text_sm()
+                .text_color(theme::text_soft())
+                .line_clamp(LINES)
+                .text_ellipsis()
+                .child(n.body.clone());
+            // one that may be cut off has the whole of it in a tip
+            let long = n.body.len() > LINES * 40 || n.body.lines().count() > LINES;
+            d.child(if long {
+                help::hover(body, n.body.clone())
+            } else {
+                body
+            })
         })
         // one that asks for a setting or a sign-in: a button that goes there
         .children(n.fix().map(|to| {
@@ -620,7 +642,7 @@ fn kinds(notices: &Entity<Notices>, there: &[Kind], only: Option<Kind>) -> AnyEl
                     d.bg(theme::card()).font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!on, |d| {
-                    d.text_color(theme::text_dim())
+                    d.text_color(theme::text_soft())
                         .hover(|d| d.text_color(theme::text()))
                 })
                 .child(Kind::words(kind))
@@ -665,20 +687,21 @@ pub fn panel(notices: &Entity<Notices>, still: Option<&[Notice]>, cx: &App) -> A
                     .pt_1()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(day.clone())
                     .into_any_element(),
             );
             heading = day;
         }
-        rows.push(row(notices, n, now));
+        let new = !n.read || list.fresh.contains(&n.id);
+        rows.push(row(notices, n, new, now));
     }
     if heading.is_empty() {
         rows.push(
             div()
                 .p_2()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .child(t("notices-none-of-kind"))
                 .into_any_element(),
         );
@@ -851,9 +874,9 @@ impl Render for Toast {
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(theme::text_dim())
-                                    .max_h(px(40.))
-                                    .overflow_hidden()
+                                    .text_color(theme::text_soft())
+                                    .line_clamp(2)
+                                    .text_ellipsis()
                                     .child(notice.body.clone()),
                             ),
                     )

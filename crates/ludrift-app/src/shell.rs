@@ -1504,15 +1504,20 @@ impl Shell {
         let now = (item == RailItem::Downloads)
             .then(|| downloads_view::now(self.jobs.read(cx), self.links.read(cx)))
             .flatten();
-        // a download that waits, or a notification not looked at yet: a dot
-        let busy = match item {
-            RailItem::Downloads => {
-                now.is_none()
-                    && !self.jobs.read(cx).line.held
-                    && (!self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy())
-            }
-            RailItem::Notifications => self.notices.read(cx).unread() > 0,
-            _ => false,
+        // nothing downloads: because the user paused it, or because it waits
+        let stands = (item == RailItem::Downloads && now.is_none())
+            .then(|| {
+                let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+                match jobs.line.held {
+                    true => Some(t("jobs-paused-plain")),
+                    false => (!jobs.running.is_empty() || links.busy()).then(|| t("jobs-waiting")),
+                }
+            })
+            .flatten();
+        // the notifications not looked at yet
+        let unread = match item {
+            RailItem::Notifications => self.notices.read(cx).unread(),
+            _ => 0,
         };
         let label = now
             .as_ref()
@@ -1521,11 +1526,7 @@ impl Shell {
                 (None, Some(far)) => Some(format!("{}%", (far * 100.).floor())),
                 _ => None,
             })
-            // nothing goes on because the user paused it
-            .or_else(|| {
-                (item == RailItem::Downloads && self.jobs.read(cx).line.held)
-                    .then(|| t("jobs-paused-plain").to_string())
-            })
+            .or_else(|| stands.map(str::to_string))
             .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;
         let entry = div()
@@ -1550,15 +1551,24 @@ impl Shell {
                 }
             }))
             .relative()
-            .when(busy, |d| {
+            .when(unread > 0, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(6.))
-                        .right(px(18.))
-                        .size(px(8.))
+                        .top(px(2.))
+                        .left(px(38.))
+                        .h(px(16.))
+                        .min_w(px(16.))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_full()
-                        .bg(theme::accent()),
+                        .bg(theme::accent())
+                        .text_color(theme::on_accent())
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(unread.to_string()),
                 )
             })
             .child(item.icon().with_size(px(20.)).text_color(if active {
@@ -1572,7 +1582,7 @@ impl Shell {
                     .text_color(if active {
                         theme::text()
                     } else {
-                        theme::text_dim()
+                        theme::text_soft()
                     })
                     .whitespace_nowrap()
                     .child(label),
@@ -1590,11 +1600,37 @@ impl Shell {
                     ))
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)));
-        let entry = help::hover(entry, item.tip());
+        let entry = help::hover(entry, self.rail_tip(item, stands.is_some(), unread, cx));
         match available {
             true => self.rail_menu(item, entry, cx),
             // what isn't built yet offers nothing
             false => entry.into_any_element(),
+        }
+    }
+
+    /// A rail item's tip; under its name, what there is to know now: how many notifications are new,
+    /// why the downloads wait (`stands`).
+    fn rail_tip(
+        &self,
+        item: RailItem,
+        stands: bool,
+        unread: usize,
+        cx: &Context<Self>,
+    ) -> SharedString {
+        let news = if unread > 0 {
+            Some(tf("shell-tip-alerts-new", &[("count", unread.into())]))
+        } else if stands {
+            let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+            (jobs.running.iter().map(|j| j.why_words()))
+                .find(|why| !why.is_empty())
+                .or_else(|| jobs::wait_words(&links.wait))
+                .or_else(|| links.waits.clone())
+        } else {
+            None
+        };
+        match (news, item.tip().lines().next()) {
+            (Some(news), Some(name)) => format!("{name}\n{news}").into(),
+            _ => item.tip().into(),
         }
     }
 

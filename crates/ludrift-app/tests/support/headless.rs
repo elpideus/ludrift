@@ -471,8 +471,8 @@ pub fn render_in(
         cx.update(|cx| {
             let notices = shell.read(cx).notices.clone();
             notices.update(cx, |list, cx| {
-                // the last one comes later, when they move
-                for n in 0..ALERTS.len() - usize::from(view.moves) {
+                // the last one comes when they move
+                for n in 0..ALERTS.len() - 1 {
                     list_alert(list, n);
                     // the old ones were looked at
                     list.list[0].read = n < 2;

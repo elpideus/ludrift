@@ -313,7 +313,7 @@ pub fn builtin() -> Vec<SettingDef> {
             .help(
                 "The most frames a second the game draws.\n\
                  For steadier frames, a cooler and quieter card, or to stay below the rate of a screen with variable refresh (G-Sync, FreeSync).\n\
-                 For DirectX games.",
+                 For DirectX games; Gamescope's Refresh rate holds any game. Some games go wrong above 60: DXVK holds those at 60, and a cap here replaces that.",
             )
             .words("fps limit limiter framerate max noise heat stutter gsync freesync vrr"),
         B::new("low_latency", FRAMES, "Low latency", Toggle, false)

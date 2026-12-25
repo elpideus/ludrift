@@ -366,6 +366,7 @@ fn page_of(
     };
     let about = Game {
         values: known,
+        native: folder.as_deref().is_some_and(crate::facts::native),
         folder: folder.is_some_and(|d| d.is_dir()),
         sandboxed: Runner::of(&game.info) == Runner::Sober,
         waved: waved(&game.advice),

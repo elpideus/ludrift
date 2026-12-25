@@ -40,6 +40,8 @@ pub struct Game {
     pub values: BTreeMap<String, Value>,
     /// its folder was looked through: `dlss`, `fsr` and `xess` are what it ships
     pub folder: bool,
+    /// it's a Linux game, by that folder: nothing here that DXVK does reaches it
+    pub native: bool,
     /// it runs in a sandbox that brings its own programs (Sober)
     pub sandboxed: bool,
     /// the advice waved away for this game
@@ -120,13 +122,15 @@ impl Seen<'_> {
     fn followed(&self, key: &str) -> bool {
         self.item(key).is_some_and(|i| i.suggested_why.is_some())
     }
-    /// The screen the game is on, and what to call it.
+    /// The screen the game is taken to be on, and what to call it.
     fn screen(&self) -> Option<(&Screen, &'static str)> {
-        let name = match self.pc.screens.len() {
-            1 => "Your screen",
+        let screen = screen::main(&self.pc.screens)?;
+        let name = match (self.pc.screens.len(), screen.primary) {
+            (1, _) => "Your screen",
+            (_, true) => "Your primary screen",
             _ => "Your largest screen",
         };
-        screen::main(&self.pc.screens).map(|s| (s, name))
+        Some((screen, name))
     }
     /// The most frames that show in a second: Gamescope's rate, else the screen's.
     fn shown(&self) -> Option<i64> {
@@ -148,6 +152,24 @@ impl Seen<'_> {
     /// The game was set to draw with something other than DirectX 8 to 12.
     fn vulkan(&self) -> bool {
         self.text("graphics_api") == "vulkan"
+    }
+    /// The game was set to draw with DirectX. Else it isn't known, and what only reaches such a game is
+    /// said to.
+    fn directx(&self) -> bool {
+        self.text("graphics_api").starts_with("d3d")
+    }
+    /// The frame cap doesn't reach the game: it's DXVK's and vkd3d-proton's (see plan.rs), with MangoHud
+    /// and Gamescope too.
+    fn beyond_cap(&self) -> bool {
+        self.vulkan() || self.game.native
+    }
+    /// It may be one of the games DXVK holds at 60 by itself, for their physics, speed or input go wrong
+    /// above it (42 of the profiles in DXVK 3.2.1). Most are old and use DirectX 8 or 9, but Fallout 4
+    /// is one too: nothing here tells them for certain. One that brings a new upscaler or draws with
+    /// DirectX 12 isn't.
+    fn maybe_held(&self) -> bool {
+        let new = self.game.folder && ["dlss", "fsr", "xess"].iter().any(|k| self.on(k));
+        !new && !self.beyond_cap() && self.text("graphics_api") != "d3d12"
     }
     fn missing(&self, program: &str) -> bool {
         !self.game.sandboxed && self.pc.missing.contains(program)
@@ -214,20 +236,36 @@ const RULES: &[Rule] = &[
     rule("screen-slow", "frame_cap", screen_slow),
     rule("vrr-off", "frame_cap", vrr_off),
     rule("cap-vulkan", "frame_cap", |s| {
-        if s.num("frame_cap") == 0 || !s.vulkan() {
+        if s.num("frame_cap") == 0 || !s.beyond_cap() {
             return None;
         }
-        say("The cap is for DirectX games, and this one is set to Vulkan: it does nothing.")
+        say(match s.game.native {
+            true => "The cap is for DirectX games, and this is a Linux game: it does nothing.",
+            false => {
+                "The cap is for DirectX games, and this one is set to Vulkan: it does nothing."
+            }
+        })
     }),
     rule("cap-mangohud", "frame_cap", cap_mangohud),
     rule("cap-vrr", "frame_cap", cap_vrr),
     rule("cap-over", "frame_cap", cap_over),
-    rule("vsync-vulkan", "vsync", |s| {
-        if !forced(s) || s.on("mangohud") || !s.vulkan() {
+    rule("cap-held", "frame_cap", |s| {
+        if s.num("frame_cap") <= 60 || !s.maybe_held() || s.followed("frame_cap") {
             return None;
         }
-        say("This reaches DirectX games, and the game is set to Vulkan. With MangoHud on it works.")
-            .map(|a| a.offer("Turn MangoHud on", &[("mangohud", true.into())]))
+        say("Some games go wrong above 60: DXVK holds those at 60, and a cap here replaces that.")
+    }),
+    rule("vsync-vulkan", "vsync", |s| {
+        if !forced(s) || s.on("mangohud") || !s.beyond_cap() {
+            return None;
+        }
+        say(match s.game.native {
+            true => "This reaches DirectX games, and this is a Linux game. With MangoHud on it works.",
+            false => {
+                "This reaches DirectX games, and the game is set to Vulkan. With MangoHud on it works."
+            }
+        })
+        .map(|a| a.offer("Turn MangoHud on", &[("mangohud", true.into())]))
     }),
     rule("vsync-vrr", "vsync", vsync_vrr),
     rule("vsync-own", "vsync", vsync_own),
@@ -371,26 +409,36 @@ fn cap_vrr(s: &Seen) -> Option<Say> {
     let there = |cap: i64| (1..=within).contains(&cap);
     if there(s.num("frame_cap"))
         || (s.on("gamescope") && there(s.num("refresh_rate")))
-        || s.vulkan()
+        || s.beyond_cap()
         || s.followed("frame_cap")
     {
         return None;
     }
+    let game = if s.directx() {
+        "the game"
+    } else {
+        "DirectX games"
+    };
     let text = format!(
-        "{name} waits for each frame (variable refresh) up to {} FPS. A cap of {within} keeps the game under that",
+        "{name} has variable refresh up to {} FPS. A cap of {within} keeps {game} under that",
         screen.refresh
     );
+    let held = if within > 60 && s.maybe_held() {
+        " The cap also lifts DXVK's limit of 60 for games that go wrong above it."
+    } else {
+        ""
+    };
     let cap = ("frame_cap", Value::Int(within));
     // VSync only steps in where a frame still comes too early: with a cap it adds no wait
     if s.text("vsync") == "game" {
-        return say(format!("{text}, and VSync On stops the odd tear.")).map(|a| {
+        return say(format!("{text}, and VSync On stops the odd tear.{held}")).map(|a| {
             a.offer(
                 format!("Cap at {within}, VSync on"),
                 &[cap, ("vsync", "on".into())],
             )
         });
     }
-    say(format!("{text}.")).map(|a| a.offer(format!("Cap at {within}"), &[cap]))
+    say(format!("{text}.{held}")).map(|a| a.offer(format!("Cap at {within}"), &[cap]))
 }
 
 fn cap_over(s: &Seen) -> Option<Say> {
@@ -406,11 +454,21 @@ fn cap_over(s: &Seen) -> Option<Say> {
 
 fn vsync_vrr(s: &Seen) -> Option<Say> {
     let within = s.within()?;
-    if !matches!(s.text("vsync"), "off" | "fast") || !(1..=within).contains(&s.num("frame_cap")) {
+    if !matches!(s.text("vsync"), "off" | "fast")
+        || !(1..=within).contains(&s.num("frame_cap"))
+        || s.beyond_cap()
+    {
         return None;
     }
-    say("With variable refresh and your cap, On stops tearing and adds next to no delay.")
-        .map(|a| a.offer("Turn VSync on", &[("vsync", "on".into())]))
+    let with = if s.directx() {
+        "With"
+    } else {
+        "In a DirectX game with"
+    };
+    say(format!(
+        "{with} variable refresh and your cap, On stops tearing and adds next to no delay."
+    ))
+    .map(|a| a.offer("Turn VSync on", &[("vsync", "on".into())]))
 }
 
 /// The interval forced here replaces the one the game asks DXVK or MangoHud for, so there is no second
@@ -420,9 +478,16 @@ fn vsync_own(s: &Seen) -> Option<Say> {
     if !forced(s) {
         return None;
     }
-    say(
-        "Keep VSync off in the game's own options: this one replaces it, and the game's can add delay.",
-    )
+    // DXVK's reaches DirectX games, MangoHud's every one
+    let every = s.on("mangohud");
+    let game = if every || s.directx() {
+        "the game's"
+    } else {
+        "a DirectX game's"
+    };
+    say(format!(
+        "Keep VSync off in {game} own options: this one replaces it, and the game's can add delay."
+    ))
 }
 
 /// The newest DLSS models work in a number format (FP8) that RTX 20 and 30 cards don't have.
@@ -750,11 +815,10 @@ mod tests {
         let cap = is("cap-vrr", "frame_cap=157");
         assert_eq!(said("vsync = \"off\"", &vrr, "frame_cap"), cap);
         let capped = "frame_cap = 140\nvsync = \"off\"";
-        assert_eq!(said(capped, &vrr, "frame_cap"), None);
         assert_eq!(said(capped, &vrr, "vsync"), is("vsync-vrr", "vsync=on"));
-        // done: only the game's own VSync is left to say
+        // done: what is left to say is the game's own VSync, and what a cap takes the place of
         let done = "frame_cap = 157\nvsync = \"on\"";
-        assert_eq!(said(done, &vrr, "frame_cap"), None);
+        assert_eq!(said(done, &vrr, "frame_cap"), is("cap-held", ""));
         assert_eq!(said(done, &vrr, "vsync"), is("vsync-own", ""));
         // in Gamescope it must be on there; and its own rate can do the same
         let inside = "gamescope = true";
@@ -767,6 +831,105 @@ mod tests {
         assert_eq!(said(inside, &vrr, "frame_cap"), both);
         let held = "gamescope = true\nadaptive_sync = true\nrefresh_rate = 60";
         assert_eq!(said(held, &vrr, "frame_cap"), None);
+    }
+
+    /// DXVK's own limit for games that go wrong above 60 is gone with any cap.
+    #[test]
+    fn a_cap_above_60_says_what_it_replaces() {
+        let plain = Around::default();
+        let of = |values: &str, facts: &[(&str, Value)], folder: bool| {
+            let mut page = page_with(values, "", &plain, facts);
+            page.about.folder = folder;
+            fill(&mut page, &plain);
+            on(&page, "frame_cap").map(|a| a.id)
+        };
+        assert_eq!(of("frame_cap = 61", &[], false), Some("cap-held"));
+        assert_eq!(of("frame_cap = 60", &[], false), None);
+        // DirectX 12 isn't theirs, and none has an upscaler as new as these
+        let dx12 = "frame_cap = 90\ngraphics_api = \"d3d12\"";
+        assert_eq!(of(dx12, &[], false), None);
+        let without = [
+            ("dlss", false.into()),
+            ("fsr", false.into()),
+            ("xess", false.into()),
+        ];
+        assert_eq!(of("frame_cap = 90", &without, true), Some("cap-held"));
+        let fsr = [&without[..], &[("fsr", true.into())]].concat();
+        assert_eq!(of("frame_cap = 90", &fsr, true), None);
+
+        // and so does the advice to set one
+        let text = |fake: &str, values: &str| {
+            let page = page_with(values, "", &screen(fake), &[]);
+            on(&page, "frame_cap").unwrap().text
+        };
+        let held = "The cap also lifts DXVK's limit of 60 for games that go wrong above it.";
+        assert!(text("3440x1440@165+vrr", "").ends_with(held));
+        assert!(text("3440x1440@165+vrr", "vsync = \"off\"").ends_with(held));
+        assert!(!text("1920x1080@60+vrr", "").contains("DXVK"), "57");
+        let dx12 = "graphics_api = \"d3d12\"";
+        assert!(!text("3440x1440@165+vrr", dx12).contains("DXVK"));
+    }
+
+    /// The cap is DXVK's and vkd3d-proton's, the forced VSync too without MangoHud.
+    #[test]
+    fn what_only_reaches_directx_games_says_so() {
+        let vrr = screen("3440x1440@165+vrr");
+        let text =
+            |values: &str, key: &str| on(&page_with(values, "", &vrr, &[]), key).unwrap().text;
+        let dx11 = "graphics_api = \"d3d11\"";
+        assert!(text("", "frame_cap").contains("keeps DirectX games under that"));
+        assert!(text(dx11, "frame_cap").contains("keeps the game under that"));
+        let capped = "frame_cap = 157\nvsync = \"off\"\n";
+        assert!(text(capped, "vsync").starts_with("In a DirectX game with variable"));
+        assert!(text(&format!("{capped}{dx11}"), "vsync").starts_with("With variable"));
+        let on_ = "vsync = \"on\"\n";
+        assert!(text(on_, "vsync").contains("in a DirectX game's own options"));
+        let hud = format!("{on_}mangohud = true");
+        assert!(text(&hud, "vsync").contains("in the game's own options"));
+
+        // a Linux game
+        let native = |values: &str, key: &str| {
+            let mut page = page_with(values, "", &vrr, &[]);
+            page.about.native = true;
+            fill(&mut page, &vrr);
+            on(&page, key).map(|a| a.id)
+        };
+        assert_eq!(native("", "frame_cap"), None);
+        // what is set and does nothing says so, and nothing else is said of it
+        assert_eq!(native(capped, "frame_cap"), Some("cap-vulkan"));
+        assert_eq!(native("frame_cap = 157", "vsync"), None);
+        assert_eq!(native(on_, "vsync"), Some("vsync-vulkan"));
+        assert_eq!(native(&hud, "vsync"), Some("vsync-own"));
+    }
+
+    #[test]
+    fn of_several_screens_it_says_which() {
+        let text =
+            |fake: &str| on(&page_with("", "", &screen(fake), &[]), "frame_cap").map(|a| a.text);
+        let starts = |fake: &str, with: &str| text(fake).is_some_and(|t| t.starts_with(with));
+        let (tv, desk) = ("3840x2160@60+no-vrr", "2560x1440@144+vrr");
+        assert!(starts(desk, "Your screen has variable refresh"));
+        assert!(starts(
+            &format!("{tv},{desk}+primary"),
+            "Your primary screen has variable refresh up to 144 FPS. A cap of 138"
+        ));
+        // nobody tells which is: the largest, which has none here
+        assert_eq!(text(&format!("{tv},{desk}")), None);
+        assert_eq!(text(&format!("{tv}+primary,{desk}")), None);
+        // its rates and sizes are the choices
+        let page = page_with("", "", &screen(&format!("{tv},{desk}+primary")), &[]);
+        let choices = |key: &str| {
+            let item = page.settings.iter().find(|i| i.def.key == key).unwrap();
+            item.def.choices.clone()
+        };
+        assert!(
+            choices("frame_cap")
+                .iter()
+                .any(|c| c.value.as_i64() == Some(138))
+        );
+        let half = choices("render_scale");
+        let half = half.iter().find(|c| c.value.as_i64() == Some(50)).unwrap();
+        assert_eq!(half.about.as_deref(), Some("1280 × 720"));
     }
 
     #[test]
@@ -804,10 +967,9 @@ mod tests {
         let pc = screen("1920x1080@60+no-vrr");
         let over = "frame_cap = 90\nvsync = \"on\"";
         assert_eq!(said(over, &pc, "frame_cap"), is("cap-over", "frame_cap=0"));
-        assert_eq!(said("frame_cap = 90", &pc, "frame_cap"), None);
         // Gamescope's rate is the limit then
         let inside = "gamescope = true\nrefresh_rate = 120\nframe_cap = 90\nvsync = \"on\"";
-        assert_eq!(said(inside, &pc, "frame_cap"), None);
+        assert_eq!(said(inside, &pc, "frame_cap"), is("cap-held", ""));
         let vulkan = "frame_cap = 60\ngraphics_api = \"vulkan\"";
         assert_eq!(said(vulkan, &pc, "frame_cap"), is("cap-vulkan", ""));
         let hud = Around {

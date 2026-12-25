@@ -8,7 +8,8 @@
 //! - `ways`: the user's own ways to start a game (`games.way`: the one Play takes).
 //! - `collections` and `collection_games`: manual collections, and smart ones (`rules` set).
 //! - `changes` and `remote_sessions`: what's synced with other computers ([`crate::sync`]).
-//! - `art`: pictures picked by hand or found on SteamGridDB ([`crate::griddb`]).
+//! - `art`: pictures the stores didn't give: picked by hand, SteamGridDB's where it comes first
+//!   ([`crate::griddb`]), found elsewhere for what the stores lack ([`crate::elsewhere`]).
 //!
 //! The schema version is SQLite's `user_version`; [`open`] upgrades older files.
 
@@ -143,6 +144,26 @@ const MIGRATIONS: &[&str] = &[
         ON CONFLICT (key, field) DO UPDATE SET value = excluded.value, at = excluded.at
         WHERE excluded.at > changes.at;
     DELETE FROM changes WHERE field = 'rating';
+    ",
+    // 11: where a game's logo sits on its page (NULL: as in Settings); and of each picture up to one
+    // per `role`, so that one found doesn't go when another is picked: `hand` (no value: none is
+    // shown), `first` (SteamGridDB's, before the stores'), `spare` (from `source`, for a picture no
+    // store has; no value: `source` was the last one asked, and nobody had it)
+    "
+    ALTER TABLE games ADD COLUMN logo_place TEXT;
+    CREATE TABLE art_by_role (
+        game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        role TEXT NOT NULL,
+        value TEXT,
+        source TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (game, kind, role)
+    );
+    INSERT INTO art_by_role (game, kind, role, value, at)
+        SELECT game, kind, CASE WHEN chosen THEN 'hand' ELSE 'first' END, value, at FROM art;
+    DROP TABLE art;
+    ALTER TABLE art_by_role RENAME TO art;
     ",
 ];
 
@@ -308,6 +329,33 @@ mod tests {
                 is("steam:4", "score", Some("90"), 30),
             ]
         );
+    }
+
+    #[test]
+    fn pictures_of_an_older_library_keep_their_place() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("library.db");
+        let old = Connection::open(&p).unwrap();
+        for step in &MIGRATIONS[..10] {
+            old.execute_batch(step).unwrap();
+        }
+        old.pragma_update(None, "user_version", 10).unwrap();
+        old.execute_batch(
+            "INSERT INTO games (id, name, added) VALUES (1, 'A', 0), (2, 'B', 0);
+             INSERT INTO art VALUES (1, 'cover', '/mine.png', 1, 5), (1, 'logo', 'https://x/l', 0, 6),
+                (2, 'icon', '/i.png', 1, 7);",
+        )
+        .unwrap();
+        drop(old);
+        let conn = open(&p).unwrap();
+        let art = crate::griddb::all(&conn).unwrap();
+        assert_eq!(art[&1]["cover"].hand, Some(Some("/mine.png".into())));
+        assert_eq!(art[&1]["logo"].first.as_deref(), Some("https://x/l"));
+        assert_eq!(art[&1]["logo"].hand, None);
+        assert_eq!(art[&2]["icon"].hand, Some(Some("/i.png".into())));
+        // they still go with their game
+        conn.execute("DELETE FROM games WHERE id = 1", []).unwrap();
+        assert_eq!(crate::griddb::all(&conn).unwrap().len(), 1);
     }
 
     #[test]

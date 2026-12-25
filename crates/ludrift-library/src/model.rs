@@ -2,6 +2,7 @@
 //! so the window, the terminal and AI assistants all see the same shapes.
 
 use ludrift_core::Art;
+use ludrift_core::prefs::LogoPlace;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -123,6 +124,12 @@ pub struct GameSummary {
     /// Unix seconds.
     pub added: i64,
     pub art: Art,
+    /// The kinds of pictures (cover, hero, logo, icon) you said to show none of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared: Vec<String>,
+    /// Where its logo sits on its page, when you said it for this game (else as Settings says).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_place: Option<LogoPlace>,
 }
 
 /// One store copy of a game.

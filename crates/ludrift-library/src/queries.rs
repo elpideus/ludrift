@@ -2,8 +2,10 @@
 //! on a temporary database.
 
 use crate::db::{self, now};
+use crate::griddb::{Kept, Pictures, Rules, Shown};
 use crate::model::*;
 use crate::playtimes::{self, Edits, Record};
+use ludrift_core::prefs::LogoPlace;
 use ludrift_core::{Art, Store, StoreGame};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -139,11 +141,19 @@ struct Row {
     preferred_store: Option<String>,
     /// What the user edited of how it was played ([`Edits::read`]).
     played: Option<String>,
+    logo_place: Option<LogoPlace>,
+}
+
+/// A logo's place as the database has it, by its name in Settings (one this Ludrift doesn't know:
+/// none).
+fn place_named(name: Option<String>) -> Option<LogoPlace> {
+    serde_json::from_value(name?.into()).ok()
 }
 
 fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, favorite, hidden, status, rating, notes, added, preferred_store, played
+        "SELECT id, name, favorite, hidden, status, rating, notes, added, preferred_store, played,
+                logo_place
          FROM games",
     )?;
     stmt.query_map([], |r| {
@@ -158,6 +168,7 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
             added: r.get(7)?,
             preferred_store: r.get(8)?,
             played: r.get(9)?,
+            logo_place: place_named(r.get(10)?),
         })
     })?
     .collect()
@@ -236,32 +247,133 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
     Ok(out)
 }
 
-/// The art to show for a game: a picture picked by hand, else SteamGridDB's for the kinds that come
-/// first from it, else the preferred store's copy's, then any copy's ([`crate::griddb::pick`]).
+/// Where a game's picture of a kind comes from ([`crate::griddb::pick`]): of its stores, the
+/// preferred one is asked first.
+fn picture(
+    kind: &str,
+    rows: &[EntryRow],
+    preferred: Option<&str>,
+    mine: Option<&Pictures>,
+    rules: &Rules,
+) -> Shown {
+    let mut ordered: Vec<&EntryRow> = rows.iter().collect();
+    ordered.sort_by_key(|e| Some(e.copy.store.as_str()) != preferred);
+    let stores = ordered.into_iter().filter_map(|e| {
+        let art = match kind {
+            "cover" => &e.art.cover,
+            "hero" => &e.art.hero,
+            "logo" => &e.art.logo,
+            _ => &e.art.icon,
+        };
+        let p = art.clone().filter(|p| !p.is_empty())?;
+        Some((e.copy.store.clone(), p))
+    });
+    let mut shown = crate::griddb::pick(kind, stores, mine.and_then(|m| m.get(kind)), rules);
+    // web art becomes its local copy once it was fetched (art.fetch)
+    shown.picture = crate::art::local(shown.picture);
+    shown
+}
+
+/// The art to show for a game, and the kinds that were said to show none.
 fn best_art(
     rows: &[EntryRow],
     preferred: Option<&str>,
-    mine: Option<&crate::griddb::Pictures>,
-    griddb_first: &[String],
-) -> Art {
-    let mut ordered: Vec<&EntryRow> = rows.iter().collect();
-    ordered.sort_by_key(|e| Some(e.copy.store.as_str()) != preferred);
-    let pick = |kind: &str, f: fn(&Art) -> &Option<String>| {
-        let store = ordered.iter().find_map(|e| f(&e.art).clone());
-        let first = griddb_first.iter().any(|k| k == kind);
-        // web art becomes its local copy once it was fetched (art.fetch)
-        crate::art::local(crate::griddb::pick(
-            store,
-            mine.and_then(|m| m.get(kind)),
-            first,
-        ))
+    mine: Option<&Pictures>,
+    rules: &Rules,
+) -> (Art, Vec<String>) {
+    let mut cleared = Vec::new();
+    let mut of = |kind: &str| {
+        let shown = picture(kind, rows, preferred, mine, rules);
+        if shown.from == "none" {
+            cleared.push(kind.to_string());
+        }
+        shown.picture
     };
-    Art {
-        cover: pick("cover", |a| &a.cover),
-        hero: pick("hero", |a| &a.hero),
-        logo: pick("logo", |a| &a.logo),
-        icon: pick("icon", |a| &a.icon),
+    let art = Art {
+        cover: of("cover"),
+        hero: of("hero"),
+        logo: of("logo"),
+        icon: of("icon"),
+    };
+    (art, cleared)
+}
+
+/// Where each of a game's pictures comes from now, kind by kind.
+pub fn shown(conn: &Connection, id: i64) -> Result<BTreeMap<&'static str, Shown>> {
+    let row = rows(conn).map_err(sql)?.into_iter().find(|r| r.id == id);
+    let row = row.ok_or_else(|| format!("no game #{id}"))?;
+    let own = entries(conn).map_err(sql)?.remove(&id).unwrap_or_default();
+    let mine = crate::griddb::all(conn).map_err(sql)?.remove(&id);
+    let (preferred, rules) = (row.preferred_store.as_deref(), Rules::now());
+    Ok(crate::griddb::KINDS
+        .into_iter()
+        .map(|kind| (kind, picture(kind, &own, preferred, mine.as_ref(), &rules)))
+        .collect())
+}
+
+/// A game some of whose pictures none of its stores has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lacking {
+    pub id: i64,
+    /// What it's looked for by: its name, or what it was said to be.
+    pub name: String,
+    /// Its Steam app, when that's one of its copies.
+    pub steam: Option<String>,
+    pub kinds: Vec<&'static str>,
+}
+
+/// The games that lack pictures now, those looked at most first: installed, favourites, the last
+/// played. `due` says whether to look (again) for one that was looked for before. `only`: of this
+/// game alone; else the hidden ones are left out.
+pub fn lacking(
+    conn: &Connection,
+    only: Option<i64>,
+    rules: &Rules,
+    due: &dyn Fn(&Kept) -> bool,
+) -> Result<Vec<Lacking>> {
+    let mut entries = entries(conn).map_err(sql)?;
+    let pictures = crate::griddb::all(conn).map_err(sql)?;
+    let mut out = Vec::new();
+    for row in rows(conn).map_err(sql)? {
+        if only.map_or(row.hidden, |id| id != row.id) {
+            continue;
+        }
+        let own = entries.remove(&row.id).unwrap_or_default();
+        let mine = pictures.get(&row.id);
+        let lacks = |kind: &&'static str| {
+            let shown = picture(kind, &own, row.preferred_store.as_deref(), mine, rules);
+            let kept = mine.and_then(|m| m.get(*kind));
+            shown.picture.is_none() && shown.from != "none" && kept.is_none_or(due)
+        };
+        let kinds: Vec<&'static str> = crate::griddb::KINDS.into_iter().filter(lacks).collect();
+        if kinds.is_empty() {
+            continue;
+        }
+        let name = match known_as(conn, row.id)? {
+            // it was said not to be looked up
+            Some(n) if n.is_empty() => continue,
+            said => said.unwrap_or_else(|| row.name.clone()),
+        };
+        let installed = own.iter().any(|e| e.copy.installed);
+        let played = own.iter().filter_map(|e| e.copy.last_played).max();
+        let steam = own.iter().find(|e| e.copy.store == "steam");
+        out.push((
+            (
+                !installed,
+                !row.favorite,
+                std::cmp::Reverse(played),
+                row.name,
+            ),
+            Lacking {
+                id: row.id,
+                name,
+                steam: steam.map(|e| e.copy.store_id.clone()),
+                kinds,
+            },
+        ));
     }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out.into_iter().map(|(_, l)| l).collect())
 }
 
 struct Loaded {
@@ -276,11 +388,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
     let mut entries = entries(conn)?;
     let mut sessions = playtimes::tracked(conn)?;
     let pictures = crate::griddb::all(conn)?;
-    // SteamGridDB comes first only with a key
-    let griddb_first = match crate::griddb::key() {
-        Some(_) => crate::griddb::first_from_griddb(),
-        None => Vec::new(),
-    };
+    let rules = Rules::now();
     Ok(rows(conn)?
         .into_iter()
         .map(|row| {
@@ -292,6 +400,8 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
             ));
             let mut stores: Vec<String> = own.iter().map(|e| e.copy.store.clone()).collect();
             stores.dedup();
+            let preferred = row.preferred_store.as_deref();
+            let (art, cleared) = best_art(&own, preferred, pictures.get(&row.id), &rules);
             let summary = GameSummary {
                 id: row.id,
                 name: row.name.clone(),
@@ -305,12 +415,9 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 hidden: row.hidden,
                 rating: row.rating,
                 added: row.added,
-                art: best_art(
-                    &own,
-                    row.preferred_store.as_deref(),
-                    pictures.get(&row.id),
-                    &griddb_first,
-                ),
+                art,
+                cleared,
+                logo_place: row.logo_place,
             };
             Loaded {
                 summary,
@@ -544,6 +651,13 @@ pub fn set(conn: &Connection, id: i64, field: Field) -> Result<()> {
             "UPDATE games SET preferred_store = ?1 WHERE id = ?2",
             params![s, id],
         ),
+        Field::LogoPlace(p) => {
+            let name = p.and_then(|p| serde_json::to_value(p).ok());
+            conn.execute(
+                "UPDATE games SET logo_place = ?1 WHERE id = ?2",
+                params![name.as_ref().and_then(|v| v.as_str()), id],
+            )
+        }
     }
     .map_err(sql)?;
     if n == 0 {
@@ -562,6 +676,8 @@ pub enum Field {
     Favorite(bool),
     Hidden(bool),
     PreferredStore(Option<String>),
+    /// None: as Settings says.
+    LogoPlace(Option<LogoPlace>),
 }
 
 impl Field {
@@ -574,6 +690,7 @@ impl Field {
             Field::Favorite(_) => "favorite",
             Field::Hidden(_) => "hidden",
             Field::PreferredStore(_) => "preferred_store",
+            Field::LogoPlace(_) => "logo_place",
         }
     }
 }

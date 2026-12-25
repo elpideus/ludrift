@@ -1,23 +1,32 @@
 //! How a game runs on Linux, as players report it on ProtonDB (`protondb.reports`): its medal, then
-//! each report, newest first: the medal it earned, the Proton build, launch options to copy, what
-//! was changed, what went wrong, the player's own words, their hardware. Opened from the Proton
-//! chip and from a game's Compatibility settings.
+//! each report: the medal it earned, the Proton build, launch options to copy, what was changed,
+//! what went wrong, the player's own words, their hardware. They can be searched, narrowed by device,
+//! launch options and Proton build, and sorted with this computer's graphics card first. A report's
+//! right-click menu copies it or opens it on the site. Opened from the Proton chip and from a game's
+//! Compatibility settings.
 
 use crate::controls;
 use crate::data;
 use crate::fade;
+use crate::help;
 use crate::i18n::{t, tf};
+use crate::menus;
+use crate::sift;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, DismissEvent, EventEmitter, FontWeight, IntoElement,
-    ParentElement, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    FontWeight, IntoElement, ParentElement, Render, Rgba, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
-use ludrift_core::{Engine, ProtonReport, ProtonReports};
-use serde_json::json;
+use ludrift_core::{Engine, ProtonFault, ProtonReport, ProtonReports};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Which reports show: every one, the Steam Deck's, or desktops'.
@@ -26,6 +35,82 @@ enum Device {
     All,
     Deck,
     Desktop,
+}
+
+/// Which reports come first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Order {
+    #[default]
+    Newest,
+    /// Those from a graphics card like this computer's.
+    Card,
+}
+
+impl Order {
+    fn words(self) -> &'static str {
+        t(match self {
+            Order::Newest => "proton-order-newest",
+            Order::Card => "proton-order-card",
+        })
+    }
+}
+
+/// A graphics card: its maker and the model numbers in its name.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Card {
+    maker: Option<&'static str>,
+    numbers: Vec<String>,
+}
+
+impl Card {
+    /// "Radeon RX 6700/6700 XT" is AMD's, 6700.
+    fn read(name: &str) -> Card {
+        let name = name.to_lowercase();
+        let word = |w: &str| {
+            name.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|x| x == w)
+        };
+        let has = |w: &str| name.contains(w);
+        let maker = if has("nvidia") || has("geforce") || has("rtx") || has("gtx") {
+            Some("nvidia")
+        } else if word("amd") || has("radeon") || word("ati") {
+            Some("amd")
+        } else if has("intel") || word("arc") || word("iris") {
+            Some("intel")
+        } else {
+            None
+        };
+        let numbers = name
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|n| (3..=4).contains(&n.len()))
+            .map(str::to_string)
+            .collect();
+        Card { maker, numbers }
+    }
+
+    /// This computer's, from `system.info`: the one with the most video memory.
+    fn here(info: &Value) -> Option<Card> {
+        let named = info["gpus"].as_array()?.iter().filter_map(|g| {
+            let name = g["name"].as_str()?;
+            let maker = g["vendor"].as_str().unwrap_or_default();
+            let memory = g["vram_mib"].as_u64().unwrap_or_default();
+            Some((memory, format!("{maker} {name}")))
+        });
+        let (_, name) = named.min_by_key(|(memory, _)| u64::MAX - memory)?;
+        Some(Card::read(&name)).filter(|c| c.maker.is_some())
+    }
+
+    /// How near a report's card is to this one: the same model, the same maker, another.
+    fn far(&self, other: Option<&str>) -> u8 {
+        let Some(other) = other.map(Card::read) else {
+            return 2;
+        };
+        match other.maker == self.maker {
+            true if other.numbers.iter().any(|n| self.numbers.contains(n)) => 0,
+            true => 1,
+            false => 2,
+        }
+    }
 }
 
 /// The window.
@@ -40,6 +125,13 @@ pub struct ProtonDb {
     device: Device,
     /// Only reports with launch options.
     with_options: bool,
+    /// Only reports with this Proton build.
+    build: Option<String>,
+    order: Order,
+    /// This computer's graphics card, once it's known.
+    card: Option<Card>,
+    search: Option<Entity<InputState>>,
+    _typed: Option<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for ProtonDb {}
@@ -55,8 +147,22 @@ impl ProtonDb {
             loading: false,
             device: Device::All,
             with_options: false,
+            build: None,
+            order: Order::Newest,
+            card: None,
+            search: None,
+            _typed: None,
         };
         w.load(0, cx);
+        data::call(
+            &w.engine,
+            "system.info",
+            json!({}),
+            cx,
+            |this: &mut ProtonDb, r: Result<Value, String>, _| {
+                this.card = r.ok().and_then(|info| Card::here(&info));
+            },
+        );
         w
     }
 
@@ -86,11 +192,11 @@ impl ProtonDb {
         );
     }
 
-    fn shown(&self) -> Vec<&ProtonReport> {
+    fn shown(&self, query: &str) -> Vec<&ProtonReport> {
         let Some(found) = &self.found else {
             return Vec::new();
         };
-        found
+        let mut list: Vec<_> = found
             .reports
             .iter()
             .filter(|r| match self.device {
@@ -99,7 +205,148 @@ impl ProtonDb {
                 Device::Desktop => r.device.as_deref() != Some("steam-deck"),
             })
             .filter(|r| !self.with_options || r.launch_options.is_some())
-            .collect()
+            .filter(|r| {
+                self.build
+                    .as_ref()
+                    .is_none_or(|b| r.proton.as_ref() == Some(b))
+            })
+            .filter(|r| help::matches(query, &words(r)))
+            .collect();
+        // a stable sort: the newest stay first among those alike
+        if self.order == Order::Card
+            && let Some(card) = &self.card
+        {
+            list.sort_by_key(|r| card.far(r.gpu.as_deref()));
+        }
+        list
+    }
+
+    fn query(&self, cx: &App) -> String {
+        let typed = self
+            .search
+            .as_ref()
+            .map(|s| s.read(cx).value().trim().to_string());
+        typed.unwrap_or_default()
+    }
+
+    /// Every report again: the search, the device, the options and the build.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.device = Device::All;
+        self.with_options = false;
+        self.build = None;
+        if let Some(s) = &self.search {
+            s.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// The box that searches the reports, made the first time it's drawn.
+    fn search_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let state = match &self.search {
+            Some(s) => s.clone(),
+            None => {
+                let state =
+                    cx.new(|cx| InputState::new(window, cx).placeholder(t("proton-search")));
+                self._typed = Some(cx.subscribe(&state, |_, _, e: &InputEvent, cx| {
+                    if matches!(e, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }));
+                self.search = Some(state.clone());
+                state
+            }
+        };
+        Input::new(&state)
+            .small()
+            .prefix(
+                Icon::new(IconName::Search)
+                    .size(px(14.))
+                    .text_color(theme::text_dim()),
+            )
+            .cleanable(true)
+            .into_any_element()
+    }
+
+    /// The builds the reports were made with, the most used first.
+    fn builds(&self) -> Vec<(String, usize)> {
+        let mut count = BTreeMap::new();
+        for r in self.found.iter().flat_map(|f| &f.reports) {
+            if let Some(b) = &r.proton {
+                *count.entry(b.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut all: Vec<_> = count.into_iter().collect();
+        all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        all
+    }
+
+    /// Picks the build whose reports show.
+    fn build_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let builds = self.builds();
+        if builds.len() < 2 {
+            return None;
+        }
+        let (this, now) = (cx.entity().downgrade(), self.build.clone());
+        let label = now.clone().unwrap_or_else(|| t("proton-build-any").into());
+        Some(
+            controls::button("proton-build-pick")
+                .outline()
+                .small()
+                .label(label)
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    let item = |words: String, of: Option<String>| {
+                        let (this, on) = (this.clone(), of == now);
+                        controls::menu_choice(words, on).on_click(move |_, _, cx| {
+                            let of = of.clone();
+                            this.update(cx, |w, cx| {
+                                w.build = of;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                    };
+                    menu = menu
+                        .max_h(px(360.))
+                        .scrollable(true)
+                        .item(item(t("proton-build-any").into(), None));
+                    for (build, n) in &builds {
+                        menu = menu.item(item(format!("{build} ({n})"), Some(build.clone())));
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Picks what comes first, when this computer's card is known.
+    fn order_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.card.as_ref()?;
+        let (this, now) = (cx.entity().downgrade(), self.order);
+        Some(
+            controls::button("proton-order")
+                .outline()
+                .small()
+                .label(now.words())
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for order in [Order::Newest, Order::Card] {
+                        let this = this.clone();
+                        menu =
+                            menu.item(controls::menu_choice(order.words(), order == now).on_click(
+                                move |_, _, cx| {
+                                    this.update(cx, |w, cx| {
+                                        w.order = order;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                },
+                            ));
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
     }
 }
 
@@ -191,6 +438,79 @@ fn plain(text: &str) -> String {
         .to_string()
 }
 
+fn fault_words(f: &ProtonFault) -> String {
+    match f.details.is_empty() {
+        true => f.topic.clone(),
+        false => format!("{}: {}", f.topic, f.details.join(", ")),
+    }
+}
+
+fn hardware(r: &ProtonReport) -> Vec<String> {
+    [&r.gpu, &r.driver, &r.cpu, &r.kernel, &r.os]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .cloned()
+        .collect()
+}
+
+/// Everything in a report that a search looks through.
+fn words(r: &ProtonReport) -> String {
+    let mut all = vec![r.rating.clone()];
+    all.extend(r.proton.clone());
+    all.extend(r.launch_options.clone());
+    all.extend(r.tweaks.iter().cloned());
+    all.extend(r.faults.iter().map(fault_words));
+    all.extend(r.notes.iter().map(|n| format!("{} {}", n.topic, n.text)));
+    all.extend(hardware(r));
+    all.join("\n")
+}
+
+/// A report as text, to paste elsewhere.
+fn as_text(r: &ProtonReport) -> String {
+    let mut first = vec![r.rating.to_uppercase(), data::date(r.at)];
+    first.extend(device_name(r.device.as_deref()).map(|(_, name)| name.to_string()));
+    first.extend(r.proton.clone());
+    let mut lines = vec![first.join(" · ")];
+    if let Some(o) = &r.launch_options {
+        lines.push(tf("proton-text-options", &[("options", o.clone().into())]));
+    }
+    if !r.tweaks.is_empty() {
+        let all = r.tweaks.join(", ");
+        lines.push(tf("proton-text-changes", &[("changes", all.into())]));
+    }
+    lines.extend(r.faults.iter().map(fault_words));
+    for n in r.notes.iter().filter(|n| !n.text.trim().is_empty()) {
+        lines.push(match n.topic.as_str() {
+            "Summary" => plain(&n.text),
+            topic => format!("{topic}: {}", plain(&n.text)),
+        });
+    }
+    let machine = hardware(r);
+    if !machine.is_empty() {
+        lines.push(machine.join(" · "));
+    }
+    lines.join("\n")
+}
+
+/// A report's menu: copy its launch options, its build or all of it, and its page.
+fn report_menu(menu: PopupMenu, r: &ProtonReport, link: Option<&str>) -> PopupMenu {
+    let options = r.launch_options.clone().filter(|o| !o.trim().is_empty());
+    let menu = match options {
+        Some(o) => menu.item(menus::copy_item(t("proton-copy-tip"), o)),
+        None => menu,
+    };
+    let menu = match &r.proton {
+        Some(build) => menu.item(menus::copy_item(t("proton-copy-build"), build.clone())),
+        None => menu,
+    };
+    let menu = menu.item(menus::copy_item(t("proton-copy-report"), as_text(r)));
+    match link {
+        Some(link) => menus::link_items(menu.separator(), link),
+        None => menu,
+    }
+}
+
 fn device_name(device: Option<&str>) -> Option<(Lucide, &'static str)> {
     match device? {
         "steam-deck" => Some((Lucide::Gamepad2, t("proton-deck"))),
@@ -259,9 +579,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                     .xsmall()
                     .icon(IconName::Copy)
                     .tooltip(t("proton-copy-tip"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                    }),
+                    .on_click(move |_, _, cx| menus::copy(copied.clone(), cx)),
             )
     });
     let changes: Vec<AnyElement> = r
@@ -277,15 +595,10 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
             )
         })
         .chain(r.faults.iter().enumerate().map(|(n, f)| {
-            let what = if f.details.is_empty() {
-                f.topic.clone()
-            } else {
-                format!("{}: {}", f.topic, f.details.join(", "))
-            };
             chip(
                 id(&format!("fault-{n}")),
                 Lucide::TriangleAlert,
-                what,
+                fault_words(f),
                 theme::warning(),
             )
         }))
@@ -313,19 +626,14 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                         .text_color(if summary {
                             theme::text()
                         } else {
-                            theme::text_dim()
+                            theme::text_soft()
                         })
                         .child(plain(&n.text)),
                 )
                 .into_any_element()
         })
         .collect();
-    let hardware: Vec<String> = [&r.gpu, &r.driver, &r.cpu, &r.kernel, &r.os]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.trim().is_empty())
-        .cloned()
-        .collect();
+    let hardware = hardware(r);
     div()
         .flex()
         .flex_col()
@@ -474,6 +782,7 @@ impl Render for ProtonDb {
                     .ghost()
                     .small()
                     .icon(IconName::Close)
+                    .tooltip(t("proton-close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             );
 
@@ -521,7 +830,7 @@ impl Render for ProtonDb {
                 .into_any_element()
         });
 
-        let filters = div()
+        let pills = div()
             .flex()
             .flex_wrap()
             .gap_1p5()
@@ -558,25 +867,79 @@ impl Render for ProtonDb {
                 cx,
             ));
 
-        let shown = self.shown();
+        let filters = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(pills.flex_1())
+            .children(self.build_button(cx))
+            .children(self.order_button(cx));
+        let this = cx.entity().downgrade();
+        let chip = self.build.clone().map(|b| {
+            let this = this.clone();
+            sift::InUse::new(b, move |_, cx| {
+                this.update(cx, |w, cx| {
+                    w.build = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        let chips = sift::bar("proton-in-use", chip.into_iter().collect(), move |_, cx| {
+            this.update(cx, |w, cx| {
+                w.build = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        let search = self.search_box(window, cx);
+        let query = self.query(cx);
+        let page_url = self.found.as_ref().map(|f| f.url.clone());
+        let narrowed = !query.is_empty() || self.build.is_some();
+        let shown = self.shown(&query);
         let mut list: Vec<AnyElement> = shown
             .iter()
             .enumerate()
-            .map(|(i, r)| report(i, r))
+            .map(|(i, r)| {
+                let link = page_url.as_ref().map(|u| format!("{u}#{}", r.id));
+                let (row, kept) = (report(i, r), (*r).clone());
+                menus::context(
+                    div()
+                        .id(ElementId::NamedInteger("proton-report".into(), i as u64))
+                        .child(row),
+                    move |menu, _, _| report_menu(menu, &kept, link.as_deref()),
+                )
+                .into_any_element()
+            })
             .collect();
+        // hidden by the filters, or there are none at all
+        let hidden = list.is_empty() && total > 0 && self.error.is_none();
         if list.is_empty() && !self.loading {
-            let why = self
-                .error
-                .clone()
-                .unwrap_or_else(|| t("proton-none").to_string());
+            let why = match hidden {
+                true => t("proton-no-match").to_string(),
+                false => self
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| t("proton-none").to_string()),
+            };
             list.push(
                 div()
                     .py_6()
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
                     .text_sm()
                     .text_color(theme::text_dim())
                     .child(why)
+                    .children(hidden.then(|| {
+                        controls::button("proton-clear")
+                            .outline()
+                            .small()
+                            .label(t("proton-clear"))
+                            .on_click(cx.listener(|w, _, window, cx| w.clear(window, cx)))
+                    }))
                     .into_any_element(),
             );
         }
@@ -639,7 +1002,14 @@ impl Render for ProtonDb {
                     })
                     .child(header)
                     .children(summary)
+                    .child(search)
                     .child(filters)
+                    .children(chips)
+                    // only what's been fetched is searched
+                    .children((narrowed && more).then(|| {
+                        let text = tf("proton-searched", &[("count", total.into())]);
+                        div().text_xs().text_color(theme::text_dim()).child(text)
+                    }))
                     .child(
                         div()
                             .id("proton-list")
@@ -666,6 +1036,50 @@ impl Render for ProtonDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cards_like_this_one_come_first() {
+        let mine = Card::read("AMD Radeon RX 6700/6700 XT/6750 XT");
+        assert_eq!(mine.maker, Some("amd"));
+        assert_eq!(mine.far(Some("AMD Radeon RX 6700 XT (8 GB)")), 0);
+        assert_eq!(mine.far(Some("AMD Radeon RX 580")), 1);
+        assert_eq!(mine.far(Some("NVIDIA GeForce RTX 3070")), 2);
+        assert_eq!(mine.far(None), 2);
+        let nvidia = Card::read("GeForce RTX 3060");
+        assert_eq!(nvidia.far(Some("NVIDIA GeForce RTX3060 Ti")), 0);
+        assert_eq!(Card::read("Intel Arc A770").maker, Some("intel"));
+        let here = Card::here(&json!({ "gpus": [
+            { "vendor": "AMD", "name": "Radeon Graphics", "vram_mib": 512 },
+            { "vendor": "NVIDIA", "name": "GeForce RTX 3060", "vram_mib": 12288 },
+        ] }));
+        assert_eq!(here.unwrap().numbers, ["3060"]);
+        assert_eq!(Card::here(&json!({ "gpus": [] })), None);
+    }
+
+    #[test]
+    fn a_search_looks_through_the_whole_report() {
+        let r = ProtonReport {
+            rating: "gold".into(),
+            proton: Some("Proton 9.0-4".into()),
+            launch_options: Some("PROTON_USE_WINED3D=1 %command%".into()),
+            gpu: Some("AMD Radeon RX 6800".into()),
+            faults: vec![ProtonFault {
+                topic: "Audio".into(),
+                details: vec!["crackles".into()],
+            }],
+            ..Default::default()
+        };
+        for q in ["wined3d", "audio crackles", "6800", "proton 9.0"] {
+            assert!(help::matches(q, &words(&r)), "{q}");
+        }
+        assert!(!help::matches("nvidia", &words(&r)));
+        let text = as_text(&r);
+        assert!(text.starts_with("GOLD · "), "{text}");
+        assert!(
+            text.contains("Audio: crackles") && text.contains("6800"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn players_words_lose_their_marks() {

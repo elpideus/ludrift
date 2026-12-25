@@ -8,6 +8,7 @@ use crate::game_about::{self, About, Fresh, Part};
 use crate::help;
 use crate::i18n::t;
 use crate::picture_filters::language_name;
+use crate::theme;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::{
@@ -155,6 +156,7 @@ impl Render for Voices {
         help::group(
             t("voices-title"),
             help::rows()
+                .child(help::note(t("voices-about"), theme::text_dim()))
                 .children(lines)
                 .when(changed, |d| d.child(apply)),
         )

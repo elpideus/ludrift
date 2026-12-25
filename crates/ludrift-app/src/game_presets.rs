@@ -5,6 +5,7 @@ use crate::controls;
 use crate::data;
 use crate::game_page::SettingsPage;
 use crate::game_settings::GameSettings;
+use crate::help;
 use crate::i18n::{t, tf};
 use crate::theme;
 use gpui_kit::component::Sizable as _;
@@ -361,10 +362,8 @@ impl GameSettings {
         let picker = controls::button("game-settings-preset")
             .outline()
             .small()
-            .label(tf(
-                "game-settings-preset-button",
-                &[("preset", label.into())],
-            ))
+            .label(label)
+            .dropdown_caret(true)
             .dropdown_menu(move |mut menu, _, _| {
                 let pick = |preset: Option<String>| {
                     let entity = entity.clone();
@@ -440,6 +439,7 @@ impl GameSettings {
                 .ghost()
                 .small()
                 .label(t("game-settings-share"))
+                .tooltip(t("game-settings-share-tip"))
                 .dropdown_menu(move |mut menu, _, _| {
                     for (how, words) in [
                         (Share::Copy, "game-settings-share-copy"),
@@ -459,6 +459,16 @@ impl GameSettings {
                 .flex()
                 .items_center()
                 .gap_2()
+                // room for the name and its (i): a label takes all it's given
+                .child(
+                    div().flex_none().w(px(72.)).child(
+                        help::Label::new(
+                            "game-settings-preset-label",
+                            t("game-settings-preset-word"),
+                        )
+                        .help(t("game-settings-preset-help")),
+                    ),
+                )
                 .children(picker)
                 .child(div().flex_1())
                 .children(share)
@@ -512,7 +522,7 @@ impl GameSettings {
                     .children(
                         lines
                             .into_iter()
-                            .map(|l| div().text_xs().text_color(theme::text_dim()).child(l)),
+                            .map(|l| div().text_sm().text_color(theme::text_soft()).child(l)),
                     )
                     .into_any_element(),
             );
@@ -627,8 +637,8 @@ impl GameSettings {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
-                            .text_color(theme::text_dim())
+                            .text_sm()
+                            .text_color(theme::text_soft())
                             .child(tf(
                                 "game-settings-build-missing",
                                 &[
@@ -671,8 +681,8 @@ impl GameSettings {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_sm()
+                        .text_color(theme::text_soft())
                         .children(lines.into_iter().map(|l| div().child(l)))
                         .into_any_element(),
                 );

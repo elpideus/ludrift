@@ -75,7 +75,7 @@ pub fn page(
     let wide = crate::layout::beside_rail(f32::from(window.viewport_size().width));
     let columns = crate::layout::columns(wide);
     let lib = shell.library.downgrade();
-    let stuck = f32::from(shell.store_scroll.offset().y) < -crate::layout::hero_height(wide);
+    let stuck = crate::pages::past_the_picture(&shell.store_scroll, wide);
     let store_weak = store.downgrade();
     let bar = |sticky: bool, cx: &mut Context<Shell>| {
         buy_bar(

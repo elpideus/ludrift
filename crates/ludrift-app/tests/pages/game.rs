@@ -92,7 +92,7 @@ fn a_pictures_menu_shows_it_large() {
 }
 
 /// A pretend game's page scrolled past its big picture, over the page.
-const PAST_THE_PICTURE: ((f32, f32), f32) = ((800., 600.), 420.);
+const PAST_THE_PICTURE: ((f32, f32), f32) = ((800., 300.), 420.);
 
 #[test]
 fn the_play_bar_stays_at_the_top_past_the_picture() {
@@ -101,7 +101,8 @@ fn the_play_bar_stays_at_the_top_past_the_picture() {
         media: true,
         // the third game: other tests leave marks on the first two's pages
         select: Some(3),
-        size: (1320., 840.),
+        // low, so the page is longer than the window
+        size: (1320., 440.),
         ..View::default()
     };
     // the page beside the library column, down to under where the bar sticks
@@ -126,6 +127,17 @@ fn the_play_bar_stays_at_the_top_past_the_picture() {
     .unwrap();
     // its button, in the accent colour, is there only once the page is scrolled
     assert!(accent(&top(&scrolled)) > accent(&top(&still)) + 1000);
+    // a page that fits the window doesn't scroll: its bar stays where it is
+    let whole = View {
+        size: (1320., 840.),
+        ..page
+    };
+    let turned = draw(View {
+        scroll: Some(PAST_THE_PICTURE),
+        ..whole
+    })
+    .unwrap();
+    assert!(top(&turned) == top(&draw(whole).unwrap()));
     // another game's page starts from its top
     let other = View {
         drag: Some((SECOND_COVER, SECOND_COVER)),

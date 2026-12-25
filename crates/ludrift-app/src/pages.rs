@@ -765,7 +765,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     });
     let ground = crate::tint::page(theme::island(), tint, theme::is_light());
     // scrolled past the background picture: the Play bar stays at the top
-    let stuck = f32::from(shell.details_scroll.offset().y) < -crate::layout::hero_height(wide);
+    let stuck = past_the_picture(&shell.details_scroll, wide);
     let bar = |cx: &mut Context<Shell>, main: bool| {
         play_bar(
             &game,
@@ -989,6 +989,13 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
                 .border_color(theme::edge())
                 .child(b)
         }))
+}
+
+/// Whether a game's page, `wide`, is scrolled past its big picture: then its bar stands at the top.
+/// (A turn of the wheel counts past the page's end until it's drawn, and a short page doesn't scroll.)
+pub(crate) fn past_the_picture(scroll: &gpui_kit::ScrollHandle, wide: f32) -> bool {
+    let down = (-scroll.offset().y).min(scroll.max_offset().y);
+    f32::from(down) > crate::layout::hero_height(wide)
 }
 
 /// What the Play bar says besides its buttons.

@@ -10,6 +10,9 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 - **Proton updates by itself, if you want.** Each source has an Auto-update switch; picking a Latest turns it on.
   Ludrift gets new builds while no game runs, then removes the older ones, except those a game or the default is set
   to by name.
+  It checks the free space first, and leaves a build that can't be installed alone for a day.
+- **Removing a Proton build is safer.** Removing the default says which build its games will use instead, one a game
+  is running on stays, and Update removes only older builds Ludrift got itself.
 - **The Proton and Wine page** shows each build's size and the games that use it. "Add a game" picks Proton from the
   same list as a game's settings.
 - **Choose where logos sit:** as the game's maker placed them, bottom left or centre, for all games or for one.

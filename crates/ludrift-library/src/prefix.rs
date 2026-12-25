@@ -23,7 +23,9 @@ pub struct Prefix {
     pub path: PathBuf,
     pub owner: Owner,
     pub exists: bool,
-    pub size_bytes: u64,
+    /// None: not measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 /// A game's prefix: Steam's for a Steam copy, else Ludrift's.
@@ -51,9 +53,18 @@ pub fn locate(info: &GameInfo) -> Prefix {
     Prefix {
         game: name,
         exists: path.is_dir(),
-        size_bytes: if path.is_dir() { dir_size(&path) } else { 0 },
+        size_bytes: None,
         path,
         owner,
+    }
+}
+
+/// The same with its size: every file in it is looked at.
+pub fn measured(info: &GameInfo) -> Prefix {
+    let p = locate(info);
+    Prefix {
+        size_bytes: Some(if p.exists { dir_size(&p.path) } else { 0 }),
+        ..p
     }
 }
 
@@ -789,7 +800,7 @@ mod tests {
             path: root.clone(),
             owner: Owner::Ludrift,
             exists: true,
-            size_bytes: 0,
+            size_bytes: None,
         };
         assert_eq!(root_of(&p), root);
         // restore's own steps, without a library around it

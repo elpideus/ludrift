@@ -194,6 +194,16 @@ struct ArtInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PrefixInput {
+    /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Its size too: a large one takes a while.
+    #[serde(default = "yes")]
+    measure: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SaveArtInput {
     /// The picture's https address, as a game's art or details list it.
     url: String,
@@ -901,7 +911,15 @@ impl Module for LibraryModule {
             "prefix.info",
             "Shows a game's Wine prefix: where it is, whose it is (Ludrift's or Steam's) and its size.",
             Safety::Reads,
-            |_, g: GameRef| with_game(&g.game, |conn, id| Ok(prefix::locate(&queries::info(conn, id)?))),
+            |_, i: PrefixInput| {
+                with_game(&i.game, |conn, id| {
+                    let info = queries::info(conn, id)?;
+                    Ok(match i.measure {
+                        true => prefix::measured(&info),
+                        false => prefix::locate(&info),
+                    })
+                })
+            },
         ));
         r.action(action(
             "prefix.run",
@@ -1015,7 +1033,8 @@ impl Module for LibraryModule {
         r.action(action(
             "art.save",
             "Saves a game picture from the web in a file of yours.",
-            Safety::Changes,
+            // it can replace any file of the user's: only where they picked it themselves
+            Safety::NeverForAi,
             |_, input: SaveArtInput| {
                 let kept = art::fetch(&input.url).map_err(failed)?;
                 std::fs::copy(kept, &input.file)

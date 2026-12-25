@@ -359,11 +359,10 @@ fn with_choices(
             // one the game names that isn't here (a preset's): listed too, and fetched before the
             // game starts
             let mut name = item.value.as_str().to_string();
-            // (named by what it's shown as, which changes for a system package's)
-            if let Some((id, _)) = builds
-                .iter()
-                .find(|(id, label)| *label == name && *id != name)
-            {
+            // (named by what it's shown as, which changes for a system package's; not one that is a
+            // build's own name, or a source's Latest, though another build is shown as that)
+            let stands = latest.iter().any(|l| l.id == name) || builds.iter().any(|b| b.0 == name);
+            if let Some((id, _)) = builds.iter().find(|b| !stands && b.1 == name) {
                 name.clone_from(id);
                 item.value = Value::str(id);
             }

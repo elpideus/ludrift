@@ -1548,6 +1548,9 @@ fn first_start() -> impl IntoElement {
 
 /// Opens a folder or a web page with the desktop's default program.
 pub fn open(target: &str) {
+    if !opens(target) {
+        return;
+    }
     std::process::Command::new("xdg-open")
         .arg(target)
         .stdin(std::process::Stdio::null())
@@ -1555,6 +1558,14 @@ pub fn open(target: &str) {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok();
+}
+
+/// Whether it's a page of the web or a full path: an address a store or a site gave could be anything
+/// else a program of the desktop answers to.
+fn opens(target: &str) -> bool {
+    ["https://", "http://", "/"]
+        .iter()
+        .any(|s| target.starts_with(s))
 }
 
 /// One thing in the Media card: a trailer or a screenshot.
@@ -4223,6 +4234,16 @@ pub fn later(title: &'static str, text: &'static str) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_pages_and_files_open() {
+        for target in ["https://store.steampowered.com/app/1", "/home/a/Game"] {
+            assert!(opens(target), "{target}");
+        }
+        for target in ["steam://run/1", "javascript:x", "file:///etc", "--help", ""] {
+            assert!(!opens(target), "{target}");
+        }
+    }
 
     #[test]
     fn what_a_game_asks_for_reads_by_level() {

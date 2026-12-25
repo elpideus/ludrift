@@ -1607,6 +1607,11 @@ impl Library {
     /// Stops what is being done to a game's files; a game Steam updates before it starts isn't
     /// started. An install asks first whether what it downloaded stays.
     pub fn cancel(&mut self, id: i64, cx: &mut Context<Self>) {
+        // it came up since the button or the menu was drawn: that asks first, as Stop does
+        if let crate::play::State::Running(..) = self.play.of(id, None) {
+            self.confirm_stop = Some(id);
+            return cx.notify();
+        }
         if self.play.has_session(id) {
             return self.stop(id, cx);
         }
@@ -1689,7 +1694,7 @@ impl Library {
                 cx,
                 move |this, result: Result<Value, String>, cx| match result {
                     Ok(_) => this.remove(id, cx),
-                    Err(e) => this.notice = Some(e),
+                    Err(e) => this.tell(id, e),
                 },
             );
             return;
@@ -1699,9 +1704,9 @@ impl Library {
             "game.remove",
             game,
             cx,
-            |this, result: Result<Value, String>, cx| match result {
+            move |this, result: Result<Value, String>, cx| match result {
                 Ok(_) => this.reload(false, cx),
-                Err(e) => this.notice = Some(e),
+                Err(e) => this.tell(id, e),
             },
         );
     }
@@ -2039,7 +2044,9 @@ impl Library {
         done: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.notice = None;
+        if self.selected == Some(id) {
+            self.notice = None;
+        }
         // the game can be played meanwhile
         if doing != "ahead" {
             self.play.working(id, Some(doing));
@@ -2051,11 +2058,11 @@ impl Library {
             cx,
             move |this, result: Result<Value, String>, cx| {
                 this.play.working(id, None);
-                if this.selected == Some(id) {
-                    this.notice = Some(match result {
-                        Ok(_) => t(done).into(),
-                        Err(e) => e,
-                    });
+                match result {
+                    // (asked for from another game's page: why it can't be done is told there)
+                    Err(e) => this.tell(id, e),
+                    Ok(_) if this.selected == Some(id) => this.notice = Some(t(done).into()),
+                    Ok(_) => {}
                 }
                 // a stopped install leaves what it downloaded; a finished one, nothing
                 this.leftovers.remove(&id);
@@ -2294,7 +2301,7 @@ impl Library {
         }
         self.call(
             "prefix.info",
-            serde_json::json!({ "game": reference(id) }),
+            serde_json::json!({ "game": reference(id), "measure": false }),
             cx,
             move |this, result: Result<Prefix, String>, _| match result {
                 Ok(p) if p.exists => crate::pages::open(&p.path),

@@ -19,7 +19,13 @@ impl Module for Builds {
     }
     fn register(&self, r: &mut Registrar) {
         r.action(action("runtimes.list", "", Safety::Reads, |_, _: Value| {
-            Ok(json!([{ "name": "GE-Proton10-29", "kind": "proton" }]))
+            // two are the system's packages, shown by the names of others
+            Ok(json!([
+                { "name": "GE-Proton10-29", "kind": "proton" },
+                { "name": "GE-Proton10-29", "id": "proton-ge-custom", "kind": "proton" },
+                { "name": "proton-cachyos", "id": "proton-cachyos (system)", "kind": "proton" },
+                { "name": "cachyos 11 (slr)", "id": "proton-cachyos-slr", "kind": "proton" },
+            ]))
         }));
         r.action(action("runtimes.latest", "", Safety::Reads, |_, _: Value| {
             let latest = |id: &str, name: &str, kind: &str, build: Option<&str>| {
@@ -28,6 +34,7 @@ impl Module for Builds {
             Ok(json!([
                 latest("ge-proton", "GE-Proton", "proton", Some("GE-Proton10-29")),
                 latest("dw-proton", "DW-Proton", "proton", None),
+                latest("proton-cachyos", "Proton-CachyOS", "proton", None),
                 latest("wine-staging", "Wine Staging", "wine", None),
             ]))
         }));
@@ -76,11 +83,27 @@ fn a_game_follows_a_sources_latest_proton() {
         "Default",
         "GE-Proton · Latest",
         "DW-Proton · Latest",
+        "Proton-CachyOS · Latest",
+        "cachyos 11 (slr)",
         "GE-Proton10-29",
+        "GE-Proton10-29",
+        "proton-cachyos",
     ];
     assert_eq!(labels(&runtime), first);
     assert_eq!(missing, Value::Null);
     assert!(kept.lock().unwrap().is_empty());
+
+    // a build of the system's shown by a name that is already something isn't what that name means;
+    // one a game names only by what it's shown as is
+    for (named, means) in [
+        ("GE-Proton10-29", "GE-Proton10-29"),
+        ("proton-cachyos", "proton-cachyos"),
+        ("proton-ge-custom", "proton-ge-custom"),
+        ("cachyos 11 (slr)", "proton-cachyos-slr"),
+    ] {
+        assert_eq!(set(named).0["value"], means, "{named}");
+    }
+    kept.lock().unwrap().clear();
 
     // its latest is here; from now on the source is kept up to date
     let (runtime, missing) = set("ge-proton");

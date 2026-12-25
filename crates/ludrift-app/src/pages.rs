@@ -6,6 +6,7 @@ use crate::controls;
 use crate::data::{self, Game, Layout, Library};
 use crate::drag;
 use crate::fade;
+use crate::hero;
 use crate::i18n::{t, tf};
 use crate::jobs::Job;
 use crate::menus;
@@ -344,6 +345,20 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
                 .collect();
             if !wanted.is_empty() {
                 this.library.update(cx, |l, cx| l.want_art(wanted, cx));
+            }
+            // and those no store has are looked for
+            let kind = if layout == Layout::List {
+                "icon"
+            } else {
+                "cover"
+            };
+            let lacking: Vec<i64> = games
+                .iter()
+                .filter(|(g, _)| g.lacks(kind))
+                .map(|(g, _)| g.id)
+                .collect();
+            if !lacking.is_empty() {
+                this.library.update(cx, |l, _| l.want_missing(lacking));
             }
             // the arrows go on from the row a game was clicked in (one in two stores has two)
             let line = div().w_full().on_mouse_down(
@@ -908,14 +923,19 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
                 .overflow_y_scrollbar()
                 // whether the Play bar sticks changes as it scrolls
                 .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                .child(hero(
+                .child(hero::of_game(
                     &game,
-                    ground,
-                    wide,
-                    store
-                        .as_ref()
-                        .and_then(|d| d.as_ref())
-                        .and_then(|d| d.logo_spot.as_ref()),
+                    (
+                        store
+                            .as_ref()
+                            .and_then(|d| d.as_ref())
+                            .and_then(|d| d.logo_spot.as_ref()),
+                        details_come,
+                    ),
+                    (ground, wide),
+                    &shell.library,
+                    cx.entity().downgrade(),
+                    cx,
                 ))
                 .child(main_bar)
                 .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
@@ -940,109 +960,6 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
                 .child(b)
         }))
 }
-
-/// The top of the page: the game's wide art fading into the page, with its logo (or name) on it,
-/// where the art leaves room for it (`spot`, as the game's maker placed it), else at the bottom
-/// left.
-pub(crate) fn hero(
-    game: &Game,
-    ground: Rgba,
-    width: f32,
-    spot: Option<&ludrift_core::LogoSpot>,
-) -> impl IntoElement {
-    hero_of(
-        game.art.hero.as_deref(),
-        game.art.logo.as_deref(),
-        &game.name,
-        ground,
-        width,
-        spot,
-    )
-}
-
-/// The same from its parts: the art, the logo, the name (without a logo).
-pub(crate) fn hero_of(
-    art: Option<&str>,
-    logo: Option<&str>,
-    name: &str,
-    ground: Rgba,
-    width: f32,
-    spot: Option<&ludrift_core::LogoSpot>,
-) -> gpui_kit::Div {
-    let background = match art {
-        Some(path) => fade::picture("hero", Some(path.to_string()))
-            .absolute()
-            .inset_0()
-            .rounded_t_2xl()
-            .into_any_element(),
-        None => div()
-            .absolute()
-            .inset_0()
-            .rounded_t_2xl()
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(theme::card(), 0.),
-                linear_color_stop(theme::island(), 1.),
-            ))
-            .into_any_element(),
-    };
-    // the maker's spot and size: a share of the art's width and height. The art (Steam's
-    // 3840×1240) fills the page's width, cut top and bottom to the banner's height
-    let spot = spot.filter(|s| s.width_pct > 0. && s.height_pct > 0.);
-    let banner = crate::layout::hero_height(width);
-    let (high, wide) = match spot {
-        Some(s) => {
-            let art_height = (width / ART_RATIO).max(banner);
-            (
-                (s.height_pct / 100. * art_height).clamp(48., banner * 0.62),
-                (s.width_pct / 100. * width).clamp(120., (width * 0.7).max(120.)),
-            )
-        }
-        None => (110., 360.),
-    };
-    let words = div()
-        .text_3xl()
-        .font_weight(FontWeight::BOLD)
-        .child(name.to_string());
-    let title = match logo {
-        // as wide as its shape asks at this height, a very wide one smaller
-        Some(path) => fade::loose("logo", path.to_string(), words, move |i| {
-            i.h(px(high)).max_w(px(wide)).object_fit(ObjectFit::Contain)
-        })
-        .into_any_element(),
-        None => words.into_any_element(),
-    };
-    let place = div().absolute().inset_0().flex().px(px(24.)).child(title);
-    let place = match spot.map(|s| s.pinned.as_str()) {
-        Some("CenterCenter") => place.items_center().justify_center().pb(px(12.)),
-        Some("UpperCenter") => place.items_start().justify_center().pt(px(24.)),
-        Some("BottomCenter") => place.items_end().justify_center().pb(px(12.)),
-        _ => place.items_end().justify_start().pb(px(12.)),
-    };
-    div()
-        .relative()
-        .w_full()
-        .h(px(banner))
-        .flex_none()
-        .overflow_hidden()
-        .child(background)
-        // into the page, its colour
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_t_2xl()
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(Rgba { a: 0., ..ground }, 0.35),
-                    linear_color_stop(ground, 1.),
-                )),
-        )
-        .child(place)
-}
-
-/// The shape of Steam's wide library art (3840×1240), which logo spots are measured on.
-const ART_RATIO: f32 = 3840. / 1240.;
 
 /// Play, favourite, and how much it's been played.
 fn play_bar(

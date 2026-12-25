@@ -68,6 +68,7 @@ pub mod game_settings;
 pub mod game_tabs;
 pub mod goto;
 pub mod help;
+pub mod hero;
 pub mod i18n;
 pub mod jobs;
 pub mod keys;

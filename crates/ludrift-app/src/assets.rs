@@ -31,6 +31,8 @@ gpui_kit::assets::icon_assets!(
         Atom,
         Newspaper,
         Image,
+        ImageOff,
+        Undo2,
         Maximize2,
         Volume2,
         VolumeX,

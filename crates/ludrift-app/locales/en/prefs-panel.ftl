@@ -123,7 +123,7 @@ prefs-no-match = No setting matches “{ $query }”.
 # Extra words a search finds each group by (never shown).
 prefs-find-libraries = folders drives disks space free storage add remove
 prefs-find-menu = desktop shortcuts launcher start menu applications
-prefs-find-pictures = art covers images steamgriddb backgrounds logos icons api key
+prefs-find-pictures = art covers images steamgriddb backgrounds logos icons api key logo position centre missing elsewhere
 prefs-find-downloads = speed limit bandwidth hours schedule torrents seed connections aria2 folder
 prefs-find-playing = game mode power performance notifications quiet focus pause
 prefs-find-stores = launchers accounts sign in log in sign out steam epic gog window show

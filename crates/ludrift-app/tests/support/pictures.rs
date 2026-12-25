@@ -126,9 +126,10 @@ pub fn rehearse(dialog: &str, cx: &mut App) {
             let answer = match (action, state.as_str()) {
                 ("art.shown", _) => Ok(json!({
                     "cover": { "from": "hand", "picture": dir.path().join("cover-2.png") },
-                    "hero": { "from": "store", "picture": "/nonexistent/hero.jpg" },
-                    "logo": { "from": "store", "picture": null },
-                    "icon": { "from": "steamgriddb", "picture": dir.path().join("icon-0.png") } })),
+                    "hero": { "from": "store", "store": "epic", "picture": "/nonexistent/hero.jpg" },
+                    "logo": { "from": "none", "picture": null },
+                    "icon": { "from": "steamgriddb", "spare": true,
+                        "picture": dir.path().join("icon-0.png") } })),
                 ("art.settings", _) => Ok(json!({ "steamgriddb_key": state != "-no-key" })),
                 ("art.options", "-loading") => return None,
                 ("art.options", "-no-key") => {

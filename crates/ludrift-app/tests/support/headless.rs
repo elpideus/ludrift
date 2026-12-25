@@ -96,6 +96,8 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
+    /// Where that logo was said to sit ("maker", "bottom-left", "center"), or "none": it's cleared.
+    pub logo: Option<&'static str>,
     /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
     /// the picture is of that window.
     pub popped: Option<&'static str>,
@@ -342,6 +344,13 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
                     if let Some((hero, logo)) = view.hero {
                         game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
+                    }
+                    match view.logo {
+                        Some("none") => {
+                            game["art"]["logo"] = serde_json::Value::Null;
+                            game["cleared"] = serde_json::json!(["logo"]);
+                        }
+                        place => game["logo_place"] = place.into(),
                     }
                     l.games.extend(serde_json::from_value(game));
                 }

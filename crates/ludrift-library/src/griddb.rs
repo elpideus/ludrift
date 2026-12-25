@@ -1,24 +1,25 @@
 //! Pictures of your own choosing (SPEC.md section 17): for each game and each kind of picture (cover,
-//! background, logo, icon), one picked by hand stays, whatever the stores or an update bring. And
-//! SteamGridDB, with your own key: its pictures to choose from, and, for the kinds you say, as the
-//! first source, the stores' after it.
+//! background, logo, icon), one picked by hand stays, or none does, whatever the stores or an update
+//! bring. And SteamGridDB, with your own key: its pictures to choose from, and, for the kinds you say,
+//! as the first source, the stores' after it.
 //!
-//! What's picked or found is in the library's `art` table (`chosen`: picked by hand, locked); the
-//! pictures themselves in the art cache, as the stores' web art.
+//! What's picked or found is in the library's `art` table ([`Kept`]); the pictures themselves in the
+//! art cache, as the stores' web art. Which one shows is [`pick`]'s to say, for everyone. What no
+//! store has is looked for by [`crate::elsewhere`].
 
 mod options;
 
-pub use options::{Answer, Ask, Page, Picture};
+pub use options::{Answer, Ask, Page, Picture, best};
 
 use crate::db::now;
 use ludrift_core::prefs::Prefs;
-use ludrift_core::store::Art;
 use rusqlite::{Connection, params};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -47,8 +48,11 @@ const NO_KEY: &str = "Give a SteamGridDB key in Settings first.";
 /// It was asked too much, too fast.
 const TOO_MANY: &str = "SteamGridDB takes no more requests for now. Try again in a few minutes.";
 
+/// It has no such game.
+const UNKNOWN: &str = "SteamGridDB doesn't know this game.";
+
 /// An error that would be the same for every game: no use going on.
-fn stops_all(e: &str) -> bool {
+pub fn stops_all(e: &str) -> bool {
     [BAD_KEY, NO_KEY, TOO_MANY].contains(&e)
 }
 
@@ -56,7 +60,7 @@ fn stops_all(e: &str) -> bool {
 fn why(e: ureq::Error) -> String {
     match e {
         ureq::Error::StatusCode(401) => BAD_KEY.into(),
-        ureq::Error::StatusCode(404) => "SteamGridDB doesn't know this game.".into(),
+        ureq::Error::StatusCode(404) => UNKNOWN.into(),
         ureq::Error::StatusCode(429) => TOO_MANY.into(),
         ureq::Error::StatusCode(n @ 500..) => {
             format!("SteamGridDB isn't working right now (error {n}).")
@@ -105,6 +109,41 @@ pub fn first_from_griddb() -> Vec<String> {
     Prefs::load().art_from_steamgriddb
 }
 
+/// What Settings says about where pictures come from.
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    /// The kinds SteamGridDB comes first for: only with a key.
+    pub first: Vec<String>,
+    /// What no store has comes from elsewhere.
+    pub elsewhere: bool,
+}
+
+impl Rules {
+    pub fn now() -> Rules {
+        let prefs = Prefs::load();
+        Rules {
+            first: match key() {
+                Some(_) => prefs.art_from_steamgriddb,
+                None => Vec::new(),
+            },
+            elsewhere: !prefs.art_only_from_stores,
+        }
+    }
+}
+
+/// Between the starts of two requests to SteamGridDB, which asks to be gentle.
+const PAUSE: Duration = Duration::from_millis(250);
+
+/// Waits for this program's turn to ask SteamGridDB.
+fn turn() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(rest) = last.and_then(|at| PAUSE.checked_sub(at.elapsed())) {
+        std::thread::sleep(rest);
+    }
+    *last = Some(Instant::now());
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
@@ -131,6 +170,7 @@ fn ask(key: &str, path: &str) -> Result<serde_json::Value> {
         return Ok(v);
     }
     let url = format!("https://www.steamgriddb.com/api/v2/{path}");
+    turn();
     let mut answer = agent()
         .get(&url)
         .header("Authorization", &format!("Bearer {key}"))
@@ -179,6 +219,53 @@ pub fn options(name: &str, steam_id: Option<&str>, wanted: &Ask) -> Result<Page>
     options::browse(&get, &game, wanted)
 }
 
+/// SteamGridDB's pictures of a kind for a game, the best to show unasked first: of the game with
+/// this Steam id, else of the one with exactly this name (its search gives others too).
+pub fn best_for(name: &str, steam_id: Option<&str>, kind: &str) -> Result<Vec<String>> {
+    let key = key().ok_or(NO_KEY)?;
+    best_with(&|path| ask(&key, path), name, steam_id, kind)
+}
+
+fn best_with(
+    get: &options::Get<'_>,
+    name: &str,
+    steam_id: Option<&str>,
+    kind: &str,
+) -> Result<Vec<String>> {
+    let wanted = Ask {
+        kind: kind.into(),
+        ..Ask::default()
+    };
+    // (one it doesn't have is no trouble)
+    let of = |game: &str| match options::browse(get, game, &wanted) {
+        Ok(page) => Ok(Some(best(kind, page.pictures))),
+        Err(e) if e == UNKNOWN => Ok(None),
+        Err(e) => Err(e),
+    };
+    if let Some(id) = steam_id
+        && let Some(found) = of(&format!("steam/{id}"))?
+    {
+        return Ok(found);
+    }
+    let found = match get(&format!("search/autocomplete/{}", escaped(name))) {
+        Err(e) if e == UNKNOWN => return Ok(Vec::new()),
+        found => found?,
+    };
+    let same = crate::db::match_key(name);
+    let id = found["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|g| {
+            let called = g["name"].as_str()?;
+            (!same.is_empty() && crate::db::match_key(called) == same).then(|| g["id"].as_u64())?
+        });
+    match id {
+        Some(id) => Ok(of(&format!("game/{id}"))?.unwrap_or_default()),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Picks a picture by hand: it stays, whatever comes later. An https address is fetched into the
 /// art cache now; a local file is used where it is.
 pub fn choose(conn: &Connection, game: i64, kind: &str, picture: &str) -> Result<()> {
@@ -193,99 +280,169 @@ pub fn choose(conn: &Connection, game: i64, kind: &str, picture: &str) -> Result
             "{picture} is neither an https address nor a picture file here."
         ));
     }
-    keep(conn, game, kind, picture, true)
+    keep(conn, game, kind, Role::Hand, Some(picture), None)
+}
+
+/// Shows none of a kind: that stays too, whatever comes later.
+pub fn clear(conn: &Connection, game: i64, kind: &str) -> Result<()> {
+    kind_ok(kind)?;
+    keep(conn, game, kind, Role::Hand, None, None)
 }
 
 /// Lets a kind of picture come from the sources again.
 pub fn unchoose(conn: &Connection, game: i64, kind: &str) -> Result<()> {
     kind_ok(kind)?;
     conn.execute(
-        "DELETE FROM art WHERE game = ?1 AND kind = ?2",
+        "DELETE FROM art WHERE game = ?1 AND kind = ?2 AND role = 'hand'",
         params![game, kind],
     )
     .map_err(sql)?;
     Ok(())
 }
 
-fn keep(conn: &Connection, game: i64, kind: &str, picture: &str, chosen: bool) -> Result<()> {
+/// What a picture in the `art` table is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Picked by hand.
+    Hand,
+    /// SteamGridDB's, for a kind it comes first for.
+    First,
+    /// In place of one no store has.
+    Spare,
+}
+
+impl Role {
+    fn key(self) -> &'static str {
+        match self {
+            Role::Hand => "hand",
+            Role::First => "first",
+            Role::Spare => "spare",
+        }
+    }
+}
+
+/// Keeps a game's picture of a kind (`None`: there's none), in place of the last one there for the
+/// same; `source`: where it was found.
+pub fn keep(
+    conn: &Connection,
+    game: i64,
+    kind: &str,
+    role: Role,
+    picture: Option<&str>,
+    source: Option<&str>,
+) -> Result<()> {
     conn.execute(
-        "INSERT INTO art (game, kind, value, chosen, at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (game, kind) DO UPDATE SET value = excluded.value, chosen = excluded.chosen,
-         at = excluded.at",
-        params![game, kind, picture, chosen, now()],
+        "INSERT INTO art (game, kind, role, value, source, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (game, kind, role) DO UPDATE SET value = excluded.value,
+         source = excluded.source, at = excluded.at",
+        params![game, kind, role.key(), picture, source, now()],
     )
     .map_err(sql)?;
     Ok(())
 }
 
-/// A game's pictures: kind → (picture, picked by hand).
-pub type Pictures = HashMap<String, (String, bool)>;
+/// What the library keeps of a game's picture of a kind, beside the stores' own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    /// Picked by hand (`Some(None)`: none is to show).
+    pub hand: Option<Option<String>>,
+    /// SteamGridDB's, for a kind it comes first for.
+    pub first: Option<String>,
+    pub spare: Option<Spare>,
+}
+
+/// A picture looked for elsewhere, the stores having none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spare {
+    /// `None`: nobody had it.
+    pub picture: Option<String>,
+    /// Where it's from: "steam" or "steamgriddb"; of none, the last one asked.
+    pub source: String,
+    /// When it was looked for.
+    pub at: i64,
+}
+
+/// A game's pictures by kind.
+pub type Pictures = HashMap<String, Kept>;
 
 /// Each game's pictures picked by hand or found.
 pub fn all(conn: &Connection) -> rusqlite::Result<HashMap<i64, Pictures>> {
-    let mut stmt = conn.prepare("SELECT game, kind, value, chosen FROM art")?;
+    let mut stmt = conn.prepare("SELECT game, kind, role, value, source, at FROM art")?;
     let mut out: HashMap<i64, Pictures> = HashMap::new();
-    for row in stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, bool>(3)?,
-        ))
-    })? {
-        let (game, kind, value, chosen) = row?;
-        out.entry(game).or_default().insert(kind, (value, chosen));
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        // (an empty one is none, whoever wrote it)
+        let picture = r.get::<_, Option<String>>(3)?.filter(|p| !p.is_empty());
+        let kept = out.entry(r.get(0)?).or_default();
+        let kept = kept.entry(r.get(1)?).or_default();
+        match r.get::<_, String>(2)?.as_str() {
+            "hand" => kept.hand = Some(picture),
+            "first" => kept.first = picture,
+            _ => {
+                kept.spare = Some(Spare {
+                    picture,
+                    source: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    at: r.get(5)?,
+                })
+            }
+        }
     }
     Ok(out)
-}
-
-/// The picture to show of one kind: one picked by hand, else SteamGridDB's when it comes first for
-/// that kind (`griddb_first`), else the store's.
-pub fn pick(
-    store: Option<String>,
-    mine: Option<&(String, bool)>,
-    griddb_first: bool,
-) -> Option<String> {
-    match mine {
-        Some((p, true)) => Some(p.clone()),
-        Some((p, false)) if griddb_first => Some(p.clone()),
-        _ => store,
-    }
 }
 
 /// A game's picture of a kind, as it's shown now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Shown {
-    /// Where it's from: "hand" (picked by hand), "steamgriddb" (its first one) or "store".
-    pub from: &'static str,
+    /// Where it's from: "hand" (picked by hand), "none" (none is to show, said by hand),
+    /// "steamgriddb", "steam" or "store".
+    pub from: String,
     /// Its address or its file (`null`: there's none).
     pub picture: Option<String>,
+    /// The store it's from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+    /// It was found elsewhere: the game's stores have none.
+    pub spare: bool,
 }
 
-/// Where a game's pictures come from now, kind by kind. `art`: as the library shows them.
-pub fn shown(conn: &Connection, game: i64, art: &Art) -> Result<BTreeMap<&'static str, Shown>> {
-    let mut mine = all(conn).map_err(sql)?.remove(&game).unwrap_or_default();
-    let first = first_from_griddb();
-    Ok(KINDS
-        .into_iter()
-        .map(|kind| {
-            let of = |from, picture| Shown { from, picture };
-            let shown = match mine.remove(kind) {
-                Some((p, true)) => of("hand", Some(p)),
-                Some((p, false)) if first.iter().any(|k| k == kind) => of("steamgriddb", Some(p)),
-                _ => of(
-                    "store",
-                    match kind {
-                        "cover" => art.cover.clone(),
-                        "hero" => art.hero.clone(),
-                        "logo" => art.logo.clone(),
-                        _ => art.icon.clone(),
-                    },
-                ),
-            };
-            (kind, shown)
-        })
-        .collect())
+/// The picture to show of one kind: one picked by hand (or none), else SteamGridDB's when it comes
+/// first for that kind, else a store's (`stores`: each one's, the preferred first), else one found
+/// elsewhere. An address that was found to give nothing is no picture.
+pub fn pick(
+    kind: &str,
+    stores: impl IntoIterator<Item = (String, String)>,
+    kept: Option<&Kept>,
+    rules: &Rules,
+) -> Shown {
+    let shown = |from: &str, picture: Option<&String>| Shown {
+        from: from.into(),
+        picture: picture.cloned(),
+        store: None,
+        spare: false,
+    };
+    let there = |p: &&String| !crate::art::gone(p);
+    if let Some(hand) = kept.and_then(|k| k.hand.as_ref()) {
+        return shown(if hand.is_some() { "hand" } else { "none" }, hand.as_ref());
+    }
+    if let Some(first) = kept.and_then(|k| k.first.as_ref()).filter(there)
+        && rules.first.iter().any(|k| k == kind)
+    {
+        return shown("steamgriddb", Some(first));
+    }
+    if let Some((store, p)) = stores.into_iter().find(|(_, p)| there(&p)) {
+        return Shown {
+            store: Some(store),
+            ..shown("store", Some(&p))
+        };
+    }
+    let spare = kept.and_then(|k| k.spare.as_ref());
+    match spare.map(|s| (s, s.picture.as_ref().filter(there))) {
+        Some((s, Some(p))) if rules.elsewhere => Shown {
+            spare: true,
+            ..shown(&s.source, Some(p))
+        },
+        _ => shown("store", None),
+    }
 }
 
 /// What an update of the pictures did.
@@ -296,7 +453,7 @@ pub struct Updated {
     pub failed: usize,
 }
 
-/// Fetches SteamGridDB's first picture, for the kinds that come first from it, for every game that
+/// Fetches SteamGridDB's best picture, for the kinds that come first from it, for every game that
 /// has none picked by hand (and, with `only_missing`, none found before). `at` hears how far it is.
 pub fn update(conn: &Connection, only_missing: bool, at: &dyn Fn(usize, usize)) -> Result<Updated> {
     let kinds = first_from_griddb();
@@ -320,19 +477,14 @@ pub fn update(conn: &Connection, only_missing: bool, at: &dyn Fn(usize, usize)) 
     for (i, (id, name, steam)) in games.iter().enumerate() {
         at(i, games.len());
         for kind in &kinds {
-            match have.get(id).and_then(|k| k.get(kind)) {
-                Some((_, true)) => continue,
-                Some(_) if only_missing => continue,
-                _ => {}
+            let kept = have.get(id).and_then(|k| k.get(kind));
+            if kept.is_some_and(|k| k.hand.is_some() || (only_missing && k.first.is_some())) {
+                continue;
             }
-            let wanted = Ask {
-                kind: kind.clone(),
-                ..Ask::default()
-            };
-            match options(name, steam.as_deref(), &wanted) {
-                Ok(found) => match found.pictures.first() {
-                    Some(p) if crate::art::fetch(&p.url).is_ok() => {
-                        keep(conn, *id, kind, &p.url, false)?;
+            match best_for(name, steam.as_deref(), kind) {
+                Ok(found) => match found.first() {
+                    Some(url) if crate::art::fetch(url).is_ok() => {
+                        keep(conn, *id, kind, Role::First, Some(url), Some("steamgriddb"))?;
                         out.found += 1;
                     }
                     Some(_) => out.failed += 1,
@@ -341,8 +493,6 @@ pub fn update(conn: &Connection, only_missing: bool, at: &dyn Fn(usize, usize)) 
                 Err(e) if stops_all(&e) => return Err(e),
                 Err(_) => out.failed += 1,
             }
-            // SteamGridDB asks to be gentle
-            std::thread::sleep(Duration::from_millis(250));
         }
     }
     at(games.len(), games.len());
@@ -389,28 +539,69 @@ mod tests {
         assert!(kind_ok("banner").is_err());
     }
 
+    fn found(picture: Option<&str>, source: &str) -> Option<Spare> {
+        Some(Spare {
+            picture: picture.map(Into::into),
+            source: source.into(),
+            at: 1,
+        })
+    }
+
     #[test]
-    fn a_picture_picked_by_hand_stays() {
-        let store = Some("store.jpg".to_string());
-        let found = ("griddb.png".to_string(), false);
-        let mine = ("mine.png".to_string(), true);
+    fn each_source_has_its_turn() {
+        let two = || {
+            [("epic", "epic.jpg"), ("steam", "steam.jpg")]
+                .map(|(s, p)| (s.to_string(), p.to_string()))
+        };
+        let none = || Vec::<(String, String)>::new();
+        let rules = Rules {
+            first: vec!["cover".into()],
+            elsewhere: true,
+        };
+        let mut kept = Kept {
+            hand: Some(Some("mine.png".into())),
+            first: Some("griddb.png".into()),
+            spare: found(Some("found.png"), "steam"),
+        };
+        let of = |kind: &str, stores: Vec<(String, String)>, kept: &Kept, rules: &Rules| {
+            let s = pick(kind, stores, Some(kept), rules);
+            let from = s.store.clone().unwrap_or(s.from.clone());
+            (from, s.picture.unwrap_or_default(), s.spare)
+        };
+        let is = |from: &str, p: &str, spare| (from.to_string(), p.to_string(), spare);
         assert_eq!(
-            pick(store.clone(), Some(&mine), false).as_deref(),
-            Some("mine.png")
+            of("cover", two().into(), &kept, &rules),
+            is("hand", "mine.png", false)
+        );
+        // none by hand is none, whatever there is
+        kept.hand = Some(None);
+        assert_eq!(
+            of("cover", two().into(), &kept, &rules),
+            is("none", "", false)
+        );
+        kept.hand = None;
+        assert_eq!(
+            of("cover", two().into(), &kept, &rules),
+            is("steamgriddb", "griddb.png", false)
+        );
+        // it doesn't come first for this kind: the preferred store's, then what was found
+        assert_eq!(
+            of("logo", two().into(), &kept, &rules),
+            is("epic", "epic.jpg", false)
         );
         assert_eq!(
-            pick(store.clone(), Some(&mine), true).as_deref(),
-            Some("mine.png")
+            of("logo", none(), &kept, &rules),
+            is("steam", "found.png", true)
         );
+        // the setting turned off hides it, and forgets nothing
+        let only_stores = Rules::default();
         assert_eq!(
-            pick(store.clone(), Some(&found), true).as_deref(),
-            Some("griddb.png")
+            of("logo", none(), &kept, &only_stores),
+            is("store", "", false)
         );
-        assert_eq!(
-            pick(store.clone(), Some(&found), false).as_deref(),
-            Some("store.jpg")
-        );
-        assert_eq!(pick(store, None, true).as_deref(), Some("store.jpg"));
+        kept.spare = found(None, "steamgriddb");
+        assert_eq!(of("logo", none(), &kept, &rules), is("store", "", false));
+        assert_eq!(pick("logo", none(), None, &rules).picture, None);
     }
 
     #[test]
@@ -426,31 +617,69 @@ mod tests {
         std::fs::write(&picture, b"png").unwrap();
         let p = picture.display().to_string();
         assert!(choose(&conn, 7, "banner", &p).is_err());
+        assert!(clear(&conn, 7, "banner").is_err());
         assert!(
             choose(&conn, 7, "cover", "doom.png").is_err(),
             "not a full path"
         );
+        let spare = Some("https://x/c.png");
+        keep(&conn, 7, "cover", Role::Spare, spare, Some("steam")).unwrap();
         choose(&conn, 7, "cover", &p).unwrap();
-        keep(&conn, 7, "hero", "https://x/h.png", false).unwrap();
-        let mine = all(&conn).unwrap();
-        assert_eq!(mine[&7]["cover"], (p.clone(), true));
-        assert_eq!(mine[&7]["hero"], ("https://x/h.png".to_string(), false));
-        let art = Art {
-            icon: Some("/store/icon.png".into()),
-            ..Art::default()
-        };
-        let now = shown(&conn, 7, &art).unwrap();
+        keep(&conn, 7, "hero", Role::First, Some("https://x/h.png"), None).unwrap();
+        let cover = || all(&conn).unwrap()[&7]["cover"].clone();
+        assert_eq!(cover().hand, Some(Some(p)));
         assert_eq!(
-            (now["cover"].from, &now["cover"].picture),
-            ("hand", &Some(p.clone()))
+            all(&conn).unwrap()[&7]["hero"].first.as_deref(),
+            Some("https://x/h.png")
         );
-        assert_eq!(now["icon"].from, "store");
-        assert_eq!(now["icon"].picture.as_deref(), Some("/store/icon.png"));
-        assert_eq!((now["logo"].from, &now["logo"].picture), ("store", &None));
+        clear(&conn, 7, "cover").unwrap();
+        assert_eq!(cover().hand, Some(None));
+        // taken back, what was found is still there
         unchoose(&conn, 7, "cover").unwrap();
-        assert!(!all(&conn).unwrap()[&7].contains_key("cover"));
+        assert_eq!(cover().hand, None);
+        assert_eq!(cover().spare.unwrap().picture.as_deref(), spare);
         // the game goes, so do its pictures
         conn.execute("DELETE FROM games WHERE id = 7", []).unwrap();
         assert!(all(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_best_picture_is_of_the_same_game() {
+        let icon = |id: u64| {
+            serde_json::json!({ "success": true, "total": 1, "data": [{ "id": id, "style": "official",
+                "url": format!("https://cdn2.steamgriddb.com/icon/{id}.png"), "width": 256, "height": 256 }] })
+        };
+        let get = |path: &str| -> Result<serde_json::Value> {
+            match path.split('?').next().unwrap() {
+                "icons/steam/220" => Ok(icon(1)),
+                "icons/game/8" => Ok(icon(8)),
+                "search/autocomplete/Syberia" => Ok(serde_json::json!({ "data": [
+                    { "id": 7, "name": "Syberia II" }, { "id": 8, "name": "Syberia™" }] })),
+                "search/autocomplete/Alone" => Ok(serde_json::json!({ "data": [
+                    { "id": 9, "name": "Alone in the Dark" }] })),
+                _ => Err(UNKNOWN.into()),
+            }
+        };
+        let of = |name: &str, steam: Option<&str>| best_with(&get, name, steam, "icon").unwrap();
+        assert_eq!(
+            of("Half-Life 2", Some("220")),
+            ["https://cdn2.steamgriddb.com/icon/1.png"]
+        );
+        assert_eq!(
+            of("Syberia", None),
+            ["https://cdn2.steamgriddb.com/icon/8.png"]
+        );
+        // it doesn't know the Steam id: by its name
+        assert_eq!(
+            of("Syberia", Some("46500")),
+            ["https://cdn2.steamgriddb.com/icon/8.png"]
+        );
+        assert!(of("Alone", None).is_empty(), "another game");
+        assert!(of("Nobody knows it", None).is_empty());
+        let no = |_: &str| -> Result<serde_json::Value> { Err(BAD_KEY.into()) };
+        assert_eq!(
+            best_with(&no, "Syberia", None, "icon").unwrap_err(),
+            BAD_KEY
+        );
     }
 }

@@ -1,22 +1,25 @@
 //! Two sections of Ludrift's Settings: Sync (the folder the library syncs through with your other
-//! computers: `sync.*`) and Pictures (SteamGridDB with your own key, the kinds it comes first for:
-//! `art.*`).
+//! computers: `sync.*`) and Pictures (where logos sit, what no store has, SteamGridDB with your own
+//! key and the kinds it comes first for: `art.*`).
 
 use crate::controls::{self, Off as _};
 use crate::data;
 use crate::downloads::{error_note, pick, setting};
 use crate::fade;
-use crate::help::Label;
+use crate::help::{self, Label};
 use crate::i18n::{t, tf};
+use crate::pictures::place_name;
 use crate::theme;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
     Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
+use ludrift_core::prefs::LogoPlace;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -94,10 +97,11 @@ fn sync_shape() -> AnyElement {
         .into_any_element()
 }
 
-/// Pictures while they're asked: the key, the line over the kinds, the four of them.
+/// Pictures while they're asked: the logos' place, other sources, the key, the line over the kinds,
+/// the four of them.
 fn pictures_shape() -> AnyElement {
     crate::help::rows()
-        .child(row_shape(false))
+        .children((0..3).map(|_| row_shape(false)))
         .child(note_shape())
         .children((0..4).map(|_| row_shape(false)))
         .into_any_element()
@@ -267,7 +271,16 @@ impl Render for SyncSettings {
 struct ArtSettings {
     steamgriddb_key: bool,
     steamgriddb_first: Vec<String>,
+    /// What no store has is looked for elsewhere, and how many games are still to look at.
+    elsewhere: bool,
+    left: usize,
+    /// Why SteamGridDB couldn't be asked.
+    trouble: Option<String>,
+    logo_place: LogoPlace,
 }
+
+/// How often it's asked how far the search for missing pictures is, while one goes on.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The kinds of pictures, and how the Pictures section names them.
 const KINDS: [(&str, &str); 4] = [
@@ -285,6 +298,8 @@ pub struct PictureSettings {
     key: Option<Entity<InputState>>,
     error: Option<String>,
     note: Option<&'static str>,
+    /// It's asked again soon how far the search is.
+    waiting: bool,
 }
 
 impl PictureSettings {
@@ -295,6 +310,7 @@ impl PictureSettings {
             key: None,
             error: None,
             note: None,
+            waiting: false,
         };
         s.load(cx);
         s
@@ -306,16 +322,49 @@ impl PictureSettings {
             "art.settings",
             Value::Null,
             cx,
-            |this: &mut PictureSettings, r: Result<ArtSettings, String>, _| match r {
-                Ok(a) => this.art = Some(a),
+            |this: &mut PictureSettings, r: Result<ArtSettings, String>, cx| match r {
+                Ok(a) => {
+                    if a.left > 0 && !std::mem::replace(&mut this.waiting, true) {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(LOOK).await;
+                            this.update(cx, |this, cx| {
+                                this.waiting = false;
+                                this.load(cx);
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                    this.art = Some(a);
+                }
                 Err(e) => this.error = Some(e),
             },
         );
     }
 
+    /// Looks for what no store has, now that more can be found. It goes on by itself; the window
+    /// shows each one as it's found.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        data::call(
+            &self.engine,
+            "art.look",
+            json!({}),
+            cx,
+            |this: &mut PictureSettings, _: Result<Value, String>, cx| this.load(cx),
+        );
+        // it has counted the games by then
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOOK / 3).await;
+            this.update(cx, |this, cx| this.load(cx)).ok();
+        })
+        .detach();
+    }
+
     fn act(&mut self, action: &'static str, input: Value, cx: &mut Context<Self>) {
         self.error = None;
         self.note = None;
+        let finds_more = (action == "art.elsewhere" && input["on"] == true)
+            || (action == "art.key" && input["key"] != "");
         data::call(
             &self.engine,
             action,
@@ -324,6 +373,7 @@ impl PictureSettings {
             move |this: &mut PictureSettings, r: Result<Value, String>, cx| {
                 match r {
                     Ok(_) if action == "art.update" => this.note = Some("more-settings-fetched"),
+                    Ok(_) if finds_more => this.search(cx),
                     Ok(_) => {}
                     Err(e) => this.error = Some(e),
                 }
@@ -368,6 +418,58 @@ impl Render for PictureSettings {
             })
             .clone();
         let typed = !key.read(cx).value().trim().is_empty();
+        let entity = cx.entity().downgrade();
+        let place = art.logo_place;
+        let place_row = setting(
+            t("more-settings-logo-place"),
+            "",
+            t("more-settings-logo-place-help"),
+            controls::button("art-logo-place")
+                .outline()
+                .small()
+                .dropdown_caret(true)
+                .label(place_name(place))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for p in [LogoPlace::Maker, LogoPlace::BottomLeft, LogoPlace::Center] {
+                        let entity = entity.clone();
+                        menu =
+                            menu.item(controls::menu_choice(place_name(p), p == place).on_click(
+                                move |_, _, cx| {
+                                    let input = json!({ "place": p });
+                                    entity
+                                        .update(cx, |this, cx| {
+                                            if let Some(a) = &mut this.art {
+                                                a.logo_place = p;
+                                            }
+                                            this.act("art.logo-place", input, cx)
+                                        })
+                                        .ok();
+                                },
+                            ));
+                    }
+                    menu
+                }),
+        );
+        let left = match art.left {
+            _ if !art.elsewhere => String::new(),
+            0 if !art.steamgriddb_key => t("more-settings-elsewhere-key").into(),
+            0 => String::new(),
+            n => tf("more-settings-elsewhere-left", &[("count", n.into())]),
+        };
+        let elsewhere_row = setting(
+            t("more-settings-elsewhere"),
+            &left,
+            t("more-settings-elsewhere-help"),
+            controls::switch("art-elsewhere")
+                .checked(art.elsewhere)
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    if let Some(a) = &mut this.art {
+                        a.elsewhere = *on;
+                    }
+                    this.act("art.elsewhere", json!({ "on": on }), cx)
+                })),
+        );
+        let trouble = art.trouble.clone().filter(|_| art.elsewhere);
         let key_row = if art.steamgriddb_key {
             setting(
                 t("more-settings-key"),
@@ -422,6 +524,9 @@ impl Render for PictureSettings {
             )
         });
         let rows = list
+            .child(place_row)
+            .child(elsewhere_row)
+            .children(trouble.map(|e| help::note(e, theme::warning())))
             .child(key_row)
             .child(crate::help::note(
                 t("more-settings-first"),

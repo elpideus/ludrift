@@ -649,13 +649,14 @@ impl Bar {
     }
 }
 
-/// What a window holds: its bar, then `body` under it, in the panel's colours and font.
-pub fn filled(bar: AnyElement, body: impl IntoElement) -> gpui_kit::Div {
+/// What a window holds: its bar, then `body` under it, in the panel's colours and font. Over the page
+/// the ground is the frame's: painted here too it would stand out square behind the round corners.
+pub fn filled(popped: bool, bar: AnyElement, body: impl IntoElement) -> gpui_kit::Div {
     div()
         .size_full()
         .flex()
         .flex_col()
-        .bg(theme::flyout())
+        .when(popped, |d| d.bg(theme::flyout()))
         .font_family(theme::ui_font())
         .text_color(theme::text())
         .child(bar)

@@ -1840,6 +1840,7 @@ impl Shell {
                 );
                 Some(
                     float::filled(
+                        popped,
                         bar,
                         panels::nothing(Lucide::ChartColumn, t("panels-stats-soon")),
                     )
@@ -1931,7 +1932,7 @@ impl Shell {
             cx.listener(|this, _, _, cx| this.close_panel(cx)),
             cx,
         );
-        float::filled(bar, crate::notices::panel(&notices, cx))
+        float::filled(popped, bar, crate::notices::panel(&notices, cx))
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

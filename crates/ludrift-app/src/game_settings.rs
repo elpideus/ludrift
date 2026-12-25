@@ -1470,6 +1470,7 @@ impl Render for GameSettings {
         }
         let asked = self.asked(cx);
         float::filled(
+            self.popped,
             bar,
             help::window_body("game-settings-body", shape, &search, tabs, &self.body, body),
         )

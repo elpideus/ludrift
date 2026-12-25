@@ -1974,7 +1974,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(body);
-        float::filled(bar, menus::context(whole, hands.menu(Which::All))).into_any_element()
+        float::filled(popped, bar, menus::context(whole, hands.menu(Which::All))).into_any_element()
     }
 
     /// The installed games that have an update: each on its own, or all. They join the line.

@@ -1472,6 +1472,7 @@ impl Render for PrefsPanel {
             body.push(help::flow(groups, shape.body));
         }
         float::filled(
+            self.popped,
             bar,
             help::window_body("prefs-body", shape, &search, tabs, &self.body, body),
         )

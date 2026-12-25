@@ -55,3 +55,34 @@ fn the_search_narrows_the_versions() {
     assert!(under(&all) != under(&some));
     assert!(under(&some) != under(&none));
 }
+
+#[test]
+fn tab_stays_in_a_dialog() {
+    let pressed = |keys| {
+        draw(View {
+            pretend: true,
+            dialog: Some("proton:#1"),
+            keys,
+            ..View::default()
+        })
+    };
+    let (Ok(none), Ok(few), Ok(back)) = (
+        pressed(&[]),
+        pressed(&["tab", "tab", "tab", "tab", "tab", "tab", "tab"]),
+        pressed(&["shift-tab"]),
+    ) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    // beside the dialog: the rail and the library's games, where the focus would show
+    let beside = |image: &RgbaImage| {
+        let wide = 250 * image.width() / ludrift_app::WINDOW_SIZE.0 as u32;
+        image::imageops::crop_imm(image, 0, 0, wide, image.height()).to_image()
+    };
+    assert!(beside(&none) == beside(&few), "Tab leaves the dialog");
+    assert!(
+        beside(&none) == beside(&back),
+        "Shift+Tab leaves the dialog"
+    );
+    assert!(none != back, "Shift+Tab goes to something in the dialog");
+}

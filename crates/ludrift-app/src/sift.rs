@@ -1,5 +1,6 @@
 //! Finding things in a list: the filters in use as chips over it (each taken away with a click, all
-//! with "Clear"), and the order it's in. A list that hides something always says so.
+//! with "Clear"), the choices over a list, and the order it's in. A list that hides something always
+//! says so.
 
 use crate::controls;
 use crate::help;
@@ -9,8 +10,8 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Rgba, SharedString, Stateful,
+    Styled, Window, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -98,6 +99,92 @@ pub fn bar(
             })
             .into_any_element(),
     )
+}
+
+/// How a choice looks: the one in use is filled with a little of the accent.
+fn chosen<E: Styled>(d: E, on: bool) -> E {
+    match on {
+        true => {
+            let accent = theme::accent();
+            d.bg(Rgba { a: 0.12, ..accent }).text_color(accent)
+        }
+        false => d.text_color(theme::text_soft()),
+    }
+}
+
+/// A choice over a list, as a chip ("Trailers 6"). `mark`: an icon before its words; `count`: how
+/// many it shows.
+pub fn choice(
+    id: impl Into<ElementId>,
+    mark: Option<Icon>,
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    on: bool,
+) -> Stateful<Div> {
+    let chip = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .px_2p5()
+        .py(px(3.))
+        .rounded_full()
+        .bg(theme::control())
+        .border_1()
+        .border_color(if on { theme::accent() } else { theme::edge() })
+        .text_xs()
+        .cursor_pointer();
+    chosen(chip, on)
+        .when(!on, |d| {
+            d.hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+        })
+        .children(mark.map(|icon| icon.size(px(12.)).flex_none()))
+        .child(label.into())
+        .children(count.map(|n| {
+            div()
+                .when(!on, |d| d.text_color(theme::text_dim()))
+                .child(n.to_string())
+        }))
+}
+
+/// A filter that's on or off by itself, as a chip: ticked while it's on.
+pub fn switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    on: bool,
+) -> Stateful<Div> {
+    choice(id, on.then(|| Icon::new(IconName::Check)), label, count, on)
+}
+
+/// One of a few side by side ("Months", "30 days"): its id, its words, whether it's in use, and
+/// what picking it does.
+pub type Side<F> = (&'static str, &'static str, bool, F);
+
+/// A choice among a few, side by side in one frame.
+pub fn sides<F: Fn(&mut App) + 'static>(all: impl IntoIterator<Item = Side<F>>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .p(px(1.))
+        .gap(px(1.))
+        .rounded_lg()
+        .border_1()
+        .border_color(theme::edge())
+        .children(all.into_iter().map(|(id, words, on, pick)| {
+            let side = div()
+                .id(id)
+                .px_2()
+                .py(px(2.))
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer();
+            chosen(side, on)
+                .when(!on, |d| d.hover(|d| d.text_color(theme::text())))
+                .child(words)
+                .on_click(move |_, _, cx| pick(cx))
+        }))
 }
 
 /// Which way a list is sorted.

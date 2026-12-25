@@ -191,7 +191,7 @@ impl RenderOnce for Swap {
                 window.request_animation_frame();
                 place
                     .relative()
-                    .child(div().opacity(t).child(content))
+                    .child(div().h_full().opacity(t).child(content))
                     .child(
                         div()
                             .absolute()

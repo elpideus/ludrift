@@ -9,10 +9,11 @@ use crate::controls::menu_item;
 use crate::i18n::t;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::{
-    App, ClipboardItem, Context, DismissEvent, InteractiveElement, ParentElement, SharedString,
-    Styled, Window,
+    App, ClipboardItem, Context, DismissEvent, Div, InteractiveElement, MouseButton, ParentElement,
+    SharedString, Styled, Window, div,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -50,6 +51,15 @@ where
         build(menu, window, cx)
     })
     .occlude(true)
+}
+
+/// A text box inside something with a menu: a right click in it keeps the box's own (cut, copy,
+/// paste), instead of opening the one around it.
+pub fn text_box(input: Input) -> Div {
+    div()
+        .w_full()
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(input)
 }
 
 /// Opens a folder, or the folder a file is in, with the desktop's file manager.
@@ -93,6 +103,84 @@ pub fn link_items(menu: PopupMenu, url: impl Into<String>) -> PopupMenu {
         .on_click(move |_, _, _| crate::pages::open(&there)),
     )
     .item(copy_item(t("menus-copy-link"), url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::Root;
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::prelude::*;
+    use gpui_kit::{
+        Entity, HeadlessAppContext, MouseDownEvent, MouseUpEvent, PlatformInput, Render, point, px,
+        size,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// A text box at the top of something with a menu.
+    struct Around {
+        input: Entity<InputState>,
+        opened: Rc<Cell<usize>>,
+    }
+
+    impl Render for Around {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let opened = self.opened.clone();
+            let around = div()
+                .id("around")
+                .size_full()
+                .child(text_box(Input::new(&self.input)));
+            context(around, move |menu, _, _| {
+                opened.set(opened.get() + 1);
+                menu.item(copy_item("Copy", "it"))
+            })
+        }
+    }
+
+    #[test]
+    fn a_text_box_keeps_its_own_menu() {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        cx.update(gpui_kit::init);
+        let opened = Rc::new(Cell::new(0));
+        let heard = opened.clone();
+        let window = cx
+            .open_window(size(px(400.), px(300.)), |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                let view = cx.new(|_| Around {
+                    input,
+                    opened: heard,
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .unwrap();
+        let mut right_click = |y: f32| {
+            let position = point(px(200.), px(y));
+            let button = MouseButton::Right;
+            for event in [
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+            ] {
+                cx.update_window(window.into(), |_, w, cx| w.dispatch_event(event, cx))
+                    .unwrap();
+                cx.run_until_parked();
+            }
+            opened.get()
+        };
+        assert_eq!(right_click(12.), 0, "the menu around it opened");
+        assert_eq!(right_click(200.), 1);
+    }
 }
 
 #[cfg(test)]

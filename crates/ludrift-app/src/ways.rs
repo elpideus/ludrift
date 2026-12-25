@@ -61,6 +61,8 @@ pub struct Ways {
     /// None: on their way.
     ways: Option<Vec<Way>>,
     form: Form,
+    /// The one of your own whose removal was asked for: it asks first.
+    removing: Option<String>,
     new_name: Entity<InputState>,
     program: Entity<InputState>,
     args: Entity<InputState>,
@@ -87,6 +89,7 @@ impl Ways {
                 about: about.clone(),
                 ways: None,
                 form: Form::Closed,
+                removing: None,
                 new_name,
                 program,
                 args,
@@ -162,6 +165,7 @@ impl Ways {
         }
         self.new_name.update(cx, |n, cx| n.focus(window, cx));
         self.form = form;
+        self.removing = None;
         self.error = None;
         cx.notify();
     }
@@ -195,9 +199,31 @@ impl Ways {
         self.act("ways.default", json!({ "way": way }), false, cx);
     }
 
-    fn remove(&mut self, way: String, cx: &mut Context<Self>) {
-        self.form = Form::Closed;
-        self.act("ways.remove", json!({ "way": way }), false, cx);
+    fn ask_remove(&mut self, way: String, cx: &mut Context<Self>) {
+        self.removing = Some(way);
+        cx.notify();
+    }
+
+    /// Removes the one that was asked about. A form open on another stays as it is.
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        if let Some(way) = self.removing.take() {
+            self.act("ways.remove", json!({ "way": way }), false, cx);
+        }
+    }
+
+    fn remove_question(&self, w: &Way, cx: &mut Context<Self>) -> AnyElement {
+        help::question(
+            tf("ways-remove-ask", &[("way", w.name.as_str().into())]),
+            controls::button("way-remove-no")
+                .label(t("ways-cancel"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.removing = None;
+                    cx.notify();
+                })),
+            controls::button("way-remove-yes")
+                .label(t("ways-remove"))
+                .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+        )
     }
 
     /// Starts the game this way, as Play's arrow does.
@@ -320,19 +346,20 @@ impl Ways {
                     controls::button(SharedString::from(format!("way-gone-{}", w.id)))
                         .ghost()
                         .small()
-                        .icon(IconName::Delete)
+                        .icon(Icon::new(Lucide::Trash))
                         .tooltip(t("ways-remove"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.remove(gone.clone(), cx)
+                            this.ask_remove(gone.clone(), cx)
                         })),
                 )
             });
         let (this, way) = (cx.entity().downgrade(), w.clone());
-        menus::context(row, move |menu, _, cx| {
+        let row = menus::context(row, move |menu, _, cx| {
             way_menu(menu, &this, &way, alone, cx)
-        })
-        .into_any_element()
+        });
+        let asked = (self.removing.as_ref() == Some(&w.id)).then(|| self.remove_question(w, cx));
+        div().child(row).children(asked).into_any_element()
     }
 
     /// The boxes of the form: a way's name, program and arguments.
@@ -375,7 +402,6 @@ impl Ways {
                 )
                 .child(
                     controls::button("way-choose")
-                        .ghost()
                         .small()
                         .label(t("ways-choose"))
                         .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx))),
@@ -442,6 +468,8 @@ impl Render for Ways {
             Form::Change(_) => None,
             Form::Closed => Some(help::plain(
                 controls::button("way-new")
+                    // its own margin in the row's
+                    .ml(px(-8.))
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
@@ -501,15 +529,9 @@ fn way_menu(
         menu = menu.item(menus::copy_item(t("ways-copy"), way.detail.clone()));
     }
     if way.own {
-        let (this, id) = (this.clone(), way.id.clone());
-        menu = menu.separator().item(
-            controls::menu_item(Icon::new(IconName::Delete), t("ways-remove"), true).on_click(
-                move |_, _, cx| {
-                    let id = id.clone();
-                    this.update(cx, |t, cx| t.remove(id, cx)).ok();
-                },
-            ),
-        );
+        let gone: Run = |t, id, _, cx| t.ask_remove(id, cx);
+        let gone = item(Lucide::Trash, "ways-remove-dots", true, gone);
+        menu = menu.separator().item(gone);
     }
     menu
 }
@@ -517,6 +539,44 @@ fn way_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::HeadlessAppContext;
+    use std::sync::Arc;
+
+    #[test]
+    fn removing_one_asks_and_leaves_an_open_form() {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        cx.update(gpui_kit::init);
+        let engine = Arc::new(ludrift_core::Engine::builder().build().unwrap());
+        let mut ways = None;
+        let size = gpui_kit::size(px(600.), px(400.));
+        cx.open_window(size, |window, cx| {
+            let library = cx.new(|_| crate::data::Library::empty(engine));
+            let game = (1, "A game".to_string());
+            let about = cx.new(|cx| About::new(game, &library, WeakEntity::new_invalid(), cx));
+            ways = Some(Ways::new(&about, window, cx));
+            cx.new(|_| gpui_kit::Empty)
+        })
+        .unwrap();
+        let ways = ways.unwrap();
+        ways.update(&mut cx, |w, cx| {
+            let own = |id: &str| Way {
+                id: id.into(),
+                own: true,
+                ..Way::default()
+            };
+            w.ways = Some(vec![own("own-1"), own("own-2")]);
+            w.form = Form::Change("own-2".into());
+            w.ask_remove("own-1".into(), cx);
+            // only asked for yet
+            assert!(!w.busy);
+            assert_eq!(w.removing.as_deref(), Some("own-1"));
+            w.remove(cx);
+            assert!(w.busy);
+            assert_eq!(w.removing, None);
+            assert_eq!(w.form, Form::Change("own-2".into()));
+        });
+    }
 
     #[test]
     fn arguments_go_back_into_the_box_as_typed() {

@@ -57,6 +57,8 @@ pub struct View {
     pub installers: Option<(&'static str, &'static str)>,
     /// The selected game's last start failed.
     pub failed: bool,
+    /// The same: it was started, and crashed.
+    pub crashed: bool,
     /// The selected game runs, and its window does this.
     pub running: Option<ludrift_core::playing::Look>,
     /// The first few installed games have an update.
@@ -105,7 +107,8 @@ pub struct View {
     /// or "installing-muted": the same with an installer at work. "pictures": the Pictures tab of the
     /// pretend game's settings, with pretend pictures; more states in [`pictures`]. "versions", with
     /// ":steam", ":gog", ":epic", ":password", ":working", ":none" or ":loading": the Versions tab of a
-    /// pretend game's settings by itself (alone: of the game `game` of the library).
+    /// pretend game's settings by itself (alone: of the game `game` of the library). "proton:" and a
+    /// game as the engine names it ("proton:steam:268910"): its reports on ProtonDB (uses the network).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -129,6 +132,10 @@ pub struct View {
     /// The stores were just asked again: "new" games came, "nothing", or some couldn't be asked
     /// ("out"); see [`ludrift_app::reloading::rehearse`].
     pub reloaded: Option<&'static str>,
+    /// The pretend games are on Epic too, and the library is grouped by store.
+    pub by_store: bool,
+    /// A game comes into the library, first in the list, after the right click.
+    pub comes: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
@@ -438,6 +445,12 @@ pub fn render_in(
                         }),
                     );
                 }
+                if view.by_store {
+                    l.group = ludrift_app::data::Group::Store;
+                    for g in &mut l.games {
+                        g.stores = vec!["steam".into(), "epic".into()];
+                    }
+                }
                 // (as if the stores had listed them)
                 l.listed += 1;
                 l.selected = Some(view.select.unwrap_or(1));
@@ -732,11 +745,14 @@ pub fn render_in(
         });
         cx.run_until_parked();
     }
-    if view.failed {
+    if view.failed || view.crashed {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 if let Some(id) = l.selected {
-                    let why = "Steam is busy (an install or a game): try again when it's done.";
+                    let why = match view.crashed {
+                        true => "It crashed after 3 s (signal 11).",
+                        false => "Steam is busy (an install or a game): try again when it's done.",
+                    };
                     ludrift_app::play::fail(id, why.into());
                     cx.notify();
                 }
@@ -749,6 +765,9 @@ pub fn render_in(
             shell.update(cx, |s, cx| match d {
                 d if d.starts_with("pictures") => s.game_settings_at("pictures", cx),
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
+                d if d.starts_with("proton:") => {
+                    s.proton_reports(d["proton:".len()..].into(), "A game".into(), cx)
+                }
                 d => s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx),
             })
         })
@@ -884,6 +903,18 @@ pub fn render_in(
             cx.run_until_parked();
             cx.advance_clock(Duration::from_millis(250));
         }
+    }
+    if view.comes {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let game = serde_json::json!({ "id": 9, "name": "Abzu", "stores": ["steam"],
+                    "installed": true });
+                l.games
+                    .insert(0, serde_json::from_value(game).expect("a game"));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
     }
     let last = view.last_click.filter(|_| view.popped.is_none());
     for p in [view.then_click, last].into_iter().flatten() {

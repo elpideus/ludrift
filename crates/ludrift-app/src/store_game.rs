@@ -11,6 +11,7 @@ use crate::i18n::{t, tf};
 use crate::pages;
 use crate::shapes;
 use crate::shell::Shell;
+use crate::sift;
 use crate::store::StorePage;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -428,7 +429,8 @@ fn buy_bar(
         .into_any_element()
 }
 
-use crate::game_cards::{self, card, note, source};
+use crate::game_cards::{self, note, source};
+use crate::pages::card;
 
 /// One price per day for a chart: the cheapest official store and the cheapest key shop, each
 /// holding until its next change.
@@ -609,29 +611,26 @@ fn history_card(
             .child(div().w(px(10.)).h(px(3.)).rounded_full().bg(tint))
             .child(note(words))
     };
-    let spans = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(data::Span::ALL.map(|s| {
-            let library = library.clone();
-            let (id, words) = match s {
-                data::Span::Month => ("history-month", t("store-game-span-month")),
-                data::Span::HalfYear => ("history-half", t("store-game-span-half")),
-                data::Span::Year => ("history-year", t("store-game-span-year")),
-                data::Span::All => ("history-all", t("store-game-span-all")),
-            };
-            game_cards::toggle(id, words, s == span, move |cx| {
-                library
-                    .update(cx, |l, cx| {
-                        l.buying.history_span = s;
-                        cx.notify();
-                    })
-                    .ok();
-            })
-        }));
+    let spans = div().flex().child(sift::sides(data::Span::ALL.map(|s| {
+        let library = library.clone();
+        let (id, words) = match s {
+            data::Span::Month => ("history-month", t("store-game-span-month")),
+            data::Span::HalfYear => ("history-half", t("store-game-span-half")),
+            data::Span::Year => ("history-year", t("store-game-span-year")),
+            data::Span::All => ("history-all", t("store-game-span-all")),
+        };
+        let pick = move |cx: &mut App| {
+            library
+                .update(cx, |l, cx| {
+                    l.buying.history_span = s;
+                    cx.notify();
+                })
+                .ok();
+        };
+        (id, words, s == span, pick)
+    })));
     Some(
-        card(t("store-game-history"), Lucide::ChartLine)
+        card(t("store-game-history"))
             .child(
                 div()
                     .flex()

@@ -255,7 +255,6 @@ impl Backups {
                 )
                 .child(
                     controls::button(SharedString::from(format!("restore-{}", b.file)))
-                        .ghost()
                         .small()
                         .label(t("backups-restore"))
                         .tooltip(t("backups-restore-hint"))
@@ -305,37 +304,17 @@ impl Backups {
         go: impl Fn(&mut Backups, &mut Context<Backups>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        help::plain(
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(gpui_kit::px(180.))
-                        .text_sm()
-                        .child(text),
-                )
-                .child(
-                    controls::button(SharedString::from(format!("{id}-no")))
-                        .ghost()
-                        .small()
-                        .label(t("backups-cancel"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            no(this);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    controls::button(SharedString::from(format!("{id}-yes")))
-                        .danger()
-                        .small()
-                        .label(t(yes))
-                        .on_click(cx.listener(move |this, _, _, cx| go(this, cx))),
-                ),
+        help::question(
+            text,
+            controls::button(SharedString::from(format!("{id}-no")))
+                .label(t("backups-cancel"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    no(this);
+                    cx.notify();
+                })),
+            controls::button(SharedString::from(format!("{id}-yes")))
+                .label(t(yes))
+                .on_click(cx.listener(move |this, _, _, cx| go(this, cx))),
         )
     }
 
@@ -370,7 +349,6 @@ impl Backups {
         help::row(
             Label::new("backups-now-label", t("backups-back-up")).detail(t("backups-about")),
             controls::button("backups-now")
-                .ghost()
                 .small()
                 .label(t("backups-now"))
                 .loading(self.busy)
@@ -385,7 +363,6 @@ impl Backups {
                 .detail(t("backups-reset-detail"))
                 .help(t("backups-reset-help")),
             controls::button("backups-reset")
-                .ghost()
                 .small()
                 .label(t("backups-reset-dots"))
                 .off(off)

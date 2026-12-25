@@ -4,7 +4,7 @@
 
 use crate::controls;
 use crate::theme;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Icon, button::Button};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Render, RenderOnce,
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
@@ -279,21 +279,7 @@ impl RenderOnce for Label {
                     .child(div().min_w_0().text_sm().child(self.title))
                     .children(maker)
                     .children(info)
-                    .children(self.badge.map(|(b, strong)| {
-                        div()
-                            .flex_none()
-                            .ml_1()
-                            .px_1p5()
-                            .rounded_md()
-                            .bg(theme::control())
-                            .text_xs()
-                            .text_color(if strong {
-                                theme::accent()
-                            } else {
-                                theme::text_dim()
-                            })
-                            .child(b)
-                    })),
+                    .children(self.badge.map(|(b, strong)| tag(b, strong).ml_1())),
             )
             .children(self.detail.map(|d| {
                 let path = d.starts_with('/');
@@ -404,6 +390,23 @@ pub fn plain(child: impl IntoElement) -> AnyElement {
         .border_color(theme::edge())
         .child(child)
         .into_any_element()
+}
+
+/// A question under the row it's about: what would happen, the button that leaves it, and the one
+/// that does it.
+pub fn question(text: impl Into<SharedString>, no: Button, yes: Button) -> AnyElement {
+    use gpui_kit::component::{Sizable as _, button::ButtonVariants as _};
+    plain(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(px(180.)).text_sm().child(text.into()))
+            .child(no.ghost().small())
+            .child(controls::danger(yes).small()),
+    )
 }
 
 /// The card the rows sit on. Each row draws a line above itself; the card hides the first one.
@@ -674,6 +677,23 @@ pub fn tab(
         .when(count > 0, |d| d.child(self::count(count)))
 }
 
+/// A word or two beside a name: what's true of it now. `strong`: it's what one looks for.
+pub fn tag(words: impl Into<SharedString>, strong: bool) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_md()
+        .bg(theme::control())
+        .border_1()
+        .border_color(theme::edge())
+        .text_xs()
+        .text_color(match strong {
+            true => theme::accent(),
+            false => theme::text_dim(),
+        })
+        .child(words.into())
+}
+
 /// A small count at a tab's end.
 pub fn count(n: usize) -> AnyElement {
     div()
@@ -681,6 +701,8 @@ pub fn count(n: usize) -> AnyElement {
         .px_1p5()
         .rounded_full()
         .bg(theme::control())
+        .border_1()
+        .border_color(theme::edge())
         .text_xs()
         .text_color(theme::accent())
         .child(n.to_string())

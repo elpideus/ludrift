@@ -768,8 +768,7 @@ impl ProtonBuilds {
             true => self.replacing(a, &then, cx),
             false => {
                 let key = a.key.clone();
-                let remove = controls::button("remove-default")
-                    .danger()
+                let remove = controls::danger(controls::button("remove-default"))
                     .small()
                     .label(t("prefs-panel-remove"))
                     .off(self.working())

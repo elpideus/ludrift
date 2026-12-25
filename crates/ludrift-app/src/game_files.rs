@@ -13,7 +13,7 @@ use crate::pages::folder_link;
 use crate::theme;
 use crate::voices::Voices;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
@@ -159,7 +159,7 @@ pub(crate) fn explained_row(
 }
 
 fn small(id: &'static str, label: &'static str) -> Button {
-    controls::button(id).ghost().small().label(label)
+    controls::button(id).small().label(label)
 }
 
 /// Asks which library it goes to.
@@ -418,8 +418,7 @@ impl Render for Leave {
             info.is_some_and(GameInfo::can_remove),
         );
         let danger = |id, label| {
-            controls::button(id)
-                .danger()
+            controls::danger(controls::button(id))
                 .outline()
                 .small()
                 .label(label)

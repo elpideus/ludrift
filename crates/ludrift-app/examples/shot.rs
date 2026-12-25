@@ -1,7 +1,7 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|alerts|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing] [alerts] [moves]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|alerts|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed|crashed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing] [alerts] [moves]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
@@ -87,6 +87,7 @@ fn main() {
         adding: has("adding"),
         installers: has("installers").then_some(("Alone in the Dark 3", "1207660973")),
         failed: has("failed"),
+        crashed: has("crashed"),
         running: [
             ("minimised", Look::Minimised),
             ("stuck", Look::Stuck),
@@ -186,6 +187,8 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 2).then(|| (n[0], n[1]))
         }),
+        by_store: has("by-store"),
+        comes: has("comes"),
         media: has("media"),
         leftover: has("leftover"),
         cancelling: has("cancelling"),

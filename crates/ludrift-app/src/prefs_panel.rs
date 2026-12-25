@@ -1009,8 +1009,7 @@ impl PrefsPanel {
                     })),
             )
             .child(
-                controls::button("prefs-ask-yes")
-                    .danger()
+                controls::danger(controls::button("prefs-ask-yes"))
                     .label(yes)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.asking = None;

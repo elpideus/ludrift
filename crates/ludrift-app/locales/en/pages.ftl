@@ -85,8 +85,7 @@ pages-ahead = Get { $version } early
 pages-ahead-hint = It isn't released yet. Downloaded now, it only has to be put in place then.
 pages-dont-start = Don't start
 pages-left-over = { $size } downloaded before. Install goes on from there.
-pages-left-over-open = Show
-pages-left-over-delete = Delete
+pages-left-over-delete = Delete…
 pages-favourite = Favourite
 pages-unfavourite = Unfavourite
 pages-game-settings = Game settings
@@ -139,7 +138,7 @@ pages-review-played = { $playtime } played
 pages-review-helpful = { $helpful } found it helpful
 pages-review-less = Show less
 pages-no-reviews-match = No reviews match.
-pages-reviews-clear = Clear the filters
+pages-reviews-clear = Clear filters
 pages-reviews-hours-tip = Only from players with 10 hours or more.
 pages-reviews-bombs-tip =
     Reviews from a sudden wave about something else.
@@ -154,7 +153,6 @@ pages-info = Info
 pages-status = Status
 pages-not-played = Not played
 pages-store = Store
-pages-store-custom = Custom
 pages-size = Size
 pages-folder = Folder
 pages-collections = Collections
@@ -235,8 +233,8 @@ pages-next-key = Next (→)
 # A price list (a game's page, the Store).
 offers-cheapest-official = Cheapest at an official store
 offers-cheapest-key = Cheapest, at a key shop
-offers-every = All { $count }
-offers-officials = Official stores { $count }
+offers-every = All
+offers-officials = Official stores
 offers-all = All { $count } sellers
 offers-fewer = Fewer
 offers-official-tip =
@@ -258,8 +256,7 @@ offers-kinds-aks-tip =
 offers-lowest-tip = The lowest price { $source } has seen for it.
 
 # News on a game's page.
-pages-news-steam = Steam { $count }
-pages-news-all = All { $count }
+pages-news-all = All
 pages-news-more = { $count } more
 pages-news-fewer = Fewer
 pages-news-read = Read more

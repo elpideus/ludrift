@@ -17,6 +17,7 @@ use crate::play::State;
 use crate::reloading;
 use crate::shapes;
 use crate::shell::Shell;
+use crate::sift;
 use crate::theme;
 use crate::watch;
 use gpui_kit::assets::IconName as Lucide;
@@ -151,7 +152,12 @@ fn library_column(
     let visible = library.visible();
     let count = visible.len();
     let total = library.games.len() + library.hidden.len();
-    let body: AnyElement = if awaited(library) {
+    let shape_of = |rows: &[data::Row]| lines_shape(library.layout, shell.cover_width.get(), rows);
+    // an open menu stays on its game: the list changes under it once it closes
+    let held = Some(shell.game_rows.take())
+        .filter(|rows| menus::open() && !rows.is_empty())
+        .filter(|rows| shape_of(rows) == shell.rows_shape.get());
+    let body: AnyElement = if held.is_none() && awaited(library) {
         div()
             .flex_1()
             .min_h_0()
@@ -160,44 +166,39 @@ fn library_column(
                 Layout::Covers | Layout::Grid => shapes::covers(per_row, shell.cover_width.get()),
             })
             .into_any_element()
-    } else if let Some(error) = &library.error {
-        message(t("pages-library-unreadable"), error)
-    } else if total == 0 {
+    } else if let (None, Some(error)) = (&held, &library.error) {
+        column::in_the_middle(t("pages-library-unreadable"), error.clone(), Vec::new())
+    } else if held.is_none() && total == 0 {
         column::no_games(cx)
-    } else if count == 0 {
+    } else if held.is_none() && count == 0 {
         column::nothing(library, cx)
     } else {
         let per_row = match library.layout {
             Layout::List => 1,
             Layout::Covers | Layout::Grid => per_row,
         };
-        let rows = library.rows(&visible, per_row);
+        let holds = held.is_some();
+        let rows = held.unwrap_or_else(|| library.rows(&visible, per_row));
         // the lines are measured again only when their shape changes; the scroll stays near
-        let shape = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            library.layout.hash(&mut h);
-            theme::is_dense().hash(&mut h);
-            // whole pixels (`cover_width`)
-            (shell.cover_width.get() as u32).hash(&mut h);
-            for r in &rows {
-                match r {
-                    data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
-                    data::Row::Games(ids) => (1u8, ids.len()).hash(&mut h),
-                }
-            }
-            h.finish()
-        };
+        let shape = shape_of(&rows);
         if shape != shell.rows_shape.get() {
             shell.rows_shape.set(shape);
             let top = shell.games_list.logical_scroll_top();
-            shell.games_list.reset(rows.len());
+            // (how tall a line likely is, for the scrollbar: those not drawn yet)
+            let line = match (library.layout, theme::is_dense()) {
+                (Layout::List, true) => 34.,
+                (Layout::List, false) => 44.,
+                _ => shell.cover_width.get() * 1.5 + 32.,
+            };
+            shell
+                .games_list
+                .reset_with_uniform_height(rows.len(), px(line));
             shell.games_list.scroll_to(gpui_kit::ListOffset {
                 item_ix: top.item_ix.min(rows.len().saturating_sub(1)),
                 offset_in_item: top.offset_in_item,
             });
         }
-        if library.to_top.take() {
+        if !holds && library.to_top.take() {
             shell.games_list.scroll_to(gpui_kit::ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -206,7 +207,7 @@ fn library_column(
         *shell.game_rows.borrow_mut() = rows;
         let list = game_lines(shell.games_list.clone(), cx).into_any_element();
         // one stop of Tab: the arrows choose among them (crate::keys)
-        div()
+        let games = div()
             .id("games")
             .flex_1()
             .min_h_0()
@@ -240,7 +241,18 @@ fn library_column(
                 this.move_in_games(crate::keys::Move::Last, cx)
             }))
             .on_action(cx.listener(Shell::go_to_play))
-            .child(list)
+            .child(list);
+        // the scrollbar in the column's own margin, beside the games
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mr(px(-10.))
+            .pr(px(10.))
+            .flex()
+            .flex_col()
+            .child(games)
+            .vertical_scrollbar(&shell.games_list)
             .into_any_element()
     };
     let library = shell.library.read(cx);
@@ -269,11 +281,11 @@ fn library_column(
                 .items_center()
                 .gap_2()
                 .child(
-                    div().flex_1().min_w_0().child(
+                    div().flex_1().min_w_0().child(menus::text_box(
                         Input::new(&shell.search)
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).small()),
-                    ),
+                    )),
                 )
                 .child(column::filters_button(there.clone(), filtered))
                 .when(room != Room::Tight, |d| {
@@ -302,6 +314,23 @@ fn library_column(
     menus::context(column, menu)
 }
 
+/// What the heights of the column's lines rest on.
+fn lines_shape(layout: Layout, cover_width: f32, rows: &[data::Row]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    layout.hash(&mut h);
+    theme::is_dense().hash(&mut h);
+    // whole pixels (`cover_width`)
+    (cover_width as u32).hash(&mut h);
+    for r in rows {
+        match r {
+            data::Row::Heading { key, folded, .. } => (0u8, key, *folded).hash(&mut h),
+            data::Row::Games(ids) => (1u8, ids.len()).hash(&mut h),
+        }
+    }
+    h.finish()
+}
+
 /// No games to show yet, but some may come: the library is being read, or it is the first start and
 /// the stores haven't answered.
 pub(crate) fn awaited(l: &Library) -> bool {
@@ -324,18 +353,28 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
                     count,
                     folded,
                 } => {
+                    let list = this.library.read(cx).layout == Layout::List;
                     let library = this.library.downgrade();
-                    return heading(key, label, count, folded, library, cx);
+                    // (rows of covers leave that room themselves)
+                    let under_rows = list && ix > 0;
+                    return div()
+                        .when(under_rows, |d| d.pt_3())
+                        .child(heading(key, label, count, folded, library, cx))
+                        .into_any_element();
                 }
                 data::Row::Games(ids) => ids,
             };
             let library = this.library.read(cx);
             let (selected, names, layout) = (library.selected, library.show_names, library.layout);
             let sort = library.sort;
+            let jobs = this.jobs.read(cx);
             let games: Vec<(Game, Marks)> = ids
                 .iter()
                 .filter_map(|id| library.game(*id))
-                .map(|g| (g.clone(), Marks::of(library, g)))
+                .map(|g| {
+                    let (state, _) = game_menu::doing(g, library, jobs);
+                    (g.clone(), Marks::of(library, g, &state))
+                })
                 .collect();
             // web pictures on screen are fetched into the cache
             let wanted: Vec<String> = games
@@ -363,8 +402,9 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
             if !lacking.is_empty() {
                 this.library.update(cx, |l, _| l.want_missing(lacking));
             }
-            // the arrows go on from the row a game was clicked in (one in two stores has two)
-            let line = div().w_full().on_mouse_down(
+            // (a game in two stores has a line under both: an id for each)
+            let line = div().id(("line", ix)).w_full().on_mouse_down(
+                // the arrows go on from the one it was clicked in
                 gpui_kit::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.library.read(cx).row.set(ix)),
             );
@@ -474,11 +514,7 @@ fn list_row(
         (None, Some(c)) => Some(whole(Some(c.clone()))),
         (None, None) => None,
     };
-    let mut icons = marks.icons(id);
-    if game.favorite {
-        let star = Icon::new(IconName::StarFill).small();
-        icons.push(star.text_color(theme::accent()).into_any_element());
-    }
+    let icons = marks.icons(id);
     let row = div()
         .id(ElementId::from(("row", id as u64)))
         .w_full()
@@ -497,7 +533,17 @@ fn list_row(
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
-                .when(art.is_none(), |d| d.bg(theme::control()))
+                .when(art.is_none(), |d| {
+                    d.flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::control())
+                        .child(
+                            Icon::new(Lucide::Gamepad2)
+                                .small()
+                                .text_color(theme::text_dim()),
+                        )
+                })
                 .when(!game.installed, |d| d.opacity(0.55))
                 .children(art),
         )
@@ -522,7 +568,7 @@ fn list_row(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .children(marks.word(id))
+                        .children(marks.words(id))
                         .child(
                             controls::line("told", told)
                                 .flex_1()
@@ -567,6 +613,11 @@ fn cover(
         None => cover_placeholder(&name),
     };
     let group = SharedString::from(format!("cover-{id}"));
+    // as in the list
+    let ink = match game.installed || selected {
+        true => theme::text(),
+        false => theme::text_soft(),
+    };
     let cover = div()
         .id(ElementId::from(("cover", id as u64)))
         .group(group.clone())
@@ -592,7 +643,7 @@ fn cover(
                     }
                 })
                 .bg(theme::control())
-                .hover(|s| s.border_color(theme::edge()))
+                .when(!selected, |d| d.hover(|s| s.border_color(theme::edge())))
                 .relative()
                 // games that aren't installed are dimmed, like in the stores
                 .child(
@@ -610,17 +661,11 @@ fn cover(
                 .h(px(16.))
                 .line_height(px(16.))
                 .text_xs()
-                .text_color(if selected {
-                    theme::text()
-                } else if show_name {
-                    theme::text_dim()
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..theme::text_dim()
-                    }
+                .text_color(match show_name {
+                    true => ink,
+                    false => Rgba { a: 0., ..ink },
                 })
-                .group_hover(group, |s| s.text_color(theme::text_dim()))
+                .group_hover(group, move |s| s.text_color(ink))
                 .child(controls::line("name", name)),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -653,33 +698,6 @@ fn cover_placeholder(name: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// A short message in the middle of an area: a title and a line under it.
-fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .p_4()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_center()
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_center()
-                .text_color(theme::text_dim())
-                .child(text.into()),
-        )
-        .into_any_element()
-}
-
 // ---- the details area ----
 
 fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -699,7 +717,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         return area.child(if awaited(library) {
             shapes::page(wide)
         } else {
-            message(t("pages-no-game-selected"), "")
+            column::in_the_middle(t("pages-no-game-selected"), "", Vec::new())
         });
     };
     let info = library.info.clone().filter(|i| i.game.id == game.id);
@@ -868,6 +886,8 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     .into_iter()
     .flatten()
     .collect();
+    let medal = (verdict.as_ref().and_then(|v| v.as_ref()))
+        .is_some_and(|v| v.level.is_some() && !v.native && v.protondb.is_some());
     let side: Vec<AnyElement> = [
         shapes::arriving(
             "card-verdict",
@@ -878,7 +898,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
             ),
             shapes::verdict,
         ),
-        Some(info_card(shell, &game, info.as_ref(), details, links).into_any_element()),
+        Some(info_card(shell, &game, info.as_ref(), (details, medal), links).into_any_element()),
         // yours is there at once; the others' come
         Some(
             crate::game_cards::scores_card()
@@ -1221,10 +1241,9 @@ fn play_bar(
         .child(
             controls::button("favorite")
                 .ghost()
-                .icon(if favorite {
-                    IconName::StarFill
-                } else {
-                    IconName::Star
+                .icon(match favorite {
+                    true => Icon::new(IconName::StarFill).text_color(theme::accent()),
+                    false => Icon::new(IconName::Star),
                 })
                 .tooltip(if favorite {
                     t("pages-unfavourite")
@@ -1396,7 +1415,7 @@ fn left_over(id: i64, left: data::Leftover, library: WeakEntity<Library>) -> imp
             controls::button("open-left-over")
                 .ghost()
                 .small()
-                .label(t("pages-left-over-open"))
+                .label(t("menus-open-folder"))
                 .tooltip(left.folder)
                 .on_click(move |_, _, _| open(&folder)),
         )
@@ -1442,7 +1461,7 @@ fn didnt_start(
                 .flex_col()
                 .gap_1()
                 .text_sm()
-                .child(tf("pages-didnt-start", &[("why", why.into())]))
+                .child(failure_words(&why))
                 .children(next),
         )
         .children(fix)
@@ -1475,7 +1494,7 @@ fn didnt_start(
 
 /// Whether a game's copy runs through Proton: a Windows game (one of your own: by its program, as
 /// the engine tells them, `umu::is_windows_program`). `None`: not known yet.
-fn through_proton(info: &data::GameInfo, native: Option<bool>) -> Option<bool> {
+pub(crate) fn through_proton(info: &data::GameInfo, native: Option<bool>) -> Option<bool> {
     let copy = info.played_copy()?;
     match copy.store.as_str() {
         "custom" => {
@@ -1491,6 +1510,14 @@ fn through_proton(info: &data::GameInfo, native: Option<bool>) -> Option<bool> {
 /// something kept it from starting, and `why` says what.
 fn ended_by_itself(why: &str) -> bool {
     why.starts_with("It crashed after") || why.starts_with("It closed after")
+}
+
+/// Why the last start failed, as its page says it: a game that ended by itself did start.
+fn failure_words(why: &str) -> String {
+    match ended_by_itself(why) {
+        true => why.to_owned(),
+        false => tf("pages-didnt-start", &[("why", why.into())]),
+    }
 }
 
 /// What to look at when a Windows game didn't start: its Proton build, and what other players
@@ -2266,7 +2293,7 @@ pub(crate) fn news_section(
         .unwrap_or_default();
     let filter = filter.unwrap_or_else(|| news_first(news).to_string());
 
-    // the filters: Steam, each site (most posts first), all
+    // the filters: all, Steam, each site (most posts first)
     let official = news.iter().filter(|n| n.official).count();
     let mut sites: Vec<(String, usize)> = Vec::new();
     for n in news.iter().filter(|n| !n.official) {
@@ -2276,57 +2303,35 @@ pub(crate) fn news_section(
         }
     }
     sites.sort_by_key(|s| std::cmp::Reverse(s.1));
-    let mut choices: Vec<(String, String)> = Vec::new();
+    let mut choices: Vec<(String, String, usize)> = Vec::new();
+    if sites.len() + usize::from(official > 0) > 1 {
+        choices.push(("all".into(), t("pages-news-all").into(), news.len()));
+    }
     if official > 0 {
-        choices.push((
-            "steam".into(),
-            tf("pages-news-steam", &[("count", official.into())]),
-        ));
+        choices.push(("steam".into(), t("pages-news-from-steam").into(), official));
     }
     for (site, count) in sites.iter().take(5) {
-        choices.push((site.clone(), format!("{site} {count}")));
+        choices.push((site.clone(), site.clone(), *count));
     }
-    if choices.len() > 1 {
-        choices.push((
-            "all".into(),
-            tf("pages-news-all", &[("count", news.len().into())]),
-        ));
-    }
-    let chips = choices.into_iter().enumerate().map(|(i, (key, label))| {
-        let on = key == filter;
-        let library = library.clone();
-        div()
-            .id(("news-filter", i))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py(px(2.))
-            .rounded_full()
-            .border_1()
-            .text_xs()
-            .cursor_pointer()
-            .border_color(if on { theme::accent() } else { theme::edge() })
-            .text_color(if on {
-                theme::accent()
-            } else {
-                theme::text_dim()
-            })
-            .hover(|s| s.bg(theme::hover()))
-            .when(key == "steam", |d| {
-                d.child(Icon::new(Lucide::BadgeCheck).size(px(12.)))
-            })
-            .child(label)
-            .on_click(move |_, _, cx| {
-                library
-                    .update(cx, |l, cx| {
-                        l.news_filter.insert(game, key.clone());
-                        l.news_all.remove(&game);
-                        cx.notify();
-                    })
-                    .ok();
-            })
-    });
+    let chips = choices
+        .into_iter()
+        .enumerate()
+        .map(|(i, (key, label, count))| {
+            let on = key == filter;
+            let library = library.clone();
+            let mark = (key == "steam").then(|| Icon::new(Lucide::BadgeCheck));
+            sift::choice(("news-filter", i), mark, label, Some(count), on).on_click(
+                move |_, _, cx| {
+                    library
+                        .update(cx, |l, cx| {
+                            l.news_filter.insert(game, key.clone());
+                            l.news_all.remove(&game);
+                            cx.notify();
+                        })
+                        .ok();
+                },
+            )
+        });
 
     let kept: Vec<(usize, &ludrift_core::News)> = news
         .iter()
@@ -2383,23 +2388,7 @@ pub(crate) fn news_section(
                     .items_center()
                     .gap_3()
                     .flex_wrap()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(Lucide::Newspaper)
-                                    .size(px(16.))
-                                    .text_color(theme::accent()),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(t("pages-news")),
-                            ),
-                    )
+                    .child(card_title(t("pages-news")))
                     .child(div().flex().flex_wrap().gap_1p5().children(chips)),
             )
             .child(
@@ -2493,7 +2482,7 @@ fn news_tile(index: usize, n: &ludrift_core::News, library: WeakEntity<Library>)
                     div()
                         .flex()
                         .items_center()
-                        .gap_1p5()
+                        .gap_1()
                         .text_xs()
                         .text_color(theme::text_dim())
                         .child(who)
@@ -2642,9 +2631,15 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                             .border_color(theme::edge())
                             .text_xs()
                             .text_color(theme::text_dim())
-                            .child(news_who(&n))
-                            .children(date.map(|d| div().flex_none().child(format!("· {d}"))))
-                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(news_who(&n))
+                                    .children(date.map(|d| div().child(format!("· {d}")))),
+                            )
                             .child(
                                 controls::button("news-reader-site")
                                     .ghost()
@@ -2698,43 +2693,30 @@ pub fn news_reader(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
     )
 }
 
-/// A filter that's on or off ("Played 10+ h"): on, it's ticked.
-fn pill(
-    id: &'static str,
-    label: String,
-    on: bool,
+/// A review filter's look and words, and what a click makes of the filters.
+fn review_filter(
+    chip: gpui_kit::Stateful<gpui_kit::Div>,
     library: WeakEntity<Library>,
     change: impl Fn(&mut ludrift_core::ReviewQuery) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .text_xs()
-        .cursor_pointer()
-        .border_color(if on { theme::accent() } else { theme::edge() })
-        .text_color(if on {
-            theme::accent()
-        } else {
-            theme::text_dim()
-        })
-        .hover(|s| s.bg(theme::hover()))
-        .when(on, |d| d.child(Icon::new(IconName::Check).xsmall()))
-        .child(label)
-        .on_click(move |_, _, cx| {
-            library
-                .update(cx, |l, cx| {
-                    let mut q = l.review_query.clone();
-                    change(&mut q);
-                    l.set_review_query(q, cx);
-                })
-                .ok();
-        })
+    let pick = review_pick(library, change);
+    chip.on_click(move |_, _, cx| pick(cx))
+}
+
+/// Asks for the reviews that `change` makes of the filters.
+fn review_pick(
+    library: WeakEntity<Library>,
+    change: impl Fn(&mut ludrift_core::ReviewQuery) + 'static,
+) -> impl Fn(&mut App) + 'static {
+    move |cx| {
+        library
+            .update(cx, |l, cx| {
+                let mut q = l.review_query.clone();
+                change(&mut q);
+                l.set_review_query(q, cx);
+            })
+            .ok();
+    }
 }
 
 /// A choice of a review filter: its id, its words, whether it's in use, and what picking it does.
@@ -2744,45 +2726,6 @@ type Choice = (
     bool,
     fn(&mut ludrift_core::ReviewQuery),
 );
-
-/// One choice among a few, side by side ("All · Positive · Negative"): the one in use is raised.
-fn segments(choices: &[Choice], library: &WeakEntity<Library>) -> gpui_kit::Div {
-    div()
-        .flex()
-        .p_0p5()
-        .gap_0p5()
-        .rounded_lg()
-        .bg(theme::control())
-        .children(choices.iter().map(|&(id, words, on, change)| {
-            let library = library.clone();
-            div()
-                .id(id)
-                .px_2p5()
-                .py_1()
-                .rounded_md()
-                .text_xs()
-                .cursor_pointer()
-                .when(on, |d| {
-                    d.bg(theme::card())
-                        .text_color(theme::text())
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!on, |d| {
-                    d.text_color(theme::text_dim())
-                        .hover(|d| d.text_color(theme::text()))
-                })
-                .child(words)
-                .on_click(move |_, _, cx| {
-                    library
-                        .update(cx, |l, cx| {
-                            let mut q = l.review_query.clone();
-                            change(&mut q);
-                            l.set_review_query(q, cx);
-                        })
-                        .ok();
-                })
-        }))
-}
 
 /// What the reviews card shows of a game.
 pub(crate) struct ReviewsShown {
@@ -2871,19 +2814,6 @@ pub(crate) fn reviews_card(
             .gap_y_3()
             .children(r.scores.iter().filter_map(|s| {
                 let score = crate::game_cards::hundred(s.score, s.out_of)?;
-                let words: Vec<String> = [
-                    s.label.clone(),
-                    s.count.map(|n| {
-                        tf(
-                            "store-game-score-count",
-                            &[("count", data::count(n).into())],
-                        )
-                        .to_string()
-                    }),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
                 Some(
                     div()
                         .flex()
@@ -2902,60 +2832,59 @@ pub(crate) fn reviews_card(
                                         t("pages-reviews-all-time")
                                     },
                                 ))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::text_dim())
-                                        .child(words.join(" · ")),
-                                ),
+                                .child(crate::game_cards::in_words(s.label.as_deref(), s.count)),
                         ),
                 )
             }))
     });
+    let sides = |choices: Vec<Choice>| {
+        sift::sides(
+            choices
+                .into_iter()
+                .map(|(id, words, on, change)| (id, words, on, review_pick(lib(), change))),
+        )
+    };
     let mut filters = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(segments(
-            &[
-                (
-                    "rv-all",
-                    t("pages-reviews-all"),
-                    q.positive.is_none(),
-                    |q| q.positive = None,
-                ),
-                (
-                    "rv-positive",
-                    t("pages-reviews-positive"),
-                    q.positive == Some(true),
-                    |q| q.positive = Some(true),
-                ),
-                (
-                    "rv-negative",
-                    t("pages-reviews-negative"),
-                    q.positive == Some(false),
-                    |q| q.positive = Some(false),
-                ),
-            ],
-            &library,
-        ))
-        .child(segments(
-            &[
-                ("rv-helpful", t("pages-reviews-helpful"), !q.newest, |q| {
-                    q.newest = false
-                }),
-                ("rv-newest", t("pages-reviews-newest"), q.newest, |q| {
-                    q.newest = true
-                }),
-            ],
-            &library,
-        ))
+        .child(sides(vec![
+            (
+                "rv-all",
+                t("pages-reviews-all"),
+                q.positive.is_none(),
+                |q| q.positive = None,
+            ),
+            (
+                "rv-positive",
+                t("pages-reviews-positive"),
+                q.positive == Some(true),
+                |q| q.positive = Some(true),
+            ),
+            (
+                "rv-negative",
+                t("pages-reviews-negative"),
+                q.positive == Some(false),
+                |q| q.positive = Some(false),
+            ),
+        ]))
+        .child(sides(vec![
+            ("rv-helpful", t("pages-reviews-helpful"), !q.newest, |q| {
+                q.newest = false
+            }),
+            ("rv-newest", t("pages-reviews-newest"), q.newest, |q| {
+                q.newest = true
+            }),
+        ]))
         .child(help::hover(
-            pill(
-                "rv-hours",
-                t("pages-reviews-hours").into(),
-                q.min_hours.is_some(),
+            review_filter(
+                sift::switch(
+                    "rv-hours",
+                    t("pages-reviews-hours"),
+                    None,
+                    q.min_hours.is_some(),
+                ),
                 lib(),
                 |q| {
                     q.min_hours = if q.min_hours.is_some() {
@@ -2968,23 +2897,21 @@ pub(crate) fn reviews_card(
             t("pages-reviews-hours-tip"),
         ))
         .child(help::hover(
-            pill(
-                "rv-bombs",
-                t("pages-reviews-bombs").into(),
-                q.with_bombs,
+            review_filter(
+                sift::switch("rv-bombs", t("pages-reviews-bombs"), None, q.with_bombs),
                 lib(),
                 |q| q.with_bombs = !q.with_bombs,
             ),
             t("pages-reviews-bombs-tip"),
         ));
     if let Some((code, name)) = data::steam_language() {
-        filters = filters.child(pill(
-            "rv-language",
-            tf(
-                "pages-reviews-only-language",
-                &[("language", code.into()), ("name", name.into())],
-            ),
-            q.language.as_deref() == Some(code),
+        let words = tf(
+            "pages-reviews-only-language",
+            &[("language", code.into()), ("name", name.into())],
+        );
+        let on = q.language.as_deref() == Some(code);
+        filters = filters.child(review_filter(
+            sift::switch("rv-language", words, None, on),
             lib(),
             move |q| {
                 q.language = if q.language.as_deref() == Some(code) {
@@ -3450,12 +3377,13 @@ pub(crate) fn requirements(store: Option<&GameDetails>) -> Option<gpui_kit::Div>
     Some(card(t("pages-requirements")).child(div().flex().gap_4().children(parts)))
 }
 
-/// The facts: status, store, size, folder, collections, and what the store says.
+/// The facts: status, store, size, folder, collections, and what the store says. `medal`: "Will it
+/// run here?" shows ProtonDB's.
 fn info_card(
     shell: &Shell,
     game: &Game,
     info: Option<&data::GameInfo>,
-    store: Option<&GameDetails>,
+    (store, medal): (Option<&GameDetails>, bool),
     links: Option<gpui_kit::Div>,
 ) -> impl IntoElement {
     let mut rows: Vec<(&'static str, String)> = Vec::new();
@@ -3490,7 +3418,7 @@ fn info_card(
         if !d.genres.is_empty() {
             rows.push((t("pages-genres"), d.genres.join(", ")));
         }
-        if let Some(t) = &d.protondb_tier {
+        if let Some(t) = d.protondb_tier.as_ref().filter(|_| !medal) {
             rows.push(("ProtonDB", capitalised(t)));
         }
     }
@@ -3892,10 +3820,17 @@ pub(crate) fn verdict_card(
         .child(div().flex().flex_wrap().gap_1p5().children(chips))
         .when(!v.checks.is_empty(), |d| {
             d.child(
-                div().text_color(theme::text_dim()).child(
-                    help::Label::new("hardware-estimate", t("pages-hardware-estimate"))
-                        .help(t("pages-hardware-estimate-how")),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(t("pages-hardware-estimate"))
+                    .child(crate::store::info(
+                        "hardware-estimate",
+                        t("pages-hardware-estimate-how"),
+                    )),
             )
         });
     let menu = move |menu, _: &mut Window, _: &mut Context<PopupMenu>| {
@@ -4094,23 +4029,18 @@ pub(crate) fn protondb_chip(tier: &str, game: (String, String)) -> AnyElement {
         .border_color(Rgba { a: 0.45, ..medal })
         .bg(Rgba { a: 0.08, ..medal })
         .hover(|d| d.bg(Rgba { a: 0.16, ..medal }).border_color(medal))
-        .child(Icon::new(Lucide::Atom).small().text_color(medal))
+        .child(
+            Icon::new(Lucide::Atom)
+                .small()
+                .text_color(crate::proton::medal_ink(tier)),
+        )
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("ProtonDB"),
         )
-        .child(
-            div()
-                .px_1p5()
-                .rounded_sm()
-                .bg(medal)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(gpui_kit::rgb(0x161616))
-                .child(tier.to_uppercase()),
-        )
+        .child(crate::proton::medal_tag(tier))
         .child(div().flex_1())
         .child(
             div()
@@ -4118,7 +4048,7 @@ pub(crate) fn protondb_chip(tier: &str, game: (String, String)) -> AnyElement {
                 .items_center()
                 .gap_0p5()
                 .text_xs()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .group_hover("protondb", |d| d.text_color(theme::text()))
                 .child(t("pages-protondb-reports"))
                 .child(Icon::new(IconName::ChevronRight).xsmall().flex_none()),
@@ -4136,7 +4066,7 @@ fn anticheat_short(name: &str) -> String {
     }
 }
 
-fn capitalised(s: &str) -> String {
+pub(crate) fn capitalised(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -4192,11 +4122,12 @@ pub(crate) fn store_name(id: &str) -> String {
         "epic" => "Epic Games".into(),
         "gog" => "GOG".into(),
         "twintail" => t("data-store-direct").into(),
-        "custom" => t("pages-store-custom").into(),
+        "custom" => t("data-store-custom").into(),
         other => other.to_string(),
     }
 }
 
+/// A card of a game's page: its title, then its parts.
 pub(crate) fn card(title: &'static str) -> gpui_kit::Div {
     div()
         .flex()
@@ -4207,12 +4138,14 @@ pub(crate) fn card(title: &'static str) -> gpui_kit::Div {
         .bg(theme::card())
         .border_1()
         .border_color(theme::edge())
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
+        .child(card_title(title))
+}
+
+fn card_title(title: &'static str) -> gpui_kit::Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
 }
 
 /// A page that comes later: its name and when.
@@ -4262,6 +4195,9 @@ mod tests {
         assert!(ended_by_itself("It closed after 3 s (exit code 1)."));
         assert!(ended_by_itself("It crashed after 1 s (signal 11)."));
         assert!(!ended_by_itself("Steam is busy: try again when it's done."));
+        let crashed = "It crashed after 1 s (signal 11).";
+        assert_eq!(failure_words(crashed), crashed);
+        assert_eq!(failure_words("No disk."), "It didn't start. No disk.");
     }
 
     #[test]

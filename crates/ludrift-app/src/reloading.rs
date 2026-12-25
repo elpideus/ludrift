@@ -26,8 +26,10 @@ const MANY: usize = 30;
 /// Where asking the stores again stands.
 #[derive(Default)]
 pub struct Reloading {
-    /// They're being asked.
+    /// They're being asked, or will be once what they know has been read.
     pub running: bool,
+    /// What they know is being read, as Ludrift starts.
+    pub(crate) reading: bool,
     /// What came, for a moment after.
     pub brought: Option<Brought>,
     /// The games that came: new ones, whatever else came with them.
@@ -143,15 +145,33 @@ impl Reloading {
 }
 
 impl Library {
-    /// Asks every store's account again, for a game bought a moment ago. Once at a time.
+    /// Asks every store's account again, for a game bought a moment ago. Once at a time: not beside
+    /// the reading of the stores as Ludrift starts, but after it.
     pub fn ask_again(&mut self, cx: &mut Context<Self>) {
         if self.reloading.running {
             return;
         }
+        let reading = self.reloading.reading;
         self.reloading = Reloading {
             running: true,
+            reading,
             ..Reloading::default()
         };
+        if !reading {
+            self.ask_accounts(cx);
+        }
+        cx.notify();
+    }
+
+    /// The stores were read, as Ludrift starts: asks their accounts, if that was wanted meanwhile.
+    pub(crate) fn read(&mut self, cx: &mut Context<Self>) {
+        self.reloading.reading = false;
+        if self.reloading.running {
+            self.ask_accounts(cx);
+        }
+    }
+
+    fn ask_accounts(&mut self, cx: &mut Context<Self>) {
         self.call(
             "library.refresh",
             serde_json::json!({ "anew": true }),
@@ -169,7 +189,6 @@ impl Library {
                 }));
             },
         );
-        cx.notify();
     }
 }
 
@@ -341,6 +360,12 @@ fn put_away(shell: &Shell, n: usize, cx: &mut Context<Shell>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::HeadlessAppContext;
+    use ludrift_core::{Engine, Module, ModuleInfo, Registrar, Safety, action};
+    use serde_json::{Value, json};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
 
     fn told(reports: Vec<Report>) -> Reloading {
         let mut r = Reloading {
@@ -358,6 +383,81 @@ mod tests {
             games: 5,
             ..Report::default()
         }
+    }
+
+    /// Reads the stores in the library's place, one answer at a time: each question waits for its
+    /// `go`.
+    struct Stores {
+        asked: Arc<Mutex<Vec<bool>>>,
+        go: Arc<Mutex<Receiver<()>>>,
+    }
+
+    impl Module for Stores {
+        fn info(&self) -> ModuleInfo {
+            ModuleInfo {
+                id: "stores",
+                name: "Stores",
+                summary: "For tests.",
+            }
+        }
+
+        fn register(&self, r: &mut Registrar) {
+            let (asked, go) = (self.asked.clone(), self.go.clone());
+            r.action(action(
+                "library.refresh",
+                "Reads the stores.",
+                Safety::Reads,
+                move |_, input: Value| {
+                    asked.lock().unwrap().push(input["anew"] == true);
+                    go.lock().unwrap().recv().ok();
+                    Ok(json!([{ "store": "steam", "games": 5 }]))
+                },
+            ));
+        }
+    }
+
+    #[test]
+    fn a_reload_waits_for_the_reading_at_the_start() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (go, answers) = channel();
+        let stores = Stores {
+            asked: asked.clone(),
+            go: Arc::new(Mutex::new(answers)),
+        };
+        let engine = Arc::new(Engine::builder().module(stores).build().unwrap());
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        let library = cx.update(|cx| cx.new(|_| Library::empty(engine)));
+        // the stores answer on threads of their own
+        let until = |cx: &mut HeadlessAppContext, ok: &dyn Fn(&Library) -> bool| {
+            let began = Instant::now();
+            while !cx.update(|cx| ok(library.read(cx))) {
+                assert!(began.elapsed() < Duration::from_secs(10), "it never came");
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let count = asked.clone();
+        let questions = move |n: usize| count.lock().unwrap().len() == n;
+        cx.update(|cx| library.update(cx, |l, cx| l.reload(true, cx)));
+        until(&mut cx, &|_| questions(1));
+        // F5, twice: it turns at once, but nothing is asked beside
+        cx.update(|cx| {
+            library.update(cx, |l, cx| {
+                l.ask_again(cx);
+                l.ask_again(cx);
+                assert!(l.reloading.running);
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(*asked.lock().unwrap(), [false]);
+        go.send(()).unwrap();
+        until(&mut cx, &|_| questions(2));
+        go.send(()).unwrap();
+        until(&mut cx, &|l| !l.reloading.running);
+        // the accounts were asked, once, and what came is said
+        assert_eq!(*asked.lock().unwrap(), [false, true]);
+        cx.update(|cx| assert!(library.read(cx).reloading.brought.is_some()));
     }
 
     #[test]

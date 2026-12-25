@@ -292,6 +292,7 @@ impl Mine {
             .map_or(t("game-general-status-none"), |(_, word)| t(word));
         let this = cx.entity().downgrade();
         let menu = controls::button("game-general-status")
+            .outline()
             .small()
             .label(label)
             .dropdown_caret(true)
@@ -372,6 +373,8 @@ impl Mine {
                 .pl_2()
                 .rounded_md()
                 .bg(theme::control())
+                .border_1()
+                .border_color(theme::edge())
                 .text_xs()
                 .max_w(px(220.))
                 .child(controls::line(

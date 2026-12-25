@@ -101,9 +101,33 @@ struct Installed {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 struct Known {
+    id: i64,
     name: String,
     stores: Vec<String>,
+    /// Any copy of it is.
     installed: bool,
+    /// Your own copy was uninstalled: adding it brings it back.
+    #[serde(skip)]
+    gone: bool,
+}
+
+impl Known {
+    fn own(&self) -> bool {
+        self.stores.iter().any(|s| s == "custom")
+    }
+
+    /// The list doesn't tell of your own copy: a store's may be the installed one, and one on a
+    /// drive that isn't there isn't uninstalled.
+    fn unsure(&self) -> bool {
+        self.own() && (!self.installed || self.stores.len() > 1)
+    }
+}
+
+/// Whether your own copy of a game was uninstalled, of all its copies.
+fn own_gone(copies: &[data::Copy]) -> bool {
+    copies
+        .iter()
+        .any(|c| c.store == "custom" && !c.installed && c.install_dir.is_none())
 }
 
 /// What adding a game called `name` does when the library has one: names match however they're
@@ -120,10 +144,9 @@ fn known_note(library: &[Known], name: &str) -> Option<String> {
         .iter()
         .find(|g| !wanted.is_empty() && key(&g.name) == wanted)?;
     let game = found.name.as_str().into();
-    let own = found.stores.iter().any(|s| s == "custom");
-    Some(match (own, found.installed) {
-        (true, true) => tf("add-game-known-own", &[("game", game)]),
-        (true, false) => tf("add-game-known-gone", &[("game", game)]),
+    Some(match (found.own(), found.gone) {
+        (true, false) => tf("add-game-known-own", &[("game", game)]),
+        (true, true) => tf("add-game-known-gone", &[("game", game)]),
         _ => {
             let stores: Vec<String> = found.stores.iter().map(|s| data::store_label(s)).collect();
             tf(
@@ -231,12 +254,38 @@ impl AddGame {
             json!({ "include_hidden": true }),
             window,
             cx,
-            |this, r: Result<Vec<Known>, String>, _, _| this.library = r.unwrap_or_default(),
+            |this, r: Result<Vec<Known>, String>, window, cx| {
+                this.library = r.unwrap_or_default();
+                for g in &mut this.library {
+                    g.gone = g.own() && !g.installed;
+                }
+                this.ask_copies(window, cx);
+            },
         );
         if let Some(file) = file {
             dialog.look(file, window, cx);
         }
         dialog
+    }
+
+    /// Asks for the copies of the games the list says too little of.
+    fn ask_copies(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for g in self.library.iter().filter(|g| g.unsure()) {
+            let id = g.id;
+            self.ask(
+                "game.info",
+                json!({ "game": format!("#{id}") }),
+                window,
+                cx,
+                move |this, r: Result<data::GameInfo, String>, _, _| {
+                    if let Some(g) = this.library.iter_mut().find(|g| g.id == id)
+                        && let Ok(info) = r
+                    {
+                        g.gone = own_gone(&info.copies);
+                    }
+                },
+            );
+        }
     }
 
     /// Which program starts one of your own games; `now`: the one that does.
@@ -644,7 +693,7 @@ impl AddGame {
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .py_8()
+                .py_6()
                 .px_4()
                 .rounded_xl()
                 .border_1()
@@ -684,7 +733,7 @@ impl AddGame {
     fn file_line(&self, file: &Path, words: String) -> AnyElement {
         let path = file.display().to_string();
         menus::context(
-            div().id("add-game-file").child(dim(words)),
+            div().id("add-game-file").child(soft(words)),
             move |menu, _, _| {
                 menu.item(menus::folder_item(path.clone()))
                     .item(menus::copy_item(t("add-game-copy-path"), path.clone()))
@@ -946,7 +995,7 @@ impl AddGame {
                         .child(div().flex_1().min_w_0().child(t("add-game-window-open")))
                         .children(mute)
                         .into_any_element(),
-                    dim(t("add-game-window-open-about")),
+                    soft(t("add-game-window-open-about")),
                     dim(t("add-game-no-window")),
                 ],
                 true,
@@ -976,7 +1025,7 @@ impl AddGame {
                     .h(px(6.))
                     .w_full()
                     .rounded_full()
-                    .bg(theme::control())
+                    .bg(theme::edge())
                     .child(
                         div()
                             .h_full()
@@ -1009,13 +1058,9 @@ impl AddGame {
             _ => String::new(),
         };
         let paths: Vec<&Path> = programs.iter().map(|p| p.path.as_path()).collect();
-        let shown = short_paths(&paths);
-        let found = programs
-            .iter()
-            .zip(shown)
-            .filter(|(p, shown)| help::matches(&query, &format!("{} {shown}", p.name)));
+        let (found, none) = listed(programs, short_paths(&paths), &query, picked);
         let this = cx.entity().downgrade();
-        let rows = found.map(|(p, shown)| {
+        let rows = found.into_iter().map(|(p, shown)| {
             let on = picked == Some(&p.path);
             let path = p.path.clone();
             let row = div()
@@ -1046,7 +1091,6 @@ impl AddGame {
                             controls::line("path", shown)
                                 .path()
                                 .text_xs()
-                                .font_family(theme::mono_font())
                                 .text_color(theme::text_dim()),
                         ),
                 )
@@ -1084,16 +1128,18 @@ impl AddGame {
         };
         let mut body = vec![dim(next)];
         body.extend(search);
-        if rows.is_empty() {
+        if none {
             body.push(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(dim(t("add-game-no-match")))
+                    .child(dim(match rows.is_empty() {
+                        true => t("add-game-no-match"),
+                        false => t("add-game-no-other-match"),
+                    }))
                     .child(
                         controls::button("add-game-clear-search")
-                            .outline()
                             .small()
                             .label(t("add-game-clear"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1105,7 +1151,8 @@ impl AddGame {
                     )
                     .into_any_element(),
             );
-        } else {
+        }
+        if !rows.is_empty() {
             body.push(
                 div()
                     .id("add-game-programs")
@@ -1343,6 +1390,15 @@ fn reading_shape(programs: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// What has to be read before going on.
+fn soft(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(theme::text_soft())
+        .child(text.into())
+        .into_any_element()
+}
+
 fn dim(text: impl Into<SharedString>) -> AnyElement {
     div()
         .text_xs()
@@ -1406,7 +1462,7 @@ fn with_program(programs: &mut Vec<Program>, path: &Path) {
 }
 
 /// Paths without the folders they all share.
-fn short_paths(paths: &[&Path]) -> Vec<String> {
+pub(crate) fn short_paths(paths: &[&Path]) -> Vec<String> {
     let mut shared = paths
         .first()
         .and_then(|p| p.parent())
@@ -1422,6 +1478,26 @@ fn short_paths(paths: &[&Path]) -> Vec<String> {
         .iter()
         .map(|p| p.strip_prefix(&shared).unwrap_or(p).display().to_string())
         .collect()
+}
+
+/// The programs a search leaves, each with its short path, and whether none of them matches it.
+/// The picked one is always there: "Use this" takes it.
+fn listed<'a>(
+    programs: &'a [Program],
+    paths: Vec<String>,
+    query: &str,
+    picked: Option<&PathBuf>,
+) -> (Vec<(&'a Program, String)>, bool) {
+    let mut none = true;
+    let mut found = Vec::new();
+    for (p, path) in programs.iter().zip(paths) {
+        let matches = help::matches(query, &format!("{} {path}", p.name));
+        none &= !matches;
+        if matches || picked == Some(&p.path) {
+            found.push((p, path));
+        }
+    }
+    (found, none)
 }
 
 /// The parts an installer has in a language.
@@ -1487,15 +1563,17 @@ mod tests {
 
     #[test]
     fn a_name_in_the_library_says_what_adding_does() {
-        let game = |name: &str, stores: &[&str], installed| Known {
+        let game = |name: &str, stores: &[&str], gone| Known {
             name: name.into(),
             stores: stores.iter().map(|s| s.to_string()).collect(),
-            installed,
+            gone,
+            ..Known::default()
         };
         let library = [
-            game("Portal® 2", &["steam"], true),
-            game("Celeste", &["custom"], true),
-            game("Hades", &["custom"], false),
+            game("Portal® 2", &["steam"], false),
+            game("Celeste", &["custom"], false),
+            game("Hades", &["custom"], true),
+            game("Limbo", &["custom", "steam"], true),
         ];
         let note = |name: &str| known_note(&library, name);
         assert_eq!(note("Nothing"), None);
@@ -1506,7 +1584,63 @@ mod tests {
             "{portal}"
         );
         assert!(note("celeste").unwrap().contains("another name"));
-        assert!(note("Hades").unwrap().contains("not installed"));
+        for game in ["Hades", "Limbo"] {
+            assert!(note(game).unwrap().contains("brings it back"));
+        }
+    }
+
+    #[test]
+    fn your_own_copy_is_told_from_a_stores() {
+        let copy = |store: &str, installed, dir: Option<&str>| data::Copy {
+            store: store.into(),
+            store_id: "1".into(),
+            installed,
+            install_dir: dir.map(Into::into),
+            size_bytes: None,
+            cared_for: false,
+        };
+        let steam = copy("steam", true, Some("/games/Limbo"));
+        assert!(own_gone(&[steam.clone(), copy("custom", false, None)]));
+        assert!(!own_gone(&[
+            steam.clone(),
+            copy("custom", true, Some("/own"))
+        ]));
+        // on a drive that isn't there now
+        assert!(!own_gone(&[copy("custom", false, Some("/own"))]));
+        assert!(!own_gone(&[steam]));
+        let known = |stores: &[&str], installed| Known {
+            stores: stores.iter().map(|s| s.to_string()).collect(),
+            installed,
+            ..Known::default()
+        };
+        assert!(known(&["custom", "steam"], true).unsure());
+        assert!(known(&["custom"], false).unsure());
+        assert!(!known(&["custom"], true).unsure());
+        assert!(!known(&["steam", "gog"], false).unsure());
+    }
+
+    #[test]
+    fn a_search_keeps_the_picked_program() {
+        let programs = ["/g/Game.exe", "/g/Setup.exe", "/g/tools/Editor.exe"].map(|p| Program {
+            path: p.into(),
+            name: file_name(Path::new(p)),
+        });
+        let names = |query: &str, picked: Option<&str>| {
+            let paths: Vec<&Path> = programs.iter().map(|p| p.path.as_path()).collect();
+            let picked = picked.map(PathBuf::from);
+            let (found, none) = listed(&programs, short_paths(&paths), query, picked.as_ref());
+            let names: Vec<String> = found.iter().map(|(p, _)| p.name.clone()).collect();
+            (names.join(" "), none)
+        };
+        assert_eq!(names("", None).0.split(' ').count(), 3);
+        assert_eq!(names("tools", None), ("Editor.exe".into(), false));
+        let picked = Some("/g/Game.exe");
+        assert_eq!(
+            names("editor", picked),
+            ("Game.exe Editor.exe".into(), false)
+        );
+        assert_eq!(names("nothing", picked), ("Game.exe".into(), true));
+        assert_eq!(names("nothing", None), (String::new(), true));
     }
 
     fn part(id: &str, level: u32, one_of: bool) -> Part {

@@ -20,18 +20,22 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
-    FontWeight, IntoElement, ParentElement, Render, Rgba, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, AppContext as _, Context, DismissEvent, Div, Entity, EventEmitter, FontWeight,
+    IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, Rgba, SharedString,
+    Stateful, Subscription, Window, div, list, prelude::*, px,
 };
 use ludrift_core::{Engine, ProtonFault, ProtonReport, ProtonReports};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// How tall a report likely is: the scrollbar goes by it for those not drawn yet.
+const LIKELY: Pixels = px(190.);
+
 /// Which reports show: every one, the Steam Deck's, or desktops'.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Device {
+    #[default]
     All,
     Deck,
     Desktop,
@@ -52,6 +56,68 @@ impl Order {
             Order::Newest => "proton-order-newest",
             Order::Card => "proton-order-card",
         })
+    }
+}
+
+/// Which reports show, and in what order.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Wanted {
+    query: String,
+    device: Device,
+    /// Only reports with launch options.
+    with_options: bool,
+    /// Only reports with this Proton build.
+    build: Option<String>,
+    order: Order,
+}
+
+impl Wanted {
+    /// Whether it may hide some.
+    fn narrows(&self) -> bool {
+        let all = Wanted {
+            order: self.order,
+            ..Wanted::default()
+        };
+        *self != all
+    }
+
+    /// Whether it shows a report, by all but its words.
+    fn shows(&self, r: &ProtonReport) -> bool {
+        let deck = r.device.as_deref() == Some("steam-deck");
+        let device = match self.device {
+            Device::All => true,
+            Device::Deck => deck,
+            Device::Desktop => !deck,
+        };
+        device
+            && (!self.with_options || r.launch_options.is_some())
+            && (self.build.is_none() || self.build == r.proton)
+    }
+}
+
+/// What's counted in the reports: for the filters' own words.
+#[derive(Default)]
+struct Tally {
+    deck: usize,
+    with_options: usize,
+    /// The builds they were made with, the most used first.
+    builds: Vec<(String, usize)>,
+}
+
+impl Tally {
+    fn of(reports: &[ProtonReport]) -> Tally {
+        let mut t = Tally::default();
+        let mut builds = BTreeMap::new();
+        for r in reports {
+            t.deck += usize::from(r.device.as_deref() == Some("steam-deck"));
+            t.with_options += usize::from(r.launch_options.is_some());
+            if let Some(b) = &r.proton {
+                *builds.entry(b.clone()).or_insert(0) += 1;
+            }
+        }
+        t.builds = builds.into_iter().collect();
+        t.builds.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        t
     }
 }
 
@@ -120,16 +186,22 @@ pub struct ProtonDb {
     game: String,
     name: String,
     found: Option<ProtonReports>,
+    /// Why the last page asked for didn't come.
     error: Option<String>,
     loading: bool,
-    device: Device,
-    /// Only reports with launch options.
-    with_options: bool,
-    /// Only reports with this Proton build.
-    build: Option<String>,
-    order: Order,
+    wanted: Wanted,
     /// This computer's graphics card, once it's known.
     card: Option<Card>,
+    tally: Tally,
+    /// The places of the reports that show, and what they were worked out for.
+    shown: Vec<usize>,
+    shown_for: Option<(Wanted, usize, Option<Card>)>,
+    /// Each report's words, read once something is searched for.
+    words: Vec<String>,
+    /// How far each one's graphics card is from this computer's, once they go by it.
+    far: Vec<u8>,
+    /// The reports on screen; after them, a line of its own (more of them, or why there are none).
+    list: ListState,
     search: Option<Entity<InputState>>,
     _typed: Option<Subscription>,
 }
@@ -145,11 +217,14 @@ impl ProtonDb {
             found: None,
             error: None,
             loading: false,
-            device: Device::All,
-            with_options: false,
-            build: None,
-            order: Order::Newest,
+            wanted: Wanted::default(),
             card: None,
+            tally: Tally::default(),
+            shown: Vec::new(),
+            shown_for: None,
+            words: Vec::new(),
+            far: Vec::new(),
+            list: ListState::new(1, ListAlignment::Top, px(400.)),
             search: None,
             _typed: None,
         };
@@ -169,6 +244,7 @@ impl ProtonDb {
     /// A page of reports (40 to a page), after those shown.
     fn load(&mut self, page: u32, cx: &mut Context<Self>) {
         self.loading = true;
+        self.error = None;
         let input = json!({ "game": self.game, "page": page });
         data::call(
             &self.engine,
@@ -178,62 +254,75 @@ impl ProtonDb {
             |this, result: Result<ProtonReports, String>, _| {
                 this.loading = false;
                 match result {
-                    Ok(more) => match &mut this.found {
-                        Some(found) => {
-                            found.reports.extend(more.reports);
-                            found.page = more.page;
-                            found.more = more.more;
-                        }
-                        None => this.found = Some(more),
-                    },
+                    Ok(page) => this.took(page),
                     Err(e) => this.error = Some(e),
                 }
             },
         );
     }
 
-    fn shown(&self, query: &str) -> Vec<&ProtonReport> {
-        let Some(found) = &self.found else {
-            return Vec::new();
-        };
-        let mut list: Vec<_> = found
-            .reports
-            .iter()
-            .filter(|r| match self.device {
-                Device::All => true,
-                Device::Deck => r.device.as_deref() == Some("steam-deck"),
-                Device::Desktop => r.device.as_deref() != Some("steam-deck"),
-            })
-            .filter(|r| !self.with_options || r.launch_options.is_some())
-            .filter(|r| {
-                self.build
-                    .as_ref()
-                    .is_none_or(|b| r.proton.as_ref() == Some(b))
-            })
-            .filter(|r| help::matches(query, &words(r)))
-            .collect();
-        // a stable sort: the newest stay first among those alike
-        if self.order == Order::Card
-            && let Some(card) = &self.card
-        {
-            list.sort_by_key(|r| card.far(r.gpu.as_deref()));
+    fn took(&mut self, page: ProtonReports) {
+        match &mut self.found {
+            Some(found) => {
+                found.reports.extend(page.reports);
+                found.page = page.page;
+                found.more = page.more;
+            }
+            None => self.found = Some(page),
         }
-        list
+        self.tally = Tally::of(self.reports());
     }
 
-    fn query(&self, cx: &App) -> String {
-        let typed = self
-            .search
-            .as_ref()
-            .map(|s| s.read(cx).value().trim().to_string());
-        typed.unwrap_or_default()
+    fn reports(&self) -> &[ProtonReport] {
+        self.found.as_ref().map_or(&[], |f| &f.reports)
     }
 
-    /// Every report again: the search, the device, the options and the build.
+    /// Works out which reports show, when they or what's wanted changed since the last time.
+    fn work_out(&mut self) {
+        let count = self.reports().len();
+        // (the card counts once they go by it)
+        let card = self
+            .card
+            .clone()
+            .filter(|_| self.wanted.order == Order::Card);
+        let wanted = (self.wanted.clone(), count, card);
+        if self.shown_for.as_ref() == Some(&wanted) {
+            return;
+        }
+        let reports = self.found.as_ref().map_or(&[][..], |f| &f.reports);
+        let query = &self.wanted.query;
+        if !query.is_empty() {
+            let new = &reports[self.words.len()..];
+            self.words.extend(new.iter().map(words));
+        }
+        let mut shown: Vec<usize> = (0..count)
+            .filter(|i| self.wanted.shows(&reports[*i]))
+            .filter(|i| query.is_empty() || help::matches(query, &self.words[*i]))
+            .collect();
+        if let Some(card) = &wanted.2 {
+            let new = &reports[self.far.len()..];
+            self.far
+                .extend(new.iter().map(|r| card.far(r.gpu.as_deref())));
+            // a stable sort: the newest stay first among those alike
+            shown.sort_by_key(|i| self.far[*i]);
+        }
+        let had = self.shown.len();
+        if shown.starts_with(&self.shown) {
+            self.list.splice(had..had, shown.len() - had);
+            self.list.clone().with_uniform_item_height(LIKELY);
+        } else {
+            self.list.reset_with_uniform_height(shown.len() + 1, LIKELY);
+        }
+        self.shown = shown;
+        self.shown_for = Some(wanted);
+    }
+
+    /// Every report again, in the order they're in.
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.device = Device::All;
-        self.with_options = false;
-        self.build = None;
+        self.wanted = Wanted {
+            order: self.wanted.order,
+            ..Wanted::default()
+        };
         if let Some(s) = &self.search {
             s.update(cx, |s, cx| s.set_value("", window, cx));
         }
@@ -247,8 +336,9 @@ impl ProtonDb {
             None => {
                 let state =
                     cx.new(|cx| InputState::new(window, cx).placeholder(t("proton-search")));
-                self._typed = Some(cx.subscribe(&state, |_, _, e: &InputEvent, cx| {
+                self._typed = Some(cx.subscribe(&state, |w, state, e: &InputEvent, cx| {
                     if matches!(e, InputEvent::Change) {
+                        w.wanted.query = state.read(cx).value().trim().to_string();
                         cx.notify();
                     }
                 }));
@@ -267,26 +357,13 @@ impl ProtonDb {
             .into_any_element()
     }
 
-    /// The builds the reports were made with, the most used first.
-    fn builds(&self) -> Vec<(String, usize)> {
-        let mut count = BTreeMap::new();
-        for r in self.found.iter().flat_map(|f| &f.reports) {
-            if let Some(b) = &r.proton {
-                *count.entry(b.clone()).or_insert(0) += 1;
-            }
-        }
-        let mut all: Vec<_> = count.into_iter().collect();
-        all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        all
-    }
-
     /// Picks the build whose reports show.
     fn build_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let builds = self.builds();
-        if builds.len() < 2 {
+        if self.tally.builds.len() < 2 {
             return None;
         }
-        let (this, now) = (cx.entity().downgrade(), self.build.clone());
+        let builds = self.tally.builds.clone();
+        let (this, now) = (cx.entity().downgrade(), self.wanted.build.clone());
         let label = now.clone().unwrap_or_else(|| t("proton-build-any").into());
         Some(
             controls::button("proton-build-pick")
@@ -300,7 +377,7 @@ impl ProtonDb {
                         controls::menu_choice(words, on).on_click(move |_, _, cx| {
                             let of = of.clone();
                             this.update(cx, |w, cx| {
-                                w.build = of;
+                                w.wanted.build = of;
                                 cx.notify();
                             })
                             .ok();
@@ -322,7 +399,7 @@ impl ProtonDb {
     /// Picks what comes first, when this computer's card is known.
     fn order_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.card.as_ref()?;
-        let (this, now) = (cx.entity().downgrade(), self.order);
+        let (this, now) = (cx.entity().downgrade(), self.wanted.order);
         Some(
             controls::button("proton-order")
                 .outline()
@@ -336,7 +413,7 @@ impl ProtonDb {
                             menu.item(controls::menu_choice(order.words(), order == now).on_click(
                                 move |_, _, cx| {
                                     this.update(cx, |w, cx| {
-                                        w.order = order;
+                                        w.wanted.order = order;
                                         cx.notify();
                                     })
                                     .ok();
@@ -347,6 +424,112 @@ impl ProtonDb {
                 })
                 .into_any_element(),
         )
+    }
+}
+
+impl ProtonDb {
+    /// A line of the list: a report, or what stands after them.
+    fn item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let (Some(at), Some(found)) = (self.shown.get(ix), &self.found) else {
+            return self.after(cx);
+        };
+        let r = &found.reports[*at];
+        let (link, kept) = (format!("{}#{}", found.url, r.id), r.clone());
+        menus::context(
+            div()
+                .id(SharedString::from(format!("proton-report-{}", r.id)))
+                .child(report(r)),
+            move |menu, _, _| report_menu(menu, &kept, Some(&link)),
+        )
+        .into_any_element()
+    }
+
+    /// The page to ask for next, when there's one: the first again when it didn't come.
+    fn next_page(&self) -> Option<u32> {
+        match &self.found {
+            None => Some(0),
+            Some(f) => f.more.then_some(f.page + 1),
+        }
+    }
+
+    /// Why no report shows.
+    fn none(&self) -> Option<&'static str> {
+        let there = !self.reports().is_empty();
+        let none = self.shown.is_empty() && !self.loading && (there || self.error.is_none());
+        none.then(|| match there {
+            true => t("proton-no-match"),
+            false => t("proton-none"),
+        })
+    }
+
+    /// After the reports: why there are none, the next page on its way, or the button that asks for
+    /// it (again, when it didn't come).
+    fn after(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ask = |label: &'static str, page: u32, cx: &mut Context<Self>| {
+            controls::button("proton-more")
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.load(page, cx);
+                    cx.notify();
+                }))
+        };
+        let foot = match (self.loading, &self.error, self.next_page()) {
+            (true, ..) => Some(report_shape()),
+            (_, Some(why), Some(page)) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().text_color(theme::danger()).child(why.clone()))
+                    .child(ask(t("proton-again"), page, cx))
+                    .into_any_element(),
+            ),
+            (.., Some(page)) => Some(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(ask(t("proton-more"), page, cx).icon(IconName::ChevronDown))
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        let clear = self.wanted.narrows().then(|| {
+            let words = Wanted {
+                query: self.wanted.query.clone(),
+                order: self.wanted.order,
+                ..Wanted::default()
+            };
+            match self.wanted == words {
+                true => t("pages-clear-search"),
+                false => t("proton-clear"),
+            }
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(self.none().map(|why| {
+                div()
+                    .py_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(theme::text_soft())
+                    .child(why)
+                    .children(clear.map(|words| {
+                        controls::button("proton-clear")
+                            .small()
+                            .label(words)
+                            .on_click(cx.listener(|w, _, window, cx| w.clear(window, cx)))
+                    }))
+            }))
+            .children(foot)
+            .into_any_element()
     }
 }
 
@@ -372,8 +555,22 @@ pub fn medal(tier: &str) -> Rgba {
     }
 }
 
+/// A medal's colour for words and icons: dark enough to read on the light theme's cards.
+pub fn medal_ink(tier: &str) -> Rgba {
+    let c = medal(tier);
+    match theme::is_light() {
+        true => Rgba {
+            r: c.r * 0.5,
+            g: c.g * 0.5,
+            b: c.b * 0.5,
+            a: c.a,
+        },
+        false => c,
+    }
+}
+
 /// A medal as a small filled label.
-fn medal_tag(tier: &str) -> AnyElement {
+pub(crate) fn medal_tag(tier: &str) -> AnyElement {
     div()
         .flex_none()
         .px_2()
@@ -520,8 +717,8 @@ fn device_name(device: Option<&str>) -> Option<(Lucide, &'static str)> {
 }
 
 /// One player's report.
-fn report(i: usize, r: &ProtonReport) -> AnyElement {
-    let id = |what: &str| format!("proton-{i}-{what}");
+fn report(r: &ProtonReport) -> AnyElement {
+    let id = |what: &str| format!("proton-{}-{what}", r.id);
     let mut top = div()
         .flex()
         .flex_wrap()
@@ -535,7 +732,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                 .child(data::date(r.at)),
         );
     if let Some((icon, name)) = device_name(r.device.as_deref()) {
-        top = top.child(chip(id("device"), icon, name, theme::text_dim()));
+        top = top.child(chip(id("device"), icon, name, theme::text_soft()));
     }
     if let Some(p) = &r.proton {
         top = top.child(chip(id("build"), Lucide::Atom, p.clone(), theme::text()));
@@ -574,7 +771,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                     .child(o),
             )
             .child(
-                controls::button(SharedString::from(format!("proton-copy-{i}")))
+                controls::button(SharedString::from(id("copy")))
                     .ghost()
                     .xsmall()
                     .icon(IconName::Copy)
@@ -591,7 +788,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                 id(&format!("tweak-{n}")),
                 Lucide::Wrench,
                 w.clone(),
-                theme::text_dim(),
+                theme::text_soft(),
             )
         })
         .chain(r.faults.iter().enumerate().map(|(n, f)| {
@@ -656,7 +853,7 @@ fn report(i: usize, r: &ProtonReport) -> AnyElement {
                     .items_start()
                     .gap_1p5()
                     .text_xs()
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(div().pt(px(1.)).child(Icon::new(Lucide::Cpu).xsmall()))
                     .child(div().flex_1().min_w_0().child(hardware.join(" · "))),
             )
@@ -697,51 +894,28 @@ fn reports_shape() -> AnyElement {
         .into_any_element()
 }
 
-/// A filter as a pill: its words and how many it lets through.
+/// A filter over the reports, and what a click makes of it.
 fn pill(
-    id: &'static str,
-    label: &str,
-    count: usize,
-    on: bool,
+    chip: Stateful<Div>,
     click: impl Fn(&mut ProtonDb, &mut Context<ProtonDb>) + 'static,
     cx: &mut Context<ProtonDb>,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .rounded_full()
-        .border_1()
-        .border_color(if on { theme::accent() } else { theme::edge() })
-        .text_xs()
-        .text_color(if on { theme::accent() } else { theme::text() })
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::hover()))
-        .child(format!("{label} {count}"))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+    chip.on_click(cx.listener(move |this, _, _, cx| {
+        click(this, cx);
+        cx.notify();
+    }))
+    .into_any_element()
 }
 
 impl Render for ProtonDb {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let high = f32::from(window.viewport_size().height) - 64.;
-        let all = self.found.as_ref().map_or(&[][..], |f| &f.reports[..]);
-        let deck = all
-            .iter()
-            .filter(|r| r.device.as_deref() == Some("steam-deck"))
-            .count();
-        let with_options = all.iter().filter(|r| r.launch_options.is_some()).count();
-        let total = all.len();
+        self.work_out();
+        let total = self.reports().len();
+        let (deck, with_options) = (self.tally.deck, self.tally.with_options);
         let url = self.found.as_ref().map(|f| f.url.clone());
         let summary = self.found.as_ref().and_then(|f| f.summary.clone());
         let more = self.found.as_ref().is_some_and(|f| f.more);
-        let page = self.found.as_ref().map_or(0, |f| f.page);
         // the first page: shapes stand for what comes
         let first = self.loading && self.found.is_none();
 
@@ -765,7 +939,8 @@ impl Render for ProtonDb {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_dim())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text_soft())
                             .child(self.name.clone()),
                     ),
             )
@@ -788,7 +963,7 @@ impl Render for ProtonDb {
 
         // the game's medal, from every report
         let summary = summary.map(|s| {
-            let tint = medal(&s.tier);
+            let (tint, ink) = (medal(&s.tier), medal_ink(&s.tier));
             div()
                 .flex()
                 .items_center()
@@ -798,24 +973,24 @@ impl Render for ProtonDb {
                 .bg(Rgba { a: 0.10, ..tint })
                 .border_1()
                 .border_color(Rgba { a: 0.45, ..tint })
-                .child(Icon::new(Lucide::Atom).text_color(tint))
+                .child(Icon::new(Lucide::Atom).text_color(ink))
                 .child(
                     div()
                         .text_base()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(tint)
+                        .text_color(ink)
                         .child(s.tier.to_uppercase()),
                 )
                 .child(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(theme::text_dim())
+                        .text_color(theme::text_soft())
                         .child(tf(
                             "proton-summary",
                             &[
                                 ("total", s.total.into()),
-                                ("trend", s.trending_tier.to_uppercase().into()),
+                                ("trend", crate::pages::capitalised(&s.trending_tier).into()),
                                 ("confidence", s.confidence.clone().into()),
                             ],
                         )),
@@ -835,35 +1010,46 @@ impl Render for ProtonDb {
             .flex_wrap()
             .gap_1p5()
             .child(pill(
-                "proton-all",
-                t("proton-filter-all"),
-                total,
-                self.device == Device::All,
-                |w, _| w.device = Device::All,
+                sift::choice(
+                    "proton-all",
+                    None,
+                    t("proton-filter-all"),
+                    Some(total),
+                    self.wanted.device == Device::All,
+                ),
+                |w, _| w.wanted.device = Device::All,
                 cx,
             ))
             .child(pill(
-                "proton-deck",
-                t("proton-deck"),
-                deck,
-                self.device == Device::Deck,
-                |w, _| w.device = Device::Deck,
+                sift::choice(
+                    "proton-deck",
+                    None,
+                    t("proton-deck"),
+                    Some(deck),
+                    self.wanted.device == Device::Deck,
+                ),
+                |w, _| w.wanted.device = Device::Deck,
                 cx,
             ))
             .child(pill(
-                "proton-desktop",
-                t("proton-desktop"),
-                total - deck,
-                self.device == Device::Desktop,
-                |w, _| w.device = Device::Desktop,
+                sift::choice(
+                    "proton-desktop",
+                    None,
+                    t("proton-desktop"),
+                    Some(total - deck),
+                    self.wanted.device == Device::Desktop,
+                ),
+                |w, _| w.wanted.device = Device::Desktop,
                 cx,
             ))
             .child(pill(
-                "proton-options",
-                t("proton-filter-options"),
-                with_options,
-                self.with_options,
-                |w, _| w.with_options = !w.with_options,
+                sift::switch(
+                    "proton-options",
+                    t("proton-filter-options"),
+                    Some(with_options),
+                    self.wanted.with_options,
+                ),
+                |w, _| w.wanted.with_options = !w.wanted.with_options,
                 cx,
             ));
 
@@ -876,11 +1062,11 @@ impl Render for ProtonDb {
             .children(self.build_button(cx))
             .children(self.order_button(cx));
         let this = cx.entity().downgrade();
-        let chip = self.build.clone().map(|b| {
+        let chip = self.wanted.build.clone().map(|b| {
             let this = this.clone();
             sift::InUse::new(b, move |_, cx| {
                 this.update(cx, |w, cx| {
-                    w.build = None;
+                    w.wanted.build = None;
                     cx.notify();
                 })
                 .ok();
@@ -888,86 +1074,21 @@ impl Render for ProtonDb {
         });
         let chips = sift::bar("proton-in-use", chip.into_iter().collect(), move |_, cx| {
             this.update(cx, |w, cx| {
-                w.build = None;
+                w.wanted.build = None;
                 cx.notify();
             })
             .ok();
         });
         let search = self.search_box(window, cx);
-        let query = self.query(cx);
-        let page_url = self.found.as_ref().map(|f| f.url.clone());
-        let narrowed = !query.is_empty() || self.build.is_some();
-        let shown = self.shown(&query);
-        let mut list: Vec<AnyElement> = shown
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let link = page_url.as_ref().map(|u| format!("{u}#{}", r.id));
-                let (row, kept) = (report(i, r), (*r).clone());
-                menus::context(
-                    div()
-                        .id(ElementId::NamedInteger("proton-report".into(), i as u64))
-                        .child(row),
-                    move |menu, _, _| report_menu(menu, &kept, link.as_deref()),
-                )
-                .into_any_element()
-            })
-            .collect();
-        // hidden by the filters, or there are none at all
-        let hidden = list.is_empty() && total > 0 && self.error.is_none();
-        if list.is_empty() && !self.loading {
-            let why = match hidden {
-                true => t("proton-no-match").to_string(),
-                false => self
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| t("proton-none").to_string()),
-            };
-            list.push(
-                div()
-                    .py_6()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .text_color(theme::text_dim())
-                    .child(why)
-                    .children(hidden.then(|| {
-                        controls::button("proton-clear")
-                            .outline()
-                            .small()
-                            .label(t("proton-clear"))
-                            .on_click(cx.listener(|w, _, window, cx| w.clear(window, cx)))
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if self.loading && !first {
-            // the next page, on its way
-            list.push(report_shape());
-        } else if more {
-            list.push(
-                div()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        controls::button("proton-more")
-                            .small()
-                            .icon(IconName::ChevronDown)
-                            .label(t("proton-more"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.load(page + 1, cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(list)
-            .into_any_element();
+        let narrowed = self.wanted.narrows();
+        let list = list(
+            self.list.clone(),
+            cx.processor(|this: &mut ProtonDb, ix, _, cx| {
+                div().pb_2().child(this.item(ix, cx)).into_any_element()
+            }),
+        )
+        .size_full()
+        .into_any_element();
 
         div()
             .absolute()
@@ -1012,22 +1133,22 @@ impl Render for ProtonDb {
                     }))
                     .child(
                         div()
-                            .id("proton-list")
+                            .relative()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scrollbar()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .pr_2()
+                            // (the scrollbar goes in the window's margin)
+                            .mr(px(-12.))
+                            .pr(px(12.))
+                            .overflow_hidden()
                             .child(
                                 fade::swap(
                                     "proton-reports",
                                     (!first).then_some(list),
                                     reports_shape,
                                 )
-                                .flex_none(),
-                            ),
+                                .size_full(),
+                            )
+                            .vertical_scrollbar(&self.list),
                     ),
             )
     }
@@ -1036,6 +1157,9 @@ impl Render for ProtonDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{AnyWindowHandle, HeadlessAppContext};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     #[test]
     fn cards_like_this_one_come_first() {
@@ -1054,6 +1178,143 @@ mod tests {
         ] }));
         assert_eq!(here.unwrap().numbers, ["3060"]);
         assert_eq!(Card::here(&json!({ "gpus": [] })), None);
+    }
+
+    /// Holds the window's content, and counts how often it's drawn.
+    struct Drawn {
+        content: Entity<ProtonDb>,
+        times: Rc<Cell<usize>>,
+    }
+
+    impl Render for Drawn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.times.set(self.times.get() + 1);
+            assert!(self.times.get() < 40, "it's drawn again and again");
+            div().size_full().relative().child(self.content.clone())
+        }
+    }
+
+    /// The window with `count` reports in it, in an engine that has no more of them; and how often
+    /// it was drawn.
+    fn opened(
+        count: usize,
+        width: f32,
+        cx: &mut HeadlessAppContext,
+    ) -> (Entity<ProtonDb>, AnyWindowHandle, Rc<Cell<usize>>) {
+        let long = "It crackles in every menu, then the music stops for good ".repeat(4);
+        let reports = (0..count).map(|n| ProtonReport {
+            id: n.to_string(),
+            rating: "gold".into(),
+            proton: Some(format!("GE-Proton{}-{}", n % 7, &long[..n % 40 * 5])),
+            launch_options: (n % 2 == 0).then(|| long[..n % 40 * 5 + 1].to_owned()),
+            tweaks: vec![long[..n % 40 * 3].to_owned(), "winetricks".into()],
+            faults: vec![ProtonFault {
+                topic: "Audio".into(),
+                details: vec![long[..n % 40 * 5].to_owned()],
+            }],
+            gpu: (n == 30).then(|| "NVIDIA GeForce RTX 3060".into()),
+            ..Default::default()
+        });
+        let reports = ProtonReports {
+            reports: reports.collect(),
+            more: true,
+            ..Default::default()
+        };
+        let times = Rc::new(Cell::new(0));
+        let drawn = times.clone();
+        let mut content = None;
+        let window = cx
+            .open_window(gpui_kit::size(px(width), px(700.)), |_, cx| {
+                let engine = Arc::new(Engine::builder().build().unwrap());
+                let view = cx.new(|cx| {
+                    let mut w = ProtonDb::new(engine, "#1".into(), "A game".into(), cx);
+                    w.took(reports);
+                    w
+                });
+                content = Some(view.clone());
+                cx.new(|_| Drawn {
+                    content: view,
+                    times: drawn,
+                })
+            })
+            .unwrap();
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.advance_clock(std::time::Duration::from_millis(250));
+        }
+        (content.unwrap(), window.into(), times)
+    }
+
+    fn headless() -> HeadlessAppContext {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        cx.update(gpui_kit::init);
+        cx
+    }
+
+    #[test]
+    fn the_window_comes_to_rest() {
+        let mut cx = headless();
+        for width in [520., 660., 780., 900.] {
+            // (it panics when it's drawn without end)
+            let (_, window, times) = opened(40, width, &mut cx);
+            assert!(times.get() > 0);
+            cx.update_window(window, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn what_shows_is_worked_out_once() {
+        let mut cx = headless();
+        let (view, ..) = opened(60, 780., &mut cx);
+        view.update(&mut cx, |w, _| {
+            // nothing searched for: no words read
+            assert_eq!((w.shown.len(), w.words.len(), w.far.len()), (60, 0, 0));
+            assert_eq!(w.list.item_count(), 61);
+            w.wanted.query = "crackles menu".into();
+            w.work_out();
+            assert_eq!(w.words.len(), 60);
+            assert!(w.shown.len() < 60 && !w.shown.is_empty());
+            w.wanted.query.clear();
+            w.card = Some(Card::read("GeForce RTX 3060"));
+            w.wanted.order = Order::Card;
+            w.work_out();
+            assert_eq!((w.shown[0], w.shown[1], w.far.len()), (30, 0, 60));
+            assert!(!w.wanted.narrows());
+        });
+    }
+
+    #[test]
+    fn a_page_that_didnt_come_leaves_the_rest() {
+        let mut cx = headless();
+        let (view, ..) = opened(5, 780., &mut cx);
+        view.update(&mut cx, |w, _| {
+            // the engine knows no reports: the page asked for failed
+            assert!(w.error.is_some());
+            assert_eq!(w.next_page(), Some(1));
+            assert_eq!(w.none(), None);
+            for narrow in [
+                Wanted {
+                    device: Device::Deck,
+                    ..Wanted::default()
+                },
+                Wanted {
+                    query: "nothing like it".into(),
+                    ..Wanted::default()
+                },
+            ] {
+                w.wanted = narrow;
+                assert!(w.wanted.narrows());
+                w.work_out();
+                assert_eq!(w.none(), Some(t("proton-no-match")));
+            }
+            w.found = None;
+            w.wanted = Wanted::default();
+            w.work_out();
+            // the reason alone, and the first page to ask for again
+            assert_eq!((w.none(), w.next_page()), (None, Some(0)));
+        });
     }
 
     #[test]

@@ -506,14 +506,14 @@ impl GameSettings {
                         div()
                             .w(px(if number { 96. } else { self.text_width }))
                             .when(s.mono, |d| d.font_family(theme::mono_font()))
-                            .child(Input::new(&state).small().when_some(
+                            .child(menus::text_box(Input::new(&state).small().when_some(
                                 s.unit.clone(),
                                 |i, unit| {
                                     i.suffix(
                                         div().text_xs().text_color(theme::text_dim()).child(unit),
                                     )
                                 },
-                            )),
+                            ))),
                     )
                     .child(picker)
                     .into_any_element()
@@ -578,7 +578,7 @@ impl GameSettings {
                 div()
                     .w(px(self.text_width))
                     .when(s.mono, |d| d.font_family(theme::mono_font()))
-                    .child(Input::new(&state).small())
+                    .child(menus::text_box(Input::new(&state).small()))
                     .into_any_element()
             }
         }
@@ -607,19 +607,7 @@ impl GameSettings {
             _ => return None,
         };
         let changed = s.changed();
-        let tag = div()
-            .id(SharedString::from(format!("gs-from-{}", s.key)))
-            .flex_none()
-            .px_1p5()
-            .rounded_md()
-            .bg(theme::control())
-            .text_xs()
-            .text_color(if changed {
-                theme::accent()
-            } else {
-                theme::text_dim()
-            })
-            .child(tag);
+        let tag = help::tag(tag, changed).id(SharedString::from(format!("gs-from-{}", s.key)));
         let instead = if changed {
             instead_of(s)
         } else {
@@ -723,7 +711,6 @@ impl GameSettings {
                         "use-{}",
                         s.key
                     ))))
-                    .ghost()
                     .xsmall()
                     .label(t("game-settings-use"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),

@@ -1083,7 +1083,7 @@ impl Shell {
                 });
             }
         };
-        let dim = |text: String| div().text_sm().text_color(theme::text_dim()).child(text);
+        let soft = |text: String| div().text_sm().text_color(theme::text_soft()).child(text);
         Some(
             div()
                 .absolute()
@@ -1108,11 +1108,11 @@ impl Shell {
                         .border_color(theme::edge())
                         .shadow_lg()
                         .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
-                        .child(div().text_sm().text_color(theme::text_dim()).child(text))
+                        .child(soft(text))
                         .children(rest.map(|r| {
                             if !r.shared_with.is_empty() {
                                 let games = r.shared_with.join(", ");
-                                return dim(tf("shell-prefix-shared", &[("games", games.into())]));
+                                return soft(tf("shell-prefix-shared", &[("games", games.into())]));
                             }
                             let size = crate::data::size(r.size_bytes);
                             div()
@@ -1131,7 +1131,7 @@ impl Shell {
                                             });
                                         })),
                                 )
-                                .child(dim(t("shell-delete-prefix-text").to_string()).pl_6())
+                                .child(soft(t("shell-delete-prefix-text").to_string()).pl_6())
                         }))
                         .when_some(own, |d, only| {
                             let entry = div().flex().flex_col().gap_1().child(
@@ -1147,7 +1147,7 @@ impl Shell {
                                     })),
                             );
                             d.child(entry.when(only, |d| {
-                                d.child(dim(t("shell-remove-too-text").to_string()).pl_6())
+                                d.child(soft(t("shell-remove-too-text").to_string()).pl_6())
                             }))
                         })
                         .child(
@@ -1232,7 +1232,7 @@ impl Shell {
                                 .font_weight(FontWeight::BOLD)
                                 .child(q.title.clone()),
                         )
-                        .child(div().text_xs().text_color(theme::text_dim()).child(tf(
+                        .child(div().text_sm().text_color(theme::text_soft()).child(tf(
                             "shell-license-asks",
                             &[("game", q.game.as_str().into())],
                         )))
@@ -1355,7 +1355,7 @@ impl Shell {
                                 .child(
                                     div()
                                         .text_sm()
-                                        .text_color(theme::text_dim())
+                                        .text_color(theme::text_soft())
                                         .child(info.summary.clone()),
                                 ),
                         )

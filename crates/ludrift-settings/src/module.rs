@@ -129,6 +129,20 @@ struct PickInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct AdviceInput {
+    #[serde(flatten)]
+    which: crate::page::Which,
+    /// The advice's id, as `settings view` gives it.
+    advice: String,
+    /// Shows it again. Left out: it's hidden.
+    #[serde(default)]
+    shown: bool,
+    /// Hides it for every game, not only this one.
+    #[serde(default)]
+    everywhere: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct NewPresetInput {
     #[serde(flatten)]
     which: crate::page::Which,
@@ -202,7 +216,7 @@ fn build_order(label: &str) -> (u8, i64, String) {
 /// "Proton / Wine": the Proton builds Ludrift offers, and for a Steam game also
 /// Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when first used),
 /// each build once. Neither Steam nor umu starts a game with plain Wine: Wine builds are left out.
-/// "Default" first.
+/// "Default" first. Then what depends on the screen, and the advice that holds.
 fn with_choices(
     cx: &ludrift_core::Context,
     which: &crate::page::Which,
@@ -215,7 +229,8 @@ fn with_choices(
     let mut builds: Vec<(String, String)> = Vec::new();
     // every build here, Wine's too (one a game names isn't missing)
     let mut here: Vec<String> = Vec::new();
-    if let Ok(list) = cx.call("runtimes.list", serde_json::Value::Null) {
+    let list = cx.call("runtimes.list", serde_json::Value::Null).ok();
+    if let Some(list) = &list {
         for r in list.as_array().into_iter().flatten() {
             let Some(name) = r["name"].as_str() else {
                 continue;
@@ -239,14 +254,12 @@ fn with_choices(
         }
     }
     builds.sort_by_key(|b| build_order(&b.1));
-    let mut choices = vec![Choice {
-        value: Value::str(""),
-        label: "Default".into(),
-    }];
-    choices.extend(builds.into_iter().map(|(value, label)| Choice {
-        value: Value::str(&value),
-        label,
-    }));
+    let mut choices = vec![Choice::new("", "Default")];
+    choices.extend(
+        builds
+            .into_iter()
+            .map(|(value, label)| Choice::new(Value::str(&value), label)),
+    );
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
@@ -258,15 +271,115 @@ fn with_choices(
                     .iter()
                     .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
             if !name.is_empty() && !is_here {
-                item.def.choices.push(Choice {
-                    value: Value::str(&name),
-                    label: name.clone(),
-                });
+                item.def
+                    .choices
+                    .push(Choice::new(Value::str(&name), name.clone()));
                 page.missing_build = Some(name);
             }
         }
     }
+    let around = around(cx, which, &page, &list.unwrap_or_default());
+    crate::advice::fit(&mut page, &around.screens);
+    crate::advice::fill(&mut page, &around);
+    page.screens = around.screens;
     page
+}
+
+/// What the advice needs to know of this PC, for a game's page.
+fn around(
+    cx: &ludrift_core::Context,
+    which: &crate::page::Which,
+    page: &crate::page::Page,
+    builds: &serde_json::Value,
+) -> crate::advice::Around {
+    let paths = Paths::new();
+    let host = crate::plan::Host::detect(&paths);
+    let on_path = |name: &str| {
+        std::env::var_os("PATH")
+            .is_some_and(|dirs| std::env::split_paths(&dirs).any(|d| d.join(name).is_file()))
+    };
+    // (a program given by its path is looked for there)
+    let there = |name: &str| match name {
+        "gamescope-clipboard" => host.clipboard_helper.is_some(),
+        "game-mouse" => host.game_mouse,
+        path if path.contains('/') => paths.expand(path).is_file(),
+        name => on_path(name),
+    };
+    let in_front = match page.about.values.get("run_before") {
+        Some(v) => crate::advice::first_program(v.as_str()),
+        None => None,
+    };
+    let programs = [
+        "gamescope",
+        "mangohud",
+        "obs-gamecapture",
+        "gamescope-clipboard",
+        "game-mouse",
+    ];
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| paths.home.join(".config"), PathBuf::from);
+    crate::advice::Around {
+        screens: crate::screen::look(),
+        cards: host.cards.clone(),
+        missing: programs
+            .map(String::from)
+            .into_iter()
+            .chain(in_front)
+            .filter(|p| !there(p))
+            .collect(),
+        mangohud_cap: std::fs::read_to_string(config.join("MangoHud/MangoHud.conf"))
+            .ok()
+            .and_then(|conf| crate::advice::mangohud_cap(&conf)),
+        gamemode: ludrift_core::prefs::Prefs::load().while_playing.gamemode
+            && on_path("gamemoderun"),
+        build: build_of(cx, which, page, builds),
+    }
+}
+
+/// The Proton build a game runs with: the one picked for it, else the one its store asks for or the
+/// default. None: it isn't known (Steam picks for its games when Ludrift has no default), or it isn't
+/// here.
+fn build_of(
+    cx: &ludrift_core::Context,
+    which: &crate::page::Which,
+    page: &crate::page::Page,
+    builds: &serde_json::Value,
+) -> Option<crate::advice::Build> {
+    use crate::advice::Build;
+    let value = |key: &str| {
+        let v = page.about.values.get(key).map(Value::to_string);
+        v.filter(|v| !v.is_empty())
+    };
+    // a game with a runner of its own names a folder
+    if let Some(folder) = value("proton") {
+        let folder = Paths::new().expand(&folder);
+        return Build::read(&folder.file_name()?.to_string_lossy(), &folder);
+    }
+    let of_store = || {
+        let (store, id) = (which.store.as_deref()?, which.store_id.as_deref()?);
+        cx.engine().store(store)?.runtime(id)
+    };
+    let default = || {
+        // (Steam starts its games with a build of its own then)
+        which.store.as_deref().filter(|s| *s != "steam")?;
+        let default = cx.call("runtimes.default", serde_json::Value::Null).ok()?;
+        default["runtime"]["name"].as_str().map(str::to_string)
+    };
+    let name = value("runtime")
+        .or_else(of_store)
+        .or_else(|| ludrift_core::prefs::Prefs::load().runtime)
+        .or_else(default)?;
+    let wanted = build_key(&name);
+    let build = builds.as_array()?.iter().find(|b| {
+        ["name", "release"]
+            .iter()
+            .any(|k| b[*k].as_str().is_some_and(|n| build_key(n) == wanted))
+    })?;
+    Build::read(
+        build["name"].as_str()?,
+        std::path::Path::new(build["path"].as_str()?),
+    )
 }
 
 /// Fills the "Graphics card" choices of a page: the cards in this PC by name, "Default" first. A
@@ -289,20 +402,14 @@ fn with_cards(cx: &ludrift_core::Context, mut page: crate::page::Page) -> crate:
             Some((device.to_lowercase(), name))
         })
         .collect();
-    let mut choices = vec![Choice {
-        value: Value::str(""),
-        label: "Default".into(),
-    }];
+    let mut choices = vec![Choice::new("", "Default").about("The game and the system choose")];
     for card in crate::facts::cards(std::path::Path::new("/")) {
         let device = card.split(':').nth(1).unwrap_or_default();
         let label = names
             .iter()
             .find(|(d, _)| d == device)
             .map_or_else(|| card.clone(), |(_, n)| n.clone());
-        choices.push(Choice {
-            value: Value::str(&card),
-            label,
-        });
+        choices.push(Choice::new(Value::str(&card), label));
     }
     for item in &mut page.settings {
         if item.def.key == "gpu" {
@@ -312,10 +419,9 @@ fn with_cards(cx: &ludrift_core::Context, mut page: crate::page::Page) -> crate:
                 .as_ref()
                 .filter(|own| !choices.iter().any(|c| c.value.same(own)))
             {
-                item.def.choices.push(Choice {
-                    value: gone.clone(),
-                    label: "A card that isn't in this PC".into(),
-                });
+                item.def
+                    .choices
+                    .push(Choice::new(gone.clone(), "A card that isn't in this PC"));
             }
         }
     }
@@ -489,7 +595,7 @@ impl Module for SettingsModule {
         ));
         r.action(action(
             "settings.view",
-            "Shows a game's settings page: every setting with its value, where the value comes from, whether it applies, and the community profile's suggestions.",
+            "Shows a game's settings page: every setting with its value, where the value comes from, whether it applies, the community profile's suggestions, and advice that fits this PC.",
             Safety::Reads,
             |cx, which: crate::page::Which| {
                 let page = crate::page::view(&Paths::new(), &which).map_err(ActionError::Failed)?;
@@ -564,6 +670,22 @@ impl Module for SettingsModule {
                 let page = crate::page::undo(&paths, &which).map_err(ActionError::Failed)?;
                 crate::page::log_change(&paths, caller(cx), "undo", &page.name, &[]);
                 Ok(with_choices(cx, &which, page))
+            },
+        ));
+        r.action(action(
+            "settings.advice",
+            "Hides a line of advice on a game's settings page, for this game or every one, or shows it again.",
+            Safety::Changes,
+            |cx, i: AdviceInput| {
+                let page = crate::page::show_advice(
+                    &Paths::new(),
+                    &i.which,
+                    &i.advice,
+                    i.shown,
+                    i.everywhere,
+                )
+                .map_err(ActionError::Failed)?;
+                Ok(with_choices(cx, &i.which, page))
             },
         ));
         r.action(action(

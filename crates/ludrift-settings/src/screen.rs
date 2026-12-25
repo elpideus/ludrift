@@ -1,14 +1,30 @@
 //! The screens that are on and their current modes, asked from the Wayland compositor (KDE, GNOME,
 //! Hyprland, Sway, … all answer the same way). It takes a few milliseconds, and nothing keeps running.
 //! Used for what depends on the screen: Gamescope's output size and refresh rate ("the screen's").
-//! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying things out).
+//!
+//! [`look`] also finds out what each screen can do (a variable refresh rate, HDR, its other rates) and
+//! what the desktop uses of it, for a game's settings page. Each desktop tells in its own way, no
+//! program is started for it, and what nobody tells stays unknown: None is never "no".
+//!
+//! - KDE: `kde_output_device_v2` ([`wayland`])
+//! - Sway, Hyprland and others made with wlroots' protocols: `zwlr_output_manager_v1` ([`wayland`]);
+//!   Hyprland's own socket for the setting that protocol doesn't tell ([`hyprland`])
+//! - GNOME: Mutter's DisplayConfig, over D-Bus ([`gnome`])
+//! - any of them: the kernel's `vrr_capable`, which every driver sets, NVIDIA's too ([`kernel`])
+//!
+//! LUDRIFT_SCREENS="3440x1440@165,1920x1080@60" replaces the answer (tests, trying things out). After a
+//! size and rate: `/240` for the highest rate it has, then `+vrr` (`+vrr-off`: the desktop has it off,
+//! `+no-vrr`: it has none) and `+hdr` (`+hdr-off`, `+no-hdr`) alike.
 
 use serde::Serialize;
 use std::time::Duration;
-use wayland_client::protocol::{wl_output, wl_registry};
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+mod gnome;
+mod hyprland;
+mod kernel;
+mod wayland;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Screen {
     pub name: String,
     pub description: String,
@@ -16,6 +32,19 @@ pub struct Screen {
     pub height: u32,
     /// Hz, rounded
     pub refresh: u32,
+    /// the rates it has at this size, highest first (empty: not known, as all below unless `look`ed at)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rates: Vec<u32>,
+    /// it can wait for each frame (G-Sync, G-Sync Compatible, FreeSync, Adaptive-Sync)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vrr: Option<bool>,
+    /// the desktop lets it, for a game that fills the screen at least
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vrr_on: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hdr: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hdr_on: Option<bool>,
 }
 
 impl Screen {
@@ -24,134 +53,172 @@ impl Screen {
     }
 }
 
+/// The screen a game is taken to fill: the largest.
+pub fn main(screens: &[Screen]) -> Option<&Screen> {
+    screens
+        .iter()
+        .max_by_key(|s| u64::from(s.width) * u64::from(s.height))
+}
+
 /// The screens, or none when no compositor answers within half a second.
 pub fn screens() -> Vec<Screen> {
     if let Ok(fake) = std::env::var("LUDRIFT_SCREENS") {
         return parse_fake(&fake);
     }
+    in_time(|| wayland::ask(false).unwrap_or_default().0)
+}
+
+/// The screens, with what each can do and what the desktop uses of it.
+pub fn look() -> Vec<Screen> {
+    if let Ok(fake) = std::env::var("LUDRIFT_SCREENS") {
+        return parse_fake(&fake);
+    }
+    in_time(|| {
+        let (mut screens, mut told) = wayland::ask(true).unwrap_or_default();
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        // GNOME answers none of Wayland's; nothing else has its service
+        if told.is_empty() && desktop.to_lowercase().contains("gnome") {
+            told = gnome::ask().unwrap_or_default();
+        }
+        for s in &mut screens {
+            if let Some(more) = told.iter().find(|m| m.name == s.name) {
+                more.fill(s);
+            }
+            // off, says the protocol: also where the desktop turns it on for a game that fills the
+            // screen (Hyprland, niri, COSMIC). Only Sway has no such setting.
+            if !desktop.to_lowercase().contains("kde")
+                && !desktop.to_lowercase().contains("gnome")
+                && !desktop.to_lowercase().contains("sway")
+                && s.vrr_on == Some(false)
+            {
+                s.vrr_on = hyprland::vrr().then_some(true);
+            }
+            if s.vrr.is_none() {
+                s.vrr = kernel::vrr_capable(&s.name);
+            }
+            // a screen without it can't have it on
+            if s.vrr == Some(false) {
+                s.vrr_on = Some(false);
+            }
+        }
+        screens
+    })
+}
+
+/// What `ask` finds, or nothing when it takes longer than half a second.
+fn in_time(ask: impl FnOnce() -> Vec<Screen> + Send + 'static) -> Vec<Screen> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(ask_compositor().unwrap_or_default());
+        let _ = tx.send(ask());
     });
     rx.recv_timeout(Duration::from_millis(500))
         .unwrap_or_default()
 }
 
-fn parse_fake(text: &str) -> Vec<Screen> {
+/// What a desktop tells of one screen, besides what every one does.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct More {
+    name: String,
+    /// width, height, thousandths of a Hz
+    modes: Vec<(i32, i32, i32)>,
+    vrr: Option<bool>,
+    vrr_on: Option<bool>,
+    hdr: Option<bool>,
+    hdr_on: Option<bool>,
+}
+
+impl More {
+    fn fill(&self, s: &mut Screen) {
+        s.rates = self
+            .modes
+            .iter()
+            .filter(|(w, h, _)| (*w as u32, *h as u32) == (s.width, s.height))
+            .map(|(_, _, mhz)| hz(*mhz))
+            .collect();
+        s.rates.sort_unstable_by(|a, b| b.cmp(a));
+        s.rates.dedup();
+        (s.vrr, s.vrr_on) = (self.vrr, self.vrr_on);
+        (s.hdr, s.hdr_on) = (self.hdr, self.hdr_on);
+    }
+}
+
+fn hz(thousandths: i32) -> u32 {
+    ((thousandths + 500) / 1000).max(0) as u32
+}
+
+pub(crate) fn parse_fake(text: &str) -> Vec<Screen> {
     text.split(',')
         .filter_map(|s| {
-            let (size, hz) = s.trim().split_once('@').unwrap_or((s.trim(), "60"));
+            let mut parts = s.trim().split('+');
+            let mode = parts.next()?;
+            let (size, rates) = mode.split_once('@').unwrap_or((mode, "60"));
             let (w, h) = crate::plan::parse_size(size)?;
-            Some(Screen {
+            let (now, best) = rates.split_once('/').unwrap_or((rates, ""));
+            let refresh = now.parse().unwrap_or(60);
+            let mut screen = Screen {
                 name: "test".into(),
-                description: String::new(),
                 width: w,
                 height: h,
-                refresh: hz.parse().unwrap_or(60),
-            })
+                refresh,
+                rates: best.parse().map(|b| vec![b, refresh]).unwrap_or_default(),
+                ..Default::default()
+            };
+            for word in parts {
+                let (can, on) = match word {
+                    w if w.starts_with("no-") => (Some(false), Some(false)),
+                    w if w.ends_with("-off") => (Some(true), Some(false)),
+                    _ => (Some(true), Some(true)),
+                };
+                if word.contains("vrr") {
+                    (screen.vrr, screen.vrr_on) = (can, on);
+                } else if word.contains("hdr") {
+                    (screen.hdr, screen.hdr_on) = (can, on);
+                }
+            }
+            Some(screen)
         })
         .collect()
 }
 
-#[derive(Default)]
-struct Output {
-    name: String,
-    description: String,
-    width: i32,
-    height: i32,
-    refresh_mhz: i32,
-}
-
-#[derive(Default)]
-struct State {
-    outputs: Vec<Output>,
-}
-
-impl Dispatch<wl_registry::WlRegistry, ()> for State {
-    fn event(
-        state: &mut Self,
-        registry: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        if let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-            && interface == "wl_output"
-        {
-            let index = state.outputs.len();
-            registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, index);
-            state.outputs.push(Output::default());
-        }
-    }
-}
-
-impl Dispatch<wl_output::WlOutput, usize> for State {
-    fn event(
-        state: &mut Self,
-        _: &wl_output::WlOutput,
-        event: wl_output::Event,
-        index: &usize,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(out) = state.outputs.get_mut(*index) else {
-            return;
-        };
-        match event {
-            wl_output::Event::Mode {
-                flags: WEnum::Value(flags),
-                width,
-                height,
-                refresh,
-            } if flags.contains(wl_output::Mode::Current) => {
-                out.width = width;
-                out.height = height;
-                out.refresh_mhz = refresh;
-            }
-            wl_output::Event::Name { name } => out.name = name,
-            wl_output::Event::Description { description } => out.description = description,
-            _ => {}
-        }
-    }
-}
-
-fn ask_compositor() -> Option<Vec<Screen>> {
-    let conn = Connection::connect_to_env().ok()?;
-    let mut queue = conn.new_event_queue();
-    let qh = queue.handle();
-    let _registry = conn.display().get_registry(&qh, ());
-    let mut state = State::default();
-    queue.roundtrip(&mut state).ok()?; // the globals: binds the outputs
-    queue.roundtrip(&mut state).ok()?; // the outputs' modes and names
-    Some(
-        state
-            .outputs
-            .into_iter()
-            .filter(|o| o.width > 0 && o.height > 0)
-            .map(|o| Screen {
-                name: o.name,
-                description: o.description,
-                width: o.width as u32,
-                height: o.height as u32,
-                refresh: ((o.refresh_mhz + 500) / 1000) as u32,
-            })
-            .collect(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn fake_screens() {
-        let s = super::parse_fake("3440x1440@165, 1920x1080");
+        let s = parse_fake("3440x1440@165, 1920x1080");
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].mode(), "3440x1440");
         assert_eq!(s[0].refresh, 165);
+        assert_eq!((s[0].vrr, s[0].hdr_on), (None, None), "nobody told");
         assert_eq!(s[1].refresh, 60);
+        let s = parse_fake("2560x1440@60/165+vrr-off+hdr,1920x1080@60+no-vrr");
+        assert_eq!((s[0].refresh, &s[0].rates[..]), (60, &[165, 60][..]));
+        assert_eq!((s[0].vrr, s[0].vrr_on), (Some(true), Some(false)));
+        assert_eq!((s[0].hdr, s[0].hdr_on), (Some(true), Some(true)));
+        assert_eq!((s[1].vrr, s[1].vrr_on), (Some(false), Some(false)));
+        assert_eq!(main(&s).unwrap().refresh, 60);
+    }
+
+    #[test]
+    fn a_screens_rates_are_those_at_its_size() {
+        let more = More {
+            modes: vec![
+                (3440, 1440, 59970),
+                (3440, 1440, 164999),
+                (1920, 1080, 239760),
+                (3440, 1440, 60000),
+            ],
+            vrr: Some(true),
+            ..Default::default()
+        };
+        let mut s = Screen {
+            width: 3440,
+            height: 1440,
+            ..Default::default()
+        };
+        more.fill(&mut s);
+        assert_eq!(s.rates, [165, 60]);
+        assert_eq!((s.vrr, s.vrr_on), (Some(true), None));
     }
 }

@@ -51,6 +51,8 @@ fn scratch() -> &'static std::path::Path {
             unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
             // no picture arrives while a test draws (SAFETY: as above)
             unsafe { std::env::set_var("LUDRIFT_OFFLINE", "1") };
+            // the same screen on every PC: a game's settings advise by it (SAFETY: as above)
+            unsafe { std::env::set_var("LUDRIFT_SCREENS", "1920x1080@60") };
             d
         })
         .path()
@@ -599,7 +601,7 @@ fn settings_show_once_what_they_need_is_on() {
 
 /// The menu of vkd3d-proton's options in the Graphics tab, its "Custom…", and where its box is.
 const VKD3D_MENU: (f32, f32) = (1080., 514.);
-const VKD3D_CUSTOM: (f32, f32) = (920., 667.);
+const VKD3D_CUSTOM: (f32, f32) = (920., 743.);
 const VKD3D_BOX: (f32, f32) = (900., 514.);
 
 #[test]

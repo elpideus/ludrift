@@ -93,7 +93,8 @@ gpui_kit::assets::icon_assets!(
         CircleArrowUp,
         ChevronsDownUp,
         FunnelX,
-        Lightbulb,
+        EyeOff,
+        RotateCcw,
     ]
 );
 

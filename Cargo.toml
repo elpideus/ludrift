@@ -81,6 +81,10 @@ ureq = "3.6"
 minisign = { version = "0.11", default-features = false }
 minisign-verify = "0.3"
 wayland-client = "0.31"
+# KDE's and wlroots' descriptions of the screens (ludrift-settings/src/screen), in the tree already
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-scanner = "0.31"
+bitflags = "2"
 
 [profile.release]
 lto = "thin"

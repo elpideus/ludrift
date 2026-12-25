@@ -98,8 +98,11 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
-    /// Where that logo was said to sit ("maker", "bottom-left", "center"), or "none": it's cleared.
+    /// Where that logo was said to sit ("maker", "bottom-left", "center"), or "none": it's cleared
+    /// ("none-center": and its place is the middle).
     pub logo: Option<&'static str>,
+    /// Its name was said to stand at the bottom left beside a logo in the middle.
+    pub named: bool,
     /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
     /// the picture is of that window.
     pub popped: Option<&'static str>,
@@ -414,11 +417,17 @@ pub fn render_in(
                         game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
                     }
                     match view.logo {
-                        Some("none") => {
+                        Some(none @ ("none" | "none-center")) => {
                             game["art"]["logo"] = serde_json::Value::Null;
                             game["cleared"] = serde_json::json!(["logo"]);
+                            if none == "none-center" {
+                                game["logo_place"] = "center".into();
+                            }
                         }
                         place => game["logo_place"] = place.into(),
+                    }
+                    if view.named {
+                        game["name_with_logo"] = true.into();
                     }
                     l.games.extend(serde_json::from_value(game));
                 }

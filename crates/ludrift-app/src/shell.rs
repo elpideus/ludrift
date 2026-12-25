@@ -8,6 +8,7 @@ use crate::asks::Asks;
 use crate::controls::{self, menu_item};
 use crate::data::Library;
 use crate::finding::Filter;
+use crate::game_menu::{beside, line};
 use crate::game_settings::GameSettings;
 use crate::i18n::{t, tf};
 use crate::jobs::{self, Jobs};
@@ -1669,7 +1670,7 @@ impl Shell {
                 let shell = shell.clone();
                 move |icon: Icon, words: &'static str, run: RailAct| {
                     let shell = shell.clone();
-                    menu_item(icon, words, false).on_click(move |_, window, cx| {
+                    line(icon, words, false).on_click(move |_, window, cx| {
                         shell.update(cx, |s, cx| run(s, window, cx)).ok();
                     })
                 }
@@ -1723,16 +1724,15 @@ impl Shell {
                         ),
                     };
                     let engine = engine.clone();
-                    menu.item(PopupMenuItem::separator()).item(
-                        menu_item(icon, words, false).on_click(move |_, _, cx| {
+                    menu.item(PopupMenuItem::separator())
+                        .item(line(icon, words, false).on_click(move |_, _, cx| {
                             crate::downloads::act(&engine, action, serde_json::json!({}), cx)
-                        }),
-                    )
+                        }))
                 }
                 RailItem::Settings => {
                     let shell = shell.clone();
                     menu.item(PopupMenuItem::separator()).submenu_with_icon(
-                        Some(Icon::new(Lucide::SlidersHorizontal)),
+                        Some(beside(Icon::new(Lucide::SlidersHorizontal))),
                         t("shell-menu-go-to"),
                         window,
                         cx,

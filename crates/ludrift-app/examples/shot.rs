@@ -24,7 +24,8 @@
 //! SHOT_TAB); toast: a notification as it comes over the screen.
 //! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
 //! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo;
-//! SHOT_LOGO=maker|bottom-left|center|none says where it sits (none: it's cleared).
+//! SHOT_LOGO=maker|bottom-left|center|none says where it sits (none: it's cleared), SHOT_NAMED=1 that
+//! the name stands at the bottom left beside one in the centre.
 //!
 //! Settings, a game's settings, Downloads, Alerts and Stats open where `window.toml` in
 //! `LUDRIFT_CONFIG_DIR` says (`[windows.downloads]`: width, height, x, y, maximized).
@@ -135,6 +136,7 @@ fn main() {
         popped: std::env::var("SHOT_POPPED")
             .ok()
             .map(|p| &*Box::leak(p.into_boxed_str())),
+        named: std::env::var_os("SHOT_NAMED").is_some(),
         logo: std::env::var("SHOT_LOGO")
             .ok()
             .map(|l| &*Box::leak(l.into_boxed_str())),

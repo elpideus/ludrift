@@ -23,6 +23,10 @@ more-settings-logo-place = Logo position
 more-settings-logo-place-help =
     Where a game's logo sits on its page.
     For one game only: right-click its picture there, or Pictures in its settings.
+more-settings-name-with-logo = Name at the bottom left
+more-settings-name-with-logo-help =
+    Shows a game's name at the bottom left of its page's picture, with the logo in the centre.
+    For one game only: right-click its picture there, or Pictures in its settings.
 more-settings-elsewhere = Look elsewhere for missing pictures
 more-settings-elsewhere-help =
     Finds the pictures none of a game's stores has.

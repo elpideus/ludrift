@@ -376,6 +376,7 @@ struct ArtSettings {
     /// Why SteamGridDB couldn't be asked.
     trouble: Option<String>,
     logo_place: LogoPlace,
+    name_with_logo: bool,
 }
 
 /// How often it's asked how far the search for missing pictures is, while one goes on.
@@ -549,6 +550,22 @@ impl Render for PictureSettings {
                     menu
                 }),
         );
+        // (nothing to choose while the logos sit elsewhere)
+        let name_row = (place == LogoPlace::Center).then(|| {
+            setting(
+                t("more-settings-name-with-logo"),
+                "",
+                t("more-settings-name-with-logo-help"),
+                controls::switch("art-name-with-logo")
+                    .checked(art.name_with_logo)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        if let Some(a) = &mut this.art {
+                            a.name_with_logo = *on;
+                        }
+                        this.act("art.name-with-logo", json!({ "on": on }), cx)
+                    })),
+            )
+        });
         let left = match art.left {
             _ if !art.elsewhere => String::new(),
             0 if !art.steamgriddb_key => t("more-settings-elsewhere-key").into(),
@@ -625,6 +642,7 @@ impl Render for PictureSettings {
         });
         let rows = list
             .child(place_row)
+            .children(name_row)
             .child(elsewhere_row)
             .children(trouble.map(|e| help::note(e, theme::warning())))
             .child(key_row)

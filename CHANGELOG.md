@@ -15,7 +15,8 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
   is running on stays, and Update removes only older builds Ludrift got itself.
 - **The Proton and Wine page** shows each build's size and the games that use it. "Add a game" picks Proton from the
   same list as a game's settings.
-- **Choose where logos sit:** as the game's maker placed them, bottom left or centre, for all games or for one.
+- **Choose where logos sit:** as the game's maker placed them, bottom left or centre, for all games or for one. With
+  Centre, a switch shows the game's name at the bottom left.
 - **Missing pictures are found elsewhere.** A cover, background, logo or icon the store doesn't have comes from Steam,
   or from SteamGridDB with your key. This can be turned off in Settings.
 - **Any picture of a game can be cleared**, and brought back.

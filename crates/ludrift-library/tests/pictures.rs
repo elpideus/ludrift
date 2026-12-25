@@ -182,4 +182,21 @@ fn a_games_pictures_through_the_actions() {
     assert_eq!(general(), "bottom-left");
     call("art.logo-place", json!({ "game": "Portal" }));
     assert_eq!(info()["logo_place"], Value::Null);
+
+    // the name beside a logo in the middle: for all, and for one
+    let general = || call("art.settings", json!({}))["name_with_logo"].clone();
+    assert_eq!(general(), false);
+    call("art.name-with-logo", json!({ "on": true }));
+    assert_eq!(general(), true);
+    assert_eq!(info()["name_with_logo"], Value::Null);
+    call(
+        "art.name-with-logo",
+        json!({ "game": "Portal", "on": false }),
+    );
+    assert_eq!(
+        (info()["name_with_logo"].clone(), general()),
+        (json!(false), json!(true))
+    );
+    call("art.name-with-logo", json!({ "game": "Portal" }));
+    assert_eq!(info()["name_with_logo"], Value::Null);
 }

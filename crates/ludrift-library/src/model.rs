@@ -136,6 +136,10 @@ pub struct GameSummary {
     /// Where its logo sits on its page, when you said it for this game (else as Settings says).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo_place: Option<LogoPlace>,
+    /// Its name stands at the bottom left while its logo is set to the middle, when you said it for
+    /// this game (else as Settings says).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_with_logo: Option<bool>,
 }
 
 /// One store copy of a game.

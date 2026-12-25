@@ -16,8 +16,9 @@
     then removes the source's older builds, but only ones Ludrift fetched, that nothing names (a game, a preset, the
     default, a prepared prefix) and only when all of that could be read. A build of the system's packages is kept by
     its folder's name, so a package update doesn't lose it.
-  - **Pictures** (`art.look`, `art.clear`, `art.elsewhere`, `art.logo-place`): where logos sit, what a store lacks
-    looked for on Steam and then SteamGridDB, and a picture cleared for one game.
+  - **Pictures** (`art.look`, `art.clear`, `art.elsewhere`, `art.logo-place`, `art.name-with-logo`): where
+    logos sit, the name beside a centred one, what a store lacks looked for on Steam and then SteamGridDB, and a
+    picture cleared for one game.
   - **Advice** (`ludrift-settings/src/advice.rs`): rules over what the PC has (the screens' rate, variable refresh and
     HDR from KDE, GNOME, Hyprland or the kernel; the cards) and what's set, each one line with its one-click fix.
     What isn't known gives no advice.
@@ -660,7 +661,7 @@
 
 ## Checks
 
-994 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+996 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. With the graphics card busy, the tests also

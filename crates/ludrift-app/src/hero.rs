@@ -6,6 +6,7 @@
 //! (Arknights: Endfield's is the whole art). At the bottom, where the art has faded into the page, one
 //! as dark as the page is drawn in a light ink ([`crate::tint::logo_on`]).
 
+use crate::controls;
 use crate::data::{Game, Library};
 use crate::fade;
 use crate::menus;
@@ -30,6 +31,8 @@ pub(crate) struct Hero<'a> {
     /// No logo is to show: the art alone, when there's some.
     pub bare: bool,
     pub place: LogoPlace,
+    /// The name stands at the bottom left, whatever is in the middle.
+    pub named: bool,
     /// Where its maker put the logo.
     pub spot: Option<&'a LogoSpot>,
     /// That's still being asked for: the logo waits, rather than move.
@@ -51,6 +54,7 @@ pub(crate) fn of_game(
         logo: game.art.logo.as_deref(),
         bare: game.cleared.iter().any(|k| k == "logo"),
         place: library.read(cx).logo_place_of(game),
+        named: library.read(cx).name_with_logo_of(game),
         spot: spot.0,
         coming: spot.1,
     };
@@ -181,13 +185,32 @@ pub(crate) fn draw(
             .into_any_element(),
     };
     let seat = Seat::of(hero.place, hero.spot, width);
-    let words = div()
-        .text_3xl()
-        .font_weight(FontWeight::BOLD)
-        .line_height(relative(1.25))
-        .line_clamp(2)
-        .when(seat.at != At::BottomLeft, |d| d.text_center())
-        .child(hero.name.to_string());
+    // (at the bottom left already, it isn't said twice)
+    let words = match hero.named {
+        true => div(),
+        false => div()
+            .text_3xl()
+            .font_weight(FontWeight::BOLD)
+            .line_height(relative(1.25))
+            .line_clamp(2)
+            .when(seat.at != At::BottomLeft, |d| d.text_center())
+            .child(hero.name.to_string()),
+    };
+    // one line: it stays clear of the logo above it
+    let below = hero.named.then(|| {
+        div()
+            .absolute()
+            .left(px(EDGE))
+            .right(px(EDGE))
+            .bottom(px(12.))
+            .flex()
+            .child(
+                controls::line("hero-name", hero.name.to_string())
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(relative(1.25)),
+            )
+    });
     let waits = hero.coming && hero.spot.is_none() && hero.place == LogoPlace::Maker;
     let title = match hero.logo {
         // the art alone (a page with neither would be blank)
@@ -245,6 +268,7 @@ pub(crate) fn draw(
                 )),
         )
         .child(place)
+        .children(below)
 }
 
 #[cfg(test)]

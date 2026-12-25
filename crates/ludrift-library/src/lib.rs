@@ -155,6 +155,17 @@ struct LogoPlaceInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NameWithLogoInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`). Left
+    /// out: every game that doesn't say it for itself.
+    game: Option<String>,
+    /// true: the name shows at the bottom left; false: it doesn't. For a game, left out: as for the
+    /// others.
+    on: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct GriddbKey {
     /// Your SteamGridDB API key (steamgriddb.com → Preferences → API). Empty: forget it.
     key: String,
@@ -1153,6 +1164,22 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "art.name-with-logo",
+            "Shows or hides a game's name at the bottom left of its page's picture while its logo is set to the middle; for one game, or for all that don't say it for themselves.",
+            Safety::Changes,
+            |cx, i: NameWithLogoInput| {
+                if let Some(game) = &i.game {
+                    let set = set_field(cx, game, || Field::NameWithLogo(i.on))?;
+                    return Ok(serde_json::json!({ "game": set.id, "on": i.on }));
+                }
+                let mut prefs = Prefs::load();
+                prefs.name_with_logo = i.on.unwrap_or_default();
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "on": prefs.name_with_logo }))
+            },
+        ));
+        r.action(action(
             "art.unchoose",
             "Lets a game's picture of a kind come from the stores (or SteamGridDB) again.",
             Safety::Changes,
@@ -1167,7 +1194,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.settings",
-            "Shows where game pictures come from (whether a SteamGridDB key is set, the kinds it comes first for, whether missing ones are looked for elsewhere and how many games are still to look at) and where logos sit.",
+            "Shows where game pictures come from (whether a SteamGridDB key is set, the kinds it comes first for, whether missing ones are looked for elsewhere and how many games are still to look at), where logos sit, and whether names show beside the ones in the middle.",
             Safety::Reads,
             |_, _: NoInput| {
                 let prefs = Prefs::load();
@@ -1177,6 +1204,7 @@ impl Module for LibraryModule {
                     "steamgriddb_first": prefs.art_from_steamgriddb,
                     "elsewhere": !prefs.art_only_from_stores,
                     "logo_place": prefs.logo_place,
+                    "name_with_logo": prefs.name_with_logo,
                     "left": left,
                     "trouble": trouble,
                 }))

@@ -10,6 +10,7 @@ use crate::controls::{self, Off as _};
 use crate::data::{self, Library};
 use crate::downloads::pick;
 use crate::fade;
+use crate::game_menu::{beside, line};
 use crate::goto::{self, Goto};
 use crate::help;
 use crate::i18n::{t, tf};
@@ -88,13 +89,16 @@ struct Page {
     every_language: bool,
 }
 
-/// Whether a SteamGridDB key is set, and where logos sit (`art.settings`).
+/// Whether a SteamGridDB key is set, where logos sit, and whether names show beside the ones in the
+/// middle (`art.settings`).
 #[derive(Deserialize)]
 struct Said {
     #[serde(default)]
     steamgriddb_key: bool,
     #[serde(default)]
     logo_place: LogoPlace,
+    #[serde(default)]
+    name_with_logo: bool,
 }
 
 /// A game's picture of a kind as it's shown now (`art.shown`).
@@ -238,6 +242,9 @@ pub struct Pictures {
     /// Where logos sit (Settings), and this game's (`None`: as there).
     place_said: LogoPlace,
     place_own: Option<LogoPlace>,
+    /// Whether the name shows beside a logo in the middle, likewise.
+    named_said: bool,
+    named_own: Option<bool>,
     error: Option<String>,
     /// There's no SteamGridDB key: it's looked for one now and then.
     keyless: bool,
@@ -334,12 +341,13 @@ pub fn picture_items(
     let Some(l) = library.upgrade() else {
         return menu;
     };
-    let (g, said) = {
+    let (g, said, named) = {
         let l = l.read(cx);
         let Some(g) = l.game(game).cloned() else {
             return menu;
         };
-        (g, l.logo_place)
+        let named = (l.logo_place_of(&g) == LogoPlace::Center).then(|| l.name_with_logo_of(&g));
+        (g, l.logo_place, named)
     };
     let cleared = |kind: Kind| g.cleared.iter().any(|k| k == kind.key());
     // (without a logo it's the name that sits there)
@@ -348,7 +356,7 @@ pub fn picture_items(
         false => {
             let (weak, own) = (library.clone(), g.logo_place);
             menu.submenu_with_icon(
-                Some(Icon::new(Lucide::Move)),
+                Some(beside(Icon::new(Lucide::Move))),
                 t("pictures-logo-place"),
                 window,
                 cx,
@@ -361,9 +369,25 @@ pub fn picture_items(
             )
         }
     };
+    let menu = match named {
+        None => menu,
+        Some(on) => {
+            let weak = library.clone();
+            let words = t(if on {
+                "pictures-no-name"
+            } else {
+                "pictures-name"
+            });
+            menu.item(
+                line(Icon::new(Lucide::Type), words, false).on_click(move |_, _, cx| {
+                    weak.update(cx, |l, cx| l.name_logo(game, !on, cx)).ok();
+                }),
+            )
+        }
+    };
     let change = |kind: Kind, words: &'static str| {
         let shell = shell.clone();
-        controls::menu_item(Icon::new(Lucide::Image), t(words), false)
+        line(Icon::new(Lucide::Image), t(words), false)
             .on_click(move |_, _, cx| open_at(&shell, game, kind, cx))
     };
     let mut menu = menu
@@ -387,22 +411,18 @@ pub fn picture_items(
         let weak = library.clone();
         if cleared(kind) {
             ends.push(
-                controls::menu_item(Icon::new(Lucide::Undo2), t(back), false).on_click(
-                    move |_, _, cx| {
-                        weak.update(cx, |l, cx| l.restore_picture(game, kind.key(), cx))
-                            .ok();
-                    },
-                ),
+                line(Icon::new(Lucide::Undo2), t(back), false).on_click(move |_, _, cx| {
+                    weak.update(cx, |l, cx| l.restore_picture(game, kind.key(), cx))
+                        .ok();
+                }),
             );
         } else if there {
-            ends.push(
-                controls::menu_item(Icon::new(Lucide::ImageOff), t(clear), false).on_click(
-                    move |_, _, cx| {
-                        weak.update(cx, |l, cx| l.clear_picture(game, kind.key(), cx))
-                            .ok();
-                    },
-                ),
-            );
+            ends.push(line(Icon::new(Lucide::ImageOff), t(clear), false).on_click(
+                move |_, _, cx| {
+                    weak.update(cx, |l, cx| l.clear_picture(game, kind.key(), cx))
+                        .ok();
+                },
+            ));
         }
     }
     if !ends.is_empty() {
@@ -618,6 +638,8 @@ impl Pictures {
             now: HashMap::new(),
             place_said: LogoPlace::default(),
             place_own: None,
+            named_said: false,
+            named_own: None,
             error: None,
             keyless: false,
             busy: None,
@@ -698,17 +720,23 @@ impl Pictures {
         struct Own {
             #[serde(default)]
             logo_place: Option<LogoPlace>,
+            #[serde(default)]
+            name_with_logo: Option<bool>,
         }
         let game = json!({ "game": format!("#{}", self.game) });
         self.call("game.info", game, cx, |this, r: Result<Own, String>, _| {
-            this.place_own = r.ok().and_then(|o| o.logo_place);
+            (this.place_own, this.named_own) = r
+                .map(|o| (o.logo_place, o.name_with_logo))
+                .unwrap_or_default();
         });
         self.call(
             "art.settings",
             json!({}),
             cx,
             |this, r: Result<Said, String>, _| {
-                this.place_said = r.map(|s| s.logo_place).unwrap_or_default();
+                (this.place_said, this.named_said) = r
+                    .map(|s| (s.logo_place, s.name_with_logo))
+                    .unwrap_or_default();
             },
         );
     }
@@ -716,19 +744,26 @@ impl Pictures {
     /// Puts the logo somewhere (`None`: as in Settings).
     fn put_logo(&mut self, place: Option<LogoPlace>, cx: &mut Context<Self>) {
         self.place_own = place;
-        self.error = None;
         let input = json!({ "game": format!("#{}", self.game), "place": place });
-        self.call(
-            "art.logo-place",
-            input,
-            cx,
-            |this, r: Result<Value, String>, cx| {
-                if let Err(e) = r {
-                    this.error = Some(e);
-                    this.look_place(cx);
-                }
-            },
-        );
+        self.set_place("art.logo-place", input, cx);
+    }
+
+    /// Shows or hides the name beside the logo.
+    fn put_name(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.named_own = data::own_unless_said(on, self.named_said);
+        let input = json!({ "game": format!("#{}", self.game), "on": self.named_own });
+        self.set_place("art.name-with-logo", input, cx);
+    }
+
+    /// Has the engine keep what was chosen of the logo's place; as it was again when it can't.
+    fn set_place(&mut self, action: &'static str, input: Value, cx: &mut Context<Self>) {
+        self.error = None;
+        self.call(action, input, cx, |this, r: Result<Value, String>, cx| {
+            if let Err(e) = r {
+                this.error = Some(e);
+                this.look_place(cx);
+            }
+        });
         cx.notify();
     }
 
@@ -1305,16 +1340,39 @@ impl Pictures {
                     entity.update(cx, |this, cx| this.put_logo(place, cx)).ok();
                 })
             });
+        let pair = || div().flex().items_center().gap_3();
+        // (nothing to choose while the logo sits elsewhere)
+        let name = (own.unwrap_or(said) == LogoPlace::Center).then(|| {
+            pair()
+                .child(
+                    help::Label::new(
+                        "pictures-name-with-logo-label",
+                        t("pictures-name-with-logo"),
+                    )
+                    .help(t("pictures-name-with-logo-help")),
+                )
+                .child(
+                    controls::switch("pictures-name-with-logo")
+                        .checked(self.named_own.unwrap_or(self.named_said))
+                        .on_click(cx.listener(|this, on: &bool, _, cx| this.put_name(*on, cx))),
+                )
+        });
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_6()
+            .gap_y_2()
             .px_3()
             .child(
-                help::Label::new("pictures-logo-place-label", t("pictures-logo-place"))
-                    .help(t("pictures-logo-place-help")),
+                pair()
+                    .child(
+                        help::Label::new("pictures-logo-place-label", t("pictures-logo-place"))
+                            .help(t("pictures-logo-place-help")),
+                    )
+                    .child(button),
             )
-            .child(button)
+            .children(name)
             .into_any_element()
     }
 
@@ -2368,6 +2426,36 @@ mod tests {
         });
         cx.run_until_parked();
         (cx, view, key)
+    }
+
+    #[test]
+    fn a_name_beside_the_logo_follows_settings_unless_said_otherwise() {
+        let (mut cx, view, _) = asked(true);
+        let sent: Rc<std::cell::RefCell<Vec<Value>>> = Rc::default();
+        let log = sent.clone();
+        cx.update(|cx| {
+            rehearse(
+                move |action, input| {
+                    if action == "art.name-with-logo" {
+                        log.borrow_mut().push(input["on"].clone());
+                    }
+                    Some(Ok(json!({})))
+                },
+                cx,
+            );
+            view.update(cx, |p, cx| {
+                assert_eq!((p.named_said, p.named_own), (false, None));
+                p.put_name(true, cx);
+                p.put_name(false, cx);
+                p.named_said = true;
+                p.put_name(false, cx);
+                p.put_name(true, cx);
+            });
+        });
+        assert_eq!(
+            *sent.borrow(),
+            [json!(true), json!(null), json!(false), json!(null)]
+        );
     }
 
     #[test]

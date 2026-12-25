@@ -1,5 +1,6 @@
 //! Right-click menus of what stands on a game's page besides the game itself ([`crate::game_menu`]):
-//! a picture, a trailer, a post, a review, a fact. In each, the first line is what a click does.
+//! a picture, a trailer, a video, a post, a review, a DLC, a fact. In each, the first line is what a
+//! click does.
 
 use crate::controls::menu_item;
 use crate::data::{self, Library};
@@ -11,7 +12,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{Context, WeakEntity};
-use ludrift_core::{News, Notification, Review};
+use ludrift_core::{Dlc, News, Notification, Review, Video};
 use serde_json::{Value, json};
 
 /// A line that opens a page in the browser, by what the page is ("Open on YouTube").
@@ -140,6 +141,14 @@ impl Shell {
     }
 }
 
+/// A video about the game, on YouTube.
+pub(crate) fn video(menu: PopupMenu, v: &Video) -> PopupMenu {
+    let here = v.clone();
+    let play = menu_item(IconName::Play, t("page-menus-play-here"), false)
+        .on_click(move |_, _, cx| crate::watch::open(here.clone(), cx));
+    link_items(menu.item(play), v.url.clone())
+}
+
 /// A post of the news, the `index`-th: read here when its words are.
 pub(crate) fn post(
     menu: PopupMenu,
@@ -171,6 +180,17 @@ pub(crate) fn review(menu: PopupMenu, r: &Review, page: Option<&String>) -> Popu
         Some(page) => menu.item(page_item(t("page-menus-all-reviews"), page.clone())),
         None => menu,
     }
+}
+
+/// A DLC.
+pub(crate) fn dlc(menu: PopupMenu, d: &Dlc) -> PopupMenu {
+    let menu = match &d.url {
+        Some(url) => menu
+            .item(page_item(t("page-menus-store-page"), url.clone()))
+            .item(copy_item(t("menus-copy-link"), url.clone())),
+        None => menu,
+    };
+    menu.item(copy_item(t("page-menus-copy-name"), d.name.clone()))
 }
 
 /// A fact about the game: its words, to copy.

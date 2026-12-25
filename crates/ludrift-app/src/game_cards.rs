@@ -2,19 +2,27 @@
 //! how many play it, and videos about it.
 
 use crate::controls;
-use crate::data::{self, Library};
+use crate::data::{self, DlcShown, DlcSort, Library};
 use crate::fade;
+use crate::help;
 use crate::i18n::{t, tf};
+use crate::menus;
+use crate::page_menus;
 use crate::pages;
+use crate::sift::{self, Way};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ObjectFit, ParentElement, Rgba, SharedString,
-    WeakEntity, div, prelude::*, px,
+    AnyElement, App, FontWeight, IntoElement, ObjectFit, ParentElement, RenderOnce, Rgba,
+    SharedString, WeakEntity, Window, div, prelude::*, px,
 };
 use ludrift_core::{Critics, Dlc, GameDetails, Players, Score, Video};
+use std::cmp::Ordering;
 
 /// A card as the game page's: its title, then its parts.
 pub(crate) fn card(title: &'static str, icon: Lucide) -> gpui_kit::Div {
@@ -157,8 +165,8 @@ pub(crate) fn videos_card(
             .into_iter()
             .flatten()
             .collect();
-            let video = v.clone();
-            div()
+            let (video, of) = (v.clone(), v.clone());
+            let tile = div()
                 .id(("video", i))
                 .w(px(tile))
                 .flex()
@@ -233,7 +241,8 @@ pub(crate) fn videos_card(
                             d.child(Icon::new(Lucide::BadgeCheck).xsmall().flex_none())
                         }),
                 )
-                .when(!meta.is_empty(), |d| d.child(note(meta.join(" · "))))
+                .when(!meta.is_empty(), |d| d.child(note(meta.join(" · "))));
+            menus::context(tile, move |menu, _, _| page_menus::video(menu, &of))
         });
     Some(
         card(t("store-game-videos"), Lucide::MonitorPlay)
@@ -279,12 +288,7 @@ pub(crate) fn score_number(score: Option<u32>) -> gpui_kit::Div {
                 .text_color(score.map_or(theme::text_dim(), score_tint))
                 .child(score.map_or("–".into(), |s| s.to_string())),
         )
-        .child(
-            div()
-                .text_size(px(10.))
-                .text_color(theme::text_dim())
-                .child("/100"),
-        )
+        .child(div().text_xs().text_color(theme::text_dim()).child("/100"))
 }
 
 /// A score as every card shows it: the number out of 100 in its colour, and a bar.
@@ -384,7 +388,8 @@ fn score_row(i: usize, s: &Score, score: u32, cx: &mut App) -> AnyElement {
     .collect();
     let icon = s.url.as_ref().and_then(|u| crate::remote::favicon(u, cx));
     let url = s.url.clone();
-    div()
+    let there = url.clone();
+    let row = div()
         .id(("score", i))
         .flex()
         .items_center()
@@ -421,8 +426,12 @@ fn score_row(i: usize, s: &Score, score: u32, cx: &mut App) -> AnyElement {
                         .child(who),
                 )
                 .when(!what.is_empty(), |d| d.child(note(what.join(" · ")))),
-        )
-        .into_any_element()
+        );
+    menus::context(row, move |menu, _, _| match &there {
+        Some(url) => menus::link_items(menu, url.clone()),
+        None => menu,
+    })
+    .into_any_element()
 }
 
 /// A small switch among others ("Months", "30 days"): on, it's filled.
@@ -575,139 +584,351 @@ fn month(at: i64) -> String {
         .map_or(date.clone(), |(_, rest)| rest.to_string())
 }
 
-/// How many DLC the card shows before "Show all".
+/// How many DLC the card shows before "Show all"; with more, they can be sorted.
 const DLC_FIRST: usize = 6;
+/// From how many on they can be searched.
+const DLC_SEARCHED: usize = 12;
 
-/// The DLC the card shows: by its filter, and the first few unless all are asked for. With
-/// how many there are in all (after the filter).
-pub(crate) fn dlc_shown(l: &Library, game: i64) -> (Vec<Dlc>, usize) {
-    let Some(Some(Ok(all))) = l.buying.dlc.get(&game) else {
-        return (Vec::new(), 0);
-    };
-    let kept: Vec<Dlc> = all
+/// When a DLC came out, from the store's words ("3 Sep, 2019", "Oct 2015"): year, month, day.
+fn released(words: &str) -> Option<(u32, usize, u32)> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let words = words.to_lowercase();
+    let parts: Vec<&str> = words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let numbers = || parts.iter().filter_map(|p| p.parse::<u32>().ok());
+    let year = numbers().find(|n| (1970..3000).contains(n))?;
+    let month = parts
         .iter()
-        .filter(|d| match l.buying.dlc_shown {
-            data::DlcShown::All => true,
-            data::DlcShown::Owned => d.owned == Some(true),
-            data::DlcShown::ToGet => d.owned == Some(false),
+        .find_map(|p| MONTHS.iter().position(|m| p.starts_with(m)));
+    let day = numbers().find(|n| (1..=31).contains(n));
+    Some((year, month.map_or(0, |m| m + 1), day.unwrap_or(0)))
+}
+
+/// The DLC a list shows: by its filter and what's searched, in its order. One without a price or a
+/// date comes after those that have it, whichever way they're sorted.
+fn dlc_kept(all: &[Dlc], which: DlcShown, query: &str, (sort, way): (DlcSort, Way)) -> Vec<Dlc> {
+    /// Those that say it, in their order; then the others.
+    fn known<T: PartialOrd>(a: Option<T>, b: Option<T>, way: Way) -> Ordering {
+        match (a, b) {
+            (Some(a), Some(b)) => way.apply(a.partial_cmp(&b).unwrap_or(Ordering::Equal)),
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        }
+    }
+    let price = |d: &Dlc| if d.free { Some(0.) } else { d.price };
+    let date = |d: &Dlc| d.release.as_deref().and_then(released);
+    let mut kept: Vec<Dlc> = all
+        .iter()
+        .filter(|d| match which {
+            DlcShown::All => true,
+            DlcShown::Owned => d.owned == Some(true),
+            DlcShown::ToGet => d.owned == Some(false),
         })
+        .filter(|d| help::matches(query, &d.name))
         .cloned()
         .collect();
-    let total = kept.len();
-    let shown = if l.buying.dlc_all {
-        kept
-    } else {
-        kept.into_iter().take(DLC_FIRST).collect()
-    };
-    (shown, total)
+    match sort {
+        DlcSort::Store => {}
+        DlcSort::Name => {
+            kept.sort_by(|a, b| way.apply(a.name.to_lowercase().cmp(&b.name.to_lowercase())))
+        }
+        DlcSort::Price => kept.sort_by(|a, b| known(price(a), price(b), way)),
+        DlcSort::Released => kept.sort_by(|a, b| known(date(a), date(b), way)),
+    }
+    kept
+}
+
+/// A DLC's name without the game's in front of it: "Euro Truck Simulator 2 - Iceland" is "Iceland".
+fn own_name<'a>(game: &str, dlc: &'a str) -> &'a str {
+    dlc.strip_prefix(game)
+        .and_then(|rest| rest.trim_start().strip_prefix(['-', '–', ':']))
+        .map(str::trim)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(dlc)
+}
+
+/// The orders a game's DLC can be in: by what their store tells.
+fn dlc_sorts(all: &[Dlc]) -> Vec<(DlcSort, &'static str, Way)> {
+    let dated = |d: &Dlc| d.release.as_deref().and_then(released).is_some();
+    [
+        (true, DlcSort::Store, "game-cards-dlc-by-store", Way::Up),
+        (true, DlcSort::Name, "game-cards-dlc-by-name", Way::Up),
+        (
+            all.iter().any(|d| d.price.is_some()),
+            DlcSort::Price,
+            "game-cards-dlc-by-price",
+            Way::Up,
+        ),
+        // the newest first, until it's turned around
+        (
+            all.iter().any(dated),
+            DlcSort::Released,
+            "game-cards-dlc-by-release",
+            Way::Down,
+        ),
+    ]
+    .into_iter()
+    .filter(|(there, ..)| *there)
+    .map(|(_, sort, words, way)| (sort, t(words), way))
+    .collect()
 }
 
 /// A game's DLC: owned first, then what's still to get (its price, a discount, when it comes),
-/// soundtracks among them. The first few, then "Show all". A click opens its store page.
+/// soundtracks among them. The first few, then "Show all". A click opens its store page. Many can be
+/// searched and sorted.
 pub(crate) fn dlc_card(l: &Library, game: i64, library: WeakEntity<Library>) -> Option<AnyElement> {
     let all = match l.buying.dlc.get(&game)? {
         None | Some(Err(_)) => return None,
         Some(Ok(v)) if v.is_empty() => return None,
-        Some(Ok(v)) => v,
+        Some(Ok(v)) => v.clone(),
     };
-    let (shown, total) = dlc_shown(l, game);
-    let extras = all.iter().filter(|d| !d.soundtrack).count();
-    let owned = all
-        .iter()
-        .filter(|d| !d.soundtrack && d.owned == Some(true))
-        .count();
-    let known = all.iter().any(|d| d.owned.is_some());
-    let soundtracks = all.len() - extras;
-    let mut words: Vec<String> = Vec::new();
-    if known && extras > 0 {
-        words.push(
-            tf(
+    // (an order this game's DLC can't be in: the store's)
+    let sorts = dlc_sorts(&all);
+    let sort = match sorts.iter().any(|(s, ..)| *s == l.buying.dlc_sort.0) {
+        true => l.buying.dlc_sort,
+        false => Default::default(),
+    };
+    let card = DlcCard {
+        game,
+        name: l.current_name().unwrap_or_default(),
+        which: l.buying.dlc_shown,
+        sort,
+        open: l.buying.dlc_all,
+        all,
+        library,
+    };
+    Some(card.into_any_element())
+}
+
+#[derive(IntoElement)]
+struct DlcCard {
+    game: i64,
+    /// The game's name: each DLC's starts with it, mostly.
+    name: String,
+    all: Vec<Dlc>,
+    which: DlcShown,
+    sort: (DlcSort, Way),
+    /// All of them show, not only the first few.
+    open: bool,
+    library: WeakEntity<Library>,
+}
+
+impl DlcCard {
+    /// "5 of 12 owned · 1 soundtrack".
+    fn summary(&self) -> String {
+        let extras = self.all.iter().filter(|d| !d.soundtrack);
+        let count = extras.clone().count();
+        let owned = extras.filter(|d| d.owned == Some(true)).count();
+        let known = self.all.iter().any(|d| d.owned.is_some());
+        let soundtracks = self.all.len() - count;
+        let dlc = (count > 0).then(|| match known {
+            true => tf(
                 "game-cards-dlc-owned-of",
-                &[("owned", owned.into()), ("count", extras.into())],
-            )
-            .to_string(),
-        );
-    } else if extras > 0 {
-        words.push(tf("game-cards-dlc-count", &[("count", extras.into())]).to_string());
-    }
-    if soundtracks > 0 {
-        words.push(
+                &[("owned", owned.into()), ("count", count.into())],
+            ),
+            false => tf("game-cards-dlc-count", &[("count", count.into())]),
+        });
+        let music = (soundtracks > 0).then(|| {
             tf(
                 "game-cards-dlc-soundtracks",
                 &[("count", soundtracks.into())],
             )
-            .to_string(),
-        );
+        });
+        dlc.into_iter().chain(music).collect::<Vec<_>>().join(" · ")
     }
-    // the filters, when some are owned and some aren't
-    let both =
-        all.iter().any(|d| d.owned == Some(true)) && all.iter().any(|d| d.owned == Some(false));
-    let filters = both.then(|| {
-        let on = l.buying.dlc_shown;
-        div().flex().gap_1().children(
-            [
-                (data::DlcShown::All, "dlc-all", t("game-cards-dlc-all")),
-                (
-                    data::DlcShown::Owned,
-                    "dlc-owned",
-                    t("game-cards-dlc-owned"),
-                ),
-                (
-                    data::DlcShown::ToGet,
-                    "dlc-to-get",
-                    t("game-cards-dlc-to-get"),
-                ),
-            ]
-            .map(|(which, id, words)| {
+
+    /// What `change` makes of what the page keeps of its DLC, on a click.
+    fn change<F>(&self, change: F) -> impl Fn(&mut App) + use<F>
+    where
+        F: Fn(&mut data::Buying) + 'static,
+    {
+        let library = self.library.clone();
+        move |cx| {
+            library
+                .update(cx, |l, cx| {
+                    change(&mut l.buying);
+                    cx.notify();
+                })
+                .ok();
+        }
+    }
+
+    /// All, those owned, those to get: when some are and some aren't.
+    fn filters(&self) -> Option<gpui_kit::Div> {
+        let is = |owned: bool| self.all.iter().any(|d| d.owned == Some(owned));
+        let choices = [
+            (DlcShown::All, "dlc-all", t("game-cards-dlc-all")),
+            (DlcShown::Owned, "dlc-owned", t("game-cards-dlc-owned")),
+            (DlcShown::ToGet, "dlc-to-get", t("game-cards-dlc-to-get")),
+        ];
+        (is(true) && is(false)).then(|| {
+            div()
+                .flex()
+                .gap_1()
+                .children(choices.map(|(which, id, words)| {
+                    let pick = self.change(move |b| {
+                        b.dlc_shown = which;
+                        b.dlc_all = false;
+                    });
+                    toggle(id, words, self.which == which, pick)
+                }))
+        })
+    }
+
+    /// The order they're in, and the others there are.
+    fn sorting(&self) -> impl IntoElement + use<> {
+        let sorts = dlc_sorts(&self.all);
+        let (now, way) = self.sort;
+        let words = sorts.iter().find(|(s, ..)| *s == now).map(|(_, w, _)| *w);
+        let library = self.library.clone();
+        controls::button("dlc-sort")
+            .ghost()
+            .small()
+            .icon(match now {
+                DlcSort::Store => Icon::new(IconName::ChevronsUpDown),
+                _ => way.icon(),
+            })
+            .label(words.unwrap_or(t("game-cards-dlc-by-store")))
+            .tooltip(t("game-cards-dlc-sort"))
+            .dropdown_menu(move |menu, _, _| {
+                let set = |sort: (DlcSort, Way)| {
+                    let library = library.clone();
+                    move |cx: &mut App| {
+                        library
+                            .update(cx, |l, cx| {
+                                l.buying.dlc_sort = sort;
+                                cx.notify();
+                            })
+                            .ok();
+                    }
+                };
+                let menu = sorts.iter().fold(menu, |menu, &(sort, words, first)| {
+                    let set = set((sort, first));
+                    menu.item(
+                        controls::menu_choice(words, sort == now).on_click(move |_, _, cx| set(cx)),
+                    )
+                });
+                // (the store's has one way only)
+                if now == DlcSort::Store {
+                    return menu;
+                }
                 let library = library.clone();
-                toggle(id, words, on == which, move |cx| {
+                let ways = sift::ways(way, move |way, _, cx| {
                     library
                         .update(cx, |l, cx| {
-                            l.buying.dlc_shown = which;
-                            l.buying.dlc_all = false;
+                            l.buying.dlc_sort = (now, way);
                             cx.notify();
                         })
                         .ok();
-                })
-            }),
-        )
-    });
-    let rows = shown.iter().enumerate().map(|(i, d)| dlc_row(i, d));
-    let rest = total.saturating_sub(shown.len());
-    let more = (rest > 0).then(|| {
-        let library = library.clone();
-        div()
-            .id("dlc-more")
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_xs()
-            .text_color(theme::accent())
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .child(tf("game-cards-dlc-show-all", &[("count", total.into())]))
-            .child(Icon::new(IconName::ChevronDown).xsmall())
-            .on_click(move |_, _, cx| {
-                library
-                    .update(cx, |l, cx| {
-                        l.buying.dlc_all = true;
-                        cx.notify();
-                    })
-                    .ok();
+                });
+                ways.into_iter()
+                    .fold(menu.separator(), |menu, item| menu.item(item))
             })
-    });
-    Some(
-        card(t("game-cards-dlc"), Lucide::Puzzle)
-            .when(!words.is_empty(), |d| d.child(note(words.join(" · "))))
-            .children(filters)
-            .child(div().flex().flex_col().gap_1().children(rows))
-            .children(more)
-            .into_any_element(),
-    )
+    }
 }
 
-/// One DLC: its picture, its name, and whether it's owned (installed), else what it costs.
-fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
+impl RenderOnce for DlcCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // one for each game: another's starts empty
+        let search = (self.all.len() >= DLC_SEARCHED).then(|| {
+            window.use_keyed_state(("dlc-search", self.game as u64), cx, |window, cx| {
+                InputState::new(window, cx).placeholder(t("game-cards-dlc-search"))
+            })
+        });
+        let query = search
+            .as_ref()
+            .map(|s| s.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let kept = dlc_kept(&self.all, self.which, &query, self.sort);
+        let total = kept.len();
+        // what's searched for shows whole
+        let shown = match self.open || !query.is_empty() {
+            true => total,
+            false => total.min(DLC_FIRST),
+        };
+        let more = (total > DLC_FIRST && query.is_empty()).then(|| {
+            let open = self.open;
+            let turn = self.change(move |b| b.dlc_all = !open);
+            let (words, icon) = match open {
+                true => (t("game-cards-dlc-fewer").into(), IconName::ChevronUp),
+                false => (
+                    tf("game-cards-dlc-show-all", &[("count", total.into())]),
+                    IconName::ChevronDown,
+                ),
+            };
+            div()
+                .id("dlc-more")
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(theme::accent())
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                .child(words)
+                .child(Icon::new(icon).xsmall())
+                .on_click(move |_, _, cx| turn(cx))
+        });
+        // nothing found: said, with a way back
+        let none = (total == 0).then(|| {
+            let search = search.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(note(t("game-cards-dlc-none")))
+                .child(
+                    div()
+                        .id("dlc-clear")
+                        .text_xs()
+                        .text_color(theme::accent())
+                        .cursor_pointer()
+                        .hover(|d| d.underline())
+                        .child(t("game-cards-dlc-clear"))
+                        .on_click(move |_, window, cx| {
+                            if let Some(search) = &search {
+                                search.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                        }),
+                )
+        });
+        let dated = self.sort.0 == DlcSort::Released;
+        let summary = self.summary();
+        let filters = self.filters();
+        let sorting = (self.all.len() > DLC_FIRST).then(|| self.sorting());
+        card(t("game-cards-dlc"), Lucide::Puzzle)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(note(summary))
+                    .children(sorting),
+            )
+            .children(filters)
+            .children(search.as_ref().map(help::search_box))
+            .when(total > 0, |d| {
+                d.child(
+                    div().flex().flex_col().gap_1().children(
+                        kept.iter()
+                            .take(shown)
+                            .enumerate()
+                            .map(|(i, d)| dlc_row(i, d, own_name(&self.name, &d.name), dated)),
+                    ),
+                )
+            })
+            .children(none)
+            .children(more)
+    }
+}
+
+/// One DLC: its picture, its name, and whether it's owned (installed), else what it costs. `dated`:
+/// and when it came out.
+fn dlc_row(i: usize, d: &Dlc, name: &str, dated: bool) -> impl IntoElement + use<> {
     let url = d.url.clone();
     let money = |p: f64| match &d.currency {
         Some(c) => data::money(p, c),
@@ -720,7 +941,7 @@ fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
             .rounded_sm()
             .bg(Rgba { a: 0.15, ..tint })
             .text_color(tint)
-            .text_size(px(10.))
+            .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .child(words)
     };
@@ -758,6 +979,7 @@ fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
                 state.push(
                     div()
                         .text_color(theme::text())
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(money(p))
                         .into_any_element(),
                 );
@@ -771,7 +993,11 @@ fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
         state
             .push(tag(t("game-cards-dlc-soundtrack").into(), theme::text_dim()).into_any_element());
     }
-    div()
+    if let Some(when) = d.release.clone().filter(|_| dated && !d.coming_soon) {
+        state.push(div().child(when).into_any_element());
+    }
+    let of = d.clone();
+    let row = div()
         .id(("dlc", i))
         .flex()
         .items_center()
@@ -808,10 +1034,10 @@ fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
                 .gap_0p5()
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .line_clamp(2)
-                        .child(d.name.clone()),
+                        .child(name.to_string()),
                 )
                 .child(
                     div()
@@ -823,7 +1049,8 @@ fn dlc_row(i: usize, d: &Dlc) -> gpui_kit::Stateful<gpui_kit::Div> {
                         .text_color(theme::text_dim())
                         .children(state),
                 ),
-        )
+        );
+    menus::context(row, move |menu, _, _| page_menus::dlc(menu, &of))
 }
 
 #[cfg(test)]
@@ -837,6 +1064,57 @@ mod tests {
         assert_eq!(hundred(7.8, 10.), Some(78));
         assert_eq!(hundred(4.5, 5.), Some(90));
         assert_eq!(hundred(3., 0.), None);
+    }
+
+    fn dlc(name: &str, price: Option<f64>, release: &str, owned: bool) -> Dlc {
+        serde_json::from_value(
+            serde_json::json!({ "store": "steam", "id": name, "name": name,
+            "price": price, "release": release, "owned": owned }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn dlc_are_found_and_sorted() {
+        let all = [
+            dlc("Old Hunters", None, "24 Nov, 2015", true),
+            dlc("Artbook", Some(4.99), "Coming soon", false),
+            dlc("Season Pass", Some(29.99), "3 Sep, 2019", false),
+            dlc("Hats", Some(0.99), "Oct 2015", false),
+        ];
+        let names = |which, query: &str, sort| -> Vec<String> {
+            let kept = dlc_kept(&all, which, query, sort);
+            kept.into_iter().map(|d| d.name).collect()
+        };
+        let by_store = (DlcSort::Store, Way::Up);
+        assert_eq!(names(DlcShown::All, "", by_store).len(), 4);
+        assert_eq!(names(DlcShown::Owned, "", by_store), ["Old Hunters"]);
+        assert_eq!(names(DlcShown::All, "pass sea", by_store), ["Season Pass"]);
+        // what has no price, or no date, is last either way
+        let cheapest = names(DlcShown::All, "", (DlcSort::Price, Way::Up));
+        assert_eq!(cheapest, ["Hats", "Artbook", "Season Pass", "Old Hunters"]);
+        let dearest = names(DlcShown::All, "", (DlcSort::Price, Way::Down));
+        assert_eq!(dearest, ["Season Pass", "Artbook", "Hats", "Old Hunters"]);
+        let newest = names(DlcShown::All, "", (DlcSort::Released, Way::Down));
+        assert_eq!(newest, ["Season Pass", "Old Hunters", "Hats", "Artbook"]);
+    }
+
+    #[test]
+    fn a_dlc_is_called_without_its_games_name() {
+        let game = "Euro Truck Simulator 2";
+        let short = |name| own_name(game, name);
+        assert_eq!(short("Euro Truck Simulator 2 - Iceland"), "Iceland");
+        assert_eq!(short("Euro Truck Simulator 2: Going East!"), "Going East!");
+        // the name goes on
+        let whole = "Euro Truck Simulator 2 Gold";
+        assert_eq!(short(whole), whole);
+    }
+
+    #[test]
+    fn a_stores_dates_are_read() {
+        assert_eq!(released("12 Oct, 2015"), Some((2015, 10, 12)));
+        assert_eq!(released("Q3 2026"), Some((2026, 0, 0)));
+        assert_eq!(released("To be announced"), None);
     }
 
     #[test]

@@ -457,6 +457,19 @@ pub struct Buying {
     pub dlc_shown: DlcShown,
     /// The DLC card shows them all (else the first few); back to a few with another game.
     pub dlc_all: bool,
+    /// The order they're in, and which way round.
+    pub dlc_sort: (DlcSort, crate::sift::Way),
+}
+
+/// The order of a game's DLC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DlcSort {
+    /// As its store lists them: what's owned first.
+    #[default]
+    Store,
+    Name,
+    Price,
+    Released,
 }
 
 /// Which of a game's DLC its card shows.

@@ -20,7 +20,6 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Icon, IconName, IndexPath, Sizable as _};
 use gpui_kit::{
@@ -1866,77 +1865,19 @@ impl Shell {
             let n = notices.clone();
             cx.defer(move |cx| n.update(cx, |n, cx| n.mark_read(cx)));
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let list: Vec<_> = notices.read(cx).kept().cloned().collect();
-        let rows: Vec<_> = list
-            .into_iter()
-            .map(|n| {
-                let id = n.id;
-                let opener = notices.clone();
-                div()
-                    .id(("notice", id as usize))
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .p_2()
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .on_click(move |_, _, cx| opener.update(cx, |list, cx| list.open(id, cx)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .text_sm()
-                            .child(
-                                controls::line("heading", n.heading())
-                                    .flex_1()
-                                    .font_weight(FontWeight::BOLD),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
-                                    .child(crate::notices::ago(n.at, now)),
-                            ),
-                    )
-                    .when(!n.body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::text_dim())
-                                .line_clamp(5)
-                                .child(n.body.clone()),
-                        )
-                    })
-                    // one that asks for a setting or a sign-in: a button that goes there
-                    .children(
-                        crate::goto::fix_for(&format!("{} {}", n.title, n.body)).map(|to| {
-                            div().pt_1().child(crate::goto::button(
-                                SharedString::from(format!("alert-fix-{}", n.id)),
-                                to,
-                            ))
-                        }),
-                    )
-            })
-            .collect();
-        let empty = rows.is_empty();
+        let empty = notices.read(cx).kept().next().is_none();
         let clearer = notices.clone();
         let bar = float::Bar::new(
             Panel::Notifications,
             Lucide::Bell,
-            t("shell-notifications"),
+            panels::title(Panel::Notifications),
             popped,
         )
         .extra((!empty).then(|| {
             controls::button("notices-clear")
                 .ghost()
                 .small()
-                .label(t("shell-clear"))
+                .label(t("notices-clear"))
                 .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx)))
                 .into_any_element()
         }))
@@ -1945,24 +1886,7 @@ impl Shell {
             cx.listener(|this, _, _, cx| this.close_panel(cx)),
             cx,
         );
-        float::filled(
-            bar,
-            if empty {
-                panels::nothing(Lucide::Bell, t("shell-nothing-yet"))
-            } else {
-                div()
-                    .id("notices")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_3()
-                    .children(rows)
-                    .into_any_element()
-            },
-        )
+        float::filled(bar, crate::notices::panel(&notices, cx))
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

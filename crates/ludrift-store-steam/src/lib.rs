@@ -190,6 +190,15 @@ impl Module for SteamModule {
             |_, input: AppInput| remove_proton(input.app_id).map_err(ActionError::Failed),
         ));
         r.action(action(
+            "steam.pictures",
+            "Lists the addresses of a game's pictures on Steam's servers by kind (cover, hero, logo, icon), the best of each first, whether you own it or not (uses the network).",
+            Safety::Reads,
+            |_, input: AppInput| {
+                let cache = dirs::cache().join("steam/appdetails");
+                details::pictures(&input.app_id.to_string(), &cache).map_err(ActionError::Failed)
+            },
+        ));
+        r.action(action(
             "steam.status",
             "Shows Ludrift's own Steam: installed, signed in, running, its library folders and how many games are installed.",
             Safety::Reads,

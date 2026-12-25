@@ -90,6 +90,10 @@ gpui_kit::assets::icon_assets!(
         MemoryStick,
         Pencil,
         Package,
+        CircleArrowUp,
+        ChevronsDownUp,
+        FunnelX,
+        Lightbulb,
     ]
 );
 

@@ -1,13 +1,16 @@
 //! What each page shows. Pages read everything through the library model ([`crate::data`]), which
 //! talks to the engine's actions like every front end.
 
+use crate::column::{self, Marks, Room};
 use crate::controls;
-use crate::data::{self, Game, Group, Layout, Library, Sort};
+use crate::data::{self, Game, Layout, Library};
 use crate::drag;
 use crate::fade;
 use crate::i18n::{t, tf};
 use crate::jobs::Job;
+use crate::menus;
 use crate::play::State;
+use crate::reloading;
 use crate::shapes;
 use crate::shell::Shell;
 use crate::theme;
@@ -92,7 +95,7 @@ const FOLDED_WIDTH: f32 = 44.;
 fn folded_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
     let filtered = {
         let l = shell.library.read(cx);
-        l.installed_only || l.favorites_only
+        !l.filters.is_empty() || l.searching()
     };
     div()
         .id("library-folded")
@@ -123,7 +126,7 @@ fn folded_column(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
                 .ghost()
                 .icon(IconName::Search)
                 .tooltip(t("pages-search-library"))
-                // a filter that's on hides games: say so here too
+                // a search or a filter hides games: say so here too
                 .selected(filtered)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.find_game(&crate::keys::FindGame, window, cx)
@@ -140,10 +143,10 @@ fn library_column(
 ) -> impl IntoElement {
     let library = shell.library.read(cx);
     let grid = library.layout == Layout::Grid;
-    let count = library.visible().len();
-    let total = library.games.len();
-    let filtered = library.installed_only || library.favorites_only;
-    let checking = library.checking > 0;
+    let room = Room::of(width);
+    let visible = library.visible();
+    let count = visible.len();
+    let total = library.games.len() + library.hidden.len();
     let body: AnyElement = if awaited(library) {
         div()
             .flex_1()
@@ -156,28 +159,15 @@ fn library_column(
     } else if let Some(error) = &library.error {
         message(t("pages-library-unreadable"), error)
     } else if total == 0 {
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .child(message(t("pages-no-games"), t("pages-no-games-hint")).into_any_element())
-            .child(
-                controls::button("add-first-game")
-                    .primary()
-                    .label(t("pages-add-game"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_game(None, window, cx))),
-            )
-            .into_any_element()
+        column::no_games(cx)
     } else if count == 0 {
-        message(t("pages-no-matches"), "")
+        column::nothing(library, cx)
     } else {
         let per_row = match library.layout {
             Layout::List => 1,
             Layout::Covers | Layout::Grid => per_row,
         };
-        let rows = library.rows(per_row);
+        let rows = library.rows(&visible, per_row);
         // the lines are measured again only when their shape changes; the scroll stays near
         let shape = {
             use std::hash::{Hash as _, Hasher as _};
@@ -201,6 +191,12 @@ fn library_column(
             shell.games_list.scroll_to(gpui_kit::ListOffset {
                 item_ix: top.item_ix.min(rows.len().saturating_sub(1)),
                 offset_in_item: top.offset_in_item,
+            });
+        }
+        if library.to_top.take() {
+            shell.games_list.scroll_to(gpui_kit::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
             });
         }
         *shell.game_rows.borrow_mut() = rows;
@@ -243,16 +239,15 @@ fn library_column(
             .child(list)
             .into_any_element()
     };
-    let summary = if count == total {
-        tf("pages-games-count", &[("count", total.into())])
-    } else {
-        tf(
-            "pages-games-shown",
-            &[("count", count.into()), ("total", total.into())],
-        )
-    };
+    let library = shell.library.read(cx);
+    let there = shell.library.downgrade();
+    let chips = column::chips(library, &there);
+    let filtered = chips.is_some();
+    let troubles = reloading::troubles(library, cx);
+    let menu = column::area_menu(cx.weak_entity(), there.clone());
 
-    div()
+    let column = div()
+        .id("library-column")
         .map(|d| match width {
             Some(w) => d.w(px(w)).flex_none(),
             None => d.flex_1().min_w_0(),
@@ -260,7 +255,7 @@ fn library_column(
         .h_full()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_2()
         .p_3()
         .rounded_2xl()
         .bg(theme::island())
@@ -276,17 +271,11 @@ fn library_column(
                             .prefix(Icon::new(IconName::Search).small()),
                     ),
                 )
-                .child(filters_menu(shell.library.downgrade(), filtered))
-                .child(view_menu(shell.library.downgrade()))
-                .child(
-                    controls::button("add-game")
-                        .ghost()
-                        .icon(IconName::Plus)
-                        .tooltip(t("pages-add-game"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.add_game(None, window, cx)),
-                        ),
-                )
+                .child(column::filters_button(there.clone(), filtered))
+                .when(room != Room::Tight, |d| {
+                    d.child(column::view_button(there, false))
+                        .child(column::add_button(false, cx))
+                })
                 .when(!grid, |d| {
                     d.child(
                         controls::button("fold")
@@ -302,149 +291,17 @@ fn library_column(
                     )
                 }),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .text_color(theme::text_dim())
-                .child(controls::line("summary", summary).flex_1())
-                .when(checking, |d| d.child(checking_mark())),
-        )
-        .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+        .children(chips)
+        .child(column::summary(shell, count, room, cx))
+        .children(troubles)
+        .child(div().flex_1().min_h_0().flex().flex_col().child(body));
+    menus::context(column, menu)
 }
 
 /// No games to show yet, but some may come: the library is being read, or it is the first start and
 /// the stores haven't answered.
 pub(crate) fn awaited(l: &Library) -> bool {
     l.loading || (l.error.is_none() && l.games.is_empty() && l.checking > 0)
-}
-
-/// The stores are being asked for new games: the games shown stay usable meanwhile.
-fn checking_mark() -> impl IntoElement {
-    div()
-        .id("checking-stores")
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            gpui_kit::component::spinner::Spinner::new()
-                .xsmall()
-                .color(theme::text_dim().into()),
-        )
-        .child(t("pages-checking-stores"))
-        .tooltip(|window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(t("pages-checking-stores-tip"))
-                .build(window, cx)
-        })
-}
-
-/// Filters: what the column lets through.
-fn filters_menu(library: WeakEntity<Library>, active: bool) -> impl IntoElement {
-    controls::button("filters")
-        .ghost()
-        .icon(Icon::new(Lucide::Funnel))
-        .tooltip(t("pages-filters"))
-        .selected(active)
-        .dropdown_menu(move |menu, _, cx| {
-            let Some(l) = library.upgrade() else {
-                return menu;
-            };
-            let (installed, favorites) = {
-                let l = l.read(cx);
-                (l.installed_only, l.favorites_only)
-            };
-            menu.item(toggle(
-                &library,
-                t("pages-installed-only"),
-                installed,
-                |l| l.installed_only = !l.installed_only,
-            ))
-            .item(toggle(
-                &library,
-                t("pages-favourites-only"),
-                favorites,
-                |l| l.favorites_only = !l.favorites_only,
-            ))
-        })
-}
-
-/// View: how the column sorts and shows games.
-fn view_menu(library: WeakEntity<Library>) -> impl IntoElement {
-    controls::button("view")
-        .ghost()
-        .icon(Icon::new(Lucide::LayoutGrid))
-        .tooltip(t("pages-view"))
-        .dropdown_menu(move |menu, _, cx| {
-            let Some(l) = library.upgrade() else {
-                return menu;
-            };
-            let (sort, names, layout, grouping) = {
-                let l = l.read(cx);
-                (l.sort, l.show_names, l.layout, l.group)
-            };
-            let mut menu = menu
-                .item(PopupMenuItem::label(t("pages-show-as")))
-                .item(toggle(
-                    &library,
-                    t("pages-covers"),
-                    layout == Layout::Covers,
-                    |l| l.layout = Layout::Covers,
-                ))
-                .item(toggle(
-                    &library,
-                    t("pages-list"),
-                    layout == Layout::List,
-                    |l| l.layout = Layout::List,
-                ))
-                .item(toggle(
-                    &library,
-                    t("pages-grid"),
-                    layout == Layout::Grid,
-                    |l| l.layout = Layout::Grid,
-                ))
-                .item(PopupMenuItem::separator())
-                .item(PopupMenuItem::label(t("pages-sort-by")));
-            for s in Sort::ALL {
-                menu = menu.item(toggle(&library, s.label(), sort == s, move |l| l.sort = s));
-            }
-            menu = menu
-                .item(PopupMenuItem::separator())
-                .item(PopupMenuItem::label(t("pages-group-by")));
-            for g in Group::ALL {
-                menu = menu.item(toggle(&library, g.label(), grouping == g, move |l| {
-                    l.group = g;
-                    l.folded_groups.clear();
-                }));
-            }
-            menu.item(PopupMenuItem::separator()).item(toggle(
-                &library,
-                t("pages-names-under-covers"),
-                names,
-                |l| l.show_names = !l.show_names,
-            ))
-        })
-}
-
-/// A menu item with a check mark that changes the library model.
-fn toggle(
-    library: &WeakEntity<Library>,
-    label: &'static str,
-    checked: bool,
-    change: impl Fn(&mut Library) + 'static,
-) -> PopupMenuItem {
-    let library = library.clone();
-    controls::menu_choice(label, checked).on_click(move |_, _, cx| {
-        library
-            .update(cx, |l, cx| {
-                change(l);
-                l.save_view();
-                cx.notify();
-            })
-            .ok();
-    })
 }
 
 /// The column's lines: group headings, rows of covers, or one line per game. Only the lines on
@@ -462,19 +319,24 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
                     label,
                     count,
                     folded,
-                } => return heading(key, label, count, folded, cx),
+                } => {
+                    let library = this.library.downgrade();
+                    return heading(key, label, count, folded, library, cx);
+                }
                 data::Row::Games(ids) => ids,
             };
             let library = this.library.read(cx);
             let (selected, names, layout) = (library.selected, library.show_names, library.layout);
-            let games: Vec<Game> = ids
+            let sort = library.sort;
+            let games: Vec<(Game, Marks)> = ids
                 .iter()
-                .filter_map(|id| library.game(*id).cloned())
+                .filter_map(|id| library.game(*id))
+                .map(|g| (g.clone(), Marks::of(library, g)))
                 .collect();
             // web pictures on screen are fetched into the cache
             let wanted: Vec<String> = games
                 .iter()
-                .filter_map(|g| match layout {
+                .filter_map(|(g, _)| match layout {
                     Layout::List => g.art.icon.clone().or_else(|| g.art.cover.clone()),
                     _ => g.art.cover.clone(),
                 })
@@ -483,22 +345,26 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
             if !wanted.is_empty() {
                 this.library.update(cx, |l, cx| l.want_art(wanted, cx));
             }
+            // the arrows go on from the row a game was clicked in (one in two stores has two)
+            let line = div().w_full().on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.library.read(cx).row.set(ix)),
+            );
             if layout == Layout::List {
-                return match games.first() {
-                    Some(g) => list_row(g, selected == Some(g.id), cx).into_any_element(),
-                    None => div().into_any_element(),
-                };
+                return line
+                    .children(games.first().map(|(g, marks)| {
+                        list_row(g, selected == Some(g.id), (sort.told(g), marks), cx)
+                    }))
+                    .into_any_element();
             }
             let covers: Vec<_> = games
                 .iter()
-                .map(|g| {
+                .map(|(g, marks)| {
                     let on = selected == Some(g.id);
-                    cover(g, this.cover_width.get(), on, names || on, cx)
+                    cover(g, this.cover_width.get(), on, (names || on, marks), cx)
                 })
                 .collect();
-            div()
-                .w_full()
-                .flex()
+            line.flex()
                 .gap(px(theme::cover_gap()))
                 .pb_3()
                 .children(covers)
@@ -509,15 +375,18 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
     .min_h_0()
 }
 
-/// A group's heading: its name and how many games; a click folds the group away or brings it back.
+/// A group's heading: its name and how many games; a click folds the group away or brings it back, a
+/// right click does it for all.
 fn heading(
     key: String,
     label: String,
     count: usize,
     folded: bool,
+    library: WeakEntity<Library>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    div()
+    let menu = column::heading_menu(library, key.clone());
+    let heading = div()
         .id(SharedString::from(format!("group-{key}")))
         .w_full()
         .flex()
@@ -541,7 +410,7 @@ fn heading(
                 .min_w_0()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .group_hover("heading", |s| s.text_color(theme::text()))
                 .child(controls::line("label", label)),
         )
@@ -563,11 +432,17 @@ fn heading(
                 }
                 cx.notify();
             })
-        }))
-        .into_any_element()
+        }));
+    menus::context(heading, menu).into_any_element()
 }
 
-fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// A game in the list; `told`: the line under its name (what the games are sorted by).
+fn list_row(
+    game: &Game,
+    selected: bool,
+    (told, marks): (String, &Marks),
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let id = game.id;
     // the square icon, else (missing, or it won't load) the cover
     let whole = |path: Option<String>| fade::picture("cover", path).given().rounded_md();
@@ -581,6 +456,11 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
         (None, Some(c)) => Some(whole(Some(c.clone()))),
         (None, None) => None,
     };
+    let mut icons = marks.icons(id);
+    if game.favorite {
+        let star = Icon::new(IconName::StarFill).small();
+        icons.push(star.text_color(theme::accent()).into_any_element());
+    }
     div()
         .id(ElementId::from(("row", id as u64)))
         .w_full()
@@ -612,23 +492,35 @@ fn list_row(game: &Game, selected: bool, cx: &mut Context<Shell>) -> impl IntoEl
                 .child(
                     controls::line("name", game.name.clone())
                         .text_sm()
-                        .text_color(if game.installed {
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if game.installed || selected {
                             theme::text()
                         } else {
-                            theme::text_dim()
+                            theme::text_soft()
                         }),
                 )
                 .child(
-                    controls::line("playtime", data::playtime(game.playtime_minutes))
-                        .text_xs()
-                        .text_color(theme::text_dim()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .children(marks.word(id))
+                        .child(
+                            controls::line("told", told)
+                                .flex_1()
+                                .text_xs()
+                                .text_color(theme::text_dim()),
+                        ),
                 ),
         )
-        .when(game.favorite, |d| {
+        .when(!icons.is_empty(), |d| {
             d.child(
-                Icon::new(IconName::StarFill)
-                    .small()
-                    .text_color(theme::accent()),
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .children(icons),
             )
         })
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -641,7 +533,7 @@ fn cover(
     game: &Game,
     width: f32,
     selected: bool,
-    show_name: bool,
+    (show_name, marks): (bool, &Marks),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let id = game.id;
@@ -681,10 +573,16 @@ fn cover(
                     }
                 })
                 .bg(theme::control())
-                // games that aren't installed are dimmed, like in the stores
-                .when(!game.installed, |d| d.opacity(0.55))
                 .hover(|s| s.border_color(theme::edge()))
-                .child(art),
+                .relative()
+                // games that aren't installed are dimmed, like in the stores
+                .child(
+                    div()
+                        .size_full()
+                        .when(!game.installed, |d| d.opacity(0.55))
+                        .child(art),
+                )
+                .child(marks.over_cover(id)),
         )
         // the name line keeps its height when hidden, so every row is the same height; hidden
         // names show on hover

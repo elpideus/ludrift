@@ -575,9 +575,7 @@ impl Versions for SteamStore {
     fn switch(&self, id: &str, wanted: &Wanted, progress: &Progress) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if let Some(busy) = steam.busy() {
-            return Err(busy.to_string());
-        }
+        crate::owned::free(&steam)?;
         let g = Game::of(&self.root, app)?;
         g.whole()?;
         let builds = ludrift_steam::app_builds(&self.root, app);

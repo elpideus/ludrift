@@ -256,32 +256,51 @@ fn owned() -> Result<Vec<u64>, String> {
         .unwrap_or_default())
 }
 
-/// A product's data from GOG's public API, kept a week.
-fn product(id: u64) -> Option<Value> {
+/// A product's data from GOG's public API, kept a week; the older copy when GOG can't be asked.
+/// `Ok(None)`: GOG has no page of it (some of what an account owns are parts of a bundle).
+fn product(id: u64) -> Result<Option<Value>, String> {
     let file = cache_dir().join(format!("product-{id}.json"));
     let fresh = std::fs::metadata(&file)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age < Duration::from_secs(7 * 24 * 3600));
-    if fresh
-        && let Some(v) = std::fs::read_to_string(&file)
+    let kept = || {
+        std::fs::read_to_string(&file)
             .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-    {
-        return Some(v);
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    };
+    if fresh && let Some(v) = kept() {
+        return Ok(Some(v));
     }
-    let text = agent()
+    let answer = agent()
         .get(format!("https://api.gog.com/v2/games/{id}?locale=en-US"))
         .call()
-        .ok()?
-        .body_mut()
-        .read_to_string()
-        .ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
+        .and_then(|mut r| r.body_mut().read_to_string());
+    let text = match answer {
+        Ok(text) => text,
+        Err(ureq::Error::StatusCode(404)) => return Ok(kept()),
+        Err(e) => return kept().map(Some).ok_or(format!("GOG didn't answer: {e}")),
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return kept().map(Some).ok_or("GOG sent no data".into());
+    };
     std::fs::create_dir_all(cache_dir()).ok();
     std::fs::write(&file, &text).ok();
-    Some(v)
+    Ok(Some(v))
+}
+
+/// What to say when some of the account's games couldn't be looked up: they aren't in the library
+/// then.
+fn not_looked_up(why: &[String]) -> Result<(), String> {
+    match why {
+        [] => Ok(()),
+        [one] => Err(format!("One of your games couldn't be looked up. {one}")),
+        [first, ..] => Err(format!(
+            "{} of your games couldn't be looked up. {first}",
+            why.len()
+        )),
+    }
 }
 
 /// The games Ludrift installed: `PC_Games/GOG/<Game>` folders holding a `goggame-<id>.info`.
@@ -683,7 +702,7 @@ impl Store for GogStore {
         Ok(ids
             .into_iter()
             .filter_map(|id| {
-                let mut game = game_of(id, &product(id)?, here.get(&id).cloned())?;
+                let mut game = game_of(id, &product(id).ok()??, here.get(&id).cloned())?;
                 if let Some(dir) = &game.install_dir {
                     let branch = versions::branch(&game.id, dir);
                     game.update = update_for(build_of(dir, id), newest_build(id, &branch));
@@ -693,9 +712,23 @@ impl Store for GogStore {
             .collect())
     }
 
+    /// [`Store::games`] asks the account every time, and leaves out what GOG doesn't tell the name of:
+    /// here that's said.
+    fn ask_account(&self) -> Result<(), String> {
+        let failed: Vec<String> = owned()?
+            .into_iter()
+            .filter_map(|id| product(id).err())
+            .collect();
+        not_looked_up(&failed)
+    }
+
+    fn signed_out(&self) -> bool {
+        !signed_in()
+    }
+
     fn details(&self, id: &str) -> Result<Option<GameDetails>, String> {
         let id: u64 = id.parse().map_err(|_| format!("“{id}” isn't a GOG id"))?;
-        Ok(product(id).map(|v| details_of(&v)))
+        Ok(product(id)?.map(|v| details_of(&v)))
     }
 
     /// From GOG's public product and price APIs (kept a day), owned as the account's list says.
@@ -1178,6 +1211,17 @@ mod tests {
         );
         assert_eq!(code_from(" AbC123 ").as_deref(), Some("AbC123"));
         assert_eq!(code_from("bad code!"), None);
+    }
+
+    #[test]
+    fn games_gog_tells_nothing_about_are_told() {
+        assert_eq!(not_looked_up(&[]), Ok(()));
+        let why = |n: usize| not_looked_up(&vec!["GOG didn't answer: timeout".into(); n]);
+        assert_eq!(
+            why(1).unwrap_err(),
+            "One of your games couldn't be looked up. GOG didn't answer: timeout"
+        );
+        assert!(why(3).unwrap_err().starts_with("3 of your games"));
     }
 
     #[test]

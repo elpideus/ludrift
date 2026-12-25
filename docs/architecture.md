@@ -106,12 +106,14 @@ What opens Ludrift from outside (a second start, a menu entry, a `ludrift://` li
 running one as `window.show` with a `ludrift_app::open::Open`. A link is untrusted: it may open a page
 and put a question there, nothing more.
 
-Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again when
-they fire. `library.refresh` sends `library.checking` when it starts asking the stores (`done: false`)
-and when it ends (`done: true`); the window lists the games it knows at once and shows the check while
-one runs. A separate process with its own engine (`ludrift --local`, like the play-session tracker)
-passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the window's
-`events.emit` action, so the window hears about a session that another process recorded.
+Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again
+when they fire. `library.refresh` sends `library.checking` when it starts asking the stores (`done:
+false`) and when it ends (`done: true`); the window lists the games it knows at once and shows the
+check while one runs. With `anew` (the window's reload button) it asks the accounts too
+(`Store::ask_account`), for a game bought a moment ago, and answers what came and which store
+couldn't be asked. A separate process with its own engine (`ludrift --local`, like the play-session
+tracker) passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the
+window's `events.emit` action, so the window hears about a session that another process recorded.
 
 ## Stores
 

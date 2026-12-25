@@ -122,6 +122,12 @@ pub struct GameSummary {
     pub rating: Option<u8>,
     /// Unix seconds.
     pub added: i64,
+    /// What its installed copies take on disk, where the stores tell.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    /// The collections it's in, manual and smart, by name (only `library.list` tells).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_collections: Vec<String>,
     pub art: Art,
 }
 

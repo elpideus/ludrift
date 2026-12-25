@@ -104,6 +104,9 @@ fn main() {
             _ => None,
         },
         checking: has("checking"),
+        reloaded: std::env::var("SHOT_RELOADED")
+            .ok()
+            .map(|r| &*Box::leak(r.into_boxed_str())),
         speeds: has("speeds"),
         paused: has("paused"),
         beside: has("beside"),

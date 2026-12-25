@@ -39,6 +39,8 @@ pub struct Looks {
 pub struct LibraryView {
     pub group: crate::data::Group,
     pub sort: crate::data::Sort,
+    /// Which way it's sorted; none: the way that order starts in.
+    pub way: Option<crate::sift::Way>,
     pub layout: crate::data::Layout,
     /// Names under the covers.
     pub names: bool,
@@ -51,6 +53,7 @@ impl Default for LibraryView {
         LibraryView {
             group: crate::data::Group::Installed,
             sort: crate::data::Sort::Name,
+            way: None,
             layout: crate::data::Layout::Covers,
             names: true,
             share: LibraryView::rounded(crate::theme::LIBRARY_SHARE),
@@ -59,6 +62,10 @@ impl Default for LibraryView {
 }
 
 impl LibraryView {
+    pub fn way(&self) -> crate::sift::Way {
+        self.way.unwrap_or(self.sort.natural())
+    }
+
     /// The column's share, when the file's makes sense (it's editable by hand).
     pub fn share(&self) -> f32 {
         match self.share {
@@ -193,6 +200,12 @@ mod tests {
         assert_eq!(back.library, LibraryView::default());
         assert_eq!(toml::from_str::<Looks>("").unwrap(), Looks::default());
         assert!(text.contains("[pictures]\nmoving = \"still\""), "{text}");
+        // a file from before the order had a way: the one it starts in
+        let view = |t: &str| toml::from_str::<Looks>(t).unwrap().library;
+        let old = view("[library]\nsort = \"playtime\"");
+        assert_eq!(old.way(), crate::sift::Way::Down);
+        let turned = view("[library]\nsort = \"playtime\"\nway = \"up\"");
+        assert_eq!(turned.way(), crate::sift::Way::Up);
         // the column's share, as dragged; one edited to nonsense is the usual one
         assert!(text.contains("share = 0.26\n"), "{text}");
         assert_eq!(LibraryView::rounded(0.333_333_34), 0.3333);

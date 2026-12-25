@@ -20,6 +20,8 @@
 //!                                                               public one)
 //!     ludrift-steam-bridge join-with-password <app id>          the same, for the password it reads;
 //!                                                               prints the branch
+//!     ludrift-steam-bridge owned                                the account's games (JSON, null
+//!                                                               until Steam knows them)
 //!     ludrift-steam-bridge console <command>                    gives Steam's console a command
 //!     ludrift-steam-bridge launch-error                         what Steam reported, if anything
 //!     ludrift-steam-bridge probe                                Steam's interface answers; its
@@ -81,6 +83,7 @@ fn main() {
             let password = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
             cdp::join_with_password(&page()?, a, &password)
         }),
+        ["owned"] => page().and_then(|p| cdp::owned(&p)).map(|v| v.to_string()),
         ["console", command] => page()
             .and_then(|p| cdp::console(&p, command))
             .map(|_| "ok".to_string()),
@@ -107,7 +110,7 @@ fn main() {
             .and_then(|p| cdp::eval(&p, js))
             .map(|v| v.to_string()),
         _ => Err(
-            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | wants-update <app> | join <app> <branch> | join-with-password <app> | console <command> | launch-error | probe | notes | eval <js>"
+            "usage: ludrift-steam-bridge install <app> <folder> [<accepted licenses, JSON>] | play <app> <accepted licenses, JSON> [<words> <type>] | stop <app> | verify <app> | verify-state | progress <app> | update <app> | running <app> | wants-update <app> | join <app> <branch> | join-with-password <app> | owned | console <command> | launch-error | probe | notes | eval <js>"
                 .to_string(),
         ),
     };

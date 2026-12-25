@@ -7,7 +7,7 @@ use crate::playtimes::{self, Edits, Record};
 use ludrift_core::{Art, Store, StoreGame};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,51 +20,115 @@ pub(crate) fn sql(e: rusqlite::Error) -> String {
 // ------------------------------------------------------------------------------------------ refresh
 
 /// What a refresh found in one store.
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct StoreReport {
     pub store: String,
     pub games: usize,
+    /// Copies the library didn't have. One of a game it has on another store counts too.
     pub new: usize,
-    /// Set when the store couldn't be read; its games stay as they were.
+    /// The games that weren't in the library at all, by their ids.
+    pub added: Vec<i64>,
+    /// Nobody is signed in to it any more: the library has games of it.
+    pub signed_out: bool,
+    /// Set when the store couldn't be asked; the games it didn't tell about stay as they were.
     pub error: Option<String>,
+}
+
+/// What a store answered: its games, and why its account couldn't be asked.
+struct Answer {
+    games: std::result::Result<Vec<StoreGame>, String>,
+    account: Option<String>,
+}
+
+/// Asks a store for its games; `anew`: its account too, not only what it kept.
+fn ask(store: &dyn Store, anew: bool) -> Answer {
+    let account = (anew && !store.signed_out())
+        .then(|| store.ask_account().err())
+        .flatten();
+    let mut games = store.games();
+    if let Ok(games) = &mut games {
+        crate::versions::look(store, games);
+    }
+    Answer { games, account }
+}
+
+/// Puts a store's answer in the library.
+fn save(conn: &Connection, store: &dyn Store, answer: Answer) -> Result<StoreReport> {
+    let id = store.id();
+    let report = StoreReport {
+        store: id.into(),
+        signed_out: store.signed_out() && has_copies(conn, id).map_err(sql)?,
+        ..Default::default()
+    };
+    Ok(match answer.games {
+        Ok(games) => {
+            let (new, added) = save_store_games(conn, id, &games).map_err(sql)?;
+            StoreReport {
+                games: games.len(),
+                new,
+                added,
+                error: answer.account,
+                ..report
+            }
+        }
+        Err(e) => StoreReport {
+            error: Some(answer.account.unwrap_or(e)),
+            ..report
+        },
+    })
+}
+
+fn has_copies(conn: &Connection, store: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entries WHERE store = ?1)",
+        [store],
+        |r| r.get(0),
+    )
 }
 
 /// Reads every store and brings the library up to date. A game a store no longer lists stays in the
 /// library (with your status, notes and playtime), marked not installed.
 pub fn refresh(conn: &Connection, stores: &[Arc<dyn Store>]) -> Result<Vec<StoreReport>> {
     look_at_custom(conn).map_err(sql)?;
-    let mut reports = Vec::new();
-    for store in stores {
-        let id = store.id();
-        match store.games() {
-            Ok(mut games) => {
-                crate::versions::look(store.as_ref(), &mut games);
-                let new = save_store_games(conn, id, &games).map_err(sql)?;
-                reports.push(StoreReport {
-                    store: id.into(),
-                    games: games.len(),
-                    new,
-                    error: None,
-                });
-            }
-            Err(e) => reports.push(StoreReport {
-                store: id.into(),
-                games: 0,
-                new: 0,
-                error: Some(e),
-            }),
-        }
-    }
-    Ok(reports)
+    stores
+        .iter()
+        .map(|s| save(conn, s.as_ref(), ask(s.as_ref(), false)))
+        .collect()
 }
 
+/// The same with every store's account asked anew. All at the same time, since one can take a minute:
+/// each one's games are saved as they come, and `saved` told.
+pub fn reload(
+    conn: &Connection,
+    stores: &[Arc<dyn Store>],
+    saved: &dyn Fn(&StoreReport),
+) -> Result<Vec<StoreReport>> {
+    look_at_custom(conn).map_err(sql)?;
+    std::thread::scope(|scope| {
+        let (tell, told) = std::sync::mpsc::channel();
+        for store in stores {
+            let tell = tell.clone();
+            scope.spawn(move || tell.send((store, ask(store.as_ref(), true))));
+        }
+        drop(tell);
+        told.into_iter()
+            .map(|(store, answer)| {
+                let report = save(conn, store.as_ref(), answer)?;
+                saved(&report);
+                Ok(report)
+            })
+            .collect()
+    })
+}
+
+/// Gives how many copies are new, and the games that came with them.
 fn save_store_games(
     conn: &Connection,
     store: &str,
     games: &[StoreGame],
-) -> rusqlite::Result<usize> {
+) -> rusqlite::Result<(usize, Vec<i64>)> {
     let tx = conn.unchecked_transaction()?;
-    let mut new = 0;
+    let (mut new, mut added) = (0, Vec::new());
     for g in games {
         let known: bool = tx
             .query_row(
@@ -77,6 +141,15 @@ fn save_store_games(
         let game = db::game_for_entry(&tx, store, &g.id, &g.name)?;
         if !known {
             new += 1;
+            // the game came with this copy when it has no other
+            let there: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM entries WHERE game = ?1)",
+                [game],
+                |r| r.get(0),
+            )?;
+            if !there {
+                added.push(game);
+            }
         }
         tx.execute(
             "INSERT INTO entries (game, store, store_id, name, installed, install_dir, size_bytes,
@@ -122,7 +195,7 @@ fn save_store_games(
         )?;
     }
     tx.commit()?;
-    Ok(new)
+    Ok((new, added))
 }
 
 // ------------------------------------------------------------------------------------------ reading
@@ -305,6 +378,12 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 hidden: row.hidden,
                 rating: row.rating,
                 added: row.added,
+                size_bytes: own
+                    .iter()
+                    .filter(|e| e.copy.installed)
+                    .filter_map(|e| e.copy.size_bytes)
+                    .reduce(|a, b| a + b),
+                in_collections: Vec::new(),
                 art: best_art(
                     &own,
                     row.preferred_store.as_deref(),
@@ -322,7 +401,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
         .collect())
 }
 
-fn collection_members(conn: &Connection, name: &str) -> Result<Option<(Option<Filter>, Vec<i64>)>> {
+fn collection(conn: &Connection, name: &str) -> Result<Option<Members>> {
     let found: Option<(i64, Option<String>)> = conn
         .query_row(
             "SELECT id, rules FROM collections WHERE name = ?1",
@@ -334,16 +413,51 @@ fn collection_members(conn: &Connection, name: &str) -> Result<Option<(Option<Fi
     let Some((id, rules)) = found else {
         return Ok(None);
     };
-    let rules = rules.and_then(|r| serde_json::from_str::<Filter>(&r).ok());
     let mut stmt = conn
         .prepare("SELECT game FROM collection_games WHERE collection = ?1")
         .map_err(sql)?;
-    let members = stmt
+    let games = stmt
         .query_map([id], |r| r.get(0))
         .map_err(sql)?
         .filter_map(|r| r.ok())
         .collect();
-    Ok(Some((rules, members)))
+    Ok(Some(Members {
+        name: name.into(),
+        rules: rules.and_then(|r| serde_json::from_str::<Filter>(&r).ok()),
+        games,
+    }))
+}
+
+/// A collection: a smart one is its rules, a manual one its games.
+struct Members {
+    name: String,
+    rules: Option<Filter>,
+    games: HashSet<i64>,
+}
+
+impl Members {
+    fn has(&self, l: &Loaded) -> bool {
+        match &self.rules {
+            Some(rules) => matches(l, rules),
+            None => self.games.contains(&l.summary.id),
+        }
+    }
+}
+
+fn memberships(conn: &Connection) -> Result<Vec<Members>> {
+    let mut names = conn
+        .prepare("SELECT name FROM collections ORDER BY name")
+        .map_err(sql)?;
+    let names: Vec<String> = names
+        .query_map([], |r| r.get(0))
+        .map_err(sql)?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut all = Vec::new();
+    for name in names {
+        all.extend(collection(conn, &name)?);
+    }
+    Ok(all)
 }
 
 fn matches(l: &Loaded, f: &Filter) -> bool {
@@ -380,22 +494,30 @@ fn sort(list: &mut [GameSummary], sort: Sort) {
 
 /// The games matching a filter.
 pub fn list(conn: &Connection, filter: &Filter) -> Result<Vec<GameSummary>> {
-    let all = load(conn).map_err(sql)?;
+    let mut all = load(conn).map_err(sql)?;
+    let collections = memberships(conn)?;
+    for l in &mut all {
+        l.summary.in_collections = collections
+            .iter()
+            .filter(|c| c.has(l))
+            .map(|c| c.name.clone())
+            .collect();
+    }
     let collection = match &filter.collection {
-        Some(name) => Some(collection_members(conn, name)?.ok_or_else(|| {
-            format!("no collection called “{name}” (see: ludrift collections list)")
-        })?),
+        Some(name) => Some(
+            collections
+                .iter()
+                .find(|c| c.name == *name)
+                .ok_or_else(|| {
+                    format!("no collection called “{name}” (see: ludrift collections list)")
+                })?,
+        ),
         None => None,
     };
     let mut out: Vec<GameSummary> = all
         .into_iter()
         .filter(|l| matches(l, filter))
-        .filter(|l| match &collection {
-            None => true,
-            // a smart collection is its rules; a manual one, its members
-            Some((Some(rules), _)) => matches(l, rules),
-            Some((None, members)) => members.contains(&l.summary.id),
-        })
+        .filter(|l| collection.is_none_or(|c| c.has(l)))
         .map(|l| l.summary)
         .collect();
     sort(&mut out, filter.sort);
@@ -1119,6 +1241,114 @@ mod tests {
             .len(),
             1
         );
+    }
+
+    /// A store that lists what it kept until its account is asked.
+    struct Account {
+        id: &'static str,
+        kept: std::sync::Mutex<Vec<StoreGame>>,
+        account: std::result::Result<Vec<StoreGame>, &'static str>,
+        signed_out: bool,
+    }
+    impl Store for Account {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn name(&self) -> &'static str {
+            self.id
+        }
+        fn games(&self) -> std::result::Result<Vec<StoreGame>, String> {
+            Ok(self.kept.lock().unwrap().clone())
+        }
+        fn ask_account(&self) -> std::result::Result<(), String> {
+            assert!(!self.signed_out, "nobody to ask for");
+            *self.kept.lock().unwrap() = self.account.clone()?;
+            Ok(())
+        }
+        fn signed_out(&self) -> bool {
+            self.signed_out
+        }
+        fn launch(&self, _: &str) -> std::result::Result<LaunchCommand, String> {
+            Ok(LaunchCommand::new("/bin/true"))
+        }
+    }
+
+    #[test]
+    fn a_reload_asks_the_accounts_and_tells_what_came() {
+        let (_d, conn) = library();
+        let store = |id, kept: &[StoreGame], account, signed_out| -> Arc<dyn Store> {
+            Arc::new(Account {
+                id,
+                kept: std::sync::Mutex::new(kept.to_vec()),
+                account,
+                signed_out,
+            })
+        };
+        let syberia = game("1", "Syberia", 90);
+        let bought = vec![syberia.clone(), game("2", "Cuphead", 0)];
+        let stores = [
+            store("steam", std::slice::from_ref(&syberia), Ok(bought), false),
+            store("epic", &[], Ok(vec![game("s", "Syberia", 0)]), false),
+            store("gog", &[game("w", "Warframe", 5)], Err("No answer."), false),
+            // never signed in to, with nothing in the library
+            store("twintail", &[], Ok(vec![]), true),
+        ];
+        // a refresh takes what the stores kept
+        let r = refresh(&conn, &stores).unwrap();
+        assert_eq!(r.iter().map(|r| r.new).collect::<Vec<_>>(), [1, 0, 1, 0]);
+        let id = find(&conn, "syberia").unwrap();
+        set(&conn, id, Field::Status(Status::Playing)).unwrap();
+
+        // a reload asks: the game just bought is there, a second copy joins its game
+        let told = std::cell::RefCell::new(Vec::new());
+        let r = reload(&conn, &stores, &|r| told.borrow_mut().push(r.store.clone())).unwrap();
+        assert_eq!(
+            told.borrow().len(),
+            4,
+            "each store's games are told as they come"
+        );
+        let of = |store: &str| r.iter().find(|r| r.store == store).unwrap();
+        let cuphead = find(&conn, "cuphead").unwrap();
+        assert_eq!((of("steam").new, &of("steam").added), (1, &vec![cuphead]));
+        assert_eq!((of("epic").new, of("epic").added.len()), (1, 0));
+        // the store that couldn't be asked says why, and keeps its games
+        assert_eq!(of("gog").error.as_deref(), Some("No answer."));
+        assert_eq!(of("gog").games, 1);
+        assert!(!of("twintail").signed_out);
+        assert_eq!(info(&conn, id).unwrap().summary.status, Status::Playing);
+
+        // signed out since: said, as the library has games of it
+        let out = [store("epic", &[], Err("not asked"), true)];
+        let r = reload(&conn, &out, &|_| {}).unwrap();
+        assert!(r[0].signed_out && r[0].error.is_none());
+    }
+
+    #[test]
+    fn a_list_tells_sizes_and_collections() {
+        let (_d, conn) = library();
+        let on_disk = StoreGame {
+            size_bytes: Some(5 << 30),
+            ..game("1", "Syberia", 90)
+        };
+        let gone = StoreGame {
+            installed: false,
+            size_bytes: Some(1 << 30),
+            ..game("2", "Warframe", 0)
+        };
+        refresh(&conn, &[Arc::new(FakeStore(vec![on_disk, gone])) as _]).unwrap();
+        create_collection(&conn, "Adventures", None).unwrap();
+        collect(&conn, "Adventures", find(&conn, "syberia").unwrap(), true).unwrap();
+        let here = Filter {
+            installed: Some(true),
+            ..Default::default()
+        };
+        create_collection(&conn, "On this PC", Some(&here)).unwrap();
+        let all = list(&conn, &Filter::default()).unwrap();
+        let of = |name: &str| all.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(of("Syberia").size_bytes, Some(5 << 30));
+        assert_eq!(of("Syberia").in_collections, ["Adventures", "On this PC"]);
+        assert_eq!(of("Warframe").size_bytes, None, "it isn't on the disk");
+        assert!(of("Warframe").in_collections.is_empty());
     }
 
     #[test]

@@ -286,6 +286,10 @@ struct ReviewsInput {
 struct RefreshInput {
     /// Only this store (`steam`, `epic`, `gog`, `twintail` for games straight from their makers).
     store: Option<String>,
+    /// Asks the accounts anew too, for a game bought a moment ago: Ludrift's Steam starts out of
+    /// sight for it, which takes about half a minute.
+    #[serde(default)]
+    anew: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -739,6 +743,10 @@ impl Module for LibraryModule {
                 };
                 let _checking = Checking::start(cx);
                 let conn = open()?;
+                if i.anew {
+                    // each store's games show as they come
+                    return queries::reload(&conn, &stores, &|_| changed(cx, None)).map_err(failed);
+                }
                 let report = queries::refresh(&conn, &stores).map_err(failed)?;
                 changed(cx, None);
                 Ok(report)

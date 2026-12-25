@@ -10,8 +10,33 @@ pages-continue = Continue
 pages-continue-hint = Its installer is open. Press Continue when you're done with it.
 pages-remove = Remove from library…
 pages-no-matches = No matches
-pages-checking-stores = Checking stores…
-pages-checking-stores-tip = Asking every store for new games and changes.
+pages-no-matches-search = No game is called “{ $typed }”.
+pages-no-matches-filters = No game passes these filters.
+pages-no-matches-both = { $count ->
+        [one] The filters hide the one game found.
+       *[other] The filters hide the { $count } games found.
+    }
+pages-clear-filters = Clear filters
+pages-clear-search = Clear search
+pages-reload = Reload games
+pages-reload-tip = Ask every store for new games
+pages-reloading = Checking stores…
+pages-reloading-tip = Asking every store for new games. Steam takes about half a minute.
+pages-reload-nothing = No new games
+pages-reload-games = { $count ->
+        [one] 1 new game
+       *[other] { $count } new games
+    }
+pages-reload-games-tip = Show only the new games.
+# a game the library had, now in one more store
+pages-reload-copies = { $count ->
+        [one] 1 more copy
+       *[other] { $count } more copies
+    }
+pages-reload-copies-tip = Games you had already, now in another store too.
+pages-reload-signed-out = { $store }: signed out.
+pages-reload-failed = { $store }: { $why }
+pages-reload-put-away = Dismiss
 pages-games-count = { $count ->
         [one] One game
        *[other] { $count } games
@@ -20,19 +45,27 @@ pages-games-shown = { $total ->
         [one] { $count } of 1 game
        *[other] { $count } of { $total } games
     }
+# the same in a narrow column
+pages-games-shown-short = { $count } of { $total }
+pages-new-tip = Added in the last week
+pages-update-tip = Update available: { $version }
 pages-hide-library = Hide library
 pages-show-library = Show library
 pages-search-library = Search library
 pages-filters = Filters
-pages-installed-only = Installed only
-pages-favourites-only = Favourites only
+pages-collection = Collection
 pages-view = View
 pages-show-as = Show as
 pages-covers = Covers
 pages-list = List
 pages-grid = Grid (whole page)
 pages-sort-by = Sort by
+pages-sorted-by = Sorted by { $order }, { $way }
 pages-group-by = Group by
+pages-fold = Fold
+pages-unfold = Unfold
+pages-fold-all = Fold all
+pages-unfold-all = Unfold all
 pages-names-under-covers = Names under covers
 
 ## The details: Play bar and its menus

@@ -12,6 +12,8 @@
 //! - [`rich`]: rich text (store descriptions, news posts) with pictures and clips.
 //! - [`remote`]: pictures and site icons from the web, kept for the whole program.
 //! - [`help`]: settings' rows, cards, tabs and explanations (tips and the (i)).
+//! - [`column`]: the library column's menus, its line over the games, their marks; [`finding`]: the
+//!   search, the filters and the order; [`reloading`]: asking the stores again.
 //! - [`clips`]: the Clips page (screenshots and recordings per game, a viewer).
 //! - [`panels`]: the floating panels (Stats, Downloads, Settings).
 //! - [`game_settings`]: a game's settings, in a floating panel built from `settings view`
@@ -45,12 +47,14 @@ pub mod asks;
 pub mod assets;
 pub mod backups;
 pub mod clips;
+pub mod column;
 pub mod controls;
 pub mod data;
 pub mod downloads;
 pub mod downloads_view;
 pub mod drag;
 pub mod fade;
+pub mod finding;
 pub mod float;
 pub mod game_about;
 pub mod game_cards;
@@ -87,6 +91,7 @@ pub mod prefs_panel;
 pub mod proton;
 pub mod proton_builds;
 pub mod proton_picker;
+pub mod reloading;
 pub mod remote;
 pub mod rich;
 pub mod setup;

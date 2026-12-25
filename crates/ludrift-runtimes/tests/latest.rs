@@ -209,6 +209,18 @@ fn a_source_is_kept_up_to_date() {
     assert_eq!(did["removed"], json!(["GE-Proton10-21"]));
     assert_eq!(default("chosen"), "GE-Proton10-29");
 
+    // with preferences that can't be read, an update by hand removes nothing either
+    build(&runtimes, "ge-proton", "GE-Proton10-22");
+    let prefs = d.path().join("CONFIG/ludrift.toml");
+    let whole = std::fs::read_to_string(&prefs).unwrap();
+    std::fs::write(&prefs, "runtime=\"GE-Proton10-22\"\ntheme = [").unwrap();
+    let did = call("runtimes.update", json!({ "source": "ge-proton" })).unwrap();
+    assert_eq!(did["removed"], json!([]));
+    assert_eq!(did["kept"][0]["why"], "unsure");
+    assert!(here("GE-Proton10-22"));
+    std::fs::write(&prefs, whole).unwrap();
+    std::fs::remove_dir_all(runtimes.join("GE-Proton10-22")).unwrap();
+
     // the last of its source: the games on its latest count, as they'd fetch it again
     let goes = call("runtimes.replacements", json!({ "name": "GE-Proton10-29" })).unwrap();
     assert_eq!(goes["games"], json!(["Cuphead"]));

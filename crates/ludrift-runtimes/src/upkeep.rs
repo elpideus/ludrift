@@ -208,13 +208,21 @@ fn named_default(src: Option<&str>, by_itself: bool) -> Option<Option<String>> {
     let read = match by_itself {
         // and it's still wanted
         true => src.is_some_and(|src| prefs.runtimes_kept_new.iter().any(|k| k == src)),
-        false => {
-            prefs.runtime.is_some()
-                || !std::fs::read_to_string(ludrift_core::prefs::path())
-                    .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("runtime =")))
-        }
+        false => prefs.runtime.is_some() || names_no_default(&ludrift_core::prefs::path()),
     };
     read.then_some(prefs.runtime)
+}
+
+/// Whether a preferences file names no default build for certain. A broken one that has a line for
+/// it may name one, and so may one that can't be opened.
+fn names_no_default(file: &Path) -> bool {
+    match std::fs::read_to_string(file) {
+        Ok(text) => !text.lines().any(|l| {
+            l.split_once('=')
+                .is_some_and(|(key, _)| key.trim().trim_matches(['"', '\'']) == "runtime")
+        }),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Removes those of `older` that nothing needs, now that `newest` is here.
@@ -827,6 +835,28 @@ mod tests {
         };
         let out = p.cleared("GE-Proton10-29", &rules);
         assert_eq!(why(&out), [("GE-Proton10-28", Why::Default)]);
+    }
+
+    #[test]
+    fn preferences_that_cant_be_read_may_name_a_default() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("ludrift.toml");
+        assert!(names_no_default(&file));
+        for (text, none) in [
+            (
+                "theme = \"dark\"\nruntimes_kept_new = [\"ge-proton\"]\n",
+                true,
+            ),
+            ("runtime = \"GE-Proton10-28\"\ntheme = [", false),
+            ("  runtime=\"GE-Proton10-28\"\ntheme = [", false),
+            ("\"runtime\" = \"GE-Proton10-28\"\ntheme = [", false),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(names_no_default(&file), none, "{text}");
+        }
+        // there, but not text
+        std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(!names_no_default(&file));
     }
 
     #[test]

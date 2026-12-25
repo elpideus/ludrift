@@ -18,6 +18,12 @@ toml.workspace = true
 toml_edit.workspace = true
 ureq.workspace = true
 wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
+# KDE's protocol, from its file in protocols/ (what the scanner writes uses bitflags)
+wayland-scanner.workspace = true
+bitflags.workspace = true
+# GNOME tells about its screens over D-Bus only (the same zbus as the rest of Ludrift)
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 minisign.workspace = true

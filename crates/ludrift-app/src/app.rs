@@ -316,6 +316,8 @@ pub fn start(
         }
     })
     .detach();
+    // Proton builds with Auto-update on: a few times a day
+    crate::proton_updates::start(&engine, notices.clone(), cx);
     // a question while the user isn't looking at the window: a toast, whose click opens it there
     let to_toast = notices.clone();
     cx.subscribe(&asks, move |_, asked: &Asked, cx| {

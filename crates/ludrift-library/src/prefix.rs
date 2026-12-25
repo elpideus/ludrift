@@ -23,7 +23,9 @@ pub struct Prefix {
     pub path: PathBuf,
     pub owner: Owner,
     pub exists: bool,
-    pub size_bytes: u64,
+    /// None: not measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 /// A game's prefix: Steam's for a Steam copy, else Ludrift's.
@@ -51,9 +53,18 @@ pub fn locate(info: &GameInfo) -> Prefix {
     Prefix {
         game: name,
         exists: path.is_dir(),
-        size_bytes: if path.is_dir() { dir_size(&path) } else { 0 },
+        size_bytes: None,
         path,
         owner,
+    }
+}
+
+/// The same with its size: every file in it is looked at.
+pub fn measured(info: &GameInfo) -> Prefix {
+    let p = locate(info);
+    Prefix {
+        size_bytes: Some(if p.exists { dir_size(&p.path) } else { 0 }),
+        ..p
     }
 }
 
@@ -327,6 +338,19 @@ fn in_dir(dir: &Path) -> Vec<Backup> {
         .collect();
     out.sort_by(|a, b| b.file.cmp(&a.file));
     out
+}
+
+/// Deletes one of a game's backups.
+pub fn delete_backup(info: &GameInfo, file: &Path) -> Result<(), String> {
+    remove_from(&backups_dir(&locate(info)), file)
+}
+
+/// Deletes a backup in `dir`: only one that's listed there.
+fn remove_from(dir: &Path, file: &Path) -> Result<(), String> {
+    if !in_dir(dir).iter().any(|b| b.file == file) {
+        return Err(format!("{} isn't one of its backups.", file.display()));
+    }
+    std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Puts a backup back in the prefix's place. What was there is backed up first. Gives that backup.
@@ -654,6 +678,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_listed_backup_is_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Game");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (backup, other) = (dir.join("2026-12-15 01.45.09.tar.zst"), dir.join("notes"));
+        std::fs::write(&backup, "a").unwrap();
+        std::fs::write(&other, "b").unwrap();
+        std::fs::write(d.path().join("outside.tar.zst"), "c").unwrap();
+        assert!(remove_from(&dir, &other).is_err());
+        assert!(remove_from(&dir, &dir.join("../outside.tar.zst")).is_err());
+        remove_from(&dir, &backup).unwrap();
+        assert!(!backup.exists() && other.exists());
+        assert!(d.path().join("outside.tar.zst").exists());
+    }
+
+    #[test]
     fn sizes_count_files_not_links() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("drive_c/windows")).unwrap();
@@ -760,7 +800,7 @@ mod tests {
             path: root.clone(),
             owner: Owner::Ludrift,
             exists: true,
-            size_bytes: 0,
+            size_bytes: None,
         };
         assert_eq!(root_of(&p), root);
         // restore's own steps, without a library around it

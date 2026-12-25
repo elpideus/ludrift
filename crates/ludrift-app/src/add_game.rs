@@ -1,16 +1,21 @@
 //! Adding your own game: a file is chosen or dropped, and Ludrift tells what it is. A program goes in
 //! the library as it is; an installer is run (`installer.run`), with what it lets one choose asked
 //! here, so its own window shows only when it has to. At the end, which program starts the game.
+//! Each step says what comes next, and a name already in the library says what adding does then.
+//! The chosen file and each program found have a right-click menu.
 //!
 //! The dialog can be closed while it installs: Downloads and the game's page follow it.
 
 use crate::controls::{self, Off as _};
 use crate::data;
 use crate::fade;
+use crate::help;
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
 use crate::libraries::Place;
+use crate::menus;
 use crate::panels::{modal, radio};
+use crate::proton_picker::{For, Picked, ProtonPicker};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -20,7 +25,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
     ExternalPaths, IntoElement, ParentElement, Render, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
@@ -92,6 +97,69 @@ struct Installed {
     programs: Vec<Program>,
 }
 
+/// A game already in the library (`library.list`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct Known {
+    id: i64,
+    name: String,
+    stores: Vec<String>,
+    /// Any copy of it is.
+    installed: bool,
+    /// Your own copy was uninstalled: adding it brings it back.
+    #[serde(skip)]
+    gone: bool,
+}
+
+impl Known {
+    fn own(&self) -> bool {
+        self.stores.iter().any(|s| s == "custom")
+    }
+
+    /// The list doesn't tell of your own copy: a store's may be the installed one, and one on a
+    /// drive that isn't there isn't uninstalled.
+    fn unsure(&self) -> bool {
+        self.own() && (!self.installed || self.stores.len() > 1)
+    }
+}
+
+/// Whether your own copy of a game was uninstalled, of all its copies.
+fn own_gone(copies: &[data::Copy]) -> bool {
+    copies
+        .iter()
+        .any(|c| c.store == "custom" && !c.installed && c.install_dir.is_none())
+}
+
+/// What adding a game called `name` does when the library has one: names match however they're
+/// written, as the library itself matches them.
+fn known_note(library: &[Known], name: &str) -> Option<String> {
+    let key = |n: &str| -> String {
+        n.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let wanted = key(name);
+    let found = library
+        .iter()
+        .find(|g| !wanted.is_empty() && key(&g.name) == wanted)?;
+    let game = found.name.as_str().into();
+    Some(match (found.own(), found.gone) {
+        (true, false) => tf("add-game-known-own", &[("game", game)]),
+        (true, true) => tf("add-game-known-gone", &[("game", game)]),
+        _ => {
+            let stores: Vec<String> = found.stores.iter().map(|s| data::store_label(s)).collect();
+            tf(
+                "add-game-known-store",
+                &[("game", game), ("stores", stores.join(", ").into())],
+            )
+        }
+    })
+}
+
+/// The programs found are searched when there are more than this.
+const SEARCHED: usize = 8;
+
 /// The game is in the library: the window shows it.
 pub struct Added(pub i64);
 
@@ -137,16 +205,22 @@ pub struct AddGame {
     /// The libraries whose drive is there, and the one picked.
     places: Vec<Place>,
     to: Option<String>,
-    /// The Proton builds on this PC, and the one picked (none: the default).
-    builds: Vec<String>,
-    runtime: Option<String>,
+    /// The Proton build it runs with (none picked: the default).
+    proton: Entity<ProtonPicker>,
     language: Option<String>,
     /// The ids of the parts that are on.
     on: BTreeSet<String>,
     own_window: bool,
     error: Option<String>,
     busy: bool,
-    _subs: [Subscription; 2],
+    /// The games in the library, to tell when one is added again.
+    library: Vec<Known>,
+    /// Opened to change what starts a game, not to add one.
+    changing: bool,
+    /// The search over the programs found.
+    search: Option<Entity<InputState>>,
+    _typed: Option<Subscription>,
+    _subs: [Subscription; 3],
 }
 
 impl EventEmitter<DismissEvent> for AddGame {}
@@ -175,28 +249,43 @@ impl AddGame {
                 this.to = first.or(this.places.first()).map(|p| p.folder.clone());
             },
         );
-        #[derive(Deserialize)]
-        struct Build {
-            name: String,
-            kind: String,
-        }
         dialog.ask(
-            "runtimes.list",
-            Value::Null,
+            "library.list",
+            json!({ "include_hidden": true }),
             window,
             cx,
-            |this, r: Result<Vec<Build>, String>, _, _| {
-                let builds = r.unwrap_or_default().into_iter();
-                this.builds = builds
-                    .filter(|b| b.kind == "proton")
-                    .map(|b| b.name)
-                    .collect();
+            |this, r: Result<Vec<Known>, String>, window, cx| {
+                this.library = r.unwrap_or_default();
+                for g in &mut this.library {
+                    g.gone = g.own() && !g.installed;
+                }
+                this.ask_copies(window, cx);
             },
         );
         if let Some(file) = file {
             dialog.look(file, window, cx);
         }
         dialog
+    }
+
+    /// Asks for the copies of the games the list says too little of.
+    fn ask_copies(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for g in self.library.iter().filter(|g| g.unsure()) {
+            let id = g.id;
+            self.ask(
+                "game.info",
+                json!({ "game": format!("#{id}") }),
+                window,
+                cx,
+                move |this, r: Result<data::GameInfo, String>, _, _| {
+                    if let Some(g) = this.library.iter_mut().find(|g| g.id == id)
+                        && let Ok(info) = r
+                    {
+                        g.gone = own_gone(&info.copies);
+                    }
+                },
+            );
+        }
     }
 
     /// Which program starts one of your own games; `now`: the one that does.
@@ -209,7 +298,8 @@ impl AddGame {
         cx: &mut Context<Self>,
     ) -> AddGame {
         let step = Step::Reading { programs: true };
-        let dialog = AddGame::at(engine, jobs, step, window, cx);
+        let mut dialog = AddGame::at(engine, jobs, step, window, cx);
+        dialog.changing = true;
         dialog.ask(
             "game.programs",
             json!({ "game": format!("#{game}") }),
@@ -220,7 +310,9 @@ impl AddGame {
                     this.error = Some(e);
                     Vec::new()
                 });
-                if let Some(p) = now.as_ref().filter(|p| p.exists()) {
+                // one that's gone is not to be picked again
+                let now = now.filter(|p| p.exists());
+                if let Some(p) = &now {
                     with_program(&mut programs, p);
                 }
                 this.step = Step::Which {
@@ -259,6 +351,11 @@ impl AddGame {
         cx: &mut Context<Self>,
     ) -> AddGame {
         let name = cx.new(|cx| InputState::new(window, cx));
+        let proton = cx.new(|cx| {
+            let mut picker = ProtonPicker::new(engine.clone(), For::NewGame, cx);
+            picker.offer_here(t("add-game-proton-default").into(), String::new(), cx);
+            picker
+        });
         let subs = [
             cx.subscribe_in(&name, window, |this, _, e: &InputEvent, window, cx| {
                 match e {
@@ -268,6 +365,10 @@ impl AddGame {
                 }
             }),
             cx.observe(&jobs, |_, _, cx| cx.notify()),
+            cx.subscribe(&proton, |_, proton, Picked(build), cx| {
+                let first = t("add-game-proton-default").into();
+                proton.update(cx, |p, cx| p.offer_here(first, build.clone(), cx));
+            }),
         ];
         AddGame {
             engine,
@@ -276,13 +377,16 @@ impl AddGame {
             name,
             places: Vec::new(),
             to: None,
-            builds: Vec::new(),
-            runtime: None,
+            proton,
             language: None,
             on: BTreeSet::new(),
             own_window: false,
             error: None,
             busy: false,
+            library: Vec::new(),
+            changing: false,
+            search: None,
+            _typed: None,
             _subs: subs,
         }
     }
@@ -406,7 +510,7 @@ impl AddGame {
                 struct Game {
                     id: i64,
                 }
-                let runtime = self.runtime.clone().filter(|_| look.kind == "windows");
+                let runtime = self.runtime(cx).filter(|_| look.kind == "windows");
                 self.ask(
                     "game.add",
                     json!({ "name": name, "program": look.file, "runtime": runtime }),
@@ -432,10 +536,16 @@ impl AddGame {
         cx.notify();
     }
 
+    /// The Proton build picked for it (none: the default).
+    fn runtime(&self, cx: &App) -> Option<String> {
+        let build = self.proton.read(cx).current();
+        (!build.is_empty()).then(|| build.to_string())
+    }
+
     fn install(&mut self, name: String, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         let own_window = self.own_window || !look.by_itself;
         let mut input = json!({ "file": look.file, "name": name, "own_window": own_window,
-            "to": self.to, "runtime": self.runtime });
+            "to": self.to, "runtime": self.runtime(cx) });
         if !own_window || look.repack {
             input["language"] = json!(self.language);
             input["parts"] = json!((!look.parts.is_empty()).then_some(&self.on));
@@ -583,7 +693,7 @@ impl AddGame {
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .py_8()
+                .py_6()
                 .px_4()
                 .rounded_xl()
                 .border_1()
@@ -615,7 +725,44 @@ impl AddGame {
                 )
                 .into_any_element(),
             dim(t("add-game-kinds")),
+            dim(t("add-game-next-choose")),
         ]
+    }
+
+    /// The chosen file, with what one can do with it.
+    fn file_line(&self, file: &Path, words: String) -> AnyElement {
+        let path = file.display().to_string();
+        menus::context(
+            div().id("add-game-file").child(soft(words)),
+            move |menu, _, _| {
+                menu.item(menus::folder_item(path.clone()))
+                    .item(menus::copy_item(t("add-game-copy-path"), path.clone()))
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Says what adding does when the typed name is in the library.
+    fn known_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let name = self.name.read(cx).value();
+        let note = known_note(&self.library, name.trim())?;
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_sm()
+                .text_color(theme::text_soft())
+                .child(
+                    div()
+                        .flex_none()
+                        .pt_0p5()
+                        .text_color(theme::warning())
+                        .child(Icon::new(Lucide::Info).small()),
+                )
+                .child(div().flex_1().min_w_0().child(note))
+                .into_any_element(),
+        )
     }
 
     /// The name, and what it runs with.
@@ -626,46 +773,8 @@ impl AddGame {
         )
     }
 
-    fn proton_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.builds.is_empty() {
-            return None;
-        }
-        let entity = cx.entity().downgrade();
-        let (builds, picked) = (self.builds.clone(), self.runtime.clone());
-        let label = picked
-            .clone()
-            .unwrap_or_else(|| t("add-game-proton-default").into());
-        Some(line(
-            t("add-game-proton"),
-            controls::button("add-game-proton")
-                .outline()
-                .small()
-                .dropdown_caret(true)
-                .max_w(px(FIELD))
-                .accessibility_label(label.clone())
-                .child(controls::line("add-game-proton-name", label))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for build in std::iter::once(None).chain(builds.iter().cloned().map(Some)) {
-                        let entity = entity.clone();
-                        let words = build
-                            .clone()
-                            .unwrap_or_else(|| t("add-game-proton-default").into());
-                        menu = menu.item(controls::menu_choice(words, build == picked).on_click(
-                            move |_, _, cx| {
-                                let build = build.clone();
-                                entity
-                                    .update(cx, |this, cx| {
-                                        this.runtime = build;
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            },
-                        ));
-                    }
-                    menu
-                })
-                .into_any_element(),
-        ))
+    fn proton_line(&self) -> AnyElement {
+        line(t("add-game-proton"), self.proton.clone().into_any_element())
     }
 
     /// The library it goes to, when there's a choice.
@@ -827,12 +936,13 @@ impl AddGame {
 
     fn installer(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let asked = look.by_itself && (look.repack || !self.own_window);
-        let mut body = vec![dim(about(look)), self.name_line()];
+        let mut body = vec![self.file_line(&look.file, about(look)), self.name_line()];
+        body.extend(self.known_line(cx));
         body.extend(self.place_line(cx));
         if asked {
             body.extend(self.language_line(look, cx));
         }
-        body.extend(self.proton_line(cx));
+        body.push(self.proton_line());
         if asked {
             body.extend(self.parts(look, cx));
         }
@@ -862,6 +972,7 @@ impl AddGame {
         } else {
             body.push(dim(t("add-game-its-window")));
         }
+        body.push(dim(t("add-game-next-install")));
         body
     }
 
@@ -884,7 +995,8 @@ impl AddGame {
                         .child(div().flex_1().min_w_0().child(t("add-game-window-open")))
                         .children(mute)
                         .into_any_element(),
-                    dim(t("add-game-window-open-about")),
+                    soft(t("add-game-window-open-about")),
+                    dim(t("add-game-no-window")),
                 ],
                 true,
             );
@@ -913,7 +1025,7 @@ impl AddGame {
                     .h(px(6.))
                     .w_full()
                     .rounded_full()
-                    .bg(theme::control())
+                    .bg(theme::edge())
                     .child(
                         div()
                             .h_full()
@@ -925,25 +1037,33 @@ impl AddGame {
             );
         }
         body.push(dim(t("add-game-goes-on")));
+        body.push(dim(t("add-game-stop-about")));
         (body, false)
     }
 
     /// The programs that may start the game.
     fn which(
-        &self,
+        &mut self,
         programs: &[Program],
         picked: Option<&PathBuf>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if programs.is_empty() {
             return vec![dim(t("add-game-no-program"))];
         }
+        let search = (programs.len() > SEARCHED).then(|| self.program_search(window, cx));
+        let query = match (&search, &self.search) {
+            (Some(_), Some(s)) => s.read(cx).value().trim().to_string(),
+            _ => String::new(),
+        };
         let paths: Vec<&Path> = programs.iter().map(|p| p.path.as_path()).collect();
-        let shown = short_paths(&paths);
-        let rows = programs.iter().zip(shown).map(|(p, shown)| {
+        let (found, none) = listed(programs, short_paths(&paths), &query, picked);
+        let this = cx.entity().downgrade();
+        let rows = found.into_iter().map(|(p, shown)| {
             let on = picked == Some(&p.path);
             let path = p.path.clone();
-            div()
+            let row = div()
                 .id(ElementId::from(SharedString::from(format!(
                     "program-{}",
                     p.path.display()
@@ -971,27 +1091,104 @@ impl AddGame {
                             controls::line("path", shown)
                                 .path()
                                 .text_xs()
-                                .font_family(theme::mono_font())
                                 .text_color(theme::text_dim()),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Step::Which { picked, .. } = &mut this.step {
-                        *picked = Some(path.clone());
-                    }
-                    cx.notify();
-                }))
+                    this.choose_program(&path, cx);
+                }));
+            let (this, path) = (this.clone(), p.path.clone());
+            menus::context(
+                div()
+                    .id(ElementId::from(SharedString::from(format!(
+                        "program-menu-{}",
+                        p.path.display()
+                    ))))
+                    .child(row),
+                move |menu, _, _| {
+                    let (this, chosen) = (this.clone(), path.clone());
+                    let at = path.display().to_string();
+                    menu.item(
+                        controls::menu_item(Lucide::Check, t("add-game-use"), false).on_click(
+                            move |_, _, cx| {
+                                this.update(cx, |w, cx| w.choose_program(&chosen, cx)).ok();
+                            },
+                        ),
+                    )
+                    .item(menus::folder_item(at.clone()))
+                    .item(menus::copy_item(t("add-game-copy-path"), at))
+                },
+            )
+            .into_any_element()
         });
-        let rows: Vec<_> = rows.collect();
-        vec![
-            dim(t("add-game-which")),
-            div()
-                .id("add-game-programs")
-                .max_h(px(320.))
-                .overflow_y_scrollbar()
-                .child(div().flex().flex_col().gap_2().children(rows))
-                .into_any_element(),
-        ]
+        let rows: Vec<AnyElement> = rows.collect();
+        let next = match self.changing {
+            true => t("add-game-which"),
+            false => t("add-game-which-later"),
+        };
+        let mut body = vec![dim(next)];
+        body.extend(search);
+        if none {
+            body.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(dim(match rows.is_empty() {
+                        true => t("add-game-no-match"),
+                        false => t("add-game-no-other-match"),
+                    }))
+                    .child(
+                        controls::button("add-game-clear-search")
+                            .small()
+                            .label(t("add-game-clear"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(s) = &this.search {
+                                    s.update(cx, |s, cx| s.set_value("", window, cx));
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if !rows.is_empty() {
+            body.push(
+                div()
+                    .id("add-game-programs")
+                    .max_h(px(320.))
+                    .overflow_y_scrollbar()
+                    .child(div().flex().flex_col().gap_2().children(rows))
+                    .into_any_element(),
+            );
+        }
+        body
+    }
+
+    fn choose_program(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Step::Which { picked, .. } = &mut self.step {
+            *picked = Some(path.to_path_buf());
+        }
+        cx.notify();
+    }
+
+    /// The box that searches the programs, made the first time it's drawn.
+    fn program_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let state = match &self.search {
+            Some(s) => s.clone(),
+            None => {
+                let state =
+                    cx.new(|cx| InputState::new(window, cx).placeholder(t("add-game-search")));
+                self._typed = Some(cx.subscribe(&state, |_, _, e: &InputEvent, cx| {
+                    if matches!(e, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }));
+                self.search = Some(state.clone());
+                state
+            }
+        };
+        help::search_box(&state)
     }
 
     /// The buttons at the bottom: another file on the left; closing and going on, on the right.
@@ -1116,17 +1313,20 @@ impl AddGame {
 }
 
 impl Render for AddGame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.step.clone();
         let mut window_open = false;
         let (title, body) = match &step {
             Step::Choose => (t("add-game-title").to_string(), self.choose(cx)),
             Step::Reading { .. } => (t("add-game-title").to_string(), Vec::new()),
             Step::Program(look) => {
-                let mut body = vec![dim(file_name(&look.file)), self.name_line()];
+                let file = self.file_line(&look.file, file_name(&look.file));
+                let mut body = vec![file, self.name_line()];
+                body.extend(self.known_line(cx));
                 if look.kind != "linux" {
-                    body.extend(self.proton_line(cx));
+                    body.push(self.proton_line());
                 }
+                body.push(dim(t("add-game-next-program")));
                 (t("add-game-title").to_string(), body)
             }
             Step::Installer(look) => (t("add-game-title").to_string(), self.installer(look, cx)),
@@ -1142,7 +1342,7 @@ impl Render for AddGame {
                 ..
             } => (
                 tf("add-game-which-title", &[("game", name.into())]),
-                self.which(programs, picked.as_ref(), cx),
+                self.which(programs, picked.as_ref(), window, cx),
             ),
         };
         let content = (!matches!(step, Step::Reading { .. })).then(|| {
@@ -1187,6 +1387,15 @@ fn reading_shape(programs: bool) -> AnyElement {
                 .map(|d| if programs { d.gap_2() } else { d.gap_3() })
                 .children(rows),
         )
+        .into_any_element()
+}
+
+/// What has to be read before going on.
+fn soft(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(theme::text_soft())
+        .child(text.into())
         .into_any_element()
 }
 
@@ -1253,7 +1462,7 @@ fn with_program(programs: &mut Vec<Program>, path: &Path) {
 }
 
 /// Paths without the folders they all share.
-fn short_paths(paths: &[&Path]) -> Vec<String> {
+pub(crate) fn short_paths(paths: &[&Path]) -> Vec<String> {
     let mut shared = paths
         .first()
         .and_then(|p| p.parent())
@@ -1269,6 +1478,26 @@ fn short_paths(paths: &[&Path]) -> Vec<String> {
         .iter()
         .map(|p| p.strip_prefix(&shared).unwrap_or(p).display().to_string())
         .collect()
+}
+
+/// The programs a search leaves, each with its short path, and whether none of them matches it.
+/// The picked one is always there: "Use this" takes it.
+fn listed<'a>(
+    programs: &'a [Program],
+    paths: Vec<String>,
+    query: &str,
+    picked: Option<&PathBuf>,
+) -> (Vec<(&'a Program, String)>, bool) {
+    let mut none = true;
+    let mut found = Vec::new();
+    for (p, path) in programs.iter().zip(paths) {
+        let matches = help::matches(query, &format!("{} {path}", p.name));
+        none &= !matches;
+        if matches || picked == Some(&p.path) {
+            found.push((p, path));
+        }
+    }
+    (found, none)
 }
 
 /// The parts an installer has in a language.
@@ -1331,6 +1560,88 @@ fn turn(parts: &[Part], on: &mut BTreeSet<String>, n: usize, wanted: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_in_the_library_says_what_adding_does() {
+        let game = |name: &str, stores: &[&str], gone| Known {
+            name: name.into(),
+            stores: stores.iter().map(|s| s.to_string()).collect(),
+            gone,
+            ..Known::default()
+        };
+        let library = [
+            game("Portal® 2", &["steam"], false),
+            game("Celeste", &["custom"], false),
+            game("Hades", &["custom"], true),
+            game("Limbo", &["custom", "steam"], true),
+        ];
+        let note = |name: &str| known_note(&library, name);
+        assert_eq!(note("Nothing"), None);
+        assert_eq!(note("  "), None);
+        let portal = note("PORTAL 2").unwrap();
+        assert!(
+            portal.contains("Steam") && portal.contains("Portal® 2"),
+            "{portal}"
+        );
+        assert!(note("celeste").unwrap().contains("another name"));
+        for game in ["Hades", "Limbo"] {
+            assert!(note(game).unwrap().contains("brings it back"));
+        }
+    }
+
+    #[test]
+    fn your_own_copy_is_told_from_a_stores() {
+        let copy = |store: &str, installed, dir: Option<&str>| data::Copy {
+            store: store.into(),
+            store_id: "1".into(),
+            installed,
+            install_dir: dir.map(Into::into),
+            size_bytes: None,
+            cared_for: false,
+        };
+        let steam = copy("steam", true, Some("/games/Limbo"));
+        assert!(own_gone(&[steam.clone(), copy("custom", false, None)]));
+        assert!(!own_gone(&[
+            steam.clone(),
+            copy("custom", true, Some("/own"))
+        ]));
+        // on a drive that isn't there now
+        assert!(!own_gone(&[copy("custom", false, Some("/own"))]));
+        assert!(!own_gone(&[steam]));
+        let known = |stores: &[&str], installed| Known {
+            stores: stores.iter().map(|s| s.to_string()).collect(),
+            installed,
+            ..Known::default()
+        };
+        assert!(known(&["custom", "steam"], true).unsure());
+        assert!(known(&["custom"], false).unsure());
+        assert!(!known(&["custom"], true).unsure());
+        assert!(!known(&["steam", "gog"], false).unsure());
+    }
+
+    #[test]
+    fn a_search_keeps_the_picked_program() {
+        let programs = ["/g/Game.exe", "/g/Setup.exe", "/g/tools/Editor.exe"].map(|p| Program {
+            path: p.into(),
+            name: file_name(Path::new(p)),
+        });
+        let names = |query: &str, picked: Option<&str>| {
+            let paths: Vec<&Path> = programs.iter().map(|p| p.path.as_path()).collect();
+            let picked = picked.map(PathBuf::from);
+            let (found, none) = listed(&programs, short_paths(&paths), query, picked.as_ref());
+            let names: Vec<String> = found.iter().map(|(p, _)| p.name.clone()).collect();
+            (names.join(" "), none)
+        };
+        assert_eq!(names("", None).0.split(' ').count(), 3);
+        assert_eq!(names("tools", None), ("Editor.exe".into(), false));
+        let picked = Some("/g/Game.exe");
+        assert_eq!(
+            names("editor", picked),
+            ("Game.exe Editor.exe".into(), false)
+        );
+        assert_eq!(names("nothing", picked), ("Game.exe".into(), true));
+        assert_eq!(names("nothing", None), (String::new(), true));
+    }
 
     fn part(id: &str, level: u32, one_of: bool) -> Part {
         Part {

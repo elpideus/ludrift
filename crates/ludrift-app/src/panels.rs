@@ -19,8 +19,20 @@ pub fn title(panel: Panel) -> &'static str {
     }
 }
 
-/// A dialog over everything, its window darkened: a title, what it's about, its buttons.
+/// A dialog over everything, its window darkened: a title, what it's about, its buttons. Over a window
+/// with round corners, what darkens it takes them too: see [`modal_over`].
 pub fn modal(
+    width: f32,
+    title: impl Into<gpui_kit::SharedString>,
+    body: Vec<AnyElement>,
+    buttons: AnyElement,
+) -> AnyElement {
+    modal_over(false, width, title, body, buttons)
+}
+
+/// The same over a whole window, or over one of those inside it (`inside`).
+pub fn modal_over(
+    inside: bool,
     width: f32,
     title: impl Into<gpui_kit::SharedString>,
     body: Vec<AnyElement>,
@@ -29,6 +41,8 @@ pub fn modal(
     div()
         .absolute()
         .inset_0()
+        // within the window's edge
+        .when(inside, |d| d.rounded(px(15.)))
         .flex()
         .items_center()
         .justify_center()
@@ -91,7 +105,7 @@ pub fn nothing(icon: gpui_kit::assets::IconName, text: &'static str) -> AnyEleme
         .child(
             div()
                 .text_sm()
-                .text_color(theme::text_dim())
+                .text_color(theme::text_soft())
                 .text_center()
                 .child(text),
         )

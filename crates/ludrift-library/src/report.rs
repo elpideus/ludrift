@@ -40,7 +40,8 @@ pub fn of(cx: &Context, game: &GameInfo) -> String {
         Some(c) => json!({ "store": c.store, "store_id": c.store_id, "name": name }),
         None => json!({ "name": name }),
     };
-    if let Ok(page) = cx.call("settings.view", which) {
+    if let Ok(mut page) = cx.call("settings.view", which) {
+        name_build(cx, &mut page);
         let changed = changed_settings(&page);
         let _ = writeln!(t, "\n## Changed settings");
         let _ = write!(
@@ -91,6 +92,27 @@ fn this_pc(pc: &Value) -> String {
         );
     }
     t
+}
+
+/// A game that follows a source's latest Proton, or the system's package of one: the build that is
+/// now says more.
+fn name_build(cx: &Context, page: &mut Value) {
+    let settings = page["settings"].as_array_mut();
+    let Some(build) = settings
+        .into_iter()
+        .flatten()
+        .find(|s| s["key"] == "runtime")
+    else {
+        return;
+    };
+    let named = cx.call("runtimes.named", json!({ "name": build["value"] }));
+    if let Ok(now) = named
+        && now["here"] == true
+        && let (Some(id), Some(name)) = (build["value"].as_str(), now["name"].as_str())
+        && (now["latest"] == true || now["id"] == id && name != id)
+    {
+        build["value"] = format!("{id}, now {name}").into();
+    }
 }
 
 /// The settings that aren't at their default, one a line.

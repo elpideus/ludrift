@@ -586,10 +586,7 @@ pub fn compat_tools(steam_root: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = crate::appinfo::app_info(steam_root, 891390)
         .map(|a| a.compat_tools)
         .unwrap_or_default();
-    for dir in [
-        steam_root.join("compatibilitytools.d"),
-        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
-    ] {
+    for dir in [steam_root.join("compatibilitytools.d"), system_tools()] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -613,6 +610,26 @@ pub fn compat_tools(steam_root: &Path) -> Vec<(String, String)> {
     });
     out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// Where the system's packages put compatibility tools, for every Steam there is.
+/// `LUDRIFT_SYSTEM_TOOLS_DIR` says another folder (tests).
+pub fn system_tools() -> PathBuf {
+    std::env::var_os("LUDRIFT_SYSTEM_TOOLS_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            || PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+            PathBuf::from,
+        )
+}
+
+/// Steam's name for the newest of Valve's numbered Protons, among the tools it offers.
+pub fn newest_valve_proton(tools: &[(String, String)]) -> Option<&str> {
+    tools
+        .iter()
+        .filter(|t| tool_order(t).0 == 2)
+        .min_by(|a, b| tool_order(a).1.total_cmp(&tool_order(b).1))
+        .map(|(name, _)| name.as_str())
 }
 
 /// Where a tool goes in the list: Valve's Experimental and Hotfix, its numbered Protons newest first,
@@ -853,6 +870,22 @@ pub fn run_id(id: u64) -> u64 {
 
 #[cfg(test)]
 mod vdf_tests {
+
+    #[test]
+    fn valves_newest_numbered_proton() {
+        let tool = |name: &str, shown: &str| (name.to_string(), shown.to_string());
+        let mut tools = vec![
+            tool("proton_316", "Proton 3.16-9"),
+            tool("proton_9", "Proton 9.0-4"),
+            tool("proton_10", "Proton 10.0-3"),
+            tool("proton_experimental", "Proton Experimental"),
+            tool("proton_hotfix", "Proton Hotfix"),
+            tool("GE-Proton11-18", "GE-Proton11-18"),
+        ];
+        assert_eq!(newest_valve_proton(&tools), Some("proton_10"));
+        tools.drain(..3);
+        assert_eq!(newest_valve_proton(&tools), None);
+    }
 
     #[test]
     fn a_game_gets_its_compatibility_tool() {

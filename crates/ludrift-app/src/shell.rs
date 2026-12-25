@@ -1,33 +1,38 @@
 //! The frame of the window: the rail on the left, the page area, and floating panels on top.
 //!
-//! The rail's items are either **pages**, which replace the page area (Library, Store, Clips), or
+//! The rail's items are either **pages**, which replace the page area (Library, Store), or
 //! **panels**, windows over it that move and resize ([`crate::float`]: Stats, Downloads, Settings).
 //! One is open at a time. See SPEC.md section 7.
 
 use crate::asks::Asks;
-use crate::controls;
+use crate::controls::{self, menu_item};
 use crate::data::Library;
+use crate::finding::Filter;
 use crate::game_settings::GameSettings;
 use crate::i18n::{t, tf};
 use crate::jobs::{self, Jobs};
+use crate::menus;
 use crate::palette::{self, Cmd, TogglePalette};
 use crate::prefs_panel::PrefsPanel;
 use crate::setup::Setup;
 use crate::video::{Setup as VideoSetup, VideoEvent, VideoView};
-use crate::{downloads_view, fade, float, keys, pages, panels, theme, watch};
+use crate::{downloads_view, fade, float, help, keys, pages, panels, theme, watch};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::{Icon, IconName, IndexPath, Sizable as _};
 use gpui_kit::{
-    Context, Entity, FontWeight, IntoElement, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, Context, Div, Entity, FontWeight, IntoElement, SharedString, Stateful,
+    Subscription, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
+
+/// What a rail menu's item does.
+type RailAct = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// Something in the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +48,11 @@ pub enum RailItem {
 }
 
 impl RailItem {
+    /// Every one, in the rail's order.
+    pub(crate) fn all() -> impl Iterator<Item = RailItem> {
+        RAIL_TOP.into_iter().chain(RAIL_BOTTOM)
+    }
+
     /// Its element id: the same in every language.
     fn id(self) -> &'static str {
         match self {
@@ -71,7 +81,21 @@ impl RailItem {
         }
     }
 
-    fn icon(self) -> Icon {
+    /// Its tip: its name and key, and what it holds (or why it's dimmed).
+    fn tip(self) -> &'static str {
+        match self {
+            RailItem::Library => t("shell-tip-library"),
+            RailItem::Store => t("shell-tip-store"),
+            RailItem::Stats => t("shell-tip-stats"),
+            RailItem::Clips => t("shell-tip-clips"),
+            RailItem::Notifications => t("shell-tip-alerts"),
+            RailItem::Downloads => t("shell-tip-downloads"),
+            RailItem::Settings => t("shell-tip-settings"),
+            RailItem::BigPicture => t("shell-tip-big-picture"),
+        }
+    }
+
+    pub(crate) fn icon(self) -> Icon {
         match self {
             RailItem::Library => Icon::new(Lucide::Library),
             RailItem::Store => Icon::new(Lucide::Store),
@@ -89,7 +113,9 @@ impl RailItem {
         match self {
             RailItem::Library => Kind::Page(Page::Library),
             RailItem::Store => Kind::Page(Page::Store),
-            RailItem::Clips => Kind::Page(Page::Clips),
+            // not built yet: `Kind::Page(Page::Clips)` here brings the page back to the rail (its
+            // code stays; a key for it would go in `keys` again)
+            RailItem::Clips => Kind::Unavailable,
             RailItem::Stats => Kind::Panel(Panel::Stats),
             RailItem::Notifications => Kind::Panel(Panel::Notifications),
             RailItem::Downloads => Kind::Panel(Panel::Downloads),
@@ -116,7 +142,7 @@ const RAIL_BOTTOM: [RailItem; 4] = [
 pub enum Kind {
     Page(Page),
     Panel(Panel),
-    /// Shown greyed out: comes later (Big Picture).
+    /// Shown greyed out: comes later (Clips, Big Picture).
     Unavailable,
 }
 
@@ -180,6 +206,9 @@ pub struct Shell {
     pub(crate) details_scroll: gpui_kit::ScrollHandle,
     /// The picture shown over the window, for its keys.
     pub(crate) lightbox_focus: gpui_kit::FocusHandle,
+    /// Something stands over the window (a dialog, a question…), and the focus of the topmost.
+    covered: bool,
+    over_focus: gpui_kit::FocusHandle,
     /// The games' list (its scroll, the heights of its lines): scrolls to the one chosen by the
     /// arrows.
     pub(crate) games_list: gpui_kit::ListState,
@@ -195,6 +224,9 @@ pub struct Shell {
     pub(crate) jobs: Entity<Jobs>,
     /// Ludrift's own downloads: links, torrents, installers.
     pub(crate) links: Entity<crate::downloads::Links>,
+    /// What Downloads and Alerts list while a right-click menu is open (see [`still`]).
+    pub(crate) still_downloads: Option<(Jobs, crate::downloads::Links)>,
+    still_notices: Option<Vec<crate::notices::Notice>>,
     /// The dialog over everything, while one of these is open: adding a download, a game's
     /// installers.
     dialog: Option<(gpui_kit::AnyView, Subscription)>,
@@ -210,7 +242,7 @@ pub struct Shell {
     /// Scrolls a Store game's page (its buy bar sticks past the banner).
     pub(crate) store_scroll: gpui_kit::ScrollHandle,
     /// Ludrift's own notifications: its toasts and the Notifications panel.
-    pub(crate) notices: Entity<crate::notices::Notices>,
+    pub notices: Entity<crate::notices::Notices>,
     /// The trailer playing in the game page's media, while that item is shown.
     pub(crate) trailer: Option<Trailer>,
     /// A YouTube video playing over the window.
@@ -219,6 +251,17 @@ pub struct Shell {
     /// whether this drawing used them: those it didn't are dropped after it (they stop).
     pub(crate) clip_players: std::cell::RefCell<crate::rich::Clips>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What a list shows while a right-click menu is open: what it had when the menu opened, read with
+/// `now`. A row that moved would take its menu with it, and the click would land on what's under it.
+pub(crate) fn still<T>(kept: &mut Option<T>, now: impl FnOnce() -> T) {
+    match menus::open() {
+        true => {
+            kept.get_or_insert_with(now);
+        }
+        false => *kept = None,
+    }
 }
 
 /// A trailer in the media: which game and item it belongs to, its player, its shape once known.
@@ -293,15 +336,31 @@ impl Shell {
                     theme::apply(cx);
                 }
             }),
-            cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event {
-                    let text = state.read(cx).value().to_string();
-                    this.library.update(cx, |l, cx| {
-                        l.search = text;
-                        cx.notify();
-                    });
-                }
-            }),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::Change => {
+                            let text = state.read(cx).value().to_string();
+                            this.library.update(cx, |l, cx| {
+                                l.look_for(text);
+                                cx.notify();
+                            });
+                        }
+                        // to the best answer, with the arrows among the others
+                        InputEvent::PressEnter { .. } => {
+                            this.library.update(cx, |l, cx| {
+                                if let Some(id) = l.visible().first().map(|g| g.id) {
+                                    l.select(id, cx);
+                                }
+                            });
+                            this.games_focus.focus(window, cx);
+                        }
+                        _ => {}
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &status,
                 window,
@@ -330,6 +389,12 @@ impl Shell {
                     .selected_game()
                     .map(|g| (g.id, g.status.clone()));
                 if shown != this.status_shown {
+                    // another game: its page from the top
+                    let id = |s: &Option<(i64, String)>| s.as_ref().map(|(id, _)| *id);
+                    if id(&shown) != id(&this.status_shown) {
+                        this.details_scroll
+                            .set_offset(gpui_kit::point(px(0.), px(0.)));
+                    }
                     let index = shown
                         .as_ref()
                         .and_then(|(_, s)| STATUSES.iter().position(|(k, _)| k == s))
@@ -343,6 +408,8 @@ impl Shell {
         ];
         Shell {
             library,
+            still_downloads: None,
+            still_notices: None,
             search,
             status,
             status_shown: None,
@@ -361,6 +428,8 @@ impl Shell {
                 .map(|&i| (i, cx.focus_handle().tab_stop(true)))
                 .collect(),
             lightbox_focus: cx.focus_handle(),
+            covered: false,
+            over_focus: cx.focus_handle(),
             games_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
             game_rows: Default::default(),
             rows_shape: Default::default(),
@@ -592,6 +661,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens any game's settings at one of their tabs; the page under them stays.
+    pub(crate) fn settings_of(
+        &mut self,
+        game: (i64, String),
+        tab: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = Some(Panel::Game);
+        let panel = self.settings_panel(game, cx);
+        panel.update(cx, |p, cx| p.open_tab(tab, cx));
+        cx.notify();
+    }
+
     /// The game's settings, made when they're first shown: for the game selected then, whose details
     /// may still be on their way.
     fn game_settings(&mut self, cx: &mut Context<Self>) -> Option<Entity<GameSettings>> {
@@ -601,9 +683,16 @@ impl Shell {
         let library = self.library.read(cx);
         let info = library.info.as_ref().map(|i| &i.game);
         let game = library.selected_game().or(info)?;
-        let (id, name) = (game.id, game.name.clone());
+        Some(self.settings_panel((game.id, game.name.clone()), cx))
+    }
+
+    fn settings_panel(
+        &mut self,
+        game: (i64, String),
+        cx: &mut Context<Self>,
+    ) -> Entity<GameSettings> {
         let (library, shell) = (self.library.clone(), cx.entity().downgrade());
-        let panel = cx.new(|cx| GameSettings::new((id, name), &library, shell, cx));
+        let panel = cx.new(|cx| GameSettings::new(game, &library, shell, cx));
         let subs = vec![
             cx.subscribe(&panel, |this, _, _: &gpui_kit::DismissEvent, cx| {
                 this.panel = None;
@@ -616,7 +705,7 @@ impl Shell {
             }),
         ];
         self.game_settings = Some((panel.clone(), subs));
-        Some(panel)
+        panel
     }
 
     /// Shows a dialog until it's dismissed; then the Downloads panel, where what it added is.
@@ -763,21 +852,19 @@ impl Shell {
     /// Runs a palette command.
     fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
-            Cmd::Refresh => self.library.update(cx, |l, cx| l.reload(true, cx)),
+            Cmd::Refresh => self.library.update(cx, |l, cx| l.ask_again(cx)),
             Cmd::Play(id) => self.library.update(cx, |l, cx| l.launch(id, cx)),
             Cmd::Game(id) => self.library.update(cx, |l, cx| l.select(id, cx)),
             Cmd::GameSettings(tab) => self.game_settings_at(tab, cx),
             Cmd::AddGame => self.add_game(None, window, cx),
-            Cmd::Settings => {
-                self.panel = Some(Panel::Settings);
-                self.prefs = None;
-            }
+            Cmd::Open(item) => self.show(item, cx),
+            Cmd::SettingsTab(tab) => self.settings_tab(tab, window, cx),
             Cmd::InstalledOnly => self.library.update(cx, |l, cx| {
-                l.installed_only = !l.installed_only;
+                l.filter(Filter::Installed);
                 cx.notify();
             }),
             Cmd::FavoritesOnly => self.library.update(cx, |l, cx| {
-                l.favorites_only = !l.favorites_only;
+                l.filter(Filter::Favourite);
                 cx.notify();
             }),
             Cmd::ToggleColumn => self.library.update(cx, |l, cx| {
@@ -791,17 +878,35 @@ impl Shell {
     /// The palette, over everything but AI requests.
     fn palette_view(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let state = self.palette.as_ref()?;
-        let (commands, games) = palette::entries(self.library.read(cx));
+        let palette::Entries {
+            commands,
+            places,
+            games,
+            settings,
+        } = palette::entries(self.library.read(cx));
         let item = |e: &palette::Entry| {
-            CommandItem::new()
+            let item = CommandItem::new()
                 .label(e.label.clone())
                 .icon(e.icon.clone())
                 .checked(e.checked)
-                .keywords(e.keywords.clone())
+                .keywords(e.keywords.clone());
+            match &e.key {
+                Some(action) => item.action(action.boxed_clone()),
+                None => item,
+            }
+        };
+        // each row's command, and whether its key's action does it
+        let rows = |entries: &[palette::Entry]| {
+            entries
+                .iter()
+                .map(|e| (e.cmd, e.key.is_some()))
+                .collect::<Vec<_>>()
         };
         let groups = std::rc::Rc::new(vec![
-            commands.iter().map(|e| e.cmd).collect::<Vec<_>>(),
-            games.iter().map(|e| e.cmd).collect::<Vec<_>>(),
+            rows(&commands),
+            rows(&places),
+            rows(&games),
+            rows(&settings),
         ]);
         // the games on their way: their places (a row can't be picked)
         let coming = if pages::awaited(self.library.read(cx)) {
@@ -821,6 +926,11 @@ impl Shell {
             )
             .group(
                 CommandGroup::new()
+                    .label(t("shell-palette-places"))
+                    .items(places.iter().map(item)),
+            )
+            .group(
+                CommandGroup::new()
                     .label(t("shell-palette-games"))
                     .items(games.iter().map(item))
                     .items((0..coming).map(|_| {
@@ -829,11 +939,40 @@ impl Shell {
                             .child(|_, _| fade::lines(&[0.4]))
                     })),
             )
+            .group(
+                CommandGroup::new()
+                    .label(t("shell-palette-settings"))
+                    .items(settings.iter().map(item)),
+            )
+            .empty(|state, _, cx| {
+                let query = state.query(cx).to_string();
+                div()
+                    .py_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .child(tf("shell-palette-nothing", &[("query", query.into())]))
+                    .child(
+                        div()
+                            .text_color(theme::text_soft())
+                            .child(t("shell-palette-nothing-hint")),
+                    )
+            })
             .on_confirm(move |ix, window, cx| {
-                let Some(cmd) = groups.get(ix.section).and_then(|g| g.get(ix.row)).copied() else {
+                let Some((cmd, keyed)) =
+                    groups.get(ix.section).and_then(|g| g.get(ix.row)).copied()
+                else {
                     return;
                 };
-                shell.update(cx, |s, cx| s.run(cmd, window, cx)).ok();
+                shell
+                    .update(cx, |s, cx| match keyed {
+                        // its action has run already
+                        true => s.close_palette(window, cx),
+                        false => s.run(cmd, window, cx),
+                    })
+                    .ok();
             })
             .on_cancel(move |window, cx| {
                 cancel.update(cx, |s, cx| s.close_palette(window, cx)).ok();
@@ -913,9 +1052,7 @@ impl Shell {
         .into_iter()
         .find_map(|(id, ask)| id.map(|id| (id, ask)))?;
         let name = library
-            .games
-            .iter()
-            .find(|g| g.id == id)
+            .game(id)
             .map(|g| g.name.clone())
             .unwrap_or_else(|| t("shell-this-game").into());
         let left = library.leftovers.get(&id).cloned().flatten();
@@ -928,9 +1065,8 @@ impl Shell {
         let entry_goes = library.entry_goes;
         // only for your own games: whether it's in no store besides
         let own = library
-            .info
-            .as_ref()
-            .filter(|i| ask == Ask::Uninstall && i.game.id == id && i.uninstalls_own())
+            .about(id)
+            .filter(|i| ask == Ask::Uninstall && i.uninstalls_own())
             .map(|i| i.only_own());
         let (title, text, yes) = match ask {
             Ask::Stop => (
@@ -1007,7 +1143,7 @@ impl Shell {
                 });
             }
         };
-        let dim = |text: String| div().text_sm().text_color(theme::text_dim()).child(text);
+        let soft = |text: String| div().text_sm().text_color(theme::text_soft()).child(text);
         Some(
             div()
                 .absolute()
@@ -1032,11 +1168,11 @@ impl Shell {
                         .border_color(theme::edge())
                         .shadow_lg()
                         .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
-                        .child(div().text_sm().text_color(theme::text_dim()).child(text))
+                        .child(soft(text))
                         .children(rest.map(|r| {
                             if !r.shared_with.is_empty() {
                                 let games = r.shared_with.join(", ");
-                                return dim(tf("shell-prefix-shared", &[("games", games.into())]));
+                                return soft(tf("shell-prefix-shared", &[("games", games.into())]));
                             }
                             let size = crate::data::size(r.size_bytes);
                             div()
@@ -1055,7 +1191,7 @@ impl Shell {
                                             });
                                         })),
                                 )
-                                .child(dim(t("shell-delete-prefix-text").to_string()).pl_6())
+                                .child(soft(t("shell-delete-prefix-text").to_string()).pl_6())
                         }))
                         .when_some(own, |d, only| {
                             let entry = div().flex().flex_col().gap_1().child(
@@ -1071,7 +1207,7 @@ impl Shell {
                                     })),
                             );
                             d.child(entry.when(only, |d| {
-                                d.child(dim(t("shell-remove-too-text").to_string()).pl_6())
+                                d.child(soft(t("shell-remove-too-text").to_string()).pl_6())
                             }))
                         })
                         .child(
@@ -1100,7 +1236,7 @@ impl Shell {
                                     controls::button("confirm-ok")
                                         .map(|b| match ask {
                                             Ask::Start => b.primary(),
-                                            _ => b.danger(),
+                                            _ => controls::danger(b),
                                         })
                                         .label(yes)
                                         .on_click(cx.listener(close(Answer::Yes))),
@@ -1156,7 +1292,7 @@ impl Shell {
                                 .font_weight(FontWeight::BOLD)
                                 .child(q.title.clone()),
                         )
-                        .child(div().text_xs().text_color(theme::text_dim()).child(tf(
+                        .child(div().text_sm().text_color(theme::text_soft()).child(tf(
                             "shell-license-asks",
                             &[("game", q.game.as_str().into())],
                         )))
@@ -1225,18 +1361,13 @@ impl Shell {
         let request = asks.approvals.front()?.request.clone();
         let waiting = asks.approvals.len() - 1;
         let info = &request.action;
-        let lines: Vec<String> = request
-            .input
-            .as_object()
-            .map(|m| {
-                m.iter()
-                    .map(|(k, v)| match v {
-                        serde_json::Value::String(s) => format!("{k}: {s}"),
-                        other => format!("{k}: {other}"),
-                    })
-                    .collect()
+        let lines = request.input.as_object().into_iter().flatten();
+        let lines: Vec<(String, String)> = lines
+            .map(|(k, v)| match v {
+                serde_json::Value::String(s) => (k.clone(), s.clone()),
+                other => (k.clone(), other.to_string()),
             })
-            .unwrap_or_default();
+            .collect();
         Some(
             div()
                 .absolute()
@@ -1271,29 +1402,46 @@ impl Shell {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .font_family(theme::mono_font())
                                         .text_sm()
-                                        .text_color(theme::accent())
-                                        .child(info.name.clone()),
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(info.summary.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .font_family(theme::mono_font())
+                                        .text_xs()
                                         .text_color(theme::text_dim())
-                                        .child(info.summary.clone()),
+                                        .child(info.name.clone()),
                                 ),
                         )
                         .when(!lines.is_empty(), |d| {
                             d.child(
                                 div()
+                                    .id("ai-input")
+                                    .max_h(px(280.))
+                                    .overflow_y_scroll()
                                     .p_3()
                                     .rounded_lg()
-                                    .bg(theme::control())
+                                    .bg(theme::card())
+                                    .border_1()
+                                    .border_color(theme::edge())
                                     .font_family(theme::mono_font())
                                     .text_xs()
                                     .flex()
                                     .flex_col()
-                                    .children(lines.into_iter().map(|l| div().child(l))),
+                                    .gap_1()
+                                    .children(lines.into_iter().map(|(name, value)| {
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(theme::text_dim())
+                                                    .child(name),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(value))
+                                    })),
                             )
                         })
                         .child(
@@ -1373,15 +1521,20 @@ impl Shell {
         let now = (item == RailItem::Downloads)
             .then(|| downloads_view::now(self.jobs.read(cx), self.links.read(cx)))
             .flatten();
-        // a download that waits, or a notification not looked at yet: a dot
-        let busy = match item {
-            RailItem::Downloads => {
-                now.is_none()
-                    && !self.jobs.read(cx).line.held
-                    && (!self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy())
-            }
-            RailItem::Notifications => self.notices.read(cx).unread() > 0,
-            _ => false,
+        // nothing downloads: because the user paused it, or because it waits
+        let stands = (item == RailItem::Downloads && now.is_none())
+            .then(|| {
+                let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+                match jobs.line.held {
+                    true => Some(t("jobs-paused-plain")),
+                    false => (!jobs.running.is_empty() || links.busy()).then(|| t("jobs-waiting")),
+                }
+            })
+            .flatten();
+        // the notifications not looked at yet
+        let unread = match item {
+            RailItem::Notifications => self.notices.read(cx).unread(),
+            _ => 0,
         };
         let label = now
             .as_ref()
@@ -1390,14 +1543,10 @@ impl Shell {
                 (None, Some(far)) => Some(format!("{}%", (far * 100.).floor())),
                 _ => None,
             })
-            // nothing goes on because the user paused it
-            .or_else(|| {
-                (item == RailItem::Downloads && self.jobs.read(cx).line.held)
-                    .then(|| t("jobs-paused-plain").to_string())
-            })
+            .or_else(|| stands.map(str::to_string))
             .map_or_else(|| SharedString::from(item.label()), SharedString::from);
         let available = item.kind() != Kind::Unavailable;
-        div()
+        let entry = div()
             .id(item.id())
             .w_full()
             .py_1p5()
@@ -1419,15 +1568,24 @@ impl Shell {
                 }
             }))
             .relative()
-            .when(busy, |d| {
+            .when(unread > 0, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(6.))
-                        .right(px(18.))
-                        .size(px(8.))
+                        .top(px(2.))
+                        .left(px(38.))
+                        .h(px(16.))
+                        .min_w(px(16.))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_full()
-                        .bg(theme::accent()),
+                        .bg(theme::accent())
+                        .text_color(theme::on_accent())
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(unread.to_string()),
                 )
             })
             .child(item.icon().with_size(px(20.)).text_color(if active {
@@ -1441,11 +1599,9 @@ impl Shell {
                     .text_color(if active {
                         theme::text()
                     } else {
-                        theme::text_dim()
+                        theme::text_soft()
                     })
-                    // one line: a long word is a little smaller instead
                     .whitespace_nowrap()
-                    .when(label.chars().count() > 10, |d| d.text_size(px(10.)))
                     .child(label),
             )
             .children(now.map(|n| {
@@ -1460,12 +1616,168 @@ impl Shell {
                         theme::accent(),
                     ))
             }))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_rail(item, cx)));
+        let entry = help::hover(entry, self.rail_tip(item, stands.is_some(), unread, cx));
+        match available {
+            true => self.rail_menu(item, entry, cx),
+            // what isn't built yet offers nothing
+            false => entry.into_any_element(),
+        }
+    }
+
+    /// A rail item's tip; under its name, what there is to know now: how many notifications are new,
+    /// why the downloads wait (`stands`).
+    fn rail_tip(
+        &self,
+        item: RailItem,
+        stands: bool,
+        unread: usize,
+        cx: &Context<Self>,
+    ) -> SharedString {
+        let news = if unread > 0 {
+            Some(tf("shell-tip-alerts-new", &[("count", unread.into())]))
+        } else if stands {
+            let (jobs, links) = (self.jobs.read(cx), self.links.read(cx));
+            (jobs.running.iter().map(|j| j.why_words()))
+                .find(|why| !why.is_empty())
+                .or_else(|| jobs::wait_words(&links.wait))
+                .or_else(|| links.waits.clone())
+        } else {
+            None
+        };
+        match (news, item.tip().lines().next()) {
+            (Some(news), Some(name)) => format!("{name}\n{news}").into(),
+            _ => item.tip().into(),
+        }
+    }
+
+    /// A rail item's right-click menu: what a click does, then what else its page or panel offers.
+    fn rail_menu(
+        &self,
+        item: RailItem,
+        entry: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shell = cx.entity().downgrade();
+        let shown = self.is_active(item) && matches!(item.kind(), Kind::Panel(_));
+        let held = self.jobs.read(cx).line.held;
+        let going = !self.jobs.read(cx).running.is_empty() || self.links.read(cx).busy();
+        let engine = self.library.read(cx).engine().clone();
+        menus::context(entry, move |menu, window, cx| {
+            // a menu item that does something with the window's frame
+            let with = {
+                let shell = shell.clone();
+                move |icon: Icon, words: &'static str, run: RailAct| {
+                    let shell = shell.clone();
+                    menu_item(icon, words, false).on_click(move |_, window, cx| {
+                        shell.update(cx, |s, cx| run(s, window, cx)).ok();
+                    })
+                }
+            };
+            let mut menu = menu.item(with(
+                item.icon(),
+                t("shell-menu-open"),
+                Box::new(move |s, _, cx| s.show(item, cx)),
+            ));
+            if let Kind::Panel(p) = item.kind() {
+                menu = menu.item(with(
+                    Icon::new(Lucide::ExternalLink),
+                    t("prefs-panel-pop-out"),
+                    Box::new(move |s, _, cx| match p {
+                        Panel::Settings => s.pop_out_settings(cx),
+                        p => s.pop_out_panel(p, cx),
+                    }),
+                ));
+            }
+            if shown {
+                menu = menu.item(with(
+                    Icon::new(Lucide::X),
+                    t("shell-menu-close"),
+                    Box::new(|s, _, cx| s.close_panel(cx)),
+                ));
+            }
+            match item {
+                RailItem::Library => menu
+                    .item(PopupMenuItem::separator())
+                    .item(with(
+                        Icon::new(Lucide::RefreshCw),
+                        t("palette-refresh"),
+                        Box::new(|s, window, cx| s.reload(&keys::Reload, window, cx)),
+                    ))
+                    .item(with(
+                        Icon::new(IconName::Plus),
+                        t("palette-add-game"),
+                        Box::new(|s, window, cx| s.add_game(None, window, cx)),
+                    )),
+                RailItem::Downloads if held || going => {
+                    let (icon, words, action) = match held {
+                        true => (
+                            Icon::new(IconName::Play),
+                            t("shell-menu-resume-all"),
+                            "downloads.resume",
+                        ),
+                        false => (
+                            Icon::new(IconName::Pause),
+                            t("shell-menu-pause-all"),
+                            "downloads.pause",
+                        ),
+                    };
+                    let engine = engine.clone();
+                    menu.item(PopupMenuItem::separator()).item(
+                        menu_item(icon, words, false).on_click(move |_, _, cx| {
+                            crate::downloads::act(&engine, action, serde_json::json!({}), cx)
+                        }),
+                    )
+                }
+                RailItem::Settings => {
+                    let shell = shell.clone();
+                    menu.item(PopupMenuItem::separator()).submenu_with_icon(
+                        Some(Icon::new(Lucide::SlidersHorizontal)),
+                        t("shell-menu-go-to"),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            for tab in crate::prefs_panel::Tab::ALL {
+                                let shell = shell.clone();
+                                menu = menu.item(
+                                    menu_item(Icon::new(tab.icon()), tab.label(), false).on_click(
+                                        move |_, window, cx| {
+                                            shell
+                                                .update(cx, |s, cx| s.settings_tab(tab, window, cx))
+                                                .ok();
+                                        },
+                                    ),
+                                );
+                            }
+                            menu
+                        },
+                    )
+                }
+                _ => menu,
+            }
+        })
+        .into_any_element()
+    }
+
+    /// Opens Settings at one of its tabs.
+    fn settings_tab(
+        &mut self,
+        tab: crate::prefs_panel::Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = Some(Panel::Settings);
+        let prefs = self.prefs(cx);
+        prefs.update(cx, |p, cx| p.show_tab(tab, window, cx));
+        cx.notify();
     }
 
     /// What a click on a rail item does.
     fn open_rail(&mut self, item: RailItem, cx: &mut Context<Self>) {
         self.click(item);
+        if self.panel == Some(Panel::Notifications) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         // the Clips page reads its folders again each time it opens
         if item.kind() == Kind::Page(Page::Clips)
             && let Some(clips) = &self.clips
@@ -1478,7 +1790,29 @@ impl Shell {
     // ---- the keys (crate::keys) ----
 
     fn next_focus(&mut self, _: &keys::NextFocus, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_next(cx);
+        self.move_focus(Window::focus_next, window, cx);
+    }
+
+    /// Moves the focus by `step`. While something stands over the window it stays in there: what's
+    /// under it can't be reached.
+    fn move_focus(
+        &self,
+        step: fn(&mut Window, &mut gpui_kit::App),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        step(window, cx);
+        if !self.covered {
+            return;
+        }
+        let first = window.focused(cx);
+        while !self.over_focus.contains_focused(window, cx) {
+            step(window, cx);
+            // once around: nothing in there takes the focus
+            if window.focused(cx) == first {
+                break;
+            }
+        }
     }
 
     fn previous_focus(
@@ -1487,7 +1821,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus_prev(cx);
+        self.move_focus(Window::focus_prev, window, cx);
     }
 
     pub(crate) fn find_game(
@@ -1496,6 +1830,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the Store has a search of its own, at its top
+        if let (Page::Store, Some(store)) = (self.page, &self.store) {
+            store.update(cx, |s, cx| s.focus_search(window, cx));
+            return;
+        }
         self.page = Page::Library;
         self.library.update(cx, |l, _| {
             l.folded = false;
@@ -1554,6 +1893,10 @@ impl Shell {
             self.panel = None;
             self.prefs = None;
             self.game_settings = None;
+        } else if self.page == Page::Library && !self.library.read(cx).search.is_empty() {
+            // (what has the focus keeps it: the search box, or the games)
+            self.clear_search(window, cx);
+            return;
         } else {
             return;
         }
@@ -1562,7 +1905,16 @@ impl Shell {
     }
 
     fn reload(&mut self, _: &keys::Reload, _: &mut Window, cx: &mut Context<Self>) {
-        self.library.update(cx, |l, cx| l.reload(true, cx));
+        self.library.update(cx, |l, cx| l.ask_again(cx));
+    }
+
+    /// Empties the search box over the games.
+    pub(crate) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.library.update(cx, |l, cx| {
+            l.look_for(String::new());
+            cx.notify();
+        });
     }
 
     /// The arrows, Home and End in the games.
@@ -1739,11 +2091,18 @@ impl Shell {
                 crate::data::Row::Heading { .. } => 0,
             })
             .collect();
+        // a game in two stores can be in two rows: the one last chosen in, or the nearest to it
+        let last = self.library.read(cx).row.get();
         let at = selected.and_then(|s| {
-            rows.iter().enumerate().find_map(|(r, row)| match row {
-                crate::data::Row::Games(ids) => ids.iter().position(|i| *i == s).map(|c| (r, c)),
-                crate::data::Row::Heading { .. } => None,
-            })
+            rows.iter()
+                .enumerate()
+                .filter_map(|(r, row)| match row {
+                    crate::data::Row::Games(ids) => {
+                        ids.iter().position(|i| *i == s).map(|c| (r, c))
+                    }
+                    crate::data::Row::Heading { .. } => None,
+                })
+                .min_by_key(|(r, _)| r.abs_diff(last))
         });
         let Some((r, c)) = keys::step(&lens, at, key) else {
             return;
@@ -1752,7 +2111,10 @@ impl Shell {
             return;
         };
         let id = ids[c];
-        self.library.update(cx, |l, cx| l.select(id, cx));
+        self.library.update(cx, |l, cx| {
+            l.row.set(r);
+            l.select(id, cx);
+        });
         self.games_list.scroll_to_reveal_item(r);
         cx.notify();
     }
@@ -1796,6 +2158,7 @@ impl Shell {
                 );
                 Some(
                     float::filled(
+                        popped,
                         bar,
                         panels::nothing(Lucide::ChartColumn, t("panels-stats-soon")),
                     )
@@ -1817,6 +2180,9 @@ impl Shell {
     /// Puts Downloads, Stats or Alerts in a window of its own.
     pub fn pop_out_panel(&mut self, p: Panel, cx: &mut Context<Self>) {
         use gpui_kit::{TitlebarOptions, WindowOptions, size};
+        if p == Panel::Notifications && self.panel != Some(p) {
+            self.notices.update(cx, |n, _| n.opens());
+        }
         self.panel = None;
         cx.notify();
         let shell = cx.entity().downgrade();
@@ -1866,77 +2232,19 @@ impl Shell {
             let n = notices.clone();
             cx.defer(move |cx| n.update(cx, |n, cx| n.mark_read(cx)));
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let list: Vec<_> = notices.read(cx).kept().cloned().collect();
-        let rows: Vec<_> = list
-            .into_iter()
-            .map(|n| {
-                let id = n.id;
-                let opener = notices.clone();
-                div()
-                    .id(("notice", id as usize))
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .p_2()
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .on_click(move |_, _, cx| opener.update(cx, |list, cx| list.open(id, cx)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .text_sm()
-                            .child(
-                                controls::line("heading", n.heading())
-                                    .flex_1()
-                                    .font_weight(FontWeight::BOLD),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(theme::text_dim())
-                                    .child(crate::notices::ago(n.at, now)),
-                            ),
-                    )
-                    .when(!n.body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::text_dim())
-                                .line_clamp(5)
-                                .child(n.body.clone()),
-                        )
-                    })
-                    // one that asks for a setting or a sign-in: a button that goes there
-                    .children(
-                        crate::goto::fix_for(&format!("{} {}", n.title, n.body)).map(|to| {
-                            div().pt_1().child(crate::goto::button(
-                                SharedString::from(format!("alert-fix-{}", n.id)),
-                                to,
-                            ))
-                        }),
-                    )
-            })
-            .collect();
-        let empty = rows.is_empty();
+        let empty = notices.read(cx).kept().next().is_none();
         let clearer = notices.clone();
         let bar = float::Bar::new(
             Panel::Notifications,
             Lucide::Bell,
-            t("shell-notifications"),
+            panels::title(Panel::Notifications),
             popped,
         )
         .extra((!empty).then(|| {
             controls::button("notices-clear")
                 .ghost()
                 .small()
-                .label(t("shell-clear"))
+                .label(t("notices-clear"))
                 .on_click(move |_, _, cx| clearer.update(cx, |n, cx| n.clear(cx)))
                 .into_any_element()
         }))
@@ -1945,24 +2253,11 @@ impl Shell {
             cx.listener(|this, _, _, cx| this.close_panel(cx)),
             cx,
         );
-        float::filled(
-            bar,
-            if empty {
-                panels::nothing(Lucide::Bell, t("shell-nothing-yet"))
-            } else {
-                div()
-                    .id("notices")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_3()
-                    .children(rows)
-                    .into_any_element()
-            },
-        )
+        still(&mut self.still_notices, || {
+            notices.read(cx).kept().cloned().collect()
+        });
+        let still = self.still_notices.as_deref();
+        float::filled(popped, bar, crate::notices::panel(&notices, still, cx))
     }
 
     fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2020,6 +2315,24 @@ impl Render for Shell {
                 .update(cx, |l, cx| l.show_store_game(shown, cx));
         }
         self.settle_trailer(cx);
+        // drawn first: what's under them waits
+        self.clip_players.borrow_mut().covered = false;
+        let over = [
+            self.lightbox_view(window, cx),
+            self.palette_view(cx),
+            self.setup_view(window, cx),
+            self.confirm(cx),
+            crate::libraries::question(self, cx),
+            self.dialog
+                .as_ref()
+                .map(|(d, _)| d.clone().into_any_element()),
+            self.question(cx),
+            self.approval(cx),
+        ];
+        let mut over: Vec<_> = over.into_iter().flatten().collect();
+        let top = over.pop();
+        self.covered = top.is_some();
+        self.clip_players.borrow_mut().covered = self.covered;
         let page = match self.page {
             Page::Library => pages::library(self, window, cx).into_any_element(),
             Page::Store => match store_game {
@@ -2064,9 +2377,6 @@ impl Render for Shell {
                 .on_action(
                     cx.listener(|this, _: &keys::ShowStore, _, cx| this.show(RailItem::Store, cx)),
                 )
-                .on_action(
-                    cx.listener(|this, _: &keys::ShowClips, _, cx| this.show(RailItem::Clips, cx)),
-                )
                 .on_action(cx.listener(|this, _: &keys::ShowSettings, _, cx| {
                     this.show(RailItem::Settings, cx)
                 }))
@@ -2092,14 +2402,14 @@ impl Render for Shell {
                 .child(self.rail(window, cx))
                 .child(div().flex_1().min_w_0().h_full().flex().gap_2().child(page))
                 .children(panel)
-                .children(self.lightbox_view(window, cx))
-                .children(self.palette_view(cx))
-                .children(self.setup_view(window, cx))
-                .children(self.confirm(cx))
-                .children(crate::libraries::question(self, cx))
-                .children(self.dialog.as_ref().map(|(d, _)| d.clone()))
-                .children(self.question(cx))
-                .children(self.approval(cx));
+                .children(over)
+                .children(top.map(|top| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .track_focus(&self.over_focus)
+                        .child(top)
+                }));
         float::follow(root, cx)
     }
 }

@@ -30,9 +30,8 @@ pub struct Way {
     pub own: bool,
     /// Play starts this one.
     pub default: bool,
-    #[serde(skip)]
+    /// An own way's program, as kept, and its arguments: what changing it starts from.
     program: Option<PathBuf>,
-    #[serde(skip)]
     args: Vec<String>,
 }
 
@@ -198,6 +197,43 @@ pub fn add(
     program: Option<&str>,
     args: &[String],
 ) -> Result<(), String> {
+    let (name, program, args) = checked(copy, name, program, args)?;
+    conn.execute(
+        "INSERT INTO ways (game, name, program, args) VALUES (?1, ?2, ?3, ?4)",
+        params![game, name, program, args],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Changes one of the user's own ways: what it's called, its program and its arguments. It stays the
+/// one Play starts if it was.
+pub fn change(
+    conn: &Connection,
+    game: i64,
+    copy: &Copy,
+    way: &Way,
+    name: &str,
+    program: Option<&str>,
+    args: &[String],
+) -> Result<(), String> {
+    let id = own_id(way, "Only your own can be changed.")?;
+    let (name, program, args) = checked(copy, name, program, args)?;
+    conn.execute(
+        "UPDATE ways SET name = ?1, program = ?2, args = ?3 WHERE id = ?4 AND game = ?5",
+        params![name, program, args, id, game],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// A way of one's own as it's kept: its name, program and arguments.
+fn checked(
+    copy: &Copy,
+    name: &str,
+    program: Option<&str>,
+    args: &[String],
+) -> Result<(String, Option<String>, String), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("It needs a name.".into());
@@ -216,26 +252,21 @@ pub fn add(
             Ok::<_, String>(inside.unwrap_or(p).display().to_string())
         })
         .transpose()?;
-    conn.execute(
-        "INSERT INTO ways (game, name, program, args) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            game,
-            name,
-            program,
-            serde_json::to_string(args).unwrap_or_default()
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    let args = serde_json::to_string(args).unwrap_or_default();
+    Ok((name.to_string(), program, args))
+}
+
+/// The number of one of the user's own ways; `not`: what to say of a store's.
+fn own_id(way: &Way, not: &str) -> Result<i64, String> {
+    way.id
+        .strip_prefix("own:")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| not.to_string())
 }
 
 /// Takes one of the user's own ways away.
 pub fn remove(conn: &Connection, game: i64, way: &Way) -> Result<(), String> {
-    let id: i64 = way
-        .id
-        .strip_prefix("own:")
-        .and_then(|n| n.parse().ok())
-        .ok_or("Only your own can be removed.")?;
+    let id = own_id(way, "Only your own can be removed.")?;
     conn.execute("DELETE FROM ways WHERE id = ?1 AND game = ?2", [id, game])
         .and_then(|_| {
             conn.execute(
@@ -399,6 +430,14 @@ mod tests {
         // what Play starts, until it's removed
         set_default(&conn, game, &all[3]).unwrap();
         assert_eq!(run(None, &copy).unwrap().args, ["-first", "-skipintro"]);
+        // changed, it stays the one Play starts; a store's can't be changed
+        let change =
+            |way: &Way, args: &[String]| change(&conn, game, &copy, way, "Straight in", None, args);
+        change(&all[3], &["-nointro".into()]).unwrap();
+        assert_eq!(run(None, &copy).unwrap().args, ["-first", "-nointro"]);
+        assert_eq!(list(cx, &conn, game, &copy).unwrap()[3].name, "Straight in");
+        assert!(change(&all[0], &["-x".into()]).is_err());
+        assert!(change(&all[3], &[]).is_err());
         assert!(remove(&conn, game, &all[0]).is_err());
         remove(&conn, game, &all[3]).unwrap();
         let all = list(cx, &conn, game, &copy).unwrap();

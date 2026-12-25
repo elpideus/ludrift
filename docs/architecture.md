@@ -106,12 +106,14 @@ What opens Ludrift from outside (a second start, a menu entry, a `ludrift://` li
 running one as `window.show` with a `ludrift_app::open::Open`. A link is untrusted: it may open a page
 and put a question there, nothing more.
 
-Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again when
-they fire. `library.refresh` sends `library.checking` when it starts asking the stores (`done: false`)
-and when it ends (`done: true`); the window lists the games it knows at once and shows the check while
-one runs. A separate process with its own engine (`ludrift --local`, like the play-session tracker)
-passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the window's
-`events.emit` action, so the window hears about a session that another process recorded.
+Front ends listen too: the window subscribes to `library.` and `game.` and lists the games again
+when they fire. `library.refresh` sends `library.checking` when it starts asking the stores (`done:
+false`) and when it ends (`done: true`); the window lists the games it knows at once and shows the
+check while one runs. With `anew` (the window's reload button) it asks the accounts too
+(`Store::ask_account`), for a game bought a moment ago, and answers what came and which store
+couldn't be asked. A separate process with its own engine (`ludrift --local`, like the play-session
+tracker) passes its events on to an open window with `ludrift_ipc::forward_events`, which calls the
+window's `events.emit` action, so the window hears about a session that another process recorded.
 
 ## Stores
 
@@ -213,7 +215,7 @@ only where they're shown.
 | `ludrift-store-gog` | core, runtimes | GOG with Ludrift's own sign-in; games started from their own files, set up once as Galaxy does (`setup.rs`); a game's DLC from GOG's public product and price APIs, owned from the account's list (`dlc.rs`) |
 | `ludrift-store-direct` | core, runtimes, sophon | Games straight from their makers, without a launcher (store id `twintail`, from when they were Twintail's). `kept.rs`: a record of each in `<data>/twintail/<id>.json`, and the work: install, update, repair, voices, move, uninstall; `GAMES` is what the Store offers (`Store::offers`). `newest.rs`: their newest versions from TwintailTeam's manifests on GitHub, at most once an hour, kept in the cache. `needs.rs`: what a manifest asks for at the start. `taken.rs`: the games of the Twintail Launcher Ludrift had, taken over once |
 | `ludrift-sophon` | – | HoYoverse's downloads: lists of files and pieces (`lists.rs`), patches (`hdiff.rs`, a reader of our own), and the work itself (`work.rs`: compares, downloads and checks beside the game, then puts it in place; goes on where it stopped). `cargo test -p ludrift-sophon live -- --ignored` tries a few small files of the real servers |
-| `ludrift-runtimes` | core, steam | Proton and Wine builds; Ludrift's own umu-launcher, legendary, gogdl and yt-dlp (`umu.rs`, `tools.rs`: yt-dlp checked against its release's sums, and for a newer release once a day); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
+| `ludrift-runtimes` | core, steam | Proton and Wine builds; a source's "Latest" (`latest.rs`: the source's id in place of a build's name, looked up at each start); updating a source, by hand or by itself, and the rules for the older builds that go (`upkeep.rs`); every build's `id`, which settings keep (a system package's is its folder's name, since its listed name changes with each version: `packages.rs`); Ludrift's own umu-launcher, legendary, gogdl and yt-dlp (`umu.rs`, `tools.rs`: yt-dlp checked against its release's sums, and for a newer release once a day); the prepared prefixes (`base.rs`) and files stored once (`share.rs`) |
 | `ludrift-migrate` | core, steam, store-steam, library, runtimes | Moving games in from other launchers (the only place they're read) |
 | `ludrift-prices` | core | Store comparison: AllKeyShop (the offer list in its pages), CheapShark as the fallback; the sellers' sites and which are official stores; the price over time (`history.rs`: AllKeyShop's own history, CheapShark's lowest price) |
 | `ludrift-clips` | core | Screenshots and recordings per game: Ludrift's Clips folder and its Steam's screenshots |
@@ -230,7 +232,7 @@ only where they're shown.
 | `ludrift-mcp` | core | MCP server (rmcp). Tools come from the action list |
 | `ludrift-ipc` | core | The local socket: the window serves its engine on it; the terminal and MCP use it when it's there |
 | `ludrift-video` | core, GStreamer | Videos inside the window: trailers (HLS, mp4, webm), store clips and YouTube videos (the HLS playlist from `videos.stream`, its sound apart) decoded into BGRA frames. Needs GStreamer's development files; only the window uses it, so a plain `cargo build` leaves it out |
-| `ludrift-app` | modules, ipc, video, gpui | The window (`ludrift-gui`). A Store game's page (`store_game.rs`) is drawn by the library page's parts (`pages.rs`) through a stand-in id, the Steam app id below zero, which the engine is given as `steam:ID` (`data::reference`); `goto.rs` takes a message that asks for a setting to its place in Settings; `proton.rs` is the ProtonDB reports window. Both game pages lay their cards out with `layout.rs` (one, two or three columns by the width) and share `game_cards.rs` (scores, players, videos, DLC); `watch.rs` plays a YouTube video over the window. Reads AVIF pictures as they come (Steam's store pictures are only AVIF): the `image` crate's `avif-native`, which reaches gpui's decoder, needs the system's dav1d |
+| `ludrift-app` | modules, ipc, video, gpui | The window (`ludrift-gui`). A Store game's page (`store_game.rs`) is drawn by the library page's parts (`pages.rs`) through a stand-in id, the Steam app id below zero, which the engine is given as `steam:ID` (`data::reference`); `goto.rs` takes a message that asks for a setting to its place in Settings; `proton.rs` is the ProtonDB reports window. `proton_picker.rs` picks a Proton build wherever one is picked (a game's settings, the default, Add a game); `proton_updates.rs` runs `runtimes.update-kept` a few times a day and tells the views that builds changed. Both game pages lay their cards out with `layout.rs` (one, two or three columns by the width) and share `game_cards.rs` (scores, players, videos, DLC); `watch.rs` plays a YouTube video over the window. Reads AVIF pictures as they come (Steam's store pictures are only AVIF): the `image` crate's `avif-native`, which reaches gpui's decoder, needs the system's dav1d |
 
 Nothing in the engine depends on the window, so everything works headless and over SSH.
 

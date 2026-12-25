@@ -2,8 +2,8 @@
 //! (Syncthing, Nextcloud…: SPEC.md section 16). Only what merges goes there, never the database:
 //!
 //! - What you say about games and collections (status, rating, notes, favourite, hidden, the store a
-//!   game starts from, the totals you edited; collections and what's in them): each change with its
-//!   time, the newest wins.
+//!   game starts from, the totals you edited, where its logo sits; collections and what's in them):
+//!   each change with its time, the newest wins.
 //! - Play sessions Ludrift recorded, as you edited them: each computer's own, so the playtime adds up.
 //! - Games' settings files: the newest copy wins.
 //!
@@ -26,7 +26,7 @@ fn sql(e: rusqlite::Error) -> String {
 }
 
 /// The game fields that are synced, as `changes` names them, and the column of each.
-const FIELDS: [(&str, &str); 7] = [
+const FIELDS: [(&str, &str); 8] = [
     ("status", "status"),
     ("score", "rating"),
     ("notes", "notes"),
@@ -34,6 +34,7 @@ const FIELDS: [(&str, &str); 7] = [
     ("hidden", "hidden"),
     ("preferred_store", "preferred_store"),
     ("played", "played"),
+    ("logo_place", "logo_place"),
 ];
 
 /// A change as an older Ludrift wrote it, in today's words: a `rating` was 0 to 10, a `score` is out
@@ -345,13 +346,13 @@ fn first_time(conn: &Connection) -> Result<()> {
     let mut games = conn
         .prepare(
             "SELECT id, status != 'not-played', rating IS NOT NULL, notes != '', favorite, hidden,
-                    preferred_store IS NOT NULL, played IS NOT NULL
+                    preferred_store IS NOT NULL, played IS NOT NULL, logo_place IS NOT NULL
              FROM games WHERE status != 'not-played' OR rating IS NOT NULL
              OR notes != '' OR favorite OR hidden OR preferred_store IS NOT NULL
-             OR played IS NOT NULL",
+             OR played IS NOT NULL OR logo_place IS NOT NULL",
         )
         .map_err(sql)?;
-    let said: Vec<(i64, [bool; 7])> = games
+    let said: Vec<(i64, [bool; 8])> = games
         .query_map([], |r| {
             Ok((
                 r.get(0)?,
@@ -363,6 +364,7 @@ fn first_time(conn: &Connection) -> Result<()> {
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get(8)?,
                 ],
             ))
         })
@@ -1017,6 +1019,8 @@ mod tests {
             queries::Field::Status(crate::model::Status::Beaten),
         );
         set(&a, "steam:3", queries::Field::Favorite(true));
+        let middle = Some(ludrift_core::prefs::LogoPlace::Center);
+        set(&a, "steam:2", queries::Field::LogoPlace(middle));
         queries::create_collection(&a.conn, "Couch", None).unwrap();
         queries::collect(&a.conn, "Couch", a.game("steam:2"), true).unwrap();
         let first = a.sync(folder.path());
@@ -1027,6 +1031,7 @@ mod tests {
         assert_eq!(second.computers, ["pc-a"]);
         // b took a's status and collection, kept its notes; a's favourite waits for steam:3
         assert_eq!(b.status("steam:1"), "beaten");
+        assert_eq!(b.text("steam:2", "logo_place"), "center");
         let notes: String = b
             .conn
             .query_row(

@@ -156,7 +156,7 @@ pub struct VideoView {
     image: Option<Arc<RenderImage>>,
     seq: u64,
     /// It was played (or moved in): its frames show instead of the poster.
-    started: bool,
+    pub(crate) started: bool,
     hovered: bool,
     /// A bar being dragged, and where it is (0 to 1).
     scrub: Option<(Bar, f32)>,
@@ -521,11 +521,11 @@ impl VideoView {
             .into_any_element()
     }
 
-    /// A round button in the controls.
+    /// A round button in the controls; `words` say what it does, as its tip.
     fn button(
         &self,
         id: &'static str,
-        icon: Lucide,
+        (icon, words): (Lucide, &'static str),
         on_click: impl Fn(&mut VideoView, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -544,6 +544,7 @@ impl VideoView {
                 on_click(v, cx)
             }))
             .child(Icon::new(icon).size(px(16.)).text_color(ink(1.)))
+            .map(|d| crate::help::hover(d, words))
             .into_any_element()
     }
 
@@ -579,7 +580,10 @@ impl VideoView {
             .gap_2()
             .child(self.button(
                 "video-play",
-                if playing { Lucide::Pause } else { Lucide::Play },
+                match playing {
+                    true => (Lucide::Pause, t("video-pause")),
+                    false => (Lucide::Play, t("video-play")),
+                },
                 |v, cx| v.toggle(cx),
                 cx,
             ))
@@ -603,10 +607,9 @@ impl VideoView {
             .when(!self.setup.silent, |d| {
                 d.child(self.button(
                     "video-mute",
-                    if muted {
-                        Lucide::VolumeX
-                    } else {
-                        Lucide::Volume2
+                    match muted {
+                        true => (Lucide::VolumeX, t("video-unmute")),
+                        false => (Lucide::Volume2, t("video-mute")),
                     },
                     |v, cx| v.toggle_mute(cx),
                     cx,

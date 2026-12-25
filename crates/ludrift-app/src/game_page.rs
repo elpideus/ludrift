@@ -5,6 +5,7 @@ use crate::help::Maker;
 use crate::i18n::t;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct SettingsPage {
@@ -73,6 +74,25 @@ pub struct Source {
 pub struct Choice {
     pub value: Value,
     pub label: String,
+    /// What it does, in a few words.
+    #[serde(default)]
+    pub about: Option<String>,
+}
+
+/// A line under a setting while it holds: what else to do, or what suits this PC.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Advice {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub change: Option<Change>,
+}
+
+/// What an advice offers to do: values set together.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Change {
+    pub label: String,
+    pub values: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -87,6 +107,9 @@ pub struct Setting {
     pub label: String,
     #[serde(default)]
     pub help: String,
+    /// What people type when they look for it.
+    #[serde(default)]
+    pub words: String,
     pub group: String,
     /// The heading it's under in its group.
     #[serde(default)]
@@ -97,6 +120,9 @@ pub struct Setting {
     /// toggle, choice, number, text or resolution
     pub kind: String,
     pub value: Value,
+    /// What Ludrift has it at.
+    #[serde(default)]
+    pub default: Value,
     pub source: Source,
     pub own: Option<Value>,
     pub applies: bool,
@@ -104,6 +130,11 @@ pub struct Setting {
     /// The value is the one the community profile suggests: its reason.
     #[serde(default)]
     pub suggested_why: Option<String>,
+    #[serde(default)]
+    pub advice: Option<Advice>,
+    /// An advice that would be said, waved away: its id.
+    #[serde(default)]
+    pub advice_hidden: Option<String>,
     #[serde(default)]
     pub choices: Vec<Choice>,
     /// A value that isn't one of the choices can be typed.
@@ -138,6 +169,11 @@ impl Setting {
             },
             other => other.to_string(),
         }
+    }
+
+    /// Whether it differs from Ludrift's default.
+    pub fn changed(&self) -> bool {
+        !same(&self.value, &self.default)
     }
 
     /// Whether its value is one that was typed, not one of its choices.
@@ -190,13 +226,18 @@ pub fn text_of(value: &Value) -> String {
     }
 }
 
-/// The words a search finds a setting by: its name, what it is, its choices, where it is, and the
-/// settings that only show once it's on.
+/// The words a search finds a setting by: its name, what it is, what people call it, its choices,
+/// where it is, and the settings that only show once it's on.
 pub fn setting_words(s: &Setting, group: &str, all: &[Setting]) -> String {
-    let mut words = format!("{} {} {} {} {group}", s.label, s.help, s.key, s.section);
+    let mut words = format!(
+        "{} {} {} {} {} {group}",
+        s.label, s.help, s.words, s.key, s.section
+    );
     for c in &s.choices {
         words.push(' ');
         words.push_str(&c.label);
+        words.push(' ');
+        words.push_str(c.about.as_deref().unwrap_or_default());
     }
     for under in all
         .iter()
@@ -204,6 +245,8 @@ pub fn setting_words(s: &Setting, group: &str, all: &[Setting]) -> String {
     {
         words.push(' ');
         words.push_str(&under.label);
+        words.push(' ');
+        words.push_str(&under.words);
     }
     words
 }
@@ -258,12 +301,35 @@ mod tests {
     fn a_hidden_setting_is_found_by_the_one_it_needs() {
         let gamescope = setting(json!({ "key": "gamescope", "label": "Gamescope" }));
         let scale = setting(json!({ "key": "render_scale", "label": "Render scale",
-            "applies": false, "when": "gamescope, gpus>1" }));
+            "words": "resolution", "applies": false, "when": "gamescope, gpus>1" }));
         assert_eq!(scale.needs().collect::<Vec<_>>(), ["gamescope", "gpus"]);
         let all = [gamescope.clone(), scale];
-        assert!(help::matches(
-            "render scale",
-            &setting_words(&gamescope, "Display", &all)
-        ));
+        for typed in ["render scale", "resolution"] {
+            assert!(help::matches(
+                typed,
+                &setting_words(&gamescope, "Display", &all)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_setting_is_found_by_what_people_call_it() {
+        let vsync = setting(
+            json!({ "key": "vsync", "label": "VSync", "words": "tearing input lag",
+            "choices": [{ "value": "fast", "label": "Fast", "about": "The newest frame" }] }),
+        );
+        let words = setting_words(&vsync, "Graphics", &[]);
+        for typed in ["tearing", "input lag", "newest"] {
+            assert!(help::matches(typed, &words), "{typed}");
+        }
+        assert!(!help::matches("hdr", &words));
+    }
+
+    #[test]
+    fn a_value_set_to_the_default_isnt_a_change() {
+        let own = json!({ "kind": "game" });
+        let of = |value: Value| setting(json!({ "value": value, "default": 0, "source": own }));
+        assert!(of(json!(60)).changed());
+        assert!(!of(json!(0)).changed() && !of(json!(0.0)).changed());
     }
 }

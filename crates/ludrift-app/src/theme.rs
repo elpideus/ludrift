@@ -182,6 +182,11 @@ pub fn text() -> Rgba {
     pick(0xebebeb, 0x1b1b1b)
 }
 
+/// Text that is read, not looked at first: a description, a value beside a bright title.
+pub fn text_soft() -> Rgba {
+    pick(0xc9c9c9, 0x3a3a3a)
+}
+
 /// Secondary text: labels, hints.
 pub fn text_dim() -> Rgba {
     pick(0xa0a0a0, 0x5c5c5c)
@@ -189,7 +194,7 @@ pub fn text_dim() -> Rgba {
 
 /// Something to watch: "Might struggle".
 pub fn warning() -> Rgba {
-    pick(0xe0a84a, 0x9a6200)
+    pick(0xe0a84a, 0x925d00)
 }
 
 /// Something that won't work: "Won't work".

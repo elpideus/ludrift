@@ -5,6 +5,26 @@ mod support {
     pub mod headless;
 }
 
+// each part of the window has its tests in a file of its own
+#[path = "pages/advice.rs"]
+mod advice;
+#[path = "pages/game.rs"]
+mod game;
+#[path = "pages/library.rs"]
+mod library;
+#[path = "pages/lists.rs"]
+mod lists;
+#[path = "pages/media.rs"]
+mod media;
+#[path = "pages/proton.rs"]
+mod proton;
+#[path = "pages/settings.rs"]
+mod settings;
+#[path = "pages/store.rs"]
+mod store;
+#[path = "pages/windows.rs"]
+mod windows;
+
 use image::RgbaImage;
 use ludrift_app::shell::{Page, Panel};
 use ludrift_app::{WINDOW_SIZE, theme};
@@ -29,8 +49,13 @@ fn scratch() -> &'static std::path::Path {
             }
             // SAFETY: as above
             unsafe { std::env::set_var("LUDRIFT_FOLDER", d.path().join("Games")) };
+            // no Proton of this PC's packages (SAFETY: as above)
+            let system = d.path().join("SYSTEM");
+            unsafe { std::env::set_var("LUDRIFT_SYSTEM_TOOLS_DIR", system) };
             // no picture arrives while a test draws (SAFETY: as above)
             unsafe { std::env::set_var("LUDRIFT_OFFLINE", "1") };
+            // the same screen on every PC: a game's settings advise by it (SAFETY: as above)
+            unsafe { std::env::set_var("LUDRIFT_SCREENS", "1920x1080@60") };
             d
         })
         .path()
@@ -344,10 +369,10 @@ fn stopping_an_install_asks_and_dont_stop_only_closes() {
     assert_eq!(px(&closed, RAIL_BLANK), DARK_ISLAND);
 }
 
-/// The ⋯ beside Play, its "Settings…" (the game isn't installed: nothing to open or uninstall), and an
-/// empty spot of the page the settings lie over.
+/// The ⋯ beside Play, "Settings…" in the game's menu, and an empty spot of the page the settings lie
+/// over.
 const MORE: (f32, f32) = (651., 273.);
-const MORE_SETTINGS: (f32, f32) = (690., 338.);
+const MORE_SETTINGS: (f32, f32) = (700., 466.);
 const OVER_THE_PAGE: (f32, f32) = (1140., 700.);
 
 #[test]
@@ -434,7 +459,7 @@ fn uninstalling_from_the_settings_own_window_asks_there() {
 
 /// The Preset button in a game's settings, its "Save these settings as a preset…", and a spot of
 /// the name box that item opens (right of where the menu was).
-const PRESET_BUTTON: (f32, f32) = (490., 147.);
+const PRESET_BUTTON: (f32, f32) = (485., 147.);
 const PRESET_SAVE: (f32, f32) = (550., 215.);
 const PRESET_NAME: (f32, f32) = (900., 187.);
 
@@ -579,7 +604,7 @@ fn settings_show_once_what_they_need_is_on() {
 
 /// The menu of vkd3d-proton's options in the Graphics tab, its "Custom…", and where its box is.
 const VKD3D_MENU: (f32, f32) = (1080., 514.);
-const VKD3D_CUSTOM: (f32, f32) = (920., 667.);
+const VKD3D_CUSTOM: (f32, f32) = (920., 743.);
 const VKD3D_BOX: (f32, f32) = (900., 514.);
 
 #[test]
@@ -631,11 +656,11 @@ fn the_proton_picker_opens_its_list() {
     assert!(changed > all / 2, "{changed} of {all} pixels changed");
 }
 
-// Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
+// Settings' search box; "sarek" leaves only the "Get a build" card, whose second source is UMU-Proton
 const SETTINGS_FIND: (f32, f32) = (300., 147.);
-const RTSP_SOURCE: (f32, f32) = (525., 718.);
-// under that card: the panel's colour, or the source's releases once it folds out
-const UNDER_SOURCES: (f32, f32) = (800., 758.);
+const UMU_SOURCE: (f32, f32) = (525., 352.);
+// the next source's mark, or the source's releases once it folds out
+const UNDER_UMU: (f32, f32) = (454., 424.);
 
 #[test]
 fn a_source_folds_out_to_its_releases() {
@@ -644,17 +669,17 @@ fn a_source_folds_out_to_its_releases() {
     std::fs::create_dir_all(&cache).unwrap();
     let release = |n: u32| {
         serde_json::json!({
-            "tag_name": format!("proton-rtsp-11.0-{n}"),
+            "tag_name": format!("UMU-Proton-11.0-{n}"),
             "published_at": "2026-12-01T00:00:00Z",
             "assets": [{
-                "name": format!("proton-rtsp-11.0-{n}.tar.gz"),
+                "name": format!("UMU-Proton-11.0-{n}.tar.gz"),
                 "size": 500_000_000u64,
-                "browser_download_url": "https://example.invalid/proton-rtsp.tar.gz",
+                "browser_download_url": "https://example.invalid/umu-proton.tar.gz",
             }],
         })
     };
     std::fs::write(
-        cache.join("proton-rtsp.30.json"),
+        cache.join("umu-proton.30.json"),
         serde_json::json!([release(2), release(1)]).to_string(),
     )
     .unwrap();
@@ -664,26 +689,25 @@ fn a_source_folds_out_to_its_releases() {
             panel: Some(Panel::Settings),
             drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
             keys: &["s", "a", "r", "e", "k"],
-            then_click: open.then_some(RTSP_SOURCE),
+            then_click: open.then_some(UMU_SOURCE),
             ..View::default()
         })
         .ok()?;
         let scale = image.width() / WINDOW_SIZE.0 as u32;
-        let (x, y) = UNDER_SOURCES;
+        let (x, y) = UNDER_UMU;
         Some(hex(&image, x as u32 * scale, y as u32 * scale))
     };
     let Some(folded) = under(false) else {
         eprintln!("skipped: no headless renderer here");
         return;
     };
-    assert_eq!(folded, DARK_FLYOUT);
-    assert_ne!(under(true).unwrap(), DARK_FLYOUT);
+    assert_ne!(under(true).unwrap(), folded);
 }
 
 // searching settings for a build leaves the Compatibility card: the default, an update, then the
-// builds here, Ludrift's first; its Remove, and the next row's title under it
-const FIRST_BUILD_REMOVE: (f32, f32) = (1105., 338.);
-const UNDER_FIRST_BUILD: ((f32, f32), (f32, f32)) = ((500., 370.), (900., 410.));
+// builds here, the newest first; the second's Remove, and the next row's title under it
+const USED_BUILD_REMOVE: (f32, f32) = (1107., 449.);
+const UNDER_USED_BUILD: ((f32, f32), (f32, f32)) = ((500., 485.), (900., 530.));
 
 #[test]
 fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
@@ -725,12 +749,12 @@ fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
             panel: Some(Panel::Settings),
             drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
             keys: &["p", "r", "o", "t", "o", "n", "9"],
-            then_click: remove.then_some(FIRST_BUILD_REMOVE),
+            then_click: remove.then_some(USED_BUILD_REMOVE),
             ..View::default()
         })
         .ok()?;
         let scale = image.width() / WINDOW_SIZE.0 as u32;
-        let ((x0, y0), (x1, y1)) = UNDER_FIRST_BUILD;
+        let ((x0, y0), (x1, y1)) = UNDER_USED_BUILD;
         let mut sum = 0u64;
         for y in (y0 as u32 * scale)..(y1 as u32 * scale) {
             for x in (x0 as u32 * scale)..(x1 as u32 * scale) {
@@ -1091,8 +1115,8 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
     let click = |x, y| Some(((x, y), (x, y)));
     // the button on the second picture, which shows while the pointer is over it
     let larger = |keys| View {
-        hover: Some((580., 430.)),
-        drag: click(618., 502.),
+        hover: Some((580., 500.)),
+        drag: click(618., 572.),
         keys,
         ..pictures
     };
@@ -1102,8 +1126,8 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         pictures,
         // "Style", then "Blurred"
         View {
-            drag: click(432., 326.),
-            then_click: Some((450., 471.)),
+            drag: click(432., 396.),
+            then_click: Some((450., 541.)),
             ..pictures
         },
         larger(&[]),
@@ -1123,7 +1147,7 @@ fn a_games_pictures_are_narrowed_and_seen_larger() {
         unreachable!()
     };
     // (in the third picture's place: a shape, nothing, a picture)
-    let at = |image| hex(image, 1403, 889);
+    let at = |image| hex(image, 1403, 1029);
     assert_ne!(at(loading), at(keyless));
     assert_ne!(at(loading), at(list));
     assert_ne!(at(list), at(blurred));

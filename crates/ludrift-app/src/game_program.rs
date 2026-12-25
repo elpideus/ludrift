@@ -2,20 +2,25 @@
 //! and the likely ones to pick from, or any other file.
 
 use crate::add_game::Program as Likely;
+use crate::add_game::short_paths;
 use crate::controls::{self, Off as _};
 use crate::downloads::{error_note, pick};
 use crate::fade;
 use crate::game_about::{self, About, Part};
-use crate::help;
+use crate::game_files::explained_row;
+use crate::help::{self, Label};
 use crate::i18n::t;
 use crate::libraries::shown;
+use crate::menus;
 use crate::panels::radio;
 use crate::theme;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, Render, SharedString,
-    Window, div, prelude::*, px,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -97,9 +102,18 @@ impl Program {
         cx.notify();
     }
 
-    fn row(&self, n: usize, p: &Likely, on: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// `short`: its path without the folders all of them share.
+    fn row(
+        &self,
+        n: usize,
+        p: &Likely,
+        short: String,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let path = p.path.clone();
-        div()
+        let (this, menu_path) = (cx.entity().downgrade(), p.path.clone());
+        let row = div()
             .id(ElementId::NamedInteger("game-program".into(), n as u64))
             .flex()
             .items_center()
@@ -121,16 +135,14 @@ impl Program {
                     .gap_0p5()
                     .child(div().text_sm().truncate().child(p.name.clone()))
                     .child(
-                        controls::line(
-                            SharedString::from(format!("game-program-path-{n}")),
-                            shown(&p.path.display().to_string()),
-                        )
-                        .path()
-                        .text_xs()
-                        .text_color(theme::text_dim()),
+                        controls::line(SharedString::from(format!("game-program-path-{n}")), short)
+                            .path()
+                            .text_xs()
+                            .text_color(theme::text_dim()),
                     ),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.set(&path, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.set(&path, cx)));
+        menus::context(row, move |menu, _, _| row_menu(menu, &this, &menu_path, on))
             .into_any_element()
     }
 
@@ -138,16 +150,15 @@ impl Program {
     fn choices(&self, now: Option<&Path>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let likely = self.picking.as_ref()?.clone();
         let rows = likely.map(|list| {
+            let paths: Vec<&Path> = list.iter().map(|p| p.path.as_path()).collect();
+            let rows = list.iter().zip(short_paths(&paths)).enumerate();
             help::rows()
-                .children(
-                    list.iter()
-                        .enumerate()
-                        .map(|(n, p)| self.row(n, p, now == Some(p.path.as_path()), cx)),
-                )
+                .children(rows.map(|(n, (p, short))| {
+                    self.row(n, p, short, now == Some(p.path.as_path()), cx)
+                }))
                 .into_any_element()
         });
         let other = controls::button("game-program-other")
-            .ghost()
             .small()
             .label(t("game-program-other"))
             .off(self.busy)
@@ -178,7 +189,14 @@ impl Program {
                 .when(rows.is_some() || self.error.is_none(), |d| {
                     d.child(fade::swap("game-programs", rows, || game_about::bones(2)))
                 })
-                .child(help::plain(div().flex().gap_1().child(other).child(close)))
+                .child(help::plain(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_between()
+                        .child(other)
+                        .child(close),
+                ))
                 .into_any_element(),
         )
     }
@@ -192,22 +210,78 @@ impl Render for Program {
             None => t("game-program-none").to_string(),
         };
         let change = controls::button("game-program-change")
-            .ghost()
             .small()
             .label(t("game-program-change"))
             .loading(self.busy)
             .off(self.busy || self.picking.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.look(cx)));
+        let starts = explained_row(
+            Label::new("game-program-starts", t("game-program-starts"))
+                .help(t("game-program-starts-help")),
+            controls::line("game-program-now", path).path(),
+            change,
+        );
+        let this = cx.entity().downgrade();
+        let program = now.clone();
+        let starts = menus::context(
+            div().id("game-program-starts-row").child(starts),
+            move |menu, _, cx| starts_menu(menu, &this, program.as_deref(), cx),
+        );
         help::group(
             t("game-program-title"),
             help::rows()
-                .child(game_about::row(
-                    t("game-program-starts"),
-                    controls::line("game-program-now", path).path(),
-                    change,
-                ))
+                .child(starts)
                 .children(self.choices(now.as_deref(), cx))
                 .children(error_note(self.error.as_ref())),
         )
     }
+}
+
+/// The menu of what starts it now: its folder, its path, another one.
+fn starts_menu(
+    menu: PopupMenu,
+    this: &WeakEntity<Program>,
+    now: Option<&Path>,
+    cx: &App,
+) -> PopupMenu {
+    let Some(me) = this.upgrade() else {
+        return menu;
+    };
+    let me = me.read(cx);
+    let menu = match now {
+        Some(p) => {
+            let path = p.display().to_string();
+            menu.item(menus::folder_item(path.clone()))
+                .item(menus::copy_item(t("game-program-copy-path"), path))
+                .separator()
+        }
+        None => menu,
+    };
+    let change = this.clone();
+    menu.item(
+        controls::menu_item(Icon::new(Lucide::Pencil), t("game-program-change"), false)
+            .disabled(me.busy || me.picking.is_some())
+            .on_click(move |_, _, cx| {
+                change.update(cx, |p, cx| p.look(cx)).ok();
+            }),
+    )
+}
+
+/// The menu of a likely program: take it, its folder, its path.
+fn row_menu(menu: PopupMenu, this: &WeakEntity<Program>, path: &Path, on: bool) -> PopupMenu {
+    let menu = match on {
+        true => menu,
+        false => {
+            let (take, file) = (this.clone(), path.to_path_buf());
+            menu.item(
+                controls::menu_item(Icon::new(Lucide::Check), t("game-program-use"), false)
+                    .on_click(move |_, _, cx| {
+                        take.update(cx, |p, cx| p.set(&file, cx)).ok();
+                    }),
+            )
+        }
+    };
+    let text = path.display().to_string();
+    menu.item(menus::folder_item(text.clone()))
+        .item(menus::copy_item(t("game-program-copy-path"), text))
 }

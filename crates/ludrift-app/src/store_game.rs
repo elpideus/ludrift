@@ -6,10 +6,12 @@
 use crate::controls::{self, Off as _};
 use crate::data::{self, Library, Part};
 use crate::fade::bone;
+use crate::help;
 use crate::i18n::{t, tf};
 use crate::pages;
 use crate::shapes;
 use crate::shell::Shell;
+use crate::sift;
 use crate::store::StorePage;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -74,7 +76,7 @@ pub fn page(
     let wide = crate::layout::beside_rail(f32::from(window.viewport_size().width));
     let columns = crate::layout::columns(wide);
     let lib = shell.library.downgrade();
-    let stuck = f32::from(shell.store_scroll.offset().y) < -crate::layout::hero_height(wide);
+    let stuck = crate::pages::past_the_picture(&shell.store_scroll, wide);
     let store_weak = store.downgrade();
     let bar = |sticky: bool, cx: &mut Context<Shell>| {
         buy_bar(
@@ -162,7 +164,7 @@ pub fn page(
         shapes::arriving(
             "card-verdict",
             loads(verdict.as_ref().map(Option::is_none)),
-            pages::verdict_card(verdict.as_ref(), game_ref).map(|c| c.into_any_element()),
+            pages::verdict_card(verdict.as_ref(), game_ref),
             shapes::verdict,
         ),
         shapes::arriving(
@@ -237,26 +239,39 @@ pub fn page(
                             crate::store::key(item)
                         )))
                         .size_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
                         .track_scroll(&shell.store_scroll)
-                        .overflow_y_scrollbar()
                         // whether the buy bar sticks changes as it scrolls
                         .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                        .child(pages::hero_of(
-                            hero.as_deref(),
-                            logo.as_deref(),
-                            &item.name,
-                            ground,
-                            wide,
-                            d.as_ref().and_then(|d| d.logo_spot.as_ref()),
-                        ))
-                        .child(main_bar)
                         .child(
                             div()
-                                .px_4()
-                                .pb_4()
-                                .child(crate::layout::arrange(&columns, media, cards, side)),
+                                .flex_none()
+                                .child(crate::hero::draw(
+                                    crate::hero::Hero {
+                                        name: &item.name,
+                                        art: hero.as_deref(),
+                                        logo: logo.as_deref(),
+                                        bare: false,
+                                        place: shell.library.read(cx).logo_place,
+                                        spot: d.as_ref().and_then(|d| d.logo_spot.as_ref()),
+                                        coming: details_come,
+                                    },
+                                    ground,
+                                    wide,
+                                    &shell.library,
+                                    cx,
+                                ))
+                                .child(main_bar)
+                                .child(
+                                    div().px_4().pb_4().child(crate::layout::arrange(
+                                        &columns, media, cards, side,
+                                    )),
+                                ),
                         ),
                 )
+                .vertical_scrollbar(&shell.store_scroll)
                 .children(top_bar.map(|b| {
                     div()
                         .absolute()
@@ -312,6 +327,7 @@ fn buy_bar(
             } else {
                 t("store-game-in-library")
             })
+            .tooltip(t("store-game-show-tip"))
             .on_click(cx.listener(move |this, _, _, cx| this.show_in_library(id, cx)))
             .into_any_element(),
         None if let Some(direct) = item.direct.clone() => controls::button("store-get")
@@ -319,6 +335,7 @@ fn buy_bar(
             .large()
             .icon(Icon::new(Lucide::Download))
             .label(t("store-game-get-direct"))
+            .tooltip(t("store-game-get-direct-tip"))
             .loading(opening)
             .off(opening)
             .on_click(move |_, _, cx| {
@@ -368,7 +385,10 @@ fn buy_bar(
                 ),
             }
         });
-    // or where it comes from
+    // or where it comes from; an (i) says what the lowest counts
+    let what = lowest
+        .as_ref()
+        .map(|_| crate::store::info("lowest-info", t("store-game-lowest-official-tip")));
     let beside = lowest.or_else(|| {
         let maker = item.direct.as_ref()?.maker.as_str();
         Some(tf("store-game-direct", &[("maker", maker.into())]))
@@ -392,9 +412,13 @@ fn buy_bar(
             div()
                 .flex_1()
                 .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1()
                 .text_sm()
-                .text_color(theme::text_dim())
-                .children(beside.map(|l| controls::line("lowest", l))),
+                .text_color(theme::text_soft())
+                .children(beside.map(|words| controls::line("lowest", words)))
+                .children(what),
         )
         .children(error.map(|e| {
             controls::line("steam-error", e)
@@ -405,7 +429,8 @@ fn buy_bar(
         .into_any_element()
 }
 
-use crate::game_cards::{self, card, note, source};
+use crate::game_cards::{self, note, source};
+use crate::pages::card;
 
 /// One price per day for a chart: the cheapest official store and the cheapest key shop, each
 /// holding until its next change.
@@ -492,9 +517,14 @@ fn history_card(
     let (has_official, has_keys) = drawn.as_ref().map_or((false, false), |(_, o, k)| (*o, *k));
     let currency = h.currency.clone();
     let money = move |p: f64| data::money(p, &currency);
-    let stat = |label: &'static str, p: Option<&ludrift_core::PricePoint>, tint: Rgba| {
+    let stat = |id: &'static str,
+                label: &'static str,
+                tip: &'static str,
+                p: Option<&ludrift_core::PricePoint>,
+                tint: Rgba| {
         p.map(|p| {
-            div()
+            let stat = div()
+                .id(id)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -511,11 +541,11 @@ fn history_card(
                         .text_color(tint)
                         .child(money(p.price)),
                 )
-                .child(note(format!(
-                    "{} · {}",
-                    p.shop.clone().unwrap_or_default(),
-                    data::date(p.at)
-                )))
+                .child(note(match p.shop.as_deref().filter(|s| !s.is_empty()) {
+                    Some(shop) => format!("{shop} · {}", data::date(p.at)),
+                    None => data::date(p.at),
+                }));
+            help::hover(stat, tip)
         })
     };
     let official_tint = theme::accent();
@@ -581,40 +611,41 @@ fn history_card(
             .child(div().w(px(10.)).h(px(3.)).rounded_full().bg(tint))
             .child(note(words))
     };
-    let spans = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(data::Span::ALL.map(|s| {
-            let library = library.clone();
-            let (id, words) = match s {
-                data::Span::Month => ("history-month", t("store-game-span-month")),
-                data::Span::HalfYear => ("history-half", t("store-game-span-half")),
-                data::Span::Year => ("history-year", t("store-game-span-year")),
-                data::Span::All => ("history-all", t("store-game-span-all")),
-            };
-            game_cards::toggle(id, words, s == span, move |cx| {
-                library
-                    .update(cx, |l, cx| {
-                        l.buying.history_span = s;
-                        cx.notify();
-                    })
-                    .ok();
-            })
-        }));
+    let spans = div().flex().child(sift::sides(data::Span::ALL.map(|s| {
+        let library = library.clone();
+        let (id, words) = match s {
+            data::Span::Month => ("history-month", t("store-game-span-month")),
+            data::Span::HalfYear => ("history-half", t("store-game-span-half")),
+            data::Span::Year => ("history-year", t("store-game-span-year")),
+            data::Span::All => ("history-all", t("store-game-span-all")),
+        };
+        let pick = move |cx: &mut App| {
+            library
+                .update(cx, |l, cx| {
+                    l.buying.history_span = s;
+                    cx.notify();
+                })
+                .ok();
+        };
+        (id, words, s == span, pick)
+    })));
     Some(
-        card(t("store-game-history"), Lucide::ChartLine)
+        card(t("store-game-history"))
             .child(
                 div()
                     .flex()
                     .gap_3()
                     .children(stat(
+                        "history-lowest-official",
                         t("store-game-lowest-official"),
+                        t("store-game-lowest-official-tip"),
                         h.lowest_official.as_ref(),
                         official_tint,
                     ))
                     .children(stat(
+                        "history-lowest-ever",
                         t("store-game-lowest-ever"),
+                        t("store-game-lowest-ever-tip"),
                         h.lowest_ever.as_ref(),
                         keys_tint,
                     )),
@@ -635,7 +666,13 @@ fn history_card(
                         d.child(legend(official_tint, t("store-game-official")))
                     })
                     .when(has_keys, |d| {
-                        d.child(legend(keys_tint, t("store-game-keys")))
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(legend(keys_tint, t("store-game-keys")))
+                                .child(crate::store::info("history-keys", t("offers-kinds-tip"))),
+                        )
                     })
                     .child(div().flex_1())
                     .when(!h.source.is_empty(), |d| {
@@ -649,6 +686,9 @@ fn history_card(
             .into_any_element(),
     )
 }
+
+/// The Steam Deck's name, the same in every language.
+const DECK: &str = "Steam Deck";
 
 /// Who made it, when, what kind, how it runs here, and the game elsewhere.
 fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut App) -> AnyElement {
@@ -679,7 +719,7 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut 
     .collect();
     rows.push((t("store-game-systems"), Some(systems.join(", "))));
     if let Some(deck) = &item.deck {
-        rows.push(("Steam Deck", Some(deck.clone())));
+        rows.push((DECK, Some(deck.clone())));
     }
     rows.retain(|(_, v)| v.as_ref().is_none_or(|v| !v.is_empty()));
     let id = &item.app_id;
@@ -701,29 +741,33 @@ fn facts_card(item: &StoreItem, d: Option<&GameDetails>, coming: bool, cx: &mut 
     }
     pages::card(t("pages-info"))
         .children(rows.into_iter().map(|(label, value)| {
-            div()
+            let row = div()
+                .id(label)
                 .flex()
+                .items_start()
                 .gap_2()
+                .child(pages::fact_name(label).line_height(relative(1.35)))
                 .child(
                     div()
-                        .w(px(96.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme::text_dim())
-                        .child(label),
-                )
-                .child(
-                    div().flex_1().min_w_0().text_xs().child(match value {
-                        Some(value) => value.into_any_element(),
-                        // as tall as a line of it
-                        None => div()
-                            .h(px(16.))
-                            .flex()
-                            .items_center()
-                            .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
-                            .into_any_element(),
-                    }),
-                )
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .line_height(relative(1.35))
+                        .child(match value {
+                            Some(value) => value.into_any_element(),
+                            // as tall as a line of it
+                            None => div()
+                                .h(px(19.))
+                                .flex()
+                                .items_center()
+                                .child(bone().h(px(11.)).w(relative(0.6)).rounded_sm())
+                                .into_any_element(),
+                        }),
+                );
+            match label == DECK {
+                true => help::hover(row, t("store-game-deck-tip")),
+                false => row,
+            }
         }))
         .children(pages::links_line(links, cx))
         .into_any_element()

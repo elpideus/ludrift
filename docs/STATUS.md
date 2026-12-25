@@ -6,6 +6,23 @@
 
 ## What works today
 
+- **The round of 25 Dec 2026** (your list of that day; in the changelog under Unreleased):
+  - **Reload** (`library.refresh` with `anew`; the button over the library's list, F5, Ctrl+K): asks each store what
+    the account has now. Steam's own files don't tell of a new game, so Ludrift's Steam starts out of sight for about
+    half a minute, is asked, and closes (`ludrift-store-steam/src/owned.rs`); a Steam game that starts comes first.
+    A store that can't be asked is told apart from the others.
+  - **"Latest" and auto-update** (`runtimes.latest`, `runtimes.keep-new`, `runtimes.update-kept`): a source's id in
+    place of a build's name is its newest build, looked up at each start. An automatic update runs while no game does,
+    then removes the source's older builds, but only ones Ludrift fetched, that nothing names (a game, a preset, the
+    default, a prepared prefix) and only when all of that could be read. A build of the system's packages is kept by
+    its folder's name, so a package update doesn't lose it.
+  - **Pictures** (`art.look`, `art.clear`, `art.elsewhere`, `art.logo-place`): where logos sit, what a store lacks
+    looked for on Steam and then SteamGridDB, and a picture cleared for one game.
+  - **Advice** (`ludrift-settings/src/advice.rs`): rules over what the PC has (the screens' rate, variable refresh and
+    HDR from KDE, GNOME, Hyprland or the kernel; the cards) and what's set, each one line with its one-click fix.
+    What isn't known gives no advice.
+  - **Menus, search, filters, sorting** through the window, from shared parts: `menus.rs`, `sift.rs`, `finding.rs`
+    (names compared without accents, initials), `game_menu.rs` (one menu for a game wherever it shows).
 - **Releases and updates** (since 17 Dec 2026; 0.4.1 is of 24 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
@@ -408,7 +425,8 @@
 - Not tried end to end yet: a license accepted at Play (Steam's side was tried on a stand-in),
   "Move them in" with real games (tried with made-up ones), the folder picker of Add library. Epic games that other launchers run (EA's)
   can't be installed.
-- **Clips** (`clips list`): the Clips page shows screenshots and recordings per game, newest first,
+- **Clips** (`clips list`), **switched off in the window** since 25 Dec 2026 (the user's choice: dimmed like Big
+  Picture until it's finished; one line in `RailItem::kind` brings it back, and its key in `keys.rs`): the Clips page shows screenshots and recordings per game, newest first,
   from Ludrift's `Clips/<Game>` folders and the screenshots taken in Ludrift's Steam (F12). A
   screenshot opens big (← →, Esc); a recording opens in the desktop's video player. Recording
   thumbnails are made with ffmpeg when it's installed. Recording itself comes later.
@@ -486,8 +504,8 @@
 - **The window by keyboard alone:** Tab and Shift+Tab go from control to control with a ring on the one
   in focus (Enter or Space presses it); in the games the arrows, Home and End choose one and Enter goes
   to its Play button; Escape closes what's on top (the palette, a dialog, a question, a panel); Ctrl+F
-  searches, Ctrl+1, 2, 3 open the Library, Store and Clips, Ctrl+, Settings, Ctrl+J Downloads, Ctrl+K
-  the palette, F5 reads the library again.
+  searches (the Store's own search when it's shown), Ctrl+1 and 2 open the Library and Store, Ctrl+, Settings,
+  Ctrl+J Downloads, Ctrl+K the palette (commands, pages, games and settings), F5 asks the stores for new games.
 - **English only, for now** (the user's choice, 15 December): every word the window says is in
   Fluent files (`crates/ludrift-app/locales/en/*.ftl`, one file per part of the window), none in the
   code, so other languages can come later as folders beside it. A test checks that every message the
@@ -642,7 +660,7 @@
 
 ## Checks
 
-535 tests pass, clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+994 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. With the graphics card busy, the tests also

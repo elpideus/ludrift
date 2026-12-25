@@ -7,6 +7,7 @@ use ludrift_core::rich::{Block, blocks_from_html, plain_text, web_address};
 use ludrift_core::text::plain_from_html;
 use ludrift_core::{GameDetails, News, Rating, Review, ReviewPage, ReviewQuery, Trailer};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -385,18 +386,28 @@ pub fn protondb(id: &str, cache_dir: &Path) -> Option<String> {
 /// Where a game's logo sits on its wide art, from steamcmd.net's copy of Steam's app info (for
 /// games Ludrift's own Steam hasn't met; only the app id is sent). Kept a month.
 pub fn logo_spot(id: &str, cache_dir: &Path) -> Option<ludrift_core::LogoSpot> {
-    logo_spot_in(&app_info(id, cache_dir)?)
+    logo_spot_in(&app_info(id, cache_dir).ok()??)
 }
 
 /// The game's logo on Steam's servers (English, the larger one when there is one), from a copy of
 /// Steam's app info on the web (steamcmd.net, kept a month).
 pub fn logo(id: &str, cache_dir: &Path) -> Option<String> {
-    logo_in(id, &app_info(id, cache_dir)?)
+    logo_in(id, &app_info(id, cache_dir).ok()??)
 }
+
+/// A game's pictures on Steam's servers by kind (cover, hero, logo, icon), the best of each first,
+/// from the same copy of its app info. A kind it doesn't have isn't there.
+pub fn pictures(id: &str, cache_dir: &Path) -> Result<Pictures, String> {
+    let app = app_info(id, cache_dir)?;
+    Ok(app.map(|a| pictures_in(id, &a)).unwrap_or_default())
+}
+
+/// Addresses by kind of picture.
+pub type Pictures = BTreeMap<&'static str, Vec<String>>;
 
 /// The DLC Steam's app info lists for a game (`extended/listofdlc`), from steamcmd.net's copy.
 pub fn web_dlc_ids(id: &str, cache_dir: &Path) -> Option<Vec<u64>> {
-    let app = app_info(id, cache_dir)?;
+    let app = app_info(id, cache_dir).ok()??;
     let list = &app["extended"]["listofdlc"];
     let text = list
         .as_str()
@@ -409,32 +420,79 @@ pub fn web_dlc_ids(id: &str, cache_dir: &Path) -> Option<Vec<u64>> {
     )
 }
 
-/// A copy of Steam's app info for an app, from steamcmd.net (kept a month).
-fn app_info(id: &str, cache_dir: &Path) -> Option<Value> {
+/// A copy of Steam's app info for an app, from steamcmd.net (kept a month). `None`: it knows no such
+/// app.
+fn app_info(id: &str, cache_dir: &Path) -> Result<Option<Value>, String> {
     let v = cached_json(
         &format!("https://api.steamcmd.net/v1/info/{id}"),
         &cache_dir.join(format!("appinfo-{id}.json")),
         DAY * 30,
-    )
-    .ok()?;
-    Some(v["data"][id].clone()).filter(|a| a.is_object())
+    )?;
+    Ok(Some(v["data"][id].clone()).filter(|a| a.is_object()))
 }
 
-/// The logo in an app's info: `common/library_assets_full/library_logo`, else the plain
-/// `logo.png` of older games.
+/// Where Steam's servers keep a game's library pictures.
+fn assets_of(id: &str) -> String {
+    format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/")
+}
+
+/// The files of a library picture in an app's info: `common/library_assets_full/<asset>`, English
+/// and the larger one first, another language's when there's no English one; else the plain names
+/// older games have (`plain`).
+fn asset(app: &Value, asset: &str, plain: &[&str]) -> Vec<String> {
+    let full = &app["common"]["library_assets_full"][asset];
+    let sizes = [&full["image2x"], &full["image"]];
+    let file = |v: &Value| v.as_str().map(String::from);
+    let mut files: Vec<String> = sizes.iter().filter_map(|s| file(&s["english"])).collect();
+    if files.is_empty() {
+        let any = |s: &&Value| s.as_object().and_then(|o| o.values().find_map(file));
+        files.extend(sizes.iter().filter_map(any));
+    }
+    if files.is_empty() && app["common"]["library_assets"][asset].is_string() {
+        files.extend(plain.iter().map(|p| p.to_string()));
+    }
+    files
+}
+
+/// The logo in an app's info, the plain `logo.png` of older games too.
 fn logo_in(id: &str, app: &Value) -> Option<String> {
-    let base = format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/");
-    let full = &app["common"]["library_assets_full"]["library_logo"];
-    let file = full["image2x"]["english"]
-        .as_str()
-        .or_else(|| full["image"]["english"].as_str())
-        .map(str::to_string)
-        .or_else(|| {
-            app["common"]["library_assets"]["library_logo"]
-                .is_string()
-                .then(|| "logo.png".to_string())
-        })?;
-    Some(format!("{base}{file}"))
+    let file = asset(app, "library_logo", &["logo.png"])
+        .into_iter()
+        .next()?;
+    Some(format!("{}{file}", assets_of(id)))
+}
+
+fn pictures_in(id: &str, app: &Value) -> Pictures {
+    let base = assets_of(id);
+    let kept = |name: &str, plain: &[&str]| -> Vec<String> {
+        let files = asset(app, name, plain);
+        files.iter().map(|f| format!("{base}{f}")).collect()
+    };
+    // the program's own icon has larger sizes in it, and no ground; the other is 32 pixels wide
+    let icons = [("clienticon", "ico"), ("icon", "jpg")]
+        .into_iter()
+        .filter_map(|(field, ext)| {
+            let hash = app["common"][field].as_str().filter(|h| !h.is_empty())?;
+            Some(format!(
+                "https://shared.akamai.steamstatic.com/community_assets/images/apps/{id}/{hash}.{ext}"
+            ))
+        })
+        .collect();
+    Pictures::from([
+        (
+            "cover",
+            kept(
+                "library_capsule",
+                &["library_600x900_2x.jpg", "library_600x900.jpg"],
+            ),
+        ),
+        ("hero", kept("library_hero", &["library_hero.jpg"])),
+        ("logo", kept("library_logo", &["logo.png"])),
+        ("icon", icons),
+    ])
+    .into_iter()
+    .filter(|(_, found)| !found.is_empty())
+    .collect()
 }
 
 /// The logo spot in an app's info: `common/library_assets/logo_position`.
@@ -616,6 +674,35 @@ mod tests {
                 .ends_with("/apps/10/logo.png")
         );
         assert!(super::logo_in("10", &serde_json::json!({ "common": {} })).is_none());
+    }
+
+    #[test]
+    fn an_apps_pictures_are_read_from_its_info() {
+        let app = serde_json::json!({ "common": { "icon": "c19f", "clienticon": "a93a",
+            "library_assets_full": {
+                "library_capsule": {
+                    "image": { "english": "library_600x900.jpg", "schinese": "cn.jpg" },
+                    "image2x": { "english": "library_600x900_2x.jpg" } },
+                // only in another language
+                "library_hero": { "image": { "schinese": "library_hero_schinese.jpg" } } },
+            "library_assets": { "library_logo": "en" } } });
+        let found = super::pictures_in("268910", &app);
+        let names = |kind: &str| -> Vec<&str> {
+            let all = found.get(kind).into_iter().flatten();
+            all.map(|u| u.rsplit('/').next().unwrap()).collect()
+        };
+        assert_eq!(
+            names("cover"),
+            ["library_600x900_2x.jpg", "library_600x900.jpg"]
+        );
+        assert_eq!(names("hero"), ["library_hero_schinese.jpg"]);
+        assert_eq!(names("logo"), ["logo.png"]);
+        assert_eq!(names("icon"), ["a93a.ico", "c19f.jpg"]);
+        assert!(found["icon"][0].contains("/community_assets/images/apps/268910/"));
+        // DiRT Showdown has an icon and nothing else
+        let bare = serde_json::json!({ "common": { "icon": "cc23" } });
+        let found = super::pictures_in("201700", &bare);
+        assert_eq!(found.keys().collect::<Vec<_>>(), [&"icon"]);
     }
 
     #[test]

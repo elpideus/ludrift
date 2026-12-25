@@ -114,9 +114,8 @@ impl Library {
             move |this: &mut Library, r: Result<Vec<Place>, String>, cx| {
                 let places = r.unwrap_or_default();
                 let copy = this
-                    .info
-                    .as_ref()
-                    .filter(|i| moving && i.game.id == id)
+                    .about(id)
+                    .filter(|_| moving)
                     .and_then(|i| i.copies.iter().find(|c| c.installed));
                 let now = copy.and_then(|c| c.install_dir.as_deref());
                 let offered = choices(&places, now);
@@ -257,7 +256,13 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                         } else {
                             theme::text_dim()
                         })
-                        .child(tf("libraries-free", &[("size", data::size(p.free).into())])),
+                        .child(tf(
+                            match full {
+                                true => "libraries-too-little",
+                                false => "libraries-free",
+                            },
+                            &[("size", data::size(p.free).into())],
+                        )),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.library.update(cx, |l, cx| {
@@ -286,7 +291,7 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             voices::line(v, false, turn)
         })
         .collect();
-    let dim = |text: String| div().text_sm().text_color(theme::text_dim()).child(text);
+    let soft = |text: String| div().text_sm().text_color(theme::text_soft()).child(text);
     let answer = |go: bool| {
         cx.listener(move |this: &mut Shell, _, _, cx| {
             this.library.update(cx, |l, cx| l.chosen(go, cx));
@@ -315,11 +320,11 @@ pub fn question(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     .shadow_lg()
                     .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
                     .when(which, |d| {
-                        d.child(dim(text))
+                        d.child(soft(text))
                             .child(div().flex().flex_col().gap_2().children(rows))
                     })
                     .when(!voices.is_empty(), |d| {
-                        d.child(dim(t("libraries-voices").into()))
+                        d.child(soft(t("libraries-voices").into()))
                             .child(div().flex().flex_col().gap_2().px_3().children(voices))
                     })
                     .child(

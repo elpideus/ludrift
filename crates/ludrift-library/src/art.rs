@@ -7,6 +7,8 @@ use std::time::Duration;
 
 /// The biggest picture Ludrift fetches.
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// How long an address that gave nothing isn't asked again.
+const GONE_FOR: Duration = Duration::from_secs(14 * 24 * 3600);
 /// The most memory an animated picture may take: the window keeps all its frames ready to draw.
 const MAX_FRAMES_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -36,6 +38,24 @@ pub fn cached(url: &str) -> Option<PathBuf> {
     f.is_file().then_some(f)
 }
 
+/// The mark that an address gives nothing any more (404), beside where its picture would be.
+fn mark(dir: &Path, url: &str) -> PathBuf {
+    file_for(dir, url).with_extension("gone")
+}
+
+fn marked(dir: &Path, url: &str) -> bool {
+    std::fs::metadata(mark(dir, url))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < GONE_FOR)
+}
+
+/// Whether a picture's address was found to give nothing: it counts as no picture.
+pub fn gone(picture: &str) -> bool {
+    picture.starts_with("https://") && marked(&cache_dir(), picture)
+}
+
 /// Art as front ends get it: a web address becomes its local copy once that exists.
 pub fn local(art: Option<String>) -> Option<String> {
     match art {
@@ -48,23 +68,38 @@ pub fn local(art: Option<String>) -> Option<String> {
 
 /// Fetches a picture into the cache (once) and gives its local path. Only https.
 pub fn fetch(url: &str) -> Result<PathBuf, String> {
+    get(url)?.ok_or_else(|| format!("{url} gives no picture."))
+}
+
+/// The same, telling an address that gives nothing (`None`) from a site that doesn't answer.
+pub fn get(url: &str) -> Result<Option<PathBuf>, String> {
     if !url.starts_with("https://") {
         return Err(format!("not an https address: {url}"));
     }
     let dir = cache_dir();
     let file = file_for(&dir, url);
     if file.is_file() {
-        return Ok(file);
+        return Ok(Some(file));
+    }
+    if marked(&dir, url) {
+        return Ok(None);
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .new_agent();
-    let mut resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("can't fetch {url}: {e}"))?;
+    let nothing = || {
+        // (kept with the pictures: a cache that's emptied asks again)
+        std::fs::write(mark(&dir, url), "").map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(None)
+    };
+    let mut resp = match agent.get(url).call() {
+        Ok(r) => r,
+        // (Epic's servers say 403 for a picture that isn't there)
+        Err(ureq::Error::StatusCode(403 | 404 | 410)) => return nothing(),
+        Err(e) => return Err(format!("can't fetch {url}: {e}")),
+    };
     let mut bytes = Vec::new();
     resp.body_mut()
         .as_reader()
@@ -78,12 +113,12 @@ pub fn fetch(url: &str) -> Result<PathBuf, String> {
         ));
     }
     if bytes.is_empty() {
-        return Err(format!("{url}: empty"));
+        return nothing();
     }
     let tmp = file.with_extension("part");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(file)
+    Ok(Some(file))
 }
 
 /// The frames of an animated WebP and the size of each; `None`: it isn't one.
@@ -127,6 +162,13 @@ pub fn check_weight(file: &Path) -> Result<(), String> {
     ))
 }
 
+/// Whether a file is a picture that can be read.
+pub fn is_picture(file: &Path) -> bool {
+    image::ImageReader::open(file)
+        .and_then(|r| r.with_guessed_format())
+        .is_ok_and(|r| r.into_dimensions().is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +188,24 @@ mod tests {
         );
         assert!(fetch("http://example.com/x.jpg").is_err(), "only https");
     }
+
+    #[test]
+    fn an_address_that_gave_nothing_counts_as_none_for_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "https://example.com/cover.jpg";
+        assert!(!marked(dir.path(), url));
+        let file = mark(dir.path(), url);
+        assert_ne!(file, file_for(dir.path(), url));
+        std::fs::write(&file, "").unwrap();
+        assert!(marked(dir.path(), url));
+        assert!(!marked(dir.path(), "https://example.com/other.jpg"));
+        // asked again after some time
+        let old = std::time::SystemTime::now() - GONE_FOR - Duration::from_secs(60);
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(old).unwrap();
+        assert!(!marked(dir.path(), url));
+    }
+
     /// An animated WebP's outline: its canvas, and frames with nothing in them.
     fn webp(width: u32, height: u32, frames: usize) -> Vec<u8> {
         let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0".to_vec();

@@ -364,6 +364,40 @@ pub fn browse(get: &Get<'_>, game: &str, ask: &Ask) -> Result<Page> {
     })
 }
 
+/// SteamGridDB's pictures of a kind, the best to show unasked first: in English or with no language
+/// said, of the style and size that kind is best in, then by their score. Those less right come last
+/// rather than not at all: they're all there is of some games.
+pub fn best(kind: &str, mut pictures: Vec<Picture>) -> Vec<String> {
+    let styles: &[&str] = match kind {
+        // with the game's name on them
+        "cover" => &["alternate", "white_logo", "material", "blurred", "no_logo"],
+        "hero" => &["alternate", "material", "blurred"],
+        // (black words don't read on most backgrounds)
+        "logo" => &["official", "white", "custom", "black"],
+        _ => &["official", "custom"],
+    };
+    let place = |p: &Picture| {
+        let style = p.style.as_deref().unwrap_or("");
+        styles
+            .iter()
+            .position(|s| *s == style)
+            .unwrap_or(styles.len())
+    };
+    let small = |p: &Picture| match kind {
+        "cover" => (p.width, p.height) != (600, 900),
+        "hero" => p.width < 1920,
+        "icon" => p.width < 64,
+        _ => false,
+    };
+    pictures.retain(|p| !p.animated);
+    // (a stable sort: SteamGridDB's own order counts last)
+    pictures.sort_by_key(|p| {
+        let foreign = p.language.as_deref().is_some_and(|l| l != "en");
+        (foreign, place(p), small(p), std::cmp::Reverse(p.score))
+    });
+    pictures.into_iter().map(|p| p.url).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +474,42 @@ mod tests {
         assert!(!first.animated);
         assert!(got[1].animated && got[1].author.is_none());
         assert_eq!((got[2].width, got[2].height), (256, 256));
+    }
+
+    #[test]
+    fn the_best_of_a_kind_comes_first() {
+        let of =
+            |url: &str, style: &str, language: Option<&str>, size: (u32, u32), score| Picture {
+                url: url.into(),
+                style: Some(style.into()),
+                language: language.map(Into::into),
+                width: size.0,
+                height: size.1,
+                score,
+                ..Picture::default()
+            };
+        let en = Some("en");
+        let logos = vec![
+            of("white", "white", en, (900, 300), 90),
+            of("russian", "official", Some("ru"), (900, 300), 99),
+            of("black", "black", en, (900, 300), 95),
+            of("official", "official", None, (900, 300), 1),
+            of("better", "official", en, (900, 300), 5),
+        ];
+        assert_eq!(
+            best("logo", logos),
+            ["better", "official", "white", "black", "russian"]
+        );
+        let covers = vec![
+            of("bare", "no_logo", en, (600, 900), 50),
+            of("small", "alternate", en, (342, 482), 40),
+            of("right", "alternate", en, (600, 900), 3),
+            Picture {
+                animated: true,
+                ..of("moving", "alternate", en, (600, 900), 99)
+            },
+        ];
+        assert_eq!(best("cover", covers), ["right", "small", "bare"]);
     }
 
     #[test]

@@ -13,6 +13,7 @@
 pub mod art;
 pub mod care;
 pub mod db;
+pub mod elsewhere;
 pub mod favicon;
 pub mod folders;
 pub mod gaming;
@@ -34,6 +35,7 @@ mod versions;
 pub mod ways;
 mod window;
 
+use ludrift_core::prefs::{LogoPlace, Prefs};
 use ludrift_core::{
     ActionError, Context, Event, GameDetails, Known, Module, ModuleInfo, NoInput, Registrar,
     Safety, SitePage, Subject, action,
@@ -127,6 +129,32 @@ struct ChooseInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct LookInput {
+    /// The games to look at now: `#12`, a name, or a store id each. Left out: every game that lacks a
+    /// picture, which takes a while.
+    #[serde(default)]
+    games: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ElsewhereInput {
+    /// true: what a game's stores don't have is looked for elsewhere; false: only theirs show.
+    on: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LogoPlaceInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`). Left
+    /// out: every game that has no place of its own.
+    game: Option<String>,
+    /// maker (where its maker put it), bottom-left or center. For a game, left out: as for the others.
+    place: Option<LogoPlace>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct GriddbKey {
     /// Your SteamGridDB API key (steamgriddb.com → Preferences → API). Empty: forget it.
     key: String,
@@ -162,6 +190,25 @@ struct RestoreInput {
 struct ArtInput {
     /// The picture's https address, as a game's art lists it.
     url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrefixInput {
+    /// The game: `#12` (its id), its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// Its size too: a large one takes a while.
+    #[serde(default = "yes")]
+    measure: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveArtInput {
+    /// The picture's https address, as a game's art or details list it.
+    url: String,
+    /// The file to put it in (a full path). One that's there is replaced.
+    file: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -286,6 +333,19 @@ struct ReviewsInput {
 struct RefreshInput {
     /// Only this store (`steam`, `epic`, `gog`, `twintail` for games straight from their makers).
     store: Option<String>,
+    /// Asks the accounts anew too, for a game bought a moment ago: Ludrift's Steam starts out of
+    /// sight for it, which takes about half a minute.
+    #[serde(default)]
+    anew: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BuildsInput {
+    /// Also the builds the user's own ways to start games point to, and an error when something can't
+    /// be read: to know that nothing needs a build.
+    #[serde(default)]
+    whole: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -348,6 +408,22 @@ struct WayInput {
     way: String,
     /// The store copy, for a game owned on several stores.
     store: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeWayInput {
+    /// The game: `#12`, its name, words matching only its name, or a store id (`steam:46500`).
+    game: String,
+    /// One of your own ways, by name or id, as `ways list` shows it.
+    way: String,
+    /// What it is to be called.
+    name: String,
+    /// The program, as `ways add` takes it.
+    program: Option<String>,
+    /// Arguments for it.
+    #[serde(default)]
+    args: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -690,6 +766,53 @@ fn details_elsewhere(
     }
 }
 
+/// Who is asked for the pictures a game's stores don't have.
+struct Elsewhere<'a, 'b>(&'a Context<'b>);
+
+impl elsewhere::Sources for Elsewhere<'_, '_> {
+    fn rules(&self) -> griddb::Rules {
+        griddb::Rules::now()
+    }
+
+    fn on_steam(&self, name: &str) -> Result<Option<String>, String> {
+        if self.0.engine().action("lookup.find").is_none() {
+            return Ok(None);
+        }
+        let known = find_known(self.0, name).map_err(|e| e.to_string())?;
+        Ok(known.and_then(|k| k.on_steam))
+    }
+
+    fn steam(&self, id: &str) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+        let Ok(app) = id.parse::<u64>() else {
+            return Ok(Default::default());
+        };
+        if self.0.engine().action("steam.pictures").is_none() {
+            return Ok(Default::default());
+        }
+        let found = self
+            .0
+            .call("steam.pictures", serde_json::json!({ "app_id": app }))
+            .map_err(|e| e.to_string())?;
+        serde_json::from_value(found).map_err(|e| format!("steam.pictures: {e}"))
+    }
+
+    fn has_key(&self) -> bool {
+        griddb::key().is_some()
+    }
+
+    fn griddb(&self, name: &str, steam: Option<&str>, kind: &str) -> Result<Vec<String>, String> {
+        griddb::best_for(name, steam, kind)
+    }
+
+    fn fetch(&self, url: &str) -> Result<Option<String>, String> {
+        let file = art::get(url)?;
+        // (a page that says "not found" is no picture either)
+        Ok(file
+            .filter(|f| art::check_weight(f).is_ok() && art::is_picture(f))
+            .map(|f| f.display().to_string()))
+    }
+}
+
 /// Where players' reviews and news of a game are: its copies, and the Steam game it was found to be.
 fn told_by(info: &Subject, store: Option<&str>) -> Vec<(String, String)> {
     info.copies
@@ -739,6 +862,10 @@ impl Module for LibraryModule {
                 };
                 let _checking = Checking::start(cx);
                 let conn = open()?;
+                if i.anew {
+                    // each store's games show as they come
+                    return queries::reload(&conn, &stores, &|_| changed(cx, None)).map_err(failed);
+                }
                 let report = queries::refresh(&conn, &stores).map_err(failed)?;
                 changed(cx, None);
                 Ok(report)
@@ -784,7 +911,15 @@ impl Module for LibraryModule {
             "prefix.info",
             "Shows a game's Wine prefix: where it is, whose it is (Ludrift's or Steam's) and its size.",
             Safety::Reads,
-            |_, g: GameRef| with_game(&g.game, |conn, id| Ok(prefix::locate(&queries::info(conn, id)?))),
+            |_, i: PrefixInput| {
+                with_game(&i.game, |conn, id| {
+                    let info = queries::info(conn, id)?;
+                    Ok(match i.measure {
+                        true => prefix::measured(&info),
+                        false => prefix::locate(&info),
+                    })
+                })
+            },
         ));
         r.action(action(
             "prefix.run",
@@ -849,6 +984,16 @@ impl Module for LibraryModule {
             },
         ));
         r.action(action(
+            "prefix.delete-backup",
+            "Deletes one of a game's prefix backups. It can't be brought back.",
+            Safety::NeverForAi,
+            |_, i: RestoreInput| {
+                let info = with_game(&i.game, queries::info)?;
+                prefix::delete_backup(&info, std::path::Path::new(&i.backup)).map_err(failed)?;
+                Ok(serde_json::json!({ "deleted": i.backup }))
+            },
+        ));
+        r.action(action(
             "prefix.reset",
             "Makes a game's Wine prefix new, as a fresh install would have it, keeping its saves (the user folder in it). What's there now is backed up first. Ludrift's prefixes only.",
             Safety::Changes,
@@ -877,12 +1022,24 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.fetch",
-            "Fetches a game picture from the web into Ludrift's cache (once) and gives its local path.",
+            "Fetches a game picture from the web into Ludrift's cache (once) and gives its local path (null: the address gives no picture any more).",
             Safety::Reads,
             |_, input: ArtInput| {
-                art::fetch(&input.url)
-                    .map(|p| serde_json::json!({ "path": p.display().to_string() }))
+                art::get(&input.url)
+                    .map(|p| serde_json::json!({ "path": p.map(|p| p.display().to_string()) }))
                     .map_err(failed)
+            },
+        ));
+        r.action(action(
+            "art.save",
+            "Saves a game picture from the web in a file of yours.",
+            // it can replace any file of the user's: only where they picked it themselves
+            Safety::NeverForAi,
+            |_, input: SaveArtInput| {
+                let kept = art::fetch(&input.url).map_err(failed)?;
+                std::fs::copy(kept, &input.file)
+                    .map_err(|e| failed(format!("{}: {e}", input.file)))?;
+                Ok(serde_json::json!({ "file": input.file }))
             },
         ));
         r.action(action(
@@ -913,13 +1070,9 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.shown",
-            "Shows where each of a game's pictures (cover, hero, logo, icon) comes from now: picked by hand, SteamGridDB or a store.",
+            "Shows where each of a game's pictures (cover, hero, logo, icon) comes from now: picked by hand, none by hand, a store, or SteamGridDB or Steam in its place.",
             Safety::Reads,
-            |_, g: GameRef| {
-                with_game(&g.game, |conn, id| {
-                    griddb::shown(conn, id, &queries::info(conn, id)?.summary.art)
-                })
-            },
+            |_, g: GameRef| with_game(&g.game, queries::shown),
         ));
         r.action(action(
             "art.choose",
@@ -932,6 +1085,71 @@ impl Module for LibraryModule {
                 })?;
                 changed(cx, Some(id));
                 Ok(serde_json::json!({ "game": id, "kind": i.kind, "picture": i.picture }))
+            },
+        ));
+        r.action(action(
+            "art.clear",
+            "Shows no picture of a kind for a game, whatever the stores or an update bring, until `art.unchoose` or another pick.",
+            Safety::Changes,
+            |cx, i: PictureKind| {
+                let id = with_game(&i.game, |conn, id| {
+                    griddb::clear(conn, id, &i.kind)?;
+                    Ok(id)
+                })?;
+                changed(cx, Some(id));
+                Ok(serde_json::json!({ "game": id, "kind": i.kind }))
+            },
+        ));
+        r.action(action(
+            "art.look",
+            "Looks for the pictures games' stores don't have on Steam (the same game there) and SteamGridDB (with your key), and keeps what it finds for as long as the stores have none. One search goes on at a time, and none while a game runs.",
+            Safety::Reads,
+            |cx, i: LookInput| {
+                if std::env::var_os("LUDRIFT_OFFLINE").is_some() {
+                    return Ok(elsewhere::Searched::default());
+                }
+                // (one that has left the library meanwhile lacks nothing)
+                let named = |g: &String| with_game(g, |_, id| Ok(id)).ok();
+                let games: Vec<i64> = i.games.iter().filter_map(named).collect();
+                let games = (!i.games.is_empty()).then_some(&games[..]);
+                let told = |f: &elsewhere::Found| {
+                    cx.emit(Event::new("art.found", serde_json::json!(f)));
+                };
+                let done = elsewhere::look(games, &db::path(), &Elsewhere(cx), &told)
+                    .map_err(failed)?;
+                if done.found > 0 {
+                    // for who doesn't follow each one: the menu entries' icons
+                    changed(cx, None);
+                }
+                Ok(done)
+            },
+        ));
+        r.action(action(
+            "art.elsewhere",
+            "Turns on or off looking elsewhere (Steam, SteamGridDB) for the pictures games' stores don't have. Off, the ones found are hidden, not forgotten.",
+            Safety::Changes,
+            |cx, i: ElsewhereInput| {
+                let mut prefs = Prefs::load();
+                prefs.art_only_from_stores = !i.on;
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "elsewhere": i.on }))
+            },
+        ));
+        r.action(action(
+            "art.logo-place",
+            "Sets where a game's logo sits on its page: where its maker put it, at the bottom left or in the middle; for one game, or for all that have no place of their own.",
+            Safety::Changes,
+            |cx, i: LogoPlaceInput| {
+                if let Some(game) = &i.game {
+                    let set = set_field(cx, game, || Field::LogoPlace(i.place))?;
+                    return Ok(serde_json::json!({ "game": set.id, "place": i.place }));
+                }
+                let mut prefs = Prefs::load();
+                prefs.logo_place = i.place.unwrap_or_default();
+                prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
+                changed(cx, None);
+                Ok(serde_json::json!({ "place": prefs.logo_place }))
             },
         ));
         r.action(action(
@@ -949,12 +1167,18 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "art.settings",
-            "Shows where game pictures come from: whether a SteamGridDB key is set, and the kinds it comes first for.",
+            "Shows where game pictures come from (whether a SteamGridDB key is set, the kinds it comes first for, whether missing ones are looked for elsewhere and how many games are still to look at) and where logos sit.",
             Safety::Reads,
             |_, _: NoInput| {
+                let prefs = Prefs::load();
+                let (left, trouble) = elsewhere::state();
                 Ok(serde_json::json!({
                     "steamgriddb_key": griddb::key().is_some(),
-                    "steamgriddb_first": griddb::first_from_griddb(),
+                    "steamgriddb_first": prefs.art_from_steamgriddb,
+                    "elsewhere": !prefs.art_only_from_stores,
+                    "logo_place": prefs.logo_place,
+                    "left": left,
+                    "trouble": trouble,
                 }))
             },
         ));
@@ -981,7 +1205,7 @@ impl Module for LibraryModule {
                         )));
                     }
                 }
-                let mut prefs = ludrift_core::prefs::Prefs::load();
+                let mut prefs = Prefs::load();
                 prefs.art_from_steamgriddb = i.steamgriddb_first;
                 prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
                 changed(cx, None);
@@ -1209,6 +1433,19 @@ impl Module for LibraryModule {
             |cx, i: NewWayInput| {
                 with_ways(cx, &i.game, None, |conn, id, copy| {
                     ways::add(conn, id, copy, &i.name, i.program.as_deref(), &i.args)?;
+                    Ok(true)
+                })
+            },
+        ));
+        r.action(action(
+            "ways.change",
+            "Changes one of your own ways to start a game: its name, program and arguments.",
+            Safety::Changes,
+            |cx, i: ChangeWayInput| {
+                with_ways(cx, &i.game, None, |conn, id, copy| {
+                    let way = ways::pick(cx, conn, id, copy, Some(&i.way))?;
+                    let program = i.program.as_deref();
+                    ways::change(conn, id, copy, &way, &i.name, program, &i.args)?;
                     Ok(true)
                 })
             },
@@ -1497,9 +1734,12 @@ impl Module for LibraryModule {
             "game.builds",
             "Lists the Proton builds installed games start with because their store asks for them (their settings pick none), each with its games.",
             Safety::Reads,
-            |cx, _: NoInput| {
+            |cx, i: BuildsInput| {
                 let conn = open()?;
-                launch::stores_builds(cx, &conn).map_err(failed)
+                match i.whole {
+                    true => launch::builds_needed(cx, &conn).map_err(failed),
+                    false => launch::stores_builds(cx, &conn).map_err(failed),
+                }
             },
         ));
         r.action(action(

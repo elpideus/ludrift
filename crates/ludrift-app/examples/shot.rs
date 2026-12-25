@@ -1,12 +1,13 @@
 //! Renders Ludrift's window to a PNG, with no screen and no compositor (gpui's headless renderer).
 //! Used to check the look while someone else is using the PC, and for screenshots in docs.
 //!
-//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside]
+//!     cargo run -p ludrift-app --example shot -- OUT.png [library|store|clips] [stats|downloads|settings|game|alerts|none] [empty] [palette] [ai] [light] [list|grid] [setup] [downloading] [links] [ways] [adding] [installers] [failed|crashed] [minimised|stuck|gone] [updates] [pretend] [early] [choosing [voices]|moving|linked|uninstalling [shared] [own]] [checking] [speeds [paused]] [beside] [preparing] [alerts] [moves]
 //!
 //! SHOT_WAIT=seconds lets the network answer longer before the picture.
 //! SHOT_DRAG=x1,y1,x2,y2 drags the mouse before the picture (logical pixels).
 //! SHOT_THEN_CLICK=x,y clicks again once the first click has had its answer; SHOT_LAST_CLICK=x,y once
 //! more after that (with SHOT_POPPED: in that panel's own window).
+//! SHOT_RIGHT=x,y clicks the right button there (after SHOT_DRAG and SHOT_KEYS): the menu shows.
 //! SHOT_SIZE=WxH draws a window of that size (logical pixels).
 //! SHOT_GAME="a game" opens that game of the library.
 //! SHOT_COMPARE="a game" opens the Store page on that game's prices (uses the network).
@@ -20,9 +21,10 @@
 //! versions[:steam|gog|epic|password|working|none|loading] the Versions tab of a game's settings by
 //! itself: of a pretend game of that store, or (alone) of the one SHOT_GAME names.
 //! SHOT_POPPED=settings|downloads|alerts|game draws that panel in a window of its own (game: with
-//! SHOT_TAB).
+//! SHOT_TAB); toast: a notification as it comes over the screen.
 //! SHOT_LOADING=1 leaves everything about the pretend game on its way (the shapes that stand for it).
-//! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo.
+//! SHOT_HERO=hero.jpg,logo.png gives the pretend games a background picture and a logo;
+//! SHOT_LOGO=maker|bottom-left|center|none says where it sits (none: it's cleared).
 //!
 //! Settings, a game's settings, Downloads, Alerts and Stats open where `window.toml` in
 //! `LUDRIFT_CONFIG_DIR` says (`[windows.downloads]`: width, height, x, y, maximized).
@@ -56,6 +58,7 @@ fn main() {
         Some("downloads") => Some(Panel::Downloads),
         Some("settings") => Some(Panel::Settings),
         Some("game") => Some(Panel::Game),
+        Some("alerts") => Some(Panel::Notifications),
         _ => None,
     };
     let has = |word: &str| args.iter().any(|a| a == word);
@@ -84,6 +87,7 @@ fn main() {
         adding: has("adding"),
         installers: has("installers").then_some(("Alone in the Dark 3", "1207660973")),
         failed: has("failed"),
+        crashed: has("crashed"),
         running: [
             ("minimised", Look::Minimised),
             ("stuck", Look::Stuck),
@@ -103,9 +107,13 @@ fn main() {
             _ => None,
         },
         checking: has("checking"),
+        reloaded: std::env::var("SHOT_RELOADED")
+            .ok()
+            .map(|r| &*Box::leak(r.into_boxed_str())),
         speeds: has("speeds"),
         paused: has("paused"),
         beside: has("beside"),
+        preparing: has("preparing"),
         kept: true,
         saves: false,
         store_id: None,
@@ -127,6 +135,9 @@ fn main() {
         popped: std::env::var("SHOT_POPPED")
             .ok()
             .map(|p| &*Box::leak(p.into_boxed_str())),
+        logo: std::env::var("SHOT_LOGO")
+            .ok()
+            .map(|l| &*Box::leak(l.into_boxed_str())),
         hero: std::env::var("SHOT_HERO").ok().map(|h| {
             let mut parts = h
                 .splitn(2, ',')
@@ -136,7 +147,7 @@ fn main() {
         dialog: std::env::var("SHOT_DIALOG")
             .ok()
             .map(|d| &*Box::leak(d.into_boxed_str())),
-        select: None,
+        select: has("preparing").then_some(3),
         keys: std::env::var("SHOT_KEYS").map_or(&[][..], |k| {
             let words: Vec<&'static str> = k
                 .split_whitespace()
@@ -172,9 +183,17 @@ fn main() {
             let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (n.len() == 2).then(|| (n[0], n[1]))
         }),
+        right: std::env::var("SHOT_RIGHT").ok().and_then(|d| {
+            let n: Vec<f32> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (n.len() == 2).then(|| (n[0], n[1]))
+        }),
+        by_store: has("by-store"),
+        comes: has("comes"),
         media: has("media"),
         leftover: has("leftover"),
         cancelling: has("cancelling"),
+        alerts: has("alerts"),
+        moves: has("moves"),
     })
     .expect("the window renders");
     image.save(&out).expect("the PNG is written");

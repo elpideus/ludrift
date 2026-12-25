@@ -5,7 +5,6 @@ use crate::fade::{bone, lines, swap};
 use crate::game_cards;
 use crate::i18n::t;
 use crate::pages;
-use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::{AnyElement, ElementId, IntoElement, div, prelude::*, px, relative};
 
 /// A card that loads: its shape while `loading`, then the card fading in over it. `None`: there is
@@ -156,7 +155,7 @@ pub fn videos(width: f32) -> AnyElement {
     let room = width - 32. - 14.;
     let per_row = ((room + 12.) / (240. + 12.)).floor().max(1.);
     let tile = ((room - 12. * (per_row - 1.)) / per_row).floor();
-    game_cards::card(t("store-game-videos"), Lucide::MonitorPlay)
+    pages::card(t("store-game-videos"))
         .child(
             div()
                 .flex()
@@ -247,7 +246,7 @@ pub fn score_rows() -> AnyElement {
 }
 
 pub fn players() -> AnyElement {
-    game_cards::card(t("store-game-players"), Lucide::UsersRound)
+    pages::card(t("store-game-players"))
         .child(bone().w(px(120.)).h(px(24.)))
         .child(lines(&[0.6]))
         .child(bone().w_full().h(px(120.)))
@@ -284,7 +283,7 @@ pub fn offers() -> AnyElement {
 }
 
 pub fn dlc() -> AnyElement {
-    game_cards::card(t("game-cards-dlc"), Lucide::Puzzle)
+    pages::card(t("game-cards-dlc"))
         .children((0..3).map(|_| row(72., 34.)))
         .into_any_element()
 }
@@ -306,7 +305,7 @@ pub fn verdict() -> AnyElement {
 
 /// The price over time (the Store).
 pub fn history() -> AnyElement {
-    game_cards::card(t("store-game-history"), Lucide::ChartLine)
+    pages::card(t("store-game-history"))
         .child(bone().w_full().h(px(160.)))
         .into_any_element()
 }

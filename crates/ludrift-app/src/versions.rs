@@ -1,21 +1,25 @@
 //! A game's versions, in its settings: which build it's on, the others there are (its branches, older
 //! builds, any by its number), and what is held: the version it stays on, and its files
 //! (`versions.list`, `versions.updates`, `versions.plan`, `versions.switch`, `versions.hold`,
-//! `versions.delete`).
+//! `versions.delete`). Long lists can be searched, builds also by branch; a row's right-click menu
+//! does what its buttons do.
 
 use crate::controls::{self, Off as _};
 use crate::data::{self, date, size};
 use crate::fade;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
+use crate::menus;
+use crate::sift;
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ParentElement, Render,
+    SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use ludrift_core::versions::{Branch, Build, Depot, Listed, Plan, Update, pasted};
@@ -28,6 +32,8 @@ use std::time::Duration;
 
 /// How many of a long list show at first.
 const FIRST: usize = 6;
+/// From how many branches, builds and updates on the list can be searched.
+const SEARCHED: usize = 8;
 /// The widest the settings get, as in the other tabs.
 const WIDEST: f32 = 900.;
 
@@ -84,6 +90,87 @@ impl List {
     }
 }
 
+/// A change a row offers: what its button and its menu ask for.
+#[derive(Clone)]
+struct Change {
+    /// The row: what it comes to shows under it.
+    row: String,
+    /// As `versions.plan` and `versions.switch` take it.
+    what: Value,
+    title: String,
+    /// It needs a password first.
+    secret: bool,
+}
+
+/// What the search and the branch filter leave of the lists.
+struct Found {
+    query: String,
+    /// Builds of this branch only (empty: the public one).
+    branch: Option<String>,
+}
+
+impl Found {
+    fn filtering(&self) -> bool {
+        !self.query.is_empty() || self.branch.is_some()
+    }
+
+    fn says(&self, words: &str) -> bool {
+        help::matches(&self.query, words)
+    }
+
+    fn branch_shows(&self, b: &Branch) -> bool {
+        let day = if b.date > 0 {
+            date(b.date as i64)
+        } else {
+            String::new()
+        };
+        self.says(&format!("{} {} {} {day}", branch_name(b), b.about, b.build))
+    }
+
+    fn build_shows(&self, b: &Build) -> bool {
+        self.branch.as_ref().is_none_or(|x| *x == b.branch)
+            && self.says(&format!("{} {} {}", called(b), about(b, false), b.id))
+    }
+
+    fn update_shows(&self, u: &Update) -> bool {
+        let day = if u.date > 0 {
+            date(u.date as i64)
+        } else {
+            String::new()
+        };
+        self.says(&format!("{} {day}", u.id))
+    }
+
+    /// Whether anything shows: with a branch picked, its builds are all there is.
+    fn leaves(&self, l: &List, updates: &[Update]) -> bool {
+        let builds = l.builds().iter().any(|(b, _)| self.build_shows(b));
+        if self.branch.is_some() {
+            return builds;
+        }
+        let branches = l.of.can.branches && l.of.branches.iter().any(|b| self.branch_shows(b));
+        builds || branches || updates.iter().any(|u| self.update_shows(u))
+    }
+
+    /// What's said when it leaves nothing.
+    fn nothing(&self) -> String {
+        let query = self.query.as_str().into();
+        match self.branch.as_deref().map(shown_branch) {
+            None => tf("versions-search-none", &[("query", query)]),
+            Some(b) if self.query.is_empty() => tf("versions-branch-none", &[("branch", b.into())]),
+            Some(b) => tf(
+                "versions-branch-search-none",
+                &[("branch", b.into()), ("query", query)],
+            ),
+        }
+    }
+}
+
+/// The branches the builds are of, the public one first.
+fn branches_of(builds: &[(Build, Option<Kept>)]) -> Vec<String> {
+    let all: BTreeSet<&String> = builds.iter().map(|(b, _)| &b.branch).collect();
+    all.into_iter().cloned().collect()
+}
+
 /// A change that was asked for, and what it comes to.
 struct Ask {
     /// The row it was asked on: what it comes to shows under it.
@@ -123,6 +210,9 @@ pub struct Versions {
     /// The one that has GOG list the branches it opens, and what was given there last.
     opener: Option<Entity<InputState>>,
     opened: Option<String>,
+    /// The box that searches the lists, and the branch whose builds show.
+    search: Option<Entity<InputState>>,
+    branch_only: Option<String>,
     _typed: Vec<Subscription>,
 }
 
@@ -160,9 +250,15 @@ fn about(b: &Build, since: bool) -> String {
 }
 
 fn branch_name(b: &Branch) -> String {
-    match b.name.as_str() {
-        "" => t("versions-branch-public").into(),
-        n => n.to_string(),
+    shown_branch(&b.name)
+}
+
+/// A build's row, whatever the search leaves around it: the question asked on it goes by this.
+fn row_of(b: &Build, kept: Option<&Kept>) -> String {
+    match (kept, b.id.as_str()) {
+        (Some(k), _) => format!("kept-{}", k.name),
+        (None, "") => format!("build-{}-{:?}", b.branch, b.parts),
+        (None, id) => format!("build-{}-{id}", b.branch),
     }
 }
 
@@ -282,6 +378,8 @@ impl Versions {
             secret: None,
             opener: None,
             opened: None,
+            search: None,
+            branch_only: None,
             _typed: Vec::new(),
         };
         v.load(cx);
@@ -385,6 +483,31 @@ impl Versions {
                 .detach();
             },
         );
+    }
+
+    /// What a row's Switch does, from its button or its menu.
+    fn begin(&mut self, c: Change, cx: &mut Context<Self>) {
+        self.secret = None;
+        self.ask(c.row, c.what, c.title, c.secret, cx);
+    }
+
+    fn ask_to_delete(&mut self, kept: String, cx: &mut Context<Self>) {
+        self.asking = None;
+        self.deleting = Some(kept);
+        cx.notify();
+    }
+
+    fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.branch_only = None;
+        cx.notify();
+    }
+
+    fn query(&self, cx: &App) -> String {
+        let typed = self
+            .search
+            .as_ref()
+            .map(|s| s.read(cx).value().trim().to_string());
+        typed.unwrap_or_default()
     }
 
     /// Asks what a change comes to, under the row it was asked on.
@@ -523,7 +646,6 @@ impl Versions {
 
     fn switch_button(&self, id: String) -> Button {
         controls::button(SharedString::from(id))
-            .outline()
             .small()
             .label(t("versions-switch"))
             .off(self.working.is_some())
@@ -554,7 +676,7 @@ impl Versions {
         });
         let field = field.flatten();
         let mut lines: Vec<(String, gpui_kit::Rgba)> = Vec::new();
-        let mut say = |s: String| lines.push((s, theme::text_dim()));
+        let mut say = |s: String| lines.push((s, theme::text_soft()));
         let mut ready = false;
         let mut keeping = t("versions-keep-detail").to_string();
         match &plan {
@@ -584,7 +706,7 @@ impl Versions {
         let words = div().flex().flex_col().gap_1().children(
             lines
                 .into_iter()
-                .map(|(l, color)| div().text_xs().text_color(color).child(l)),
+                .map(|(l, color)| div().text_sm().text_color(color).child(l)),
         );
         let words = fade::swap(
             SharedString::from(format!("versions-plan-{row}")),
@@ -615,12 +737,15 @@ impl Versions {
                 .p_3()
                 .rounded_md()
                 .bg(theme::control())
+                .border_1()
+                .border_color(theme::edge())
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(
                     div()
                         .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .child(tf("versions-ask", &[("build", title.into())])),
                 )
                 .child(words)
@@ -675,23 +800,63 @@ impl Versions {
         let label = Label::new("versions-installed", called(&now))
             .detail(about(&now, l.of.since))
             .badge(tag, false);
-        let to_newest = (newest != Some(true) && !self.is_asked("newest")).then(|| {
-            controls::button("versions-newest")
-                .outline()
-                .small()
-                .label(t("versions-newest-button"))
-                .off(self.working.is_some())
-                .on_click(cx.listener({
-                    let title =
-                        l.of.newest
-                            .as_ref()
-                            .map_or_else(|| t("versions-tag-newest").to_lowercase(), called);
-                    move |this, _, _, cx| {
-                        let what = json!({ "newest": true });
-                        this.ask("newest".into(), what, title.clone(), false, cx);
-                    }
-                }))
+        let newest_change = (newest != Some(true)).then(|| Change {
+            row: "newest".into(),
+            what: json!({ "newest": true }),
+            title: l
+                .of
+                .newest
+                .as_ref()
+                .map_or_else(|| t("versions-tag-newest").to_lowercase(), called),
+            secret: false,
         });
+        let to_newest = newest_change
+            .clone()
+            .filter(|_| !self.is_asked("newest"))
+            .map(|c| {
+                controls::button("versions-newest")
+                    .small()
+                    .label(t("versions-newest-button"))
+                    .off(self.working.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.begin(c.clone(), cx)))
+            });
+        let this = cx.entity().downgrade();
+        let advice = (newest == Some(false) && !l.rest.stay && self.working.is_none()).then(|| {
+            let this = this.clone();
+            help::advice(
+                "versions-newer",
+                t("versions-newer-advice"),
+                Some((
+                    t("versions-stay-take").into(),
+                    Box::new(move |_, cx| {
+                        this.update(cx, |v, cx| v.hold("stay", true, cx)).ok();
+                    }),
+                )),
+            )
+        });
+        let installed = {
+            let (this, off) = (this.clone(), self.working.is_some());
+            let (id, name, page) = (now.id.clone(), now.name.clone(), l.of.notes.clone());
+            menus::context(
+                div()
+                    .id("versions-installed-row")
+                    .child(help::row(label, div().children(to_newest))),
+                move |menu, _, _| {
+                    let menu = match &newest_change {
+                        Some(c) => {
+                            menu.item(switch_item(&this, c.clone(), "versions-newest-button", off))
+                        }
+                        None => menu,
+                    };
+                    let menu = copy_if(menu, "versions-copy-number", &id);
+                    let menu = copy_if(menu, "versions-copy-name", &name);
+                    match page.is_empty() {
+                        true => menu,
+                        false => menus::link_items(menu, &page),
+                    }
+                },
+            )
+        };
         let busy = self.working.is_some();
         let hold = |what: &'static str, title, words, on: bool, cx: &mut Context<Self>| {
             help::row(
@@ -704,8 +869,9 @@ impl Versions {
             )
         };
         let rows = help::rows()
-            .child(help::row(label, div().children(to_newest)))
+            .child(installed)
             .children(self.asked("newest", window, cx))
+            .children(advice)
             .children(self.at_work(cx))
             .children(self.said.clone().map(|e| help::note(e, theme::danger())))
             .child(hold(
@@ -734,13 +900,12 @@ impl Versions {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_xs()
-                                .text_color(theme::text_dim())
+                                .text_sm()
+                                .text_color(theme::text_soft())
                                 .child(text),
                         )
                         .child(
                             controls::button("versions-left-delete")
-                                .ghost()
                                 .small()
                                 .label(t("versions-delete"))
                                 .on_click(cx.listener(|this, _, _, cx| this.delete(None, cx))),
@@ -759,7 +924,6 @@ impl Versions {
         };
         let stop = switching.then(|| {
             controls::button("versions-stop")
-                .ghost()
                 .small()
                 .label(t("versions-stop"))
                 .tooltip(t("versions-stop-hint"))
@@ -779,16 +943,33 @@ impl Versions {
     fn branches(
         &mut self,
         l: &List,
+        found: &Found,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !l.of.can.branches {
+        // the branch filter is on the builds alone
+        if !l.of.can.branches || found.branch.is_some() {
             return None;
         }
         let on = l.of.now.as_ref().map(|n| n.branch.clone());
         let build_now = l.of.now.as_ref().map_or("", |n| n.id.as_str()).to_string();
-        let (all, more) = self.some("branches", &l.of.branches);
+        let shown: Vec<Branch> =
+            l.of.branches
+                .iter()
+                .filter(|b| found.branch_shows(b))
+                .cloned()
+                .collect();
+        if found.filtering() && shown.is_empty() {
+            return None;
+        }
+        let (all, more) = match found.filtering() {
+            true => (shown, false),
+            false => self.some("branches", &shown),
+        };
         let mut rows = help::rows();
+        if !found.filtering() {
+            rows = rows.child(dim(t("versions-branches-about")));
+        }
         for b in &all {
             let id = format!("branch-{}", b.name);
             let build = match b.build.as_str() {
@@ -819,22 +1000,36 @@ impl Versions {
                 .badge(tag, whole);
             // GOG's were opened with their password already
             let secret = b.password && self.opened.is_none();
-            let (row, name) = (id.clone(), b.name.clone());
-            let title = branch_name(b);
             let what = match &self.opened {
-                Some(p) if b.password => json!({ "branch": name, "password": p }),
-                _ => json!({ "branch": name }),
+                Some(p) if b.password => json!({ "branch": b.name, "password": p }),
+                _ => json!({ "branch": b.name }),
             };
-            let button = (!is_on && !self.is_asked(&id)).then(|| {
-                self.switch_button(format!("{id}-switch"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.secret = None;
-                        this.ask(row.clone(), what.clone(), title.clone(), secret, cx)
-                    }))
+            let change = (!is_on).then(|| Change {
+                row: id.clone(),
+                what,
+                title: branch_name(b),
+                secret,
             });
-            rows = rows
-                .child(help::row(label, div().children(button)))
-                .children(self.asked(&id, window, cx));
+            let button = change.clone().filter(|_| !self.is_asked(&id)).map(|c| {
+                self.switch_button(format!("{id}-switch"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.begin(c.clone(), cx)))
+            });
+            let (this, off) = (cx.entity().downgrade(), self.working.is_some());
+            let (name, number) = (b.name.clone(), b.build.clone());
+            let row = menus::context(
+                div()
+                    .id(SharedString::from(format!("{id}-row")))
+                    .child(help::row(label, div().children(button))),
+                move |menu, _, _| {
+                    let menu = match &change {
+                        Some(c) => menu.item(switch_item(&this, c.clone(), "versions-switch", off)),
+                        None => menu,
+                    };
+                    let menu = copy_if(menu, "versions-copy-branch", &name);
+                    copy_if(menu, "versions-copy-number", &number)
+                },
+            );
+            rows = rows.child(row).children(self.asked(&id, window, cx));
         }
         let rows = rows
             .children(more.then(|| self.more("branches", l.of.branches.len(), cx)))
@@ -870,7 +1065,6 @@ impl Versions {
             Label::new("versions-hidden", t("versions-hidden")).detail(detail),
             div().flex().items_center().gap_2().children(field).child(
                 controls::button("versions-hidden-show")
-                    .outline()
                     .small()
                     .label(t("versions-hidden-show"))
                     .on_click(cx.listener(|this, _, _, cx| open(this, cx))),
@@ -881,6 +1075,7 @@ impl Versions {
     fn builds(
         &mut self,
         l: &List,
+        found: &Found,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -888,10 +1083,19 @@ impl Versions {
             return None;
         }
         let list = l.builds();
-        let (all, more) = self.some("builds", &list);
+        let (all, more) = match found.filtering() {
+            true => {
+                let shown = list.iter().filter(|(b, _)| found.build_shows(b));
+                (shown.cloned().collect::<Vec<_>>(), false)
+            }
+            false => self.some("builds", &list),
+        };
+        if found.filtering() && all.is_empty() {
+            return None;
+        }
         let mut rows = help::rows();
-        for (n, (b, kept)) in all.iter().enumerate() {
-            rows = rows.children(self.build(n, b, kept.as_ref(), l, window, cx));
+        for (b, kept) in &all {
+            rows = rows.children(self.build(b, kept.as_ref(), l, window, cx));
         }
         let title = match l.of.can.lists {
             true => t("versions-builds"),
@@ -900,6 +1104,7 @@ impl Versions {
         // the one it has isn't one to go back to
         let empty = list.iter().all(|(b, _)| l.is_now(b));
         let said = match (l.of.can.lists, l.of.can.branches) {
+            _ if found.filtering() => None,
             (false, false) => Some(t("versions-builds-epic")),
             _ if empty && l.of.problem.is_none() => Some(t("versions-builds-none")),
             _ => None,
@@ -915,36 +1120,36 @@ impl Versions {
 
     fn build(
         &mut self,
-        n: usize,
         b: &Build,
         kept: Option<&Kept>,
         l: &List,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let id = match kept {
-            Some(k) => format!("kept-{}", k.name),
-            None => format!("build-{n}-{}", b.id),
-        };
+        let id = row_of(b, kept);
         let on = kept.is_none() && l.is_now(b);
         let tag = match (on, kept) {
             (true, _) => Some(t("versions-tag-now")),
             (false, Some(_)) => Some(t("versions-tag-kept")),
             _ => None,
         };
-        let mut detail = about(b, l.of.since);
-        if let Some(k) = kept {
-            let takes = tf("versions-kept-size", &[("size", size(k.bytes).into())]);
-            detail = match detail.is_empty() {
-                true => takes,
-                false => format!("{detail} · {takes}"),
-            };
-        }
         let label = Label::new(SharedString::from(id.clone()), called(b))
-            .detail(detail)
+            .detail(about(b, l.of.since))
             .badge(tag, on);
-        let what = kept.map_or_else(|| wish(b), |k| json!({ "kept": k.name }));
-        let (row, title) = (id.clone(), called(b));
+        // what a kept one takes of the drive
+        let takes = kept.map(|k| {
+            div()
+                .pr_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(size(k.bytes))
+        });
+        let change = (!on).then(|| Change {
+            row: id.clone(),
+            what: kept.map_or_else(|| wish(b), |k| json!({ "kept": k.name })),
+            title: called(b),
+            secret: false,
+        });
         let bin = kept.map(|k| {
             let name = k.name.clone();
             controls::button(SharedString::from(format!("{id}-delete")))
@@ -953,25 +1158,48 @@ impl Versions {
                 .icon(Icon::new(Lucide::Trash))
                 .tooltip(t("versions-kept-delete"))
                 .off(self.working.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.asking = None;
-                    this.deleting = Some(name.clone());
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.ask_to_delete(name.clone(), cx)))
         });
-        let button = (!on && !self.is_asked(&id)).then(|| {
+        let button = change.clone().filter(|_| !self.is_asked(&id)).map(|c| {
             self.switch_button(format!("{id}-switch"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.ask(row.clone(), what.clone(), title.clone(), false, cx)
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.begin(c.clone(), cx)))
         });
         let controls = div()
             .flex()
             .items_center()
             .gap_1()
+            .children(takes)
             .children(bin)
             .children(button);
-        let mut out = vec![help::row(label, controls)];
+        let (this, off) = (cx.entity().downgrade(), self.working.is_some());
+        let (number, name) = (b.id.clone(), b.name.clone());
+        let kept_name = kept.map(|k| k.name.clone());
+        let row = menus::context(
+            div()
+                .id(SharedString::from(format!("{id}-row")))
+                .child(help::row(label, controls)),
+            move |menu, _, _| {
+                let menu = match &change {
+                    Some(c) => menu.item(switch_item(&this, c.clone(), "versions-switch", off)),
+                    None => menu,
+                };
+                let menu = copy_if(menu, "versions-copy-number", &number);
+                let menu = copy_if(menu, "versions-copy-name", &name);
+                let Some(kept) = kept_name.clone() else {
+                    return menu;
+                };
+                let this = this.clone();
+                menu.separator().item(
+                    controls::menu_item(Icon::new(Lucide::Trash), t("versions-kept-delete"), true)
+                        .disabled(off)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |v, cx| v.ask_to_delete(kept.clone(), cx))
+                                .ok();
+                        }),
+                )
+            },
+        );
+        let mut out = vec![row.into_any_element()];
         out.extend(self.asked(&id, window, cx));
         out.extend(
             kept.filter(|k| self.deleting.as_ref() == Some(&k.name))
@@ -1044,14 +1272,24 @@ impl Versions {
     }
 
     /// The updates the game had, each with the page that has its manifests.
-    fn past(&mut self, l: &List, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn past(&mut self, l: &List, found: &Found, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !l.of.can.manifests || self.updates.as_ref().is_some_and(|u| u.is_empty()) {
             return None;
         }
+        // the branch filter is on the builds alone
+        if found.filtering() && (found.branch.is_some() || !self.updates_match(found)) {
+            return None;
+        }
         let rows = self.updates.clone().map(|all| {
-            let (some, more) = self.some("updates", &all);
+            let (some, more) = match found.filtering() {
+                true => {
+                    let shown = all.iter().filter(|u| found.update_shows(u));
+                    (shown.cloned().collect::<Vec<_>>(), false)
+                }
+                false => self.some("updates", &all),
+            };
             help::rows()
-                .child(dim(t("versions-updates-about")))
+                .children((!found.filtering()).then(|| dim(t("versions-updates-about"))))
                 .children(some.iter().map(|u| update_row(u, l)))
                 .children(more.then(|| self.more("updates", all.len(), cx)))
                 .into_any_element()
@@ -1066,6 +1304,146 @@ impl Versions {
             t("versions-updates"),
             fade::swap("versions-updates", rows, bones),
         ))
+    }
+
+    fn updates_match(&self, found: &Found) -> bool {
+        let all = self.updates.iter().flatten();
+        all.into_iter().any(|u| found.update_shows(u))
+    }
+
+    /// The search box, the branch filter beside it and the chips of what's in use. `None` while
+    /// there's little to look through.
+    fn finding(
+        &mut self,
+        l: &List,
+        found: &Found,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let builds = l.builds();
+        let many = l.of.branches.len() + builds.len() + self.updates.iter().flatten().count();
+        if many <= SEARCHED && !found.filtering() {
+            return None;
+        }
+        if self.search.is_none() {
+            let (state, sub) = Self::field(t("versions-search"), false, |_, _| {}, window, cx);
+            self.search = Some(state);
+            self._typed.push(sub);
+        }
+        let branches = branches_of(&builds);
+        let pick = (branches.len() > 1).then(|| {
+            let this = cx.entity().downgrade();
+            let now = found.branch.clone();
+            controls::button("versions-branch-only")
+                .outline()
+                .small()
+                .label(match &now {
+                    None => t("versions-branch-any").to_string(),
+                    Some(b) => shown_branch(b),
+                })
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    let item = |words: String, of: Option<String>| {
+                        let (this, on) = (this.clone(), of == now);
+                        controls::menu_choice(words, on).on_click(move |_, _, cx| {
+                            let of = of.clone();
+                            this.update(cx, |v, cx| {
+                                v.branch_only = of;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                    };
+                    menu = menu.item(item(t("versions-branch-any").into(), None));
+                    for b in &branches {
+                        menu = menu.item(item(shown_branch(b), Some(b.clone())));
+                    }
+                    menu
+                })
+        });
+        let search = self.search.as_ref().map(|s| {
+            div().flex_1().min_w_0().child(
+                Input::new(s)
+                    .small()
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .size(px(14.))
+                            .text_color(theme::text_dim()),
+                    )
+                    .cleanable(true),
+            )
+        });
+        let this = cx.entity().downgrade();
+        let chip = found.branch.as_ref().map(|b| {
+            let this = this.clone();
+            sift::InUse::new(shown_branch(b), move |_, cx| {
+                this.update(cx, |v, cx| v.show_all(cx)).ok();
+            })
+        });
+        let chips = sift::bar(
+            "versions-in-use",
+            chip.into_iter().collect(),
+            move |_, cx| {
+                this.update(cx, |v, cx| v.show_all(cx)).ok();
+            },
+        );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(search)
+                        .children(pick),
+                )
+                .children(chips)
+                .into_any_element(),
+        )
+    }
+
+    /// Said when the search leaves nothing, with the way back.
+    fn nothing(&self, l: &List, found: &Found, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let updates = self.updates.as_deref().unwrap_or_default();
+        if !found.filtering() || found.leaves(l, updates) {
+            return None;
+        }
+        Some(
+            help::card()
+                .child(
+                    help::rows().child(help::plain(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(theme::text_soft())
+                                    .child(found.nothing()),
+                            )
+                            .child(
+                                controls::button("versions-search-clear")
+                                    .ghost()
+                                    .small()
+                                    .label(t("versions-search-clear"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(s) = &this.search {
+                                            s.update(cx, |s, cx| s.set_value("", window, cx));
+                                        }
+                                        this.show_all(cx);
+                                    })),
+                            ),
+                    )),
+                )
+                .into_any_element(),
+        )
     }
 
     fn depot(&mut self, d: &Depot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1083,8 +1461,9 @@ impl Versions {
         let field = self
             .manifests
             .get(&d.id)
-            .map(|f| div().w(px(230.)).child(Input::new(f).small()));
-        help::row(
+            .map(|f| menus::text_box(Input::new(f).small()).w(px(230.)));
+        let (number, manifest, link) = (d.id.to_string(), d.manifest.clone(), d.page.clone());
+        let row = help::row(
             Label::new(
                 SharedString::from(format!("depot-{}", d.id)),
                 tf("versions-depot", &[("id", d.id.to_string().into())]),
@@ -1098,7 +1477,21 @@ impl Versions {
                     .tooltip(t("versions-depot-page"))
                     .on_click(move |_, _, _| crate::pages::open(&page)),
             ),
+        );
+        menus::context(
+            div()
+                .id(ElementId::NamedInteger("depot-row".into(), d.id))
+                .child(row),
+            move |menu, _, _| {
+                let menu = copy_if(menu, "versions-copy-depot", &number);
+                let menu = copy_if(menu, "versions-copy-manifest", &manifest);
+                match link.is_empty() {
+                    true => menu,
+                    false => menus::link_items(menu, &link),
+                }
+            },
         )
+        .into_any_element()
     }
 
     /// The part of a long list that shows, and whether there's more of it.
@@ -1140,7 +1533,8 @@ fn update_row(u: &Update, l: &List) -> AnyElement {
         at => (date(at as i64), number),
     };
     let page = u.page.clone();
-    help::row(
+    let (link, build) = (u.page.clone(), u.id.clone());
+    let row = help::row(
         Label::new(SharedString::from(format!("update-{}", u.id)), title)
             .detail(detail)
             .badge(tag, on),
@@ -1150,7 +1544,52 @@ fn update_row(u: &Update, l: &List) -> AnyElement {
             .icon(Icon::new(Lucide::ExternalLink))
             .tooltip(t("versions-depot-page"))
             .on_click(move |_, _, _| crate::pages::open(&page)),
+    );
+    menus::context(
+        div()
+            .id(SharedString::from(format!("update-{}-row", u.id)))
+            .child(row),
+        move |menu, _, _| {
+            let menu = copy_if(menu, "versions-copy-number", &build);
+            match link.is_empty() {
+                true => menu,
+                false => menus::link_items(menu, &link),
+            }
+        },
     )
+    .into_any_element()
+}
+
+/// A branch as it's called where one is picked.
+fn shown_branch(name: &str) -> String {
+    match name {
+        "" => t("versions-branch-public").into(),
+        n => n.to_string(),
+    }
+}
+
+/// "Switch" in a row's menu: the same as its button.
+fn switch_item(
+    this: &WeakEntity<Versions>,
+    change: Change,
+    words: &'static str,
+    off: bool,
+) -> PopupMenuItem {
+    let this = this.clone();
+    controls::menu_item(Icon::new(Lucide::ArrowRightLeft), t(words), false)
+        .disabled(off)
+        .on_click(move |_, _, cx| {
+            let change = change.clone();
+            this.update(cx, |v, cx| v.begin(change, cx)).ok();
+        })
+}
+
+/// "Copy …" when there's something to copy.
+fn copy_if(menu: PopupMenu, words: &'static str, text: &str) -> PopupMenu {
+    match text.is_empty() {
+        true => menu,
+        false => menu.item(menus::copy_item(t(words), text.to_string())),
+    }
 }
 
 /// When a store's list was brought up to date, when that's more than a day ago.
@@ -1165,35 +1604,18 @@ fn as_of(at: u64) -> Option<AnyElement> {
 /// "Delete it?", under a kept version.
 fn delete_ask(k: &Kept, cx: &mut Context<Versions>) -> AnyElement {
     let name = k.name.clone();
-    let text = tf("versions-kept-ask", &[("build", called(&k.build).into())]);
-    div()
-        .mx_3()
-        .mb_3()
-        .p_3()
-        .rounded_md()
-        .bg(theme::control())
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex_1().min_w_0().text_sm().child(text))
-        .child(
-            controls::button("versions-kept-no")
-                .ghost()
-                .small()
-                .label(t("versions-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.deleting = None;
-                    cx.notify();
-                })),
-        )
-        .child(
-            controls::button("versions-kept-yes")
-                .danger()
-                .small()
-                .label(t("versions-delete"))
-                .on_click(cx.listener(move |this, _, _, cx| this.delete(Some(name.clone()), cx))),
-        )
-        .into_any_element()
+    help::question(
+        tf("versions-kept-ask", &[("build", called(&k.build).into())]),
+        controls::button("versions-kept-no")
+            .label(t("versions-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.deleting = None;
+                cx.notify();
+            })),
+        controls::button("versions-kept-yes")
+            .label(t("versions-delete"))
+            .on_click(cx.listener(move |this, _, _, cx| this.delete(Some(name.clone()), cx))),
+    )
 }
 
 impl Render for Versions {
@@ -1206,13 +1628,21 @@ impl Render for Versions {
                 Some(why) => column()
                     .child(help::card().child(help::rows().child(dim(none(why)))))
                     .into_any_element(),
-                None => column()
-                    .child(self.now(&l, window, cx))
-                    .children(self.branches(&l, window, cx))
-                    .children(self.builds(&l, window, cx))
-                    .children(self.other(&l, window, cx))
-                    .children(self.past(&l, cx))
-                    .into_any_element(),
+                None => {
+                    let found = Found {
+                        query: self.query(cx),
+                        branch: self.branch_only.clone(),
+                    };
+                    column()
+                        .child(self.now(&l, window, cx))
+                        .children(self.finding(&l, &found, window, cx))
+                        .children(self.branches(&l, &found, window, cx))
+                        .children(self.builds(&l, &found, window, cx))
+                        .children(self.nothing(&l, &found, cx))
+                        .children(self.other(&l, window, cx))
+                        .children(self.past(&l, &found, cx))
+                        .into_any_element()
+                }
             },
         });
         fade::swap("versions-body", body, waiting)
@@ -1245,6 +1675,48 @@ mod tests {
         let said = about(&b, false);
         assert!(said.contains("58") && said.contains(" · beta · "), "{said}");
         assert_eq!(about(&build("58", ""), false), "");
+    }
+
+    #[test]
+    fn a_branch_with_no_match_says_so() {
+        let l = List::read(json!({
+            "game": "Portal", "store": "steam",
+            "branches": [{ "name": "" }, { "name": "beta" }],
+            "builds": [{ "id": "7", "branch": "" }, { "id": "8", "branch": "beta" }],
+            "can": { "builds": true, "branches": true },
+        }))
+        .unwrap();
+        let found = |query: &str, branch: Option<&str>| Found {
+            query: query.into(),
+            branch: branch.map(Into::into),
+        };
+        assert!(found("7", None).leaves(&l, &[]));
+        assert!(found("beta", None).leaves(&l, &[]));
+        assert!(found("", Some("beta")).leaves(&l, &[]));
+        // what matches is on the other branch, or is a branch: neither shows
+        assert!(!found("7", Some("beta")).leaves(&l, &[]));
+        assert!(!found("public", Some("beta")).leaves(&l, &[]));
+        let said = found("7", Some("beta")).nothing();
+        assert!(said.contains("beta") && said.contains("“7”"), "{said}");
+        // no empty quotes
+        assert!(!found("", Some("beta")).nothing().contains('“'));
+    }
+
+    #[test]
+    fn each_build_has_a_row_of_its_own() {
+        let part = |m: &str| Build {
+            parts: [(1, m.to_string())].into(),
+            ..Default::default()
+        };
+        let beta = Build {
+            branch: "beta".into(),
+            ..build("5", "")
+        };
+        let rows: BTreeSet<_> = [build("5", ""), beta, part("a"), part("b")]
+            .iter()
+            .map(|b| row_of(b, None))
+            .collect();
+        assert_eq!(rows.len(), 4);
     }
 
     #[test]
@@ -1292,6 +1764,37 @@ mod tests {
         assert_eq!(ids, [("3", true), ("2", false)]);
         assert!(l.is_now(&all[1].0) && !l.is_now(&all[0].0));
         assert!(l.rest.stay && l.rest.unsupported.is_none());
+    }
+
+    #[test]
+    fn the_search_and_the_branch_narrow_the_lists() {
+        let found = |query: &str, branch: Option<&str>| Found {
+            query: query.into(),
+            branch: branch.map(Into::into),
+        };
+        let b = Build {
+            branch: "beta".into(),
+            date: 1_730_802_675,
+            ..build("58", "2.1 hotfix")
+        };
+        assert!(found("", None).build_shows(&b) && !found("", None).filtering());
+        assert!(found("HOTFIX 58", None).build_shows(&b));
+        assert!(found("beta", Some("beta")).build_shows(&b));
+        assert!(!found("", Some("")).build_shows(&b));
+        assert!(!found("59", None).build_shows(&b));
+        let branch = Branch {
+            about: "Old engine".into(),
+            ..Default::default()
+        };
+        assert!(found("public engine", None).branch_shows(&branch));
+        let u = Update {
+            id: "777".into(),
+            date: 0,
+            page: String::new(),
+        };
+        assert!(found("77", None).update_shows(&u) && !found("x", None).update_shows(&u));
+        let all = [(b, None), (build("1", ""), None)];
+        assert_eq!(branches_of(&all), ["", "beta"]);
     }
 
     #[test]

@@ -20,13 +20,12 @@ store-game-videos-reviews = Reviews
 store-game-views = { $count } views
 store-game-on-youtube = From YouTube. A video plays here.
 store-game-scores = Scores
-store-game-scores-scale = Every score out of 100.
 store-game-score-players = { $source } players
 store-game-score-recent = { $source } players, last 30 days
 store-game-score-critics = { $source } critics
 store-game-score-count = { $count } reviews
 # the score you give a game yourself
-your-rating = Your Rating
+your-rating = Your rating
 your-rating-clear = Clear
 store-game-players = Players
 store-game-playing-now = playing now
@@ -42,3 +41,16 @@ store-game-span-half = 6 months
 store-game-span-year = Year
 store-game-span-all = Since release
 store-game-history-none = No prices known for this span.
+
+## Tips
+store-game-show-tip = Its page in your library.
+store-game-get-direct-tip =
+    Adds it to your library.
+    Asks where to install it.
+store-game-lowest-official-tip =
+    Lowest price seen at an official store.
+    The publisher's own, or one it authorizes.
+store-game-lowest-ever-tip = Lowest seen at any shop, key shops too.
+store-game-deck-tip =
+    Valve's rating for the Steam Deck.
+    Not a test of this PC.

@@ -44,6 +44,8 @@ pub struct AppConfig {
     /// the mouse buttons Ludrift remaps through Input Remapper ([remap]): the mouse, and per button
     /// the key it presses and whether that's on
     pub remap: BTreeMap<String, Value>,
+    /// the advice hidden for every game ([advice], each `false`; see advice.rs)
+    pub advice: BTreeMap<String, Value>,
 }
 
 const APP_HEADER: &str = "\
@@ -78,6 +80,7 @@ impl AppConfig {
             new_games,
             defaults: values_of(doc.get("defaults")),
             remap: values_of(doc.get("remap")),
+            advice: values_of(doc.get("advice")),
             path,
             doc,
         })
@@ -105,6 +108,11 @@ impl AppConfig {
             Some(v) => self.defaults.insert(key.into(), v),
             None => self.defaults.remove(key),
         };
+    }
+
+    /// Hides a line of advice for every game, or takes that back.
+    pub fn show_advice(&mut self, id: &str, shown: bool) {
+        show_advice(&mut self.doc, &mut self.advice, id, shown);
     }
 
     pub fn set_remap(&mut self, key: &str, v: Option<Value>) {
@@ -160,6 +168,8 @@ pub struct GameConfig {
     pub presets: Vec<Preset>,
     /// suggestions you hid: the suggested value at the time (a different suggestion shows again)
     pub dismissed: BTreeMap<String, Value>,
+    /// the advice hidden for this game ([advice], each `false`; see advice.rs)
+    pub advice: BTreeMap<String, Value>,
     /// the preset in use ([game] preset): its settings are the game's while it's picked
     pub preset: Option<String>,
 }
@@ -187,6 +197,7 @@ impl GameConfig {
             values: BTreeMap::new(),
             presets: Vec::new(),
             dismissed: BTreeMap::new(),
+            advice: BTreeMap::new(),
             preset: None,
         };
         g.set_info(info);
@@ -256,6 +267,7 @@ impl GameConfig {
             values: values_of(doc.get("settings")),
             presets,
             dismissed: values_of(doc.get("dismissed")),
+            advice: values_of(doc.get("advice")),
             preset,
             doc,
         })
@@ -408,6 +420,11 @@ impl GameConfig {
         };
     }
 
+    /// Hides a line of advice for this game, or takes that back.
+    pub fn show_advice(&mut self, id: &str, shown: bool) {
+        show_advice(&mut self.doc, &mut self.advice, id, shown);
+    }
+
     /// Adds a comment line above a setting (used by the import to say where a value came from).
     pub fn note(&mut self, key: &str, comment: &str) {
         if let Some(mut k) = self
@@ -486,6 +503,16 @@ fn values_of(item: Option<&Item>) -> BTreeMap<String, Value> {
         }
     }
     out
+}
+
+/// `[advice] <id> = false`, in a game's file or settings.toml; shown again, the line goes.
+fn show_advice(doc: &mut DocumentMut, hidden: &mut BTreeMap<String, Value>, id: &str, shown: bool) {
+    let off = (!shown).then_some(Value::Bool(false));
+    set_in(doc, &["advice"], id, off.clone());
+    match off {
+        Some(v) => hidden.insert(id.into(), v),
+        None => hidden.remove(id),
+    };
 }
 
 /// A value another setting stands for now: the descriptor heap was one of the vkd3d-proton options

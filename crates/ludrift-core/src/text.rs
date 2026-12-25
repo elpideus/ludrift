@@ -234,6 +234,62 @@ pub fn words(s: &str) -> Vec<String> {
     out
 }
 
+/// The Proton and Wine builds a text names by where they are (`…/Runtimes/GE-Proton10-25/proton`, or
+/// their place in Steam's compatibility tools), or as umu takes them (`PROTONPATH=GE-Proton10-25`): a
+/// game's variables, the arguments of a way to start it, a script. Names of folders, each once.
+pub fn builds_in(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for mark in ["Runtimes/", "compatibilitytools.d/", "PROTONPATH="] {
+        for (at, _) in text.match_indices(mark) {
+            let name = text[at + mark.len()..]
+                .trim_start_matches(['"', '\''])
+                .split(|c: char| c.is_whitespace() || "/\"'`;:,)}&|\\".contains(c))
+                .next()
+                .unwrap_or_default();
+            if !name.is_empty() && !name.starts_with('$') && !out.iter().any(|n| n == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The builds a program is in, by its place or by what it links to, and the ones it names when it's a
+/// script ([`builds_in`]). An error: that can't be read.
+pub fn builds_in_program(program: &std::path::Path) -> std::io::Result<Vec<String>> {
+    use std::io::Read as _;
+    /// Nobody writes a longer one by hand.
+    const LONGEST: u64 = 1 << 20;
+    let mut text = program.display().to_string();
+    let file = match std::fs::File::open(program) {
+        Ok(f) if f.metadata()?.is_file() => f,
+        Ok(_) => return Ok(builds_in(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(builds_in(&text)),
+        Err(e) => return Err(e),
+    };
+    text += &format!("\n{}\n", std::fs::canonicalize(program)?.display());
+    let mut script = Vec::new();
+    (&file).take(2).read_to_end(&mut script)?;
+    if script == b"#!" {
+        file.take(LONGEST).read_to_end(&mut script)?;
+        text += &String::from_utf8_lossy(&script);
+    }
+    Ok(builds_in(&text))
+}
+
+/// The builds a command names, as people write it (`VAR=value program argument`): in its text, and in
+/// the scripts it runs by their full path ([`builds_in_program`]).
+pub fn builds_in_command(command: &str) -> std::io::Result<Vec<String>> {
+    let mut out = builds_in(command);
+    for word in words(command) {
+        let path = word.split_once('=').map_or(word.as_str(), |(_, v)| v);
+        if path.starts_with('/') {
+            out.extend(builds_in_program(std::path::Path::new(path))?);
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{inner_html_by_id, plain_from_html, words};
@@ -295,5 +351,49 @@ mod tests {
     #[test]
     fn unknown_entities_and_stray_brackets_survive() {
         assert_eq!(plain_from_html("A &unknown; B < C"), "A &unknown; B < C");
+    }
+
+    #[test]
+    fn builds_are_found_where_a_text_names_them() {
+        let found = |t: &str| super::builds_in(t).join(" ");
+        assert_eq!(
+            found("PROTONPATH=\"/home/me/Games/Ludrift/Runtimes/GE-Proton10-25\" DXVK_HUD=1"),
+            "GE-Proton10-25"
+        );
+        assert_eq!(found("PROTONPATH=GE-Proton10-2 X=1"), "GE-Proton10-2");
+        assert_eq!(
+            found("\"$HOME/Games/Ludrift/Runtimes/dwproton-11.0-9-x86_64/proton\" run a.exe"),
+            "dwproton-11.0-9-x86_64"
+        );
+        assert_eq!(
+            found(r#"["--with","/s/compatibilitytools.d/A-1","/r/Runtimes/B-2/files/bin/wine"]"#),
+            "B-2 A-1"
+        );
+        assert_eq!(found("PROTONPATH=$MINE -dx11 GE-Proton10-25"), "");
+
+        let d = tempfile::tempdir().unwrap();
+        let (script, program) = (d.path().join("start"), d.path().join("game"));
+        let names = "exec /g/Runtimes/GE-Proton9-1/proton run x.exe\n";
+        std::fs::write(&script, format!("#!/bin/sh\n{names}")).unwrap();
+        std::fs::write(&program, names).unwrap();
+        let of = |p: &std::path::Path| super::builds_in_program(p).unwrap();
+        assert_eq!(of(&script), ["GE-Proton9-1"]);
+        // not a script: what's in it says nothing
+        assert!(of(&program).is_empty());
+        assert!(of(&d.path().join("gone")).is_empty());
+        assert!(of(d.path()).is_empty());
+        // a link into a build
+        let build = d.path().join("Runtimes/GE-Proton9-2");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("proton"), "#!/usr/bin/env python3\n").unwrap();
+        let link = d.path().join("proton");
+        std::os::unix::fs::symlink(build.join("proton"), &link).unwrap();
+        assert_eq!(of(&link), ["GE-Proton9-2"]);
+        // a command that runs the script
+        let command = format!("HOOK={} mangohud -x", script.display());
+        assert_eq!(
+            super::builds_in_command(&command).unwrap(),
+            ["GE-Proton9-1"]
+        );
     }
 }

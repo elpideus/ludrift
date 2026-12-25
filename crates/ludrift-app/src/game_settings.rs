@@ -16,17 +16,19 @@ use crate::game_presets::PresetAsk;
 use crate::game_tabs::{self, Tab, Tabs};
 use crate::help::{self, Label, Maker};
 use crate::i18n::{t, tf};
-use crate::proton_picker::{Offer, Picked, ProtonPicker};
+use crate::menus;
+use crate::proton_picker::{For, Offer, Picked, ProtonPicker};
 use crate::shell::{Panel, Shell};
 use crate::theme;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    Anchor, AnyElement, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _,
-    FontWeight, IntoElement, ParentElement, Render, SharedString, Subscription, WeakEntity, Window,
-    div, prelude::*, px,
+    Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    Focusable as _, FontWeight, IntoElement, ParentElement, Render, SharedString, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use ludrift_core::Engine;
 use serde_json::{Value, json};
@@ -207,7 +209,7 @@ impl GameSettings {
         let engine = library.read(cx).engine().clone();
         let name = game.1.clone();
         let about = cx.new(|cx| About::new(game, library, shell, cx));
-        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), false, cx));
+        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), For::Game, cx));
         let _subscriptions = vec![
             cx.subscribe(&proton, |this, _, Picked(name), cx| {
                 this.set("runtime", json!(name), cx)
@@ -323,12 +325,22 @@ impl GameSettings {
 
     /// Gives the game its own value for a setting.
     pub(crate) fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        self.set_all(BTreeMap::from([(key.to_string(), value)]), cx);
+    }
+
+    /// Several at once: one change to undo.
+    fn set_all(&mut self, values: BTreeMap<String, Value>, cx: &mut Context<Self>) {
         self.saving = true;
-        let mut values = BTreeMap::new();
-        values.insert(key.to_string(), value);
+        self.typing.retain(|key| !values.contains_key(key));
         let input = self.input(json!({ "values": values }));
         self.load("settings.set", input, cx);
         cx.notify();
+    }
+
+    /// Hides a line of advice, for this game or for every one, or has it back.
+    fn advice(&mut self, id: &str, shown: bool, everywhere: bool, cx: &mut Context<Self>) {
+        let input = self.input(json!({ "advice": id, "shown": shown, "everywhere": everywhere }));
+        self.load("settings.advice", input, cx);
     }
 
     /// Puts the settings back as they were before the last change.
@@ -494,14 +506,14 @@ impl GameSettings {
                         div()
                             .w(px(if number { 96. } else { self.text_width }))
                             .when(s.mono, |d| d.font_family(theme::mono_font()))
-                            .child(Input::new(&state).small().when_some(
+                            .child(menus::text_box(Input::new(&state).small().when_some(
                                 s.unit.clone(),
                                 |i, unit| {
                                     i.suffix(
                                         div().text_xs().text_color(theme::text_dim()).child(unit),
                                     )
                                 },
-                            )),
+                            ))),
                     )
                     .child(picker)
                     .into_any_element()
@@ -566,31 +578,105 @@ impl GameSettings {
                 div()
                     .w(px(self.text_width))
                     .when(s.mono, |d| d.font_family(theme::mono_font()))
-                    .child(Input::new(&state).small())
+                    .child(menus::text_box(Input::new(&state).small()))
                     .into_any_element()
             }
         }
     }
 
-    /// A setting's row; `under`: it belongs to the one above it.
+    /// Where a setting's value comes from, as a small tag after its name: tinted where the value isn't
+    /// Ludrift's default. Resting on it says what it stands in for.
+    fn origin(&self, s: &Setting) -> Option<AnyElement> {
+        let (tag, from) = match s.source.kind.as_str() {
+            "game" => (
+                t("game-settings-this-game").to_string(),
+                t("game-settings-from-game").to_string(),
+            ),
+            "all_games" => (
+                t("game-settings-all-games").to_string(),
+                t("game-settings-from-all-games").to_string(),
+            ),
+            "preset" => {
+                let name = self.preset_name(s.source.preset.as_deref()?);
+                let args = [("preset", name.into())];
+                (
+                    tf("game-settings-preset", &args),
+                    tf("game-settings-from-preset", &args),
+                )
+            }
+            _ => return None,
+        };
+        let changed = s.changed();
+        let tag = help::tag(tag, changed).id(SharedString::from(format!("gs-from-{}", s.key)));
+        let instead = if changed {
+            instead_of(s)
+        } else {
+            t("game-settings-as-default").to_string()
+        };
+        Some(help::hover(tag, format!("{from}\n{instead}")).into_any_element())
+    }
+
+    /// The line of advice under a setting, with the change it offers and an × that hides it.
+    fn advice_line(&self, s: &Setting, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let advice = s.advice.clone()?;
+        let panel = cx.entity().downgrade();
+        let take = advice.change.map(|change| {
+            let take = move |_: &mut Window, cx: &mut App| {
+                let values = change.values.clone();
+                panel.update(cx, |p, cx| p.set_all(values, cx)).ok();
+            };
+            (
+                change.label.into(),
+                Box::new(take) as Box<dyn Fn(&mut Window, &mut App)>,
+            )
+        });
+        let id = advice.id;
+        let hide = controls::button(SharedString::from(format!("gs-advice-hide-{}", s.key)))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip(t("game-settings-advice-hide"))
+            .on_click(cx.listener(move |this, _, _, cx| this.advice(&id, false, false, cx)));
+        Some(
+            div()
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(help::advice(
+                            format!("gs-advice-{}", s.key),
+                            advice.text,
+                            take,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .pr_2()
+                        .flex()
+                        .items_center()
+                        .bg(gpui_kit::Rgba {
+                            a: 0.08,
+                            ..theme::accent()
+                        })
+                        .child(hide),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// A setting's row; `under`: it belongs to the one above it, `was`: with what it was changed from.
     fn row(
         &mut self,
         s: &Setting,
         under: bool,
+        was: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let badge = match s.source.kind.as_str() {
-            "game" => Some(t("game-settings-this-game").to_string()),
-            "all_games" => Some(t("game-settings-all-games").to_string()),
-            "preset" => s.source.preset.as_deref().map(|p| {
-                tf(
-                    "game-settings-preset",
-                    &[("preset", self.preset_name(p).into())],
-                )
-            }),
-            _ => None,
-        };
         // a value of the game's own (its preset's, while one is picked): Reset takes it away
         let own = s.own.is_some();
         let key = s.key.clone();
@@ -625,7 +711,6 @@ impl GameSettings {
                         "use-{}",
                         s.key
                     ))))
-                    .ghost()
                     .xsmall()
                     .label(t("game-settings-use"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set(&key, value.clone(), cx))),
@@ -657,9 +742,20 @@ impl GameSettings {
         let control = self.control(s, window, cx);
         let label = Label::new(format!("gs-{}", s.key), s.label.clone())
             .help(s.help.clone())
-            .maker(s.maker.as_deref().and_then(Maker::of))
-            .badge(badge, own);
-        div()
+            .maker(s.maker.as_deref().and_then(Maker::of));
+        let origin = self.origin(s);
+        let advice = self.advice_line(s, cx);
+        // one that's only there while another is on stands a step in, along a line
+        let line = || {
+            div()
+                .absolute()
+                .left(px(18.))
+                .top(px(0.))
+                .bottom(px(0.))
+                .w(px(2.))
+                .bg(theme::edge())
+        };
+        let row = div()
             .relative()
             .flex()
             .flex_col()
@@ -668,20 +764,20 @@ impl GameSettings {
             .min_h(px(48.))
             .px_3()
             .py_2()
-            // one that's only there while another is on: a step in, along a line
-            .when(under, |d| {
-                d.pl(px(32.)).child(
+            .when(under, |d| d.pl(px(32.)).child(line()))
+            // it isn't at Ludrift's default
+            .when(s.changed(), |d| {
+                d.child(
                     div()
                         .absolute()
-                        .left(px(18.))
-                        .top(px(0.))
-                        .bottom(px(0.))
-                        .w(px(2.))
-                        .bg(theme::edge()),
+                        .left(px(0.))
+                        .top(px(10.))
+                        .bottom(px(10.))
+                        .w(px(3.))
+                        .rounded_r_full()
+                        .bg(theme::accent()),
                 )
             })
-            .border_t_1()
-            .border_color(theme::edge())
             // a value too long to fit beside the name (a Proton build's) goes under it, at the right:
             // the name keeps room to be read
             .child(
@@ -696,7 +792,24 @@ impl GameSettings {
                             .flex_1()
                             .min_w(px(self.label_width))
                             .flex()
-                            .child(label),
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().min_w_0().flex().child(label))
+                                    .children(origin),
+                            )
+                            .when(was, |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_dim())
+                                        .child(instead_of(s)),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -715,7 +828,7 @@ impl GameSettings {
                                     ))))
                                     .ghost()
                                     .small()
-                                    .icon(IconName::Undo2)
+                                    .icon(Icon::new(Lucide::RotateCcw))
                                     .tooltip(t("game-settings-reset"))
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.reset(&key, cx)),
@@ -725,15 +838,113 @@ impl GameSettings {
                     ),
             )
             .children(suggestion)
-            .children(followed)
-            .into_any_element()
+            .children(followed);
+        let whole = div()
+            .id(SharedString::from(format!("gs-row-{}", s.key)))
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(theme::edge())
+            .child(row)
+            .children(advice.map(|a| {
+                div()
+                    .relative()
+                    .when(under, |d| d.pl(px(20.)).child(line()))
+                    .child(a)
+            }));
+        let panel = cx.entity().downgrade();
+        let key = s.key.clone();
+        menus::context(whole, move |menu, _, cx| {
+            let Some(p) = panel.upgrade() else {
+                return menu;
+            };
+            p.read(cx).row_menu(&key, menu, &panel)
+        })
+        .into_any_element()
+    }
+
+    /// What a right click on a setting offers.
+    fn row_menu(&self, key: &str, mut menu: PopupMenu, panel: &WeakEntity<Self>) -> PopupMenu {
+        let page = self.page.as_ref();
+        let Some(s) = page.and_then(|p| p.settings.iter().find(|s| s.key == key)) else {
+            return menu;
+        };
+        let item = |icon: Lucide, words: SharedString, act: Act| {
+            let panel = panel.clone();
+            controls::menu_item(Icon::new(icon), words, false)
+                .on_click(move |_, _, cx| drop(panel.update(cx, |p, cx| act(p, cx))))
+        };
+        if let Some(sg) = s.suggestion.clone() {
+            let words = tf(
+                "game-settings-use-suggested",
+                &[("value", s.show(&sg.value).into())],
+            );
+            let key = s.key.clone();
+            let act: Act = Box::new(move |p, cx| p.set(&key, sg.value.clone(), cx));
+            menu = menu.item(item(Lucide::Sparkles, words.into(), act));
+        }
+        if s.own.is_some() {
+            let key = s.key.clone();
+            let act: Act = Box::new(move |p, cx| p.reset(&key, cx));
+            menu = menu.item(item(
+                Lucide::RotateCcw,
+                t("game-settings-reset").into(),
+                act,
+            ));
+        }
+        if page.is_some_and(|p| p.key.is_some()) {
+            let act: Act = Box::new(|p, cx| p.undo(cx));
+            menu = menu.item(item(Lucide::Undo2, t("game-settings-undo").into(), act));
+        }
+        let value = s.show(&s.value);
+        menu = menu
+            .separator()
+            .item(menus::copy_item(
+                t("game-settings-copy-value"),
+                match &s.value {
+                    // what was typed, not "(none)"
+                    Value::String(_) if s.choices.is_empty() => text_of(&s.value),
+                    _ => value.clone(),
+                },
+            ))
+            .item(menus::copy_item(
+                t("game-settings-copy-both"),
+                format!("{}: {value}", s.label),
+            ));
+        if let Some(advice) = &s.advice {
+            let hide = |everywhere| -> Act {
+                let id = advice.id.clone();
+                Box::new(move |p, cx| p.advice(&id, false, everywhere, cx))
+            };
+            menu = menu
+                .separator()
+                .item(item(
+                    Lucide::X,
+                    t("game-settings-advice-hide").into(),
+                    hide(false),
+                ))
+                .item(item(
+                    Lucide::EyeOff,
+                    t("game-settings-advice-hide-all").into(),
+                    hide(true),
+                ));
+        } else if let Some(id) = s.advice_hidden.clone() {
+            let act: Act = Box::new(move |p, cx| p.advice(&id, true, false, cx));
+            menu = menu.separator().item(item(
+                Lucide::Lightbulb,
+                t("game-settings-advice-show").into(),
+                act,
+            ));
+        }
+        menu
     }
 
     /// The rows of a card. One that needs another on the card (Gamescope's, under Gamescope) stands a
-    /// step in.
+    /// step in. `was`: each with what it was changed from.
     fn rows(
         &mut self,
         settings: &[Setting],
+        was: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
@@ -744,7 +955,7 @@ impl GameSettings {
                 let under = settings[..n]
                     .iter()
                     .any(|above| s.needs().any(|k| k == above.key));
-                self.row(s, under, window, cx)
+                self.row(s, under, was, window, cx)
             })
             .collect();
         help::rows().children(rows)
@@ -800,7 +1011,11 @@ fn group_icon(id: &str) -> gpui_kit::assets::IconName {
     }
 }
 
-/// A choice in a setting's menu; a graphics card's, with its maker's logo.
+/// What an item of a row's menu does.
+type Act = Box<dyn Fn(&mut GameSettings, &mut Context<GameSettings>)>;
+
+/// A choice in a setting's menu, with what it does under its name; a graphics card's, with its maker's
+/// logo.
 fn choice_item(
     panel: &WeakEntity<GameSettings>,
     key: &str,
@@ -811,18 +1026,34 @@ fn choice_item(
     let panel = panel.clone();
     let key = key.to_string();
     let value = choice.value.clone();
-    let label = choice.label.clone();
-    let item = match maker_of_card(&choice.value).filter(|_| card) {
-        Some(maker) => PopupMenuItem::element(move |_, _| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(maker.logo())
-                .child(label.clone())
-        }),
-        None => PopupMenuItem::new(label),
-    };
+    let label = SharedString::from(choice.label.clone());
+    let maker = maker_of_card(&choice.value).filter(|_| card);
+    let about = choice.about.clone().map(SharedString::from);
+    let item =
+        if maker.is_none() && about.is_none() {
+            PopupMenuItem::new(label)
+        } else {
+            let said = label.clone();
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(about.is_some(), |d| d.py_1())
+                    .children(maker.map(Maker::logo))
+                    .child(div().flex().flex_col().child(label.clone()).children(
+                        about.clone().map(|a| {
+                            div()
+                                .max_w(px(300.))
+                                .text_xs()
+                                .text_color(theme::text_dim())
+                                .child(a)
+                        }),
+                    ))
+            })
+            .accessibility_label(said)
+        };
     item.checked(checked).on_click(move |_, _, cx| {
         panel
             .update(cx, |p, cx| {
@@ -834,15 +1065,8 @@ fn choice_item(
 }
 
 /// What is looked for, or was changed: a line where there's none of it.
-fn none(text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .pt_8()
-        .flex()
-        .justify_center()
-        .text_sm()
-        .text_color(theme::text_dim())
-        .child(text.into())
-        .into_any_element()
+fn none(icon: Lucide, text: impl Into<SharedString>) -> AnyElement {
+    crate::downloads_view::empty(icon, text, "", None)
 }
 
 impl GameSettings {
@@ -994,7 +1218,7 @@ impl GameSettings {
         tabs.push(line());
         let mut all = 0;
         for (g, settings) in settings {
-            let changed = settings.iter().filter(|s| is_changed(s)).count();
+            let changed = settings.iter().filter(|s| s.changed()).count();
             all += changed;
             let on = at == Some(&At::Group(g.id.clone()));
             tabs.push(tab(
@@ -1026,10 +1250,8 @@ impl GameSettings {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if parts.is_empty() && settings.is_empty() {
-            return vec![none(tf(
-                "prefs-no-match",
-                &[("query", self.query.as_str().into())],
-            ))];
+            let query = &[("query", self.query.as_str().into())];
+            return vec![none(Lucide::Search, tf("prefs-no-match", query))];
         }
         let mut body = Vec::new();
         for (tab, parts) in parts {
@@ -1043,16 +1265,20 @@ impl GameSettings {
                     .items_center()
                     .gap_2()
                     .px_1()
-                    .text_xs()
-                    .text_color(theme::text_dim())
-                    .child(Icon::new(tab.icon()).size(px(14.)))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::new(tab.icon())
+                            .size(px(14.))
+                            .text_color(theme::text_dim()),
+                    )
                     .child(tab.title())
                     .into_any_element(),
             );
             body.extend(game_tabs::lay(parts, width));
         }
         for (g, settings) in settings {
-            let card = self.rows(&settings, window, cx);
+            let card = self.rows(&settings, false, window, cx);
             body.push(help::group(g.title.clone(), card));
         }
         body
@@ -1096,7 +1322,7 @@ impl GameSettings {
     ) -> Vec<AnyElement> {
         let mut parts: Vec<(usize, AnyElement)> = Vec::new();
         for (title, settings) in sections(settings) {
-            let card = self.rows(&settings, window, cx);
+            let card = self.rows(&settings, false, window, cx);
             parts.push((settings.len(), help::group(title, card)));
             if g.id == "compat" && parts.len() == 1 {
                 parts.push((1, self.reports_link(cx)));
@@ -1114,14 +1340,14 @@ impl GameSettings {
     ) -> Vec<AnyElement> {
         let mut body = vec![help::title(t("game-settings-changed-tab"))];
         for (g, mut settings) in settings {
-            settings.retain(is_changed);
+            settings.retain(Setting::changed);
             if !settings.is_empty() {
-                let card = self.rows(&settings, window, cx);
+                let card = self.rows(&settings, true, window, cx);
                 body.push(help::group(g.title.clone(), card));
             }
         }
         if body.len() == 1 {
-            body.push(none(t("game-settings-nothing-changed")));
+            body.push(none(Lucide::Undo2, t("game-settings-nothing-changed")));
         }
         body
     }
@@ -1142,9 +1368,13 @@ impl GameSettings {
     }
 }
 
-/// The game has its own value for a setting, or a preset or profile gives it one.
-fn is_changed(s: &Setting) -> bool {
-    s.source.kind != "default"
+/// What Ludrift has in place of a setting's value.
+fn instead_of(s: &Setting) -> String {
+    if text_of(&s.default).is_empty() && s.choices.is_empty() {
+        return t("game-settings-instead-of-nothing").into();
+    }
+    let was = s.show(&s.default);
+    tf("game-settings-instead-of", &[("default", was.into())])
 }
 
 impl Render for GameSettings {
@@ -1211,7 +1441,10 @@ impl Render for GameSettings {
             hits.retain(|(_, list)| !list.is_empty());
             let mut found: Vec<String> = parts.iter().map(|(t, _)| t.id().to_string()).collect();
             found.extend(hits.iter().map(|(g, _)| g.id.clone()));
-            if hits.iter().any(|(_, list)| list.iter().any(is_changed)) {
+            if hits
+                .iter()
+                .any(|(_, list)| list.iter().any(Setting::changed))
+            {
                 found.push(CHANGED.to_string());
             }
             tabs = self.side(&own, &settings, None, Some(&found), shape.narrow, cx);
@@ -1219,6 +1452,7 @@ impl Render for GameSettings {
         }
         let asked = self.asked(cx);
         float::filled(
+            self.popped,
             bar,
             help::window_body("game-settings-body", shape, &search, tabs, &self.body, body),
         )

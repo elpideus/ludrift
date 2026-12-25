@@ -402,6 +402,17 @@ pub trait Store: Send + Sync {
     fn name(&self) -> &'static str;
     /// The store's games: installed ones, and owned or played ones it knows about.
     fn games(&self) -> Result<Vec<StoreGame>, String>;
+    /// Asks the account anew what it has, so that [`Store::games`] lists a game bought a minute ago:
+    /// for a store whose `games` answers from what it kept. Blocks until it's done, which can take a
+    /// minute. The default: `games` asks every time.
+    fn ask_account(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Nobody is signed in to it, so it can't tell which games the account has. A store without
+    /// accounts: false.
+    fn signed_out(&self) -> bool {
+        false
+    }
     /// The games it can get for anyone, without an account, for the Store. Their pictures may ask the
     /// network. Empty: none.
     fn offers(&self) -> Vec<StoreItem> {
@@ -443,6 +454,11 @@ pub trait Store: Send + Sync {
     /// Ludrift's default.
     fn runtime(&self, _id: &str) -> Option<String> {
         None
+    }
+    /// Whether [`Store::runtime`] can be told now: what says so was read. While it can't, no build is
+    /// taken away.
+    fn runtime_known(&self, _id: &str) -> bool {
+        true
     }
     /// Something has to run once in an installed Windows game's folder ("prefix") before it starts
     /// there ([`Store::setup`]): what tells one time from another (the game's build). `None`: nothing.
@@ -626,6 +642,8 @@ pub struct StoreItem {
     pub regular: Option<f64>,
     /// The discount in percent; 0: none.
     pub discount: u8,
+    /// When the discount ends (Unix seconds). None: no discount, or the store doesn't say.
+    pub sale_ends: Option<i64>,
     /// ISO 4217 code of the prices: EUR, USD.
     pub currency: Option<String>,
     /// Free to play.
@@ -635,6 +653,8 @@ pub struct StoreItem {
     /// When it came out or comes out, as the store writes it ("11 Dec, 2026", "Q2 2027",
     /// "To be announced").
     pub release: Option<String>,
+    /// The same as a date (Unix seconds), to put games in order. None: no date yet.
+    pub released: Option<i64>,
     /// The store sells a Linux version.
     pub linux: bool,
     /// The store sells a Windows version.

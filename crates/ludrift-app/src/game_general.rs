@@ -10,6 +10,7 @@ use crate::game_info::Which;
 use crate::game_program::Program;
 use crate::help::{self, Label};
 use crate::i18n::t;
+use crate::menus;
 use crate::play_times::PlayTimes;
 use crate::shell::STATUSES;
 use crate::theme;
@@ -17,7 +18,7 @@ use crate::ways::Ways;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
     SharedString, Subscription, Window, div, prelude::*, px,
@@ -276,6 +277,11 @@ impl Mine {
         }
     }
 
+    /// Takes the game out of a collection.
+    fn take_out(&mut self, name: String, cx: &mut Context<Self>) {
+        self.act("collections.remove", json!({ "collection": name }), cx);
+    }
+
     // ---- what it shows ----
 
     fn status(&self, info: &GameInfo, cx: &mut Context<Self>) -> AnyElement {
@@ -286,6 +292,7 @@ impl Mine {
             .map_or(t("game-general-status-none"), |(_, word)| t(word));
         let this = cx.entity().downgrade();
         let menu = controls::button("game-general-status")
+            .outline()
             .small()
             .label(label)
             .dropdown_caret(true)
@@ -303,7 +310,8 @@ impl Mine {
                 })
             });
         help::row(
-            Label::new("game-general-status-label", t("game-general-status")),
+            Label::new("game-general-status-label", t("game-general-status"))
+                .help(t("game-general-status-help")),
             menu,
         )
     }
@@ -357,13 +365,16 @@ impl Mine {
     fn collections(&self, info: &GameInfo, cx: &mut Context<Self>) -> AnyElement {
         let chips = info.collections.iter().map(|name| {
             let out = name.clone();
-            div()
+            let chip = div()
+                .id(SharedString::from(format!("game-general-chip-{name}")))
                 .flex()
                 .items_center()
                 .gap_0p5()
                 .pl_2()
                 .rounded_md()
                 .bg(theme::control())
+                .border_1()
+                .border_color(theme::edge())
                 .text_xs()
                 .max_w(px(220.))
                 .child(controls::line(
@@ -377,9 +388,29 @@ impl Mine {
                         .icon(IconName::Close)
                         .tooltip(t("game-general-collection-out"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.act("collections.remove", json!({ "collection": out }), cx)
+                            this.take_out(out.clone(), cx);
                         })),
+                );
+            let (this, name) = (cx.entity().downgrade(), name.clone());
+            menus::context(chip, move |menu, _, _| {
+                let (this, out) = (this.clone(), name.clone());
+                menu.item(menus::copy_item(
+                    t("game-general-collection-copy"),
+                    name.clone(),
+                ))
+                .separator()
+                .item(
+                    controls::menu_item(
+                        Icon::new(IconName::Close),
+                        t("game-general-collection-out"),
+                        true,
+                    )
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |this, cx| this.take_out(out.clone(), cx))
+                            .ok();
+                    }),
                 )
+            })
         });
         let chips: Vec<_> = chips.collect();
         // the ones it can be put in: not those that fill themselves
@@ -429,11 +460,13 @@ impl Mine {
             .border_t_1()
             .border_color(theme::edge())
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(120.))
-                    .text_sm()
-                    .child(t("game-general-collections")),
+                div().flex_1().min_w(px(120.)).child(
+                    Label::new(
+                        "game-general-collections-label",
+                        t("game-general-collections"),
+                    )
+                    .help(t("game-general-collections-help")),
+                ),
             )
             .children(chips)
             .child(add)
@@ -506,7 +539,10 @@ impl Mine {
                     .py_2p5()
                     .border_t_1()
                     .border_color(theme::edge())
-                    .child(div().text_sm().child(t("game-general-notes")))
+                    .child(
+                        Label::new("game-general-notes-label", t("game-general-notes"))
+                            .help(t("game-general-notes-help")),
+                    )
                     .child(Textarea::new(&self.notes)),
             )
             .children(error_note(self.error.as_ref()))

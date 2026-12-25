@@ -2,11 +2,13 @@
 //! reaches the game, with its effective value, where that value comes from, whether it applies
 //! right now, and what the game's community profile suggests. Also the changes to it.
 
+use crate::advice::{Advice, Game};
 use crate::config::{self, AppConfig, GameConfig, GameInfo};
 use crate::profile::{self, Profile, Profiles};
 use crate::resolve::{self, Source};
 use crate::runner::Runner;
 use crate::schema::{GROUPS, Group, Schema, SettingDef};
+use crate::screen::Screen;
 use crate::value::Value;
 use crate::{Paths, slug};
 use schemars::JsonSchema;
@@ -58,6 +60,12 @@ pub struct Item {
     /// the page says where the value comes from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested_why: Option<String>,
+    /// Said under it while it holds: what else to do, or what suits this PC (see advice.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advice: Option<Advice>,
+    /// Advice that would be said here, waved away: its id, to have it back (`settings.advice`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advice_hidden: Option<&'static str>,
 }
 
 /// A preset the game can use: one of its own, or one its community profile offers.
@@ -104,6 +112,12 @@ pub struct Page {
     pub missing_build: Option<String>,
     pub groups: Vec<Group>,
     pub settings: Vec<Item>,
+    /// The screens that are on, what each can do and what the desktop uses of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub screens: Vec<Screen>,
+    /// What the advice looks at.
+    #[serde(skip)]
+    pub about: Game,
 }
 
 fn profiles(paths: &Paths) -> Profiles {
@@ -298,12 +312,8 @@ fn page_of(
     let picked = resolve::pick_preset(game, profile, None).0;
     let resolved = resolve::resolve(&schema, app, game, profile, picked.as_deref());
     // what the game's folder and the PC allow (smart filtering): for the page only
-    let facts = crate::facts::facts(
-        install_dir(game)
-            .or_else(|| dir.map(PathBuf::from))
-            .as_deref(),
-        crate::facts::Pc::here(),
-    );
+    let folder = install_dir(game).or_else(|| dir.map(PathBuf::from));
+    let facts = crate::facts::facts(folder.as_deref(), crate::facts::Pc::here());
     let open = resolve::open_suggestions(&schema, profile, game, &resolved, &facts);
     // the suggestions that hold here and that the game follows
     let followed: BTreeMap<String, String> = profile
@@ -344,9 +354,24 @@ fn page_of(
                     why: s.why.clone(),
                 }),
             suggested_why: followed.get(&d.key).cloned(),
+            advice: None,
+            advice_hidden: None,
             def: offered(d, &resolved),
         })
         .collect();
+    // `false` hides it, as the files say it
+    let waved = |of: &BTreeMap<String, Value>| {
+        let hidden = of.iter().filter(|(_, shown)| !shown.as_bool());
+        hidden.map(|(id, _)| id.clone()).collect()
+    };
+    let about = Game {
+        values: known,
+        native: folder.as_deref().is_some_and(crate::facts::native),
+        folder: folder.is_some_and(|d| d.is_dir()),
+        sandboxed: Runner::of(&game.info) == Runner::Sober,
+        waved: waved(&game.advice),
+        waved_everywhere: waved(&app.advice),
+    };
     Page {
         key: saved.then(|| game.key.clone()),
         name: game.info.name.clone(),
@@ -384,6 +409,8 @@ fn page_of(
             .collect(),
         groups: GROUPS.to_vec(),
         settings,
+        screens: Vec::new(),
+        about,
     }
 }
 
@@ -452,6 +479,38 @@ pub fn set(
     }
     game.save()?;
     Ok(page_of(&app, &profiles, &game, true, which.dir.as_deref()))
+}
+
+/// Hides a line of advice for a game (`everywhere`: for every game), or shows it again wherever it was
+/// hidden.
+pub fn show_advice(
+    paths: &Paths,
+    which: &Which,
+    id: &str,
+    shown: bool,
+    everywhere: bool,
+) -> Result<Page, String> {
+    if !crate::advice::known(id) {
+        return Err(format!(
+            "no advice called “{id}” (see: ludrift settings view)"
+        ));
+    }
+    let mut app = AppConfig::load(paths)?;
+    if (shown && app.advice.contains_key(id)) || (!shown && everywhere) {
+        app.show_advice(id, shown);
+        app.save()?;
+    }
+    let game = existing_game(paths, which)?;
+    let here = game.as_ref().is_some_and(|g| g.advice.contains_key(id));
+    if (shown && here) || (!shown && !everywhere) {
+        let mut game = match game {
+            Some(g) => g,
+            None => new_game(paths, &app, &profiles(paths), which)?,
+        };
+        game.show_advice(id, shown);
+        game.save()?;
+    }
+    view(paths, which)
 }
 
 /// Removes some (or all) of a game's own values (its preset's, while one is picked), so they
@@ -578,6 +637,36 @@ mod tests {
         values.insert("graphics_api".to_string(), Some(serde_json::json!("d3d11")));
         let page = set(&p, &which, &values).unwrap();
         assert_eq!(api(&page), ("d3d11".into(), None, true));
+    }
+
+    #[test]
+    fn advice_waved_away_is_kept_and_comes_back() {
+        let (_d, p) = paths();
+        let which = Which {
+            steam_id: Some(46500),
+            name: Some("Syberia".into()),
+            ..Default::default()
+        };
+        let waved = |page: &Page| (page.about.waved.len(), page.about.waved_everywhere.len());
+        assert!(show_advice(&p, &which, "no-such", false, false).is_err());
+        // for this game: in its file, made for it
+        let page = show_advice(&p, &which, "vsync-own", false, false).unwrap();
+        assert_eq!(
+            (page.key.as_deref(), waved(&page)),
+            (Some("syberia"), (1, 0))
+        );
+        let file = std::fs::read_to_string(page.file.unwrap()).unwrap();
+        assert!(file.contains("[advice]\nvsync-own = false"), "{file}");
+        // for every game: another one has it hidden too
+        let other = Which {
+            steam_id: Some(46510),
+            ..Default::default()
+        };
+        let page = show_advice(&p, &other, "vsync-own", false, true).unwrap();
+        assert_eq!((page.key.as_deref(), waved(&page)), (None, (0, 1)));
+        // shown again: it's back wherever it was hidden
+        let page = show_advice(&p, &which, "vsync-own", true, false).unwrap();
+        assert_eq!(waved(&page), (0, 0));
     }
 
     #[test]

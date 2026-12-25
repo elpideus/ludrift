@@ -4,6 +4,57 @@ Each release's section is its notes on GitHub and in Ludrift's update notice.
 
 ## Unreleased
 
+- **A reload button in the library** (F5 too) asks every store for new games, and says what came or which store
+  couldn't be asked.
+- **"Latest" for every Proton source**, for a game and as the default: it always means that source's newest build.
+- **Proton updates by itself, if you want.** Each source has an Auto-update switch; picking a Latest turns it on.
+  Ludrift gets new builds while no game runs, then removes the older ones, except those a game or the default is set
+  to by name.
+  It checks the free space first, and leaves a build that can't be installed alone for a day.
+- **Removing a Proton build is safer.** Removing the default says which build its games will use instead, one a game
+  is running on stays, and Update removes only older builds Ludrift got itself.
+- **The Proton and Wine page** shows each build's size and the games that use it. "Add a game" picks Proton from the
+  same list as a game's settings.
+- **Choose where logos sit:** as the game's maker placed them, bottom left or centre, for all games or for one.
+- **Missing pictures are found elsewhere.** A cover, background, logo or icon the store doesn't have comes from Steam,
+  or from SteamGridDB with your key. This can be turned off in Settings.
+- **Any picture of a game can be cleared**, and brought back.
+- **Advice that fits your PC** in a game's settings, such as a frame cap just under your screen's rate when it has
+  G-Sync or FreeSync, or keeping VSync off in the game when Ludrift has it on. One click makes the change, and × hides
+  the line.
+- **Every setting says what it does**, when to use it and what it costs, and choices say what they mean. The searches
+  in Settings and in a game's settings know words like "tearing" and "input lag".
+- **The frame cap and fast VSync work again** with current Proton builds, and VSync now reaches DirectX 9 games.
+- **Options you gave a game stay.** DXVK, vkd3d-proton and MangoHud options in a game's launch options are kept beside
+  Ludrift's, and win over them.
+- **With several screens**, Ludrift goes by the desktop's primary one.
+- **A Proton from your system's packages stays picked** when the package is updated. When the default Proton isn't on
+  this PC any more, the Proton and Wine page says so, and which one games use instead.
+- **Right-click a game anywhere** to play it, change its status or rating, open its files and links, or uninstall it.
+  Pictures, trailers, news, reviews, DLC, versions, play sessions, backups, downloads, alerts, prices, settings,
+  libraries, stores and Proton builds have menus too.
+- **Everything reads at a glance.** The library says in words what each game is doing: running, not responding,
+  updating or waiting. The same chips, buttons and menus everywhere, with brighter text where it matters, and red
+  buttons that are readable in the light theme. A library with too little room for a game says so.
+- **A dialog keeps the Tab key to itself,** and clips behind it pause.
+- **The Play bar stays in view** as you scroll down a game's page, and the time played stands out. "Will it run here?"
+  shows what this PC has beside what the game needs, and says why when a game won't work.
+- **Long lists can be searched and narrowed:** DLC (also sorted by name, price or release date), versions, ProtonDB
+  reports, play sessions by month, and the programs found when you add a game.
+- **Your own ways to start a game can be edited**, and single backups deleted.
+- **"Add a game" says what happens next** at each step, and when a game is already in your library.
+- **The library filters** by store, status, rating, collection and more, and sorts by date added, rating and size,
+  either way. New games and available updates are marked in every layout.
+- **Better searches.** The library's ignores accents and punctuation and knows initials such as "gta". The Store's
+  finds and sorts names the same way ("Pokemon" finds "Pokémon"), as you type. Ctrl+K also goes to pages and settings.
+- **The Store sorts and filters** a row, a category or search results. Price lists show the cheapest official store
+  beside a cheaper key shop.
+- **Downloads and Alerts say more.** Each state says what it means, a waiting download why it waits and a failed one
+  what to try. The side bar shows "Waiting", "Paused" and how many alerts are new. Alerts are grouped by day and can be
+  narrowed.
+- **An open menu stays where it is** when the list under it changes.
+- **Signing out of Epic Games or GOG asks first.**
+- **Clips is switched off** until it's built, like Big Picture.
 - **HoYoverse's games come straight from HoYoverse.** Ludrift installs, updates, checks and repairs, moves and
   uninstalls Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd and Petit Planet itself, in the
   same line of downloads as every other game.

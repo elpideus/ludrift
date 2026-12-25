@@ -168,6 +168,20 @@ impl Drop for Session {
     }
 }
 
+/// The games of the account signed in, as Steam's library lists them: `[[<app id>, "<name>"], …]`.
+/// Null while Steam isn't connected yet, or its list hasn't come.
+pub fn owned(page: &str) -> Result<Value, String> {
+    eval(page, OWNED)
+}
+
+const OWNED: &str = r#"(()=>{
+const a=window.App, u=a&&a.m_CurrentUser, s=window.appStore;
+if(!(a&&a.m_cm&&a.m_cm.BIsConnected()&&u&&u.strAccountName&&!u.bIsOfflineMode)) return null;
+if(!s||s.m_bIsInitialized===false) return null;
+// what its library shows (1: games), without what isn't the account's or family's any more
+return s.allApps.filter(g=>g.app_type===1&&g.subscribed_to&&!g.third_party_mod).map(g=>[g.appid,g.display_name||'']);
+})()"#;
+
 /// Whether the parts Ludrift drives are at hand: in webpack's modules (the scripts find them), or
 /// kept on the page by [`find_parts`]. Steam's notification store is also on `window`.
 const HAVE_PARTS: &str = r#"(()=>{
@@ -944,6 +958,38 @@ globalThis.SteamClient={{
             .split_once('\n')
             .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&out.stderr)));
         (answer.to_string(), did.trim().to_string())
+    }
+
+    /// Runs [`OWNED`] in Node.js on a Steam of its own: connected or not, with these apps.
+    fn owned_on(connected: bool, store: &str) -> Value {
+        let steam = format!(
+            "globalThis.window={{App:{{m_cm:{{BIsConnected:()=>{connected}}},\
+             m_CurrentUser:{{strAccountName:'me',bIsOfflineMode:false}}}},appStore:{store}}};\
+             console.log(JSON.stringify({OWNED}))"
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &steam])
+            .output()
+            .expect("Node.js runs Steam's side of this test");
+        serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+    }
+
+    #[test]
+    fn the_accounts_games_are_what_steams_library_shows() {
+        let store = "{m_bIsInitialized:true,allApps:[\
+            {appid:46500,display_name:'Syberia',app_type:1,subscribed_to:true},\
+            {appid:7,app_type:1,subscribed_to:true},\
+            {appid:9,display_name:'Refunded',app_type:1,subscribed_to:false},\
+            {appid:10,display_name:'A mod',app_type:1,subscribed_to:true,third_party_mod:true},\
+            {appid:228980,display_name:'Steamworks Common Redistributables',app_type:4,subscribed_to:true}]}";
+        assert_eq!(owned_on(true, store), json!([[46500, "Syberia"], [7, ""]]));
+        // not connected, or its list hasn't come
+        assert_eq!(owned_on(false, store), Value::Null);
+        assert_eq!(
+            owned_on(true, "{m_bIsInitialized:false,allApps:[]}"),
+            Value::Null
+        );
     }
 
     #[test]

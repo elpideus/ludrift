@@ -4,36 +4,82 @@
 
 use crate::controls;
 use crate::theme;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Icon, button::Button};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Render, RenderOnce,
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
 };
 
-/// The tip: a small card of text.
-fn tip(text: SharedString) -> gpui_kit::Div {
+/// The tip: a small card of text. Its first line says what it is; each line after it (when to use it,
+/// what it costs) stands apart, quieter.
+fn tip(text: SharedString, window: &Window) -> gpui_kit::Div {
+    let width = tip_width(&text, window);
+    let mut parts = text.lines().map(str::trim).filter(|p| !p.is_empty());
+    let first = parts.next().unwrap_or_default().to_string();
     div()
-        .max_w(px(320.))
+        .w(width)
         .px_3()
         .py_2()
+        .flex()
+        .flex_col()
+        .gap_1p5()
         .rounded_lg()
         .bg(theme::flyout())
         .border_1()
         .border_color(theme::edge())
         .shadow_lg()
         .font_family(theme::ui_font())
-        .text_xs()
+        .text_size(TIP_TEXT)
         .line_height(relative(1.45))
         .text_color(theme::text())
-        .child(text)
+        .child(first)
+        .children(
+            parts
+                .map(|p| div().text_color(theme::text_soft()).child(p.to_string()))
+                .collect::<Vec<_>>(),
+        )
+}
+
+/// A tip's letters.
+const TIP_TEXT: gpui_kit::Pixels = px(13.);
+/// The widest a tip gets: longer lines wrap.
+const TIP_WIDEST: gpui_kit::Pixels = px(340.);
+
+/// As wide as its longest line, up to the widest. It's set, not left to the layout: gpui lays a
+/// hover tooltip out with no room given, and a line that then has to wrap keeps the height of one.
+fn tip_width(text: &str, window: &Window) -> gpui_kit::Pixels {
+    let run = |line: &str| gpui_kit::TextRun {
+        len: line.len(),
+        font: gpui_kit::font(theme::ui_font()),
+        color: theme::text().into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let longest = text
+        .lines()
+        .map(str::trim)
+        .map(|line| {
+            window
+                .text_system()
+                .shape_line(line.to_string().into(), TIP_TEXT, &[run(line)], None)
+                .width
+        })
+        .fold(px(0.), |a, b| a.max(b));
+    // the sides (px_3) and the border, and what rounding takes
+    (longest.ceil() + px(28.)).min(TIP_WIDEST)
 }
 
 /// The tip as a view, for gpui's hover tooltips.
 pub struct Tip(SharedString);
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-        tip(self.0.clone())
+    fn render(&mut self, window: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        // not over a menu that opened meanwhile
+        match crate::menus::open() {
+            true => div(),
+            false => tip(self.0.clone(), window),
+        }
     }
 }
 
@@ -195,7 +241,7 @@ impl RenderOnce for Label {
                             anchored()
                                 .offset(point(px(-4.), px(22.)))
                                 .snap_to_window_with_margin(px(8.))
-                                .child(tip(help).occlude()),
+                                .child(tip(help, window).occlude()),
                         )
                         .with_priority(2),
                     )
@@ -233,21 +279,7 @@ impl RenderOnce for Label {
                     .child(div().min_w_0().text_sm().child(self.title))
                     .children(maker)
                     .children(info)
-                    .children(self.badge.map(|(b, strong)| {
-                        div()
-                            .flex_none()
-                            .ml_1()
-                            .px_1p5()
-                            .rounded_md()
-                            .bg(theme::control())
-                            .text_xs()
-                            .text_color(if strong {
-                                theme::accent()
-                            } else {
-                                theme::text_dim()
-                            })
-                            .child(b)
-                    })),
+                    .children(self.badge.map(|(b, strong)| tag(b, strong).ml_1())),
             )
             .children(self.detail.map(|d| {
                 let path = d.starts_with('/');
@@ -301,6 +333,52 @@ pub fn note(text: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyElement 
         .into_any_element()
 }
 
+/// What an advice row's button does.
+type Take = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
+/// Advice under the setting it's about: what else to do now that it's on, or what suits this PC. Said
+/// only while it holds. `take`: the button that does it.
+pub fn advice(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    take: Option<(SharedString, Take)>,
+) -> AnyElement {
+    use gpui_kit::component::Sizable as _;
+    let id = id.into();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .bg(gpui_kit::Rgba {
+            a: 0.08,
+            ..theme::accent()
+        })
+        .child(
+            Icon::new(gpui_kit::assets::IconName::Lightbulb)
+                .size(px(14.))
+                .flex_none()
+                .text_color(theme::accent()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .line_height(relative(1.45))
+                .text_color(theme::text_soft())
+                .child(text.into()),
+        )
+        .children(take.map(|(label, act)| {
+            controls::button(id)
+                .small()
+                .label(label)
+                .on_click(move |_, window, cx| act(window, cx))
+        }))
+        .into_any_element()
+}
+
 /// A row holding anything (a button, a bar), on the card's padding.
 pub fn plain(child: impl IntoElement) -> AnyElement {
     div()
@@ -312,6 +390,23 @@ pub fn plain(child: impl IntoElement) -> AnyElement {
         .border_color(theme::edge())
         .child(child)
         .into_any_element()
+}
+
+/// A question under the row it's about: what would happen, the button that leaves it, and the one
+/// that does it.
+pub fn question(text: impl Into<SharedString>, no: Button, yes: Button) -> AnyElement {
+    use gpui_kit::component::{Sizable as _, button::ButtonVariants as _};
+    plain(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(px(180.)).text_sm().child(text.into()))
+            .child(no.ghost().small())
+            .child(controls::danger(yes).small()),
+    )
 }
 
 /// The card the rows sit on. Each row draws a line above itself; the card hides the first one.
@@ -582,6 +677,23 @@ pub fn tab(
         .when(count > 0, |d| d.child(self::count(count)))
 }
 
+/// A word or two beside a name: what's true of it now. `strong`: it's what one looks for.
+pub fn tag(words: impl Into<SharedString>, strong: bool) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_md()
+        .bg(theme::control())
+        .border_1()
+        .border_color(theme::edge())
+        .text_xs()
+        .text_color(match strong {
+            true => theme::accent(),
+            false => theme::text_dim(),
+        })
+        .child(words.into())
+}
+
 /// A small count at a tab's end.
 pub fn count(n: usize) -> AnyElement {
     div()
@@ -589,6 +701,8 @@ pub fn count(n: usize) -> AnyElement {
         .px_1p5()
         .rounded_full()
         .bg(theme::control())
+        .border_1()
+        .border_color(theme::edge())
         .text_xs()
         .text_color(theme::accent())
         .child(n.to_string())

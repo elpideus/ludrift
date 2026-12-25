@@ -11,6 +11,20 @@ data-report-copied = Report copied.
 data-sort-name = Name
 data-sort-last-played = Last played
 data-sort-playtime = Playtime
+data-sort-added = Date added
+data-sort-rating = Your rating
+data-sort-size = Size on disk
+# the line under a game's name, for what the games are sorted by
+data-last-played = Played { $date }
+data-added = Added { $date }
+data-rated = Rated { $rating }
+data-not-rated = Not rated
+data-size-unknown = Size unknown
+# filters; most of their words are the headings'
+data-update-available = Update available
+data-new = New
+data-hidden = Hidden
+data-rated-from = Rated { $rating } or more
 data-never-played = Never played
 data-minutes-played = { $minutes } min played
 data-hours-played = { $hours } h played

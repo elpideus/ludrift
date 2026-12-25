@@ -89,7 +89,7 @@ pub fn render(key: &str, blocks: &[Block], videos: Videos, cx: &mut App) -> Vec<
                     .text_sm()
                     .italic()
                     .line_height(relative(1.55))
-                    .text_color(theme::text_dim())
+                    .text_color(theme::text_soft())
                     .child(words(id, spans))
                     .into_any_element(),
                 Block::Image { url, link } => {
@@ -277,7 +277,11 @@ fn no_wider(width: Option<f32>, shape: impl IntoElement) -> AnyElement {
 /// The players of a page's clips, by address, and whether this drawing used them: after it, those
 /// it didn't use are dropped ([`Clips::sweep`]), which stops them.
 #[derive(Default)]
-pub struct Clips(std::collections::HashMap<String, (gpui_kit::Entity<VideoView>, bool)>);
+pub struct Clips {
+    players: std::collections::HashMap<String, (gpui_kit::Entity<VideoView>, bool)>,
+    /// A dialog stands over what's drawn now: its clips wait.
+    pub covered: bool,
+}
 
 impl Clips {
     /// A clip block drawn playing (`None` when videos can't play here: its still instead).
@@ -298,7 +302,7 @@ impl Clips {
             ElementId::from(SharedString::from(format!("{key}-{i}"))),
             view,
             still.as_ref(),
-            looping,
+            looping.then_some(!self.covered),
         ))
     }
 
@@ -310,7 +314,7 @@ impl Clips {
         looping: bool,
         cx: &mut App,
     ) -> gpui_kit::Entity<VideoView> {
-        if let Some((view, used)) = self.0.get_mut(url) {
+        if let Some((view, used)) = self.players.get_mut(url) {
             *used = true;
             return view.clone();
         }
@@ -329,24 +333,25 @@ impl Clips {
         }
         let address = url.to_string();
         let view = cx.new(|cx| VideoView::new(address, setup, cx));
-        self.0.insert(url.to_string(), (view.clone(), true));
+        self.players.insert(url.to_string(), (view.clone(), true));
         view
     }
 
     /// Drops the players this drawing didn't use, and starts the next count.
     pub fn sweep(&mut self) {
-        self.0.retain(|_, (_, used)| std::mem::take(used));
+        self.players.retain(|_, (_, used)| std::mem::take(used));
     }
 }
 
 /// A clip (a GIF on the store's page): its player in the shape of its still, never wider than the
-/// still. It plays while some of it is in the window and waits when it isn't, so clips scrolled
-/// away cost nothing.
-pub fn clip(
+/// still. `plays`: it plays by itself, while some of it is in the window, unless it's `false` (a
+/// dialog is over it) or the window moves less; so clips out of sight cost nothing. `None`: a click
+/// plays it.
+fn clip(
     id: ElementId,
     view: gpui_kit::Entity<VideoView>,
     still: Option<&Picture>,
-    looping: bool,
+    plays: Option<bool>,
 ) -> AnyElement {
     let ratio = still.and_then(Picture::ratio).unwrap_or(16. / 9.);
     let width = still.and_then(|p| p.size).map(|(w, _)| w as f32);
@@ -361,7 +366,7 @@ pub fn clip(
         .bg(theme::control())
         .child(view)
         // a video with sound waits for a click; a clip plays while it's in sight
-        .when(looping, |d| {
+        .when_some(plays, |d, open| {
             d.child(
                 gpui_kit::canvas(
                     move |bounds, window, cx| {
@@ -369,19 +374,16 @@ pub fn clip(
                             origin: gpui_kit::point(px(0.), px(0.)),
                             size: window.viewport_size(),
                         };
-                        let seen = bounds.intersects(&window_area);
+                        let seen = open && bounds.intersects(&window_area);
                         let v = watched.read(cx);
                         // one that failed stays as it is (playing it again would retry each frame)
-                        if v.error().is_none() && seen != v.is_playing() {
+                        let turn = match v.is_playing() {
+                            true => !seen,
+                            false => seen && !cx.reduce_motion() && v.error().is_none(),
+                        };
+                        if turn {
                             // after this frame: a view can't change while it's drawn
-                            cx.defer(move |cx| {
-                                watched.update(
-                                    cx,
-                                    |v, cx| {
-                                        if seen { v.play(cx) } else { v.pause(cx) }
-                                    },
-                                )
-                            });
+                            cx.defer(move |cx| watched.update(cx, |v, cx| v.toggle(cx)));
                         }
                     },
                     |_, _, _, _| {},
@@ -396,6 +398,45 @@ pub fn clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{Context, Entity, HeadlessAppContext, Render, Window};
+
+    /// A window with a clip in it.
+    struct Page {
+        view: Entity<VideoView>,
+        open: bool,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            clip("clip".into(), self.view.clone(), None, Some(self.open))
+        }
+    }
+
+    #[test]
+    fn a_clip_under_a_dialog_doesnt_play() {
+        let started = |open: bool, still: bool| {
+            let text = gpui_kit::platform::current_platform(true).text_system();
+            let mut cx = HeadlessAppContext::new(text);
+            cx.update(gpui_kit::init);
+            cx.update(|cx| cx.set_reduce_motion(still));
+            let setup = Setup {
+                autoplay: false,
+                ..Setup::clip()
+            };
+            let view = cx.update(|cx| cx.new(|cx| VideoView::new("file:///nowhere", setup, cx)));
+            let shown = view.clone();
+            cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, cx| {
+                cx.new(|_| Page { view: shown, open })
+            })
+            .unwrap();
+            cx.run_until_parked();
+            view.read_with(&cx, |v, _| v.started)
+        };
+        assert!(started(true, false));
+        assert!(!started(false, false));
+        // the window moves less: a click plays it
+        assert!(!started(true, true));
+    }
 
     fn span(text: &str, bold: bool, link: Option<&str>) -> Span {
         Span {

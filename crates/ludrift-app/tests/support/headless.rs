@@ -31,6 +31,9 @@ pub struct View {
     pub drag: Option<((f32, f32), (f32, f32))>,
     /// The pointer rests here (logical pixels) before the drag, so what shows on hover shows.
     pub hover: Option<(f32, f32)>,
+    /// Clicks the right button here (logical pixels), after the first click and the keys: the menu it
+    /// opens shows; `then_click` picks from it.
+    pub right: Option<(f32, f32)>,
     /// The selected pretend game has three pictures (that don't load: only their places show).
     pub media: bool,
     /// The selected pretend game isn't installed, and a stopped install left 21 GB of it.
@@ -54,6 +57,8 @@ pub struct View {
     pub installers: Option<(&'static str, &'static str)>,
     /// The selected game's last start failed.
     pub failed: bool,
+    /// The same: it was started, and crashed.
+    pub crashed: bool,
     /// The selected game runs, and its window does this.
     pub running: Option<ludrift_core::playing::Look>,
     /// The first few installed games have an update.
@@ -93,6 +98,8 @@ pub struct View {
     pub select: Option<i64>,
     /// The pretend games' background picture and logo (files).
     pub hero: Option<(&'static str, &'static str)>,
+    /// Where that logo was said to sit ("maker", "bottom-left", "center"), or "none": it's cleared.
+    pub logo: Option<&'static str>,
     /// A panel in a window of its own ("settings", "downloads", "alerts", or "game" with a `tab`):
     /// the picture is of that window.
     pub popped: Option<&'static str>,
@@ -100,7 +107,8 @@ pub struct View {
     /// or "installing-muted": the same with an installer at work. "pictures": the Pictures tab of the
     /// pretend game's settings, with pretend pictures; more states in [`pictures`]. "versions", with
     /// ":steam", ":gog", ":epic", ":password", ":working", ":none" or ":loading": the Versions tab of a
-    /// pretend game's settings by itself (alone: of the game `game` of the library).
+    /// pretend game's settings by itself (alone: of the game `game` of the library). "proton:" and a
+    /// game as the engine names it ("proton:steam:268910"): its reports on ProtonDB (uses the network).
     pub dialog: Option<&'static str>,
     /// Keys pressed one after the other, as gpui writes them ("tab", "ctrl-j"), before the picture.
     pub keys: &'static [&'static str],
@@ -116,12 +124,26 @@ pub struct View {
     pub paused: bool,
     /// A Proton build comes at the same time, and two games are done.
     pub beside: bool,
+    /// The third pretend game's Windows folder is being made.
+    pub preparing: bool,
     /// The stores are being asked for new games (the library column's mark); with no games, the
     /// first start.
     pub checking: bool,
+    /// The stores were just asked again: "new" games came, "nothing", or some couldn't be asked
+    /// ("out"); see [`ludrift_app::reloading::rehearse`].
+    pub reloaded: Option<&'static str>,
+    /// The pretend games are on Epic too, and the library is grouped by store.
+    pub by_store: bool,
+    /// A game comes into the library, first in the list, after the right click.
+    pub comes: bool,
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
+    /// A few pretend notifications in Alerts, some of them new.
+    pub alerts: bool,
+    /// While the menu that `right` opened is open, what's listed changes: the link that downloads
+    /// (`links`) is done, a new notification (`alerts`) comes.
+    pub moves: bool,
 }
 
 #[path = "pictures.rs"]
@@ -139,14 +161,86 @@ fn pretend_voices() -> Vec<ludrift_app::voices::Voice> {
         .to_vec()
 }
 
+/// The first pretend link, while it downloads.
+const DOWNLOADING: (&str, u64) = ("running", 41);
+
+/// The pretend links of the Downloads window; `first`: the state and the speed of the first one.
+fn pretend_links(first: (&str, u64)) -> ludrift_core::Event {
+    let link = |id: u64, name: &str, state: &str, done: u64, speed: u64| {
+        serde_json::json!({ "id": id, "name": name, "state": state, "done": done << 20,
+            "total": 795u64 << 20, "speed": speed << 20, "folder": "/home/you/Downloads",
+            "file": format!("/home/you/Downloads/{name}"),
+            "finished": (state == "done").then(|| std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()) - id * 4000),
+            "why": (state == "failed").then_some("The server doesn't have this file.") })
+    };
+    ludrift_core::Event::new(
+        "downloads.changed",
+        serde_json::json!({ "waits": null, "items": [
+            link(5, "debian-13.8.0-amd64-netinst.iso", first.0, 340, first.1),
+            link(4, "Big Buck Bunny", "paused", 120, 0),
+            link(3, "setup_alone_in_the_dark_3_1.0_cs_(28191).exe", "done", 795, 0),
+            link(2, "mod_pack.zip", "failed", 0, 0),
+            link(1, "A soundtrack.zip", "done", 795, 0),
+        ]}),
+    )
+}
+
+/// The pretend notifications, the oldest first: how long ago (seconds), title, body, and the game or
+/// the conversation it's about.
+const ALERTS: [(u64, &str, &str, &str); 6] = [
+    (3 * 86_400, "Ludrift 0.4.1", "Installed.", ""),
+    (86_400, "Syberia", "Installed.", "steam:46500"),
+    (
+        7_300,
+        "Wuthering Waves",
+        "Update stopped: no space left on the drive. 31 GB needed, 12 GB free. Free some space, \
+         then start it again from Downloads.",
+        "epic:wuwa",
+    ),
+    (3_700, "Epic Games", "Epic Games sign-in needed.", ""),
+    (300, "Ana", "Up for a round tonight?", "steam:chat:1"),
+    (20, "Cuphead", "Update installed.", "steam:268910"),
+];
+
+/// Pretend notification `n`, as it comes from the engine.
+fn alert(n: usize) -> ludrift_core::Notification {
+    let (_, title, body, about) = ALERTS[n];
+    let chat = about.starts_with("steam:chat:");
+    ludrift_core::Notification {
+        title: title.into(),
+        body: body.into(),
+        game: (!chat && !about.is_empty()).then(|| about.into()),
+        group: chat.then(|| about.into()),
+    }
+}
+
+/// Puts it in the list, at its time; no toast.
+fn list_alert(list: &mut ludrift_app::notices::Notices, n: usize) {
+    let at = ludrift_app::notices::now() - ALERTS[n].0;
+    ludrift_app::notices::add(&mut list.list, &alert(n), at, &mut (n as u64 + 1));
+}
+
+/// The colours are process-wide (dark or light): renders take turns.
+pub fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Renders one view of the window. Err: no usable renderer here.
-pub fn render(mut view: View) -> Result<RgbaImage, String> {
+pub fn render(view: View) -> Result<RgbaImage, String> {
+    render_in(&turn(), view)
+}
+
+/// [`render`], in a turn that's kept for more than one picture.
+pub fn render_in(
+    _: &std::sync::MutexGuard<'static, ()>,
+    mut view: View,
+) -> Result<RgbaImage, String> {
     if view.size.0 <= 0. {
         view.size = WINDOW_SIZE;
     }
-    // the colours are process-wide (dark or light): renders take turns
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Arc::new(ludrift_modules::engine().map_err(|e| e.to_string())?);
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -300,27 +394,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     if view.links {
         let first = match view.speeds || view.downloading {
             true => ("waiting", 0),
-            false => ("running", 41),
+            false => DOWNLOADING,
         };
-        let link = |id: u64, name: &str, state: &str, done: u64, speed: u64| {
-            serde_json::json!({ "id": id, "name": name, "state": state, "done": done << 20,
-                "total": 795u64 << 20, "speed": speed << 20, "folder": "/home/you/Downloads",
-                "file": format!("/home/you/Downloads/{name}"),
-                "finished": (state == "done").then(|| std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs()) - id * 4000),
-                "why": (state == "failed").then_some("The server doesn't have this file.") })
-        };
-        engine.emit(&ludrift_core::Event::new(
-            "downloads.changed",
-            serde_json::json!({ "waits": null, "items": [
-                link(5, "debian-13.8.0-amd64-netinst.iso", first.0, 340, first.1),
-                link(4, "Big Buck Bunny", "paused", 120, 0),
-                link(3, "setup_alone_in_the_dark_3_1.0_cs_(28191).exe", "done", 795, 0),
-                link(2, "mod_pack.zip", "failed", 0, 0),
-                link(1, "A soundtrack.zip", "done", 795, 0),
-            ]}),
-        ));
+        engine.emit(&pretend_links(first));
     }
     if view.links {
         // the window's own clock: it looks at the list now and then
@@ -336,6 +412,13 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         "stores": ["steam"], "installed": true, "playtime_minutes": 41 });
                     if let Some((hero, logo)) = view.hero {
                         game["art"] = serde_json::json!({ "hero": hero, "logo": logo });
+                    }
+                    match view.logo {
+                        Some("none") => {
+                            game["art"]["logo"] = serde_json::Value::Null;
+                            game["cleared"] = serde_json::json!(["logo"]);
+                        }
+                        place => game["logo_place"] = place.into(),
                     }
                     l.games.extend(serde_json::from_value(game));
                 }
@@ -362,6 +445,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                         }),
                     );
                 }
+                if view.by_store {
+                    l.group = ludrift_app::data::Group::Store;
+                    for g in &mut l.games {
+                        g.stores = vec!["steam".into(), "epic".into()];
+                    }
+                }
+                // (as if the stores had listed them)
+                l.listed += 1;
                 l.selected = Some(view.select.unwrap_or(1));
                 if view.checking {
                     l.checking = 1;
@@ -384,6 +475,30 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                             "install_dir": here.then_some(folder) }] }))
                     .ok();
                 }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if let (true, Some(shell)) = (view.alerts, &shell_entity) {
+        cx.update(|cx| {
+            let notices = shell.read(cx).notices.clone();
+            notices.update(cx, |list, cx| {
+                // the last one comes when they move
+                for n in 0..ALERTS.len() - 1 {
+                    list_alert(list, n);
+                    // the old ones were looked at
+                    list.list[0].read = n < 2;
+                }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    if let Some(which) = view.reloaded {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                ludrift_app::reloading::rehearse(l, which);
                 cx.notify();
             })
         });
@@ -439,6 +554,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
                 serde_json::json!({ "name": name, "what": what, "done": 1, "total": 1, "ok": true }),
             );
         }
+    }
+    if view.preparing {
+        engine.emit(&ludrift_core::Event::new(
+            "downloads.progress",
+            serde_json::json!({ "name": "Warframe", "what": "prepare", "done": 40, "total": 100 }),
+        ));
+        cx.advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
     }
     if view.paused {
         engine.emit(&ludrift_core::Event::new(
@@ -622,11 +745,14 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
         });
         cx.run_until_parked();
     }
-    if view.failed {
+    if view.failed || view.crashed {
         cx.update(|cx| {
             games.update(cx, |l, cx| {
                 if let Some(id) = l.selected {
-                    let why = "Steam is busy (an install or a game): try again when it's done.";
+                    let why = match view.crashed {
+                        true => "It crashed after 3 s (signal 11).",
+                        false => "Steam is busy (an install or a game): try again when it's done.",
+                    };
                     ludrift_app::play::fail(id, why.into());
                     cx.notify();
                 }
@@ -639,6 +765,9 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             shell.update(cx, |s, cx| match d {
                 d if d.starts_with("pictures") => s.game_settings_at("pictures", cx),
                 "installing" | "installing-muted" => s.game_at_work("Syberia".into(), w, cx),
+                d if d.starts_with("proton:") => {
+                    s.proton_reports(d["proton:".len()..].into(), "A game".into(), cx)
+                }
                 d => s.add_game(d.strip_prefix("add-game:").map(Into::into), w, cx),
             })
         })
@@ -754,6 +883,39 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             cx.advance_clock(Duration::from_millis(250));
         }
     }
+    if let Some(at) = view.right {
+        click(&mut cx, window.into(), gpui_kit::MouseButton::Right, at)?;
+    }
+    if let (true, Some(shell)) = (view.moves, &shell_entity) {
+        if view.links {
+            engine.emit(&pretend_links(("done", 0)));
+        }
+        if view.alerts {
+            cx.update(|cx| {
+                let notices = shell.read(cx).notices.clone();
+                notices.update(cx, |list, cx| {
+                    list_alert(list, ALERTS.len() - 1);
+                    cx.notify();
+                })
+            });
+        }
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.advance_clock(Duration::from_millis(250));
+        }
+    }
+    if view.comes {
+        cx.update(|cx| {
+            games.update(cx, |l, cx| {
+                let game = serde_json::json!({ "id": 9, "name": "Abzu", "stores": ["steam"],
+                    "installed": true });
+                l.games
+                    .insert(0, serde_json::from_value(game).expect("a game"));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
     let last = view.last_click.filter(|_| view.popped.is_none());
     for p in [view.then_click, last].into_iter().flatten() {
         drag(&mut cx, window.into(), (p, p));
@@ -778,6 +940,7 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
             shell.update(cx, |s, cx| match which {
                 "downloads" => s.pop_out_panel(Panel::Downloads, cx),
                 "alerts" => s.pop_out_panel(Panel::Notifications, cx),
+                "toast" => s.notices.update(cx, |list, cx| list.push(alert(2), cx)),
                 "game" => s.pop_out_game(cx),
                 _ => s.pop_out_settings(cx),
             })
@@ -805,6 +968,46 @@ pub fn render(mut view: View) -> Result<RgbaImage, String> {
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())
+}
+
+/// A button pressed and let go at a point (logical pixels), and the answer waited for.
+fn click(
+    cx: &mut HeadlessAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    button: gpui_kit::MouseButton,
+    (x, y): (f32, f32),
+) -> Result<(), String> {
+    let position = gpui_kit::point(px(x), px(y));
+    for e in [
+        gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ] {
+        cx.update_window(window, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+    }
+    for _ in 0..4 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+        cx.advance_clock(Duration::from_millis(250));
+    }
+    Ok(())
 }
 
 /// The Versions tab on the ground its window gives it.
@@ -886,6 +1089,21 @@ fn versions(
         })
         .map_err(|e| e.to_string())?;
         cx.run_until_parked();
+    }
+    // a box clicked and typed into (the search)
+    if let Some(at) = view.then_click {
+        click(cx, window.into(), gpui_kit::MouseButton::Left, at)?;
+    }
+    for key in view.keys {
+        let stroke = gpui_kit::Keystroke::parse(key).map_err(|e| e.to_string())?;
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_keystroke(stroke, cx);
+        })
+        .map_err(|e| e.to_string())?;
+        cx.run_until_parked();
+    }
+    if let Some(at) = view.right {
+        click(cx, window.into(), gpui_kit::MouseButton::Right, at)?;
     }
     cx.capture_screenshot(window.into())
         .map_err(|e| e.to_string())

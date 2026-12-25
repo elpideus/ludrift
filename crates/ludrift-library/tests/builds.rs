@@ -36,7 +36,8 @@ impl Store for Asks {
         Ok(cmd)
     }
     fn runtime(&self, _: &str) -> Option<String> {
-        Some("asked-1".into())
+        let none = self.0.with_file_name("missing").exists();
+        (!none).then(|| "asked-1".into())
     }
     fn setup_key(&self, _: &str, _: bool) -> Option<String> {
         Some("fonts".into())
@@ -59,7 +60,7 @@ impl Module for Builds {
     }
     fn register(&self, r: &mut Registrar) {
         r.store(Asks(self.0.join("stores prefix")));
-        let build = |n: &str| json!({ "name": n, "path": format!("/builds/{n}") });
+        let build = |n: &str| json!({ "id": n, "name": n, "path": format!("/builds/{n}") });
         r.action(action(
             "runtimes.list",
             "",
@@ -72,16 +73,24 @@ impl Module for Builds {
                 ]))
             },
         ));
+        let missing = self.0.join("missing");
         r.action(action(
             "runtimes.default",
             "",
             Safety::Reads,
-            move |_, _: Value| Ok(json!({ "runtime": build("Default 3") })),
+            move |_, _: Value| {
+                let missing = missing.exists().then_some("a-source");
+                Ok(json!({ "runtime": build("Default 3"), "missing": missing }))
+            },
         ));
         for name in ["runtimes.ensure", "runtimes.named"] {
-            r.action(action(name, "", Safety::Reads, |_, i: Value| {
-                let name = i["name"].as_str().unwrap_or_default();
-                Ok(json!({ "name": if name == "asked-1" { "Asked 1" } else { name } }))
+            r.action(action(name, "", Safety::Reads, move |_, i: Value| {
+                let name = match i["name"].as_str().unwrap_or_default() {
+                    "asked-1" => "Asked 1",
+                    "a-source" => "Its Newest 4",
+                    name => name,
+                };
+                Ok(build(name))
             }));
         }
         r.action(action("prefix.new", "", Safety::Reads, |_, i: Value| {
@@ -181,4 +190,24 @@ fn a_game_gets_the_build_and_the_setup_its_store_asks_for() {
         call("game.builds", Value::Null),
         json!({ "asked-1": ["Without"] })
     );
+
+    // what the user's own ways to start a game point to counts, in their scripts too
+    let start = d.path().join("start.sh");
+    let runs = "#!/bin/sh\nexec /g/Runtimes/GE-Proton9-1/proton run mod.exe\n";
+    std::fs::write(&start, runs).unwrap();
+    call(
+        "ways.add",
+        json!({ "game": "With One", "name": "Mods", "program": start,
+            "args": ["--with", "/g/Runtimes/GE-Proton9-2/files/bin/wine"] }),
+    );
+    assert_eq!(
+        call("game.builds", json!({ "whole": true })),
+        json!({ "asked-1": ["Without"], "GE-Proton9-1": ["With One"], "GE-Proton9-2": ["With One"] })
+    );
+
+    // it asks for none any more, and the default is a source's latest that isn't here: it's fetched
+    std::fs::write(d.path().join("missing"), "").unwrap();
+    std::fs::remove_file(ours.join(".ludrift-setup")).unwrap();
+    call("game.prepare", json!({ "game": "Without" }));
+    assert_eq!(asked(), ran("Its Newest 4", &ours));
 }

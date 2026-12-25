@@ -44,7 +44,11 @@ pub struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-        tip(self.0.clone())
+        // not over a menu that opened meanwhile
+        match crate::menus::open() {
+            true => div(),
+            false => tip(self.0.clone()),
+        }
     }
 }
 

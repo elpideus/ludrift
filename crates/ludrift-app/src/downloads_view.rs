@@ -873,16 +873,6 @@ fn with_deeds(mut menu: PopupMenu, deeds: Vec<Deed>) -> PopupMenu {
     menu
 }
 
-/// Opens a folder, or the folder a file is in.
-fn open_folder(path: &str) {
-    let at = Path::new(path);
-    let folder = match at.parent() {
-        Some(up) if at.is_file() => up,
-        _ => at,
-    };
-    pages::open(&folder.display().to_string());
-}
-
 /// Opens the folder a game is installed in: asked for then, the list doesn't have it.
 fn open_game_folder(engine: &Arc<Engine>, id: i64, cx: &mut App) {
     let engine = engine.clone();
@@ -896,7 +886,7 @@ fn open_game_folder(engine: &Arc<Engine>, id: i64, cx: &mut App) {
             match info {
                 Ok(info) => {
                     if let Some(folder) = info.folder() {
-                        open_folder(folder);
+                        menus::open_folder(folder);
                     }
                 }
                 Err(e) => log::warn!("game.info: {e}"),
@@ -1100,7 +1090,7 @@ impl Hands {
                 let made = i.file.clone().filter(|_| complete);
                 if let Some(at) = made.clone().or_else(|| i.folder.clone()) {
                     let words = t("downloads-open-folder");
-                    let run = move |_: &mut Window, _: &mut App| open_folder(&at);
+                    let run = move |_: &mut Window, _: &mut App| menus::open_folder(&at);
                     let deed = Deed::new("place", Part::Open, Lucide::FolderOpen, words, run);
                     out.push(deed.button(made.is_some()));
                 }

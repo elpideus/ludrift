@@ -11,8 +11,19 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::{
-    App, ClipboardItem, Context, InteractiveElement, ParentElement, SharedString, Styled, Window,
+    App, ClipboardItem, Context, DismissEvent, InteractiveElement, ParentElement, SharedString,
+    Styled, Window,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The right-click menu that is open, by its entity's number (0: none). A tip that comes up late
+/// would cover it.
+static OPEN: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a right-click menu is open.
+pub fn open() -> bool {
+    OPEN.load(Ordering::Relaxed) != 0
+}
 
 /// Gives `el` a right-click menu. The click that closes it does nothing else. An empty menu doesn't
 /// open (the one around it does, if any).
@@ -25,7 +36,30 @@ pub fn context<E>(
 where
     E: InteractiveElement + ParentElement + Styled,
 {
-    el.context_menu(build).occlude(true)
+    el.context_menu(move |menu, window, cx| {
+        let this = cx.entity_id().as_u64();
+        OPEN.store(this, Ordering::Relaxed);
+        // only its own: another one may have opened in its place
+        let closed = move || {
+            let _ = OPEN.compare_exchange(this, 0, Ordering::Relaxed, Ordering::Relaxed);
+        };
+        cx.subscribe_self(move |_, _: &DismissEvent, _| closed())
+            .detach();
+        // an empty menu never opens, one whose element went is never closed: both are let go
+        cx.on_release(move |_, _| closed()).detach();
+        build(menu, window, cx)
+    })
+    .occlude(true)
+}
+
+/// Opens a folder, or the folder a file is in, with the desktop's file manager.
+pub fn open_folder(path: &str) {
+    let at = std::path::Path::new(path);
+    let folder = match at.parent() {
+        Some(up) if at.is_file() => up,
+        _ => at,
+    };
+    crate::pages::open(&folder.display().to_string());
 }
 
 /// Puts text on the clipboard.
@@ -42,16 +76,8 @@ pub fn copy_item(label: impl Into<SharedString>, text: impl Into<String>) -> Pop
 /// "Open folder": a folder, or the folder a file is in.
 pub fn folder_item(path: impl Into<String>) -> PopupMenuItem {
     let path = path.into();
-    menu_item(Icon::new(Lucide::FolderOpen), t("menus-open-folder"), false).on_click(
-        move |_, _, _| {
-            let at = std::path::Path::new(&path);
-            let folder = match at.parent() {
-                Some(up) if at.is_file() => up,
-                _ => at,
-            };
-            crate::pages::open(&folder.display().to_string());
-        },
-    )
+    menu_item(Icon::new(Lucide::FolderOpen), t("menus-open-folder"), false)
+        .on_click(move |_, _, _| open_folder(&path))
 }
 
 /// What any link offers: open it in the browser, copy it.

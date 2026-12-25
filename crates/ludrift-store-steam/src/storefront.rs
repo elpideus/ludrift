@@ -539,12 +539,16 @@ fn item(i: &Value, currency: Option<&str>, dlc: bool) -> Option<StoreItem> {
         price: cost.price,
         regular: cost.regular,
         discount: cost.discount,
+        sale_ends: cost.ends,
         currency: currency
             .filter(|_| cost.price.is_some())
             .map(str::to_string),
         free: cost.free,
         coming_soon: i["release"]["is_coming_soon"].as_bool().unwrap_or(false),
         release: release(&i["release"]),
+        released: i["release"]["steam_release_date"]
+            .as_i64()
+            .filter(|d| *d > 0),
         linux: platforms["steamos_linux"].as_bool().unwrap_or(false),
         windows: platforms["windows"].as_bool().unwrap_or(false),
         deck: match platforms["steam_deck_compat_category"].as_u64() {
@@ -572,6 +576,8 @@ pub(crate) struct Cost {
     /// None: no discount.
     pub(crate) regular: Option<f64>,
     pub(crate) discount: u8,
+    /// When the discount ends (Unix seconds), when the store says.
+    pub(crate) ends: Option<i64>,
     pub(crate) free: bool,
 }
 
@@ -592,10 +598,19 @@ pub(crate) fn cost(i: &Value) -> Cost {
         .filter(|_| price.is_some())
         .unwrap_or(0)
         .min(100) as u8;
+    // the first to end, when several count
+    let ends = buy["active_discounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["discount_end_date"].as_i64().filter(|t| *t > 0))
+        .min()
+        .filter(|_| discount > 0);
     Cost {
         price,
         regular: cents("original_price_in_cents").filter(|_| discount > 0),
         discount,
+        ends,
         free,
     }
 }
@@ -742,6 +757,8 @@ mod tests {
         assert_eq!(spyro.price, Some(3.99));
         assert_eq!(spyro.regular, Some(39.99));
         assert_eq!(spyro.discount, 90);
+        assert_eq!(spyro.sale_ends, Some(1797530400));
+        assert_eq!(spyro.released, Some(1567530000));
         assert_eq!(spyro.currency.as_deref(), Some("EUR"));
         assert_eq!(spyro.release.as_deref(), Some("3 Sep, 2019"));
         assert_eq!(spyro.deck.as_deref(), Some("Verified"));
@@ -766,6 +783,7 @@ mod tests {
         let iracing = &items[2];
         assert!(iracing.price.is_some_and(|p| p > 0.0));
         assert_eq!((iracing.regular, iracing.discount), (None, 0));
+        assert_eq!(iracing.sale_ends, None);
         // coming, with no date yet; another in a year
         let witcher = &items[3];
         assert!(witcher.coming_soon);

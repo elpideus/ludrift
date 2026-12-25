@@ -7,7 +7,7 @@ use crate::i18n::t;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{AppContext as _, Context, ElementId, Entity};
+use gpui_kit::{App, AppContext as _, Context, ElementId, Entity};
 use ludrift_core::Engine;
 use serde::Deserialize as _;
 use std::collections::{HashMap, VecDeque};
@@ -361,6 +361,11 @@ impl Jobs {
         self.traces.get(name)
     }
 
+    /// Takes a finished one off the list (`None`: all of them).
+    pub fn forget(&mut self, name: Option<&str>) {
+        self.finished.retain(|f| name.is_some_and(|n| n != f.name));
+    }
+
     /// Takes the speeds of this second. Whether anything changed.
     fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
@@ -437,18 +442,26 @@ pub fn mute_button(
         } else {
             Lucide::Volume2
         }))
-        .tooltip(t(if muted { "jobs-unmute" } else { "jobs-mute" }))
-        .on_click(move |_, _, cx| {
-            let input = serde_json::json!({ "muted": !muted });
-            crate::downloads::act(&engine, "installer.mute", input, cx);
-            // the button turns at once
-            jobs.update(cx, |j, cx| {
-                for job in j.running.iter_mut().filter(|j| j.muted.is_some()) {
-                    job.muted = Some(!muted);
-                }
-                cx.notify();
-            });
-        })
+        .tooltip(t(mute_words(muted)))
+        .on_click(move |_, _, cx| mute(!muted, &jobs, &engine, cx))
+}
+
+/// What the music's button and menu line say.
+pub fn mute_words(muted: bool) -> &'static str {
+    if muted { "jobs-unmute" } else { "jobs-mute" }
+}
+
+/// Mutes an installer's music, or lets it be heard.
+pub fn mute(muted: bool, jobs: &Entity<Jobs>, engine: &Arc<Engine>, cx: &mut App) {
+    let input = serde_json::json!({ "muted": muted });
+    crate::downloads::act(engine, "installer.mute", input, cx);
+    // the button turns at once
+    jobs.update(cx, |j, cx| {
+        for job in j.running.iter_mut().filter(|j| j.muted.is_some()) {
+            job.muted = Some(muted);
+        }
+        cx.notify();
+    });
 }
 
 /// The jobs model, following the engine's progress events.

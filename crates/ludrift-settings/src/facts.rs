@@ -154,6 +154,34 @@ pub fn cards(root: &Path) -> Vec<String> {
     out
 }
 
+/// Whether a game is a Linux one: its folder has programs or libraries for Linux, and none for
+/// Windows. False also where it can't be told: both are there (a game made with .NET, an installer for
+/// Windows left in it), or there is more than a quick look goes through.
+pub fn native(dir: &Path) -> bool {
+    const DEPTH: u32 = 10;
+    const ENTRIES: usize = 20_000;
+    let mut linux = false;
+    let mut seen = 0;
+    let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), DEPTH)]);
+    while let Some((dir, depth)) = queue.pop_front() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if seen > ENTRIES || name.ends_with(".exe") {
+                return false;
+            }
+            linux |= name.contains(".so.")
+                || [".so", ".sh", ".x86_64", ".x86", ".appimage"]
+                    .iter()
+                    .any(|end| name.ends_with(end));
+            if depth > 1 && e.file_type().is_ok_and(|t| t.is_dir()) {
+                queue.push_back((e.path(), depth - 1));
+            }
+        }
+    }
+    linux
+}
+
 /// The facts for a game whose folder is `dir` (when known).
 pub fn facts(dir: Option<&Path>, pc: &Pc) -> BTreeMap<String, Value> {
     let gpus = &pc.gpus;
@@ -185,6 +213,30 @@ pub fn of_pc(pc: &Pc) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linux_game_is_told_by_its_folder() {
+        let of = |files: &[&str]| {
+            let d = tempfile::tempdir().unwrap();
+            for f in files {
+                let f = d.path().join(f);
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, "").unwrap();
+            }
+            native(d.path())
+        };
+        assert!(of(&["Game.x86_64", "UnityPlayer.so", "Game_Data/level0"]));
+        assert!(of(&["start.sh", "game/lib64/libSDL2-2.0.so.0"]));
+        assert!(!of(&["Game.exe", "UnityPlayer.dll"]));
+        // made with .NET, or with something for Windows left in it: not certain
+        assert!(!of(&[
+            "Terraria.exe",
+            "Terraria.bin.x86_64",
+            "lib64/libFNA3D.so.0"
+        ]));
+        assert!(!of(&["game.pak", "readme.txt"]), "nothing to tell by");
+        assert!(!native(Path::new("/nonexistent")));
+    }
 
     #[test]
     fn reads_cards_and_folders() {

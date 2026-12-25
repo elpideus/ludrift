@@ -330,6 +330,12 @@ impl Shell {
                     .selected_game()
                     .map(|g| (g.id, g.status.clone()));
                 if shown != this.status_shown {
+                    // another game: its page from the top
+                    let id = |s: &Option<(i64, String)>| s.as_ref().map(|(id, _)| *id);
+                    if id(&shown) != id(&this.status_shown) {
+                        this.details_scroll
+                            .set_offset(gpui_kit::point(px(0.), px(0.)));
+                    }
                     let index = shown
                         .as_ref()
                         .and_then(|(_, s)| STATUSES.iter().position(|(k, _)| k == s))

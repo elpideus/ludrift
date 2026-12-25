@@ -992,32 +992,49 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
     area.bg(ground)
         .child(
             div()
-                // its own for each game: nothing of the last one's stays behind
-                .id(("details-body", game.id as u64))
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .track_scroll(&shell.details_scroll)
-                .overflow_y_scrollbar()
-                // whether the Play bar sticks changes as it scrolls
-                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                .child(hero(
-                    &game,
-                    ground,
-                    wide,
-                    store
-                        .as_ref()
-                        .and_then(|d| d.as_ref())
-                        .and_then(|d| d.logo_spot.as_ref()),
-                ))
-                .child(main_bar)
-                .children(failure.map(|why| didnt_start(game.id, why, shell.library.downgrade())))
-                .children(leftover.map(|l| left_over(game.id, l, shell.library.downgrade())))
                 .child(
                     div()
-                        .px_4()
-                        .pb_4()
-                        .child(crate::layout::arrange(&columns, media_card, cards, side)),
-                ),
+                        // its own for each game: nothing of the last one's stays behind
+                        .id(("details-body", game.id as u64))
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        // (`overflow_y_scrollbar` would keep a scroll of its own, and the Play bar never stick)
+                        .overflow_y_scroll()
+                        .track_scroll(&shell.details_scroll)
+                        // whether the Play bar sticks changes as it scrolls
+                        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .child(hero(
+                                    &game,
+                                    ground,
+                                    wide,
+                                    store
+                                        .as_ref()
+                                        .and_then(|d| d.as_ref())
+                                        .and_then(|d| d.logo_spot.as_ref()),
+                                ))
+                                .child(main_bar)
+                                .children(failure.map(|why| {
+                                    didnt_start(game.id, why, shell.library.downgrade())
+                                }))
+                                .children(
+                                    leftover
+                                        .map(|l| left_over(game.id, l, shell.library.downgrade())),
+                                )
+                                .child(div().px_4().pb_4().child(crate::layout::arrange(
+                                    &columns, media_card, cards, side,
+                                ))),
+                        ),
+                )
+                .vertical_scrollbar(&shell.details_scroll),
         )
         .children(top_bar.map(|b| {
             div()

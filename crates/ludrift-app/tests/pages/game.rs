@@ -1,9 +1,10 @@
 //! The game's page and its right-click menus.
 
-use crate::scratch;
 use crate::support::headless::{View, render_in, turn};
+use crate::{draw, scratch};
 use image::RgbaImage;
 use image::imageops::crop_imm;
+use ludrift_app::theme;
 use ludrift_core::Caller;
 use serde_json::json;
 
@@ -54,4 +55,53 @@ fn a_covers_menu_acts_on_its_own_game_not_the_one_on_the_page() {
     // it names the game clicked, whichever is on the page
     assert!(second == second_on_page);
     assert!(second != first);
+}
+
+/// A pretend game's page scrolled past its big picture, over the page.
+const PAST_THE_PICTURE: ((f32, f32), f32) = ((800., 600.), 420.);
+
+#[test]
+fn the_play_bar_stays_at_the_top_past_the_picture() {
+    let page = View {
+        pretend: true,
+        media: true,
+        // the third game: other tests leave marks on the first two's pages
+        select: Some(3),
+        size: (1320., 840.),
+        ..View::default()
+    };
+    // the page beside the library column, down to under where the bar sticks
+    let top = |w: &RgbaImage| {
+        let scale = w.width() / 1320;
+        let (left, right) = (450 * scale, 1000 * scale);
+        crop_imm(w, left, 12 * scale, right - left, 70 * scale).to_image()
+    };
+    let accent = |w: &RgbaImage| {
+        let gpui_kit::Rgba { r, g, b, .. } = theme::accent();
+        let accent = [r, g, b].map(|c| (c * 255.).round() as u8);
+        w.pixels().filter(|p| p.0[..3] == accent).count()
+    };
+    let Ok(still) = draw(page) else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    let scrolled = draw(View {
+        scroll: Some(PAST_THE_PICTURE),
+        ..page
+    })
+    .unwrap();
+    // its button, in the accent colour, is there only once the page is scrolled
+    assert!(accent(&top(&scrolled)) > accent(&top(&still)) + 1000);
+    // another game's page starts from its top
+    let other = View {
+        drag: Some((SECOND_COVER, SECOND_COVER)),
+        ..page
+    };
+    let from_top = draw(other).unwrap();
+    let after_scroll = draw(View {
+        scroll: Some(PAST_THE_PICTURE),
+        ..other
+    })
+    .unwrap();
+    assert!(top(&from_top) == top(&after_scroll));
 }

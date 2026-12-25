@@ -402,6 +402,17 @@ pub trait Store: Send + Sync {
     fn name(&self) -> &'static str;
     /// The store's games: installed ones, and owned or played ones it knows about.
     fn games(&self) -> Result<Vec<StoreGame>, String>;
+    /// Asks the account anew what it has, so that [`Store::games`] lists a game bought a minute ago:
+    /// for a store whose `games` answers from what it kept. Blocks until it's done, which can take a
+    /// minute. The default: `games` asks every time.
+    fn ask_account(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Nobody is signed in to it, so it can't tell which games the account has. A store without
+    /// accounts: false.
+    fn signed_out(&self) -> bool {
+        false
+    }
     /// The games it can get for anyone, without an account, for the Store. Their pictures may ask the
     /// network. Empty: none.
     fn offers(&self) -> Vec<StoreItem> {

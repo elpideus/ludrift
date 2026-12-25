@@ -140,4 +140,14 @@ fn the_library_reads_while_the_stores_are_asked() {
     check.join().unwrap().unwrap();
     assert_eq!(names(&engine), ["Cuphead", "Syberia"]);
     assert_eq!(*heard.lock().unwrap(), ["start", "library.changed", "end"]);
+
+    // asked anew: what came is told
+    heard.lock().unwrap().clear();
+    answer(vec!["Cuphead", "Syberia", "Warframe"], true);
+    let told = call(&engine, "library.refresh", json!({ "anew": true })).unwrap();
+    assert_eq!(*heard.lock().unwrap(), ["start", "library.changed", "end"]);
+    assert_eq!(names(&engine), ["Cuphead", "Syberia", "Warframe"]);
+    assert_eq!(told[0]["store"], "slow");
+    assert_eq!(told[0]["new"], 1);
+    assert_eq!(told[0]["added"].as_array().unwrap().len(), 1);
 }

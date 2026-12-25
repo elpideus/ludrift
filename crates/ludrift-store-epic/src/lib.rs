@@ -74,13 +74,26 @@ fn run(args: &[&str]) -> Result<String, String> {
     // legendary may write its tokens again (a refresh): keep them private
     keep_private(&config_dir());
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "legendary: {}",
-            err.lines().last().unwrap_or("failed").trim()
-        ));
+        return Err(failure(&String::from_utf8_lossy(&out.stderr)));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Why legendary failed, from what it wrote: a sign-in that ran out and no connection in words, else
+/// its last line.
+fn failure(err: &str) -> String {
+    let last = err.lines().map(str::trim).rfind(|l| !l.is_empty());
+    let last = last.unwrap_or("failed");
+    if err.contains("credentials are no longer valid") || err.contains("No saved credentials") {
+        "The sign-in has run out: Epic Games sign-in needed.".into()
+    } else if ["request for login failed", "ConnectionError", "Timeout"]
+        .iter()
+        .any(|w| err.contains(w))
+    {
+        "Epic Games didn't answer: check the internet connection.".into()
+    } else {
+        format!("legendary: {}", said(last))
+    }
 }
 
 /// An Epic app id, with Ludrift signed in to Epic.
@@ -542,7 +555,8 @@ impl Store for EpicStore {
         "Epic Games"
     }
 
-    /// The account's games (when signed in). legendary's answer is kept for the game pages.
+    /// The account's games (when signed in). legendary asks Epic for them every time (it keeps only
+    /// what it knows about each). Its answer is kept for the game pages.
     fn games(&self) -> Result<Vec<StoreGame>, String> {
         if !signed_in() {
             return Ok(Vec::new());
@@ -555,6 +569,10 @@ impl Store for EpicStore {
         }
         std::fs::write(&file, owned.to_string()).ok();
         Ok(games_from(&owned, &installed))
+    }
+
+    fn signed_out(&self) -> bool {
+        !signed_in()
     }
 
     /// Its list has a line about some games, and only the title of most.
@@ -762,6 +780,22 @@ impl Module for EpicModule {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failure_is_told_in_words() {
+        // as legendary 0.21 writes them
+        let out = "[Core] ERROR: Stored credentials are no longer valid! Please login again.\n\
+                   [cli] ERROR: Login failed, cannot continue!\n";
+        assert!(failure(out).ends_with("Epic Games sign-in needed."));
+        let offline = "[Core] ERROR: HTTP request for login failed: ConnectionError(…), please try \
+                       again later.\n[cli] ERROR: Login failed, cannot continue!\n";
+        assert!(failure(offline).starts_with("Epic Games didn't answer"));
+        assert_eq!(
+            failure("[cli] INFO: Logging in...\n[cli] ERROR: No such app\n\n"),
+            "legendary: No such app"
+        );
+        assert_eq!(failure(""), "legendary: failed");
+    }
 
     #[test]
     fn codes_from_the_page() {

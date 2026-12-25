@@ -18,6 +18,7 @@ pub mod libraries;
 mod licenses;
 pub mod notes;
 mod overlay;
+mod owned;
 pub mod private_net;
 mod storefront;
 mod stuck;
@@ -146,6 +147,7 @@ impl Module for SteamModule {
                     ));
                 }
                 // a Steam already running (out of sight, for a game) is asked to show its window
+                owned::wait_over();
                 hold_all_if_closed(&steam);
                 steam
                     .command()
@@ -166,6 +168,7 @@ impl Module for SteamModule {
                         "Ludrift's Steam isn't installed. Run: ludrift steam install",
                     ));
                 }
+                owned::wait_over();
                 hold_all_if_closed(&steam);
                 steam
                     .command()
@@ -210,9 +213,7 @@ fn remove_proton(app: u64) -> Result<serde_json::Value, String> {
     if !found.is_tool() || !found.install_dir.join("proton").is_file() {
         return Err(format!("{} isn't a Proton build.", found.name));
     }
-    if let Some(busy) = steam.busy() {
-        return Err(busy.to_string());
-    }
+    owned::free(&steam)?;
     libraries::remove_game(&steam.root(), app)?;
     Ok(serde_json::json!({ "removed": found.name, "path": found.install_dir }))
 }
@@ -559,11 +560,9 @@ impl Store for SteamStore {
         "Steam"
     }
 
-    /// The installed games (Steam's own tools and soundtracks left out), with the signed-in user's
-    /// playtime.
-    /// Owned games that aren't installed need the Steam Web API: not read yet.
-    /// Every game the account owns: installed ones from their manifests, the others from
-    /// Steam's app cache (library pictures and played apps, named in appinfo.vdf).
+    /// Every game the account owns, with its playtime: installed ones from their manifests (Steam's
+    /// own tools and soundtracks left out), the others from Steam's app cache (library pictures and
+    /// played apps, named in appinfo.vdf) and from what Steam said when it was last asked.
     fn games(&self) -> Result<Vec<StoreGame>, String> {
         let played = ludrift_steam::user_apps(&self.root);
         let art_of = |id: u64| {
@@ -605,24 +604,41 @@ impl Store for SteamStore {
                 }
             })
             .collect();
-        let installed: std::collections::HashSet<String> =
-            games.iter().map(|g| g.id.clone()).collect();
-        for (id, name) in ludrift_steam::owned_games(&self.root) {
-            if installed.contains(&id.to_string()) {
+        let mut listed: std::collections::HashSet<u64> =
+            games.iter().filter_map(|g| g.id.parse().ok()).collect();
+        let asked = owned::kept(&self.root);
+        let others = ludrift_steam::owned_games(&self.root)
+            .into_iter()
+            .chain(asked.iter().map(|g| (g.id, g.name.clone())));
+        for (id, name) in others {
+            if !listed.insert(id) {
                 continue;
             }
             let user = played.get(&id).copied().unwrap_or_default();
+            let here = art_of(id);
             games.push(StoreGame {
                 id: id.to_string(),
                 name,
                 installed: false,
                 playtime_minutes: user.playtime_minutes,
                 last_played: user.last_played,
-                art: art_of(id),
+                art: match asked.iter().find(|g| g.id == id) {
+                    Some(g) => g.art(here),
+                    None => here,
+                },
                 ..Default::default()
             });
         }
         Ok(games)
+    }
+
+    /// Steam itself, started out of sight: its files know a game only after it ran since.
+    fn ask_account(&self) -> Result<(), String> {
+        owned::ask(&Instance::ludrift(), &|e| self.events.emit(&e))
+    }
+
+    fn signed_out(&self) -> bool {
+        ludrift_steam::active_user(&self.root).is_none()
     }
 
     /// From Steam's public store API, cached for a week in `~/.cache/ludrift/steam/appdetails/`.
@@ -754,6 +770,7 @@ impl Store for SteamStore {
         let mut private = None;
         // a download Steam already has (started earlier, paused): Steam resumes it by itself
         let underway = download_state(&steam.root(), app).is_some();
+        owned::wait_over();
         if let Some(busy) = steam.busy() {
             // Steam runs for a game or downloads in its own window: Ludrift can't drive its installer
             // now, and never shows Steam
@@ -878,9 +895,7 @@ impl Store for SteamStore {
     fn uninstall(&self, id: &str) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if let Some(busy) = steam.busy() {
-            return Err(busy.to_string());
-        }
+        owned::free(&steam)?;
         libraries::remove_game(&steam.root(), app)?;
         stuck::mended(app);
         Ok(())
@@ -907,9 +922,7 @@ impl Store for SteamStore {
             return Err("Steam has nothing of it to delete.".into());
         }
         let steam = Instance::ludrift();
-        if let Some(busy) = steam.busy() {
-            return Err(busy.to_string());
-        }
+        owned::free(&steam)?;
         libraries::remove_game(&self.root, app)?;
         stuck::mended(app);
         Ok(())
@@ -925,9 +938,7 @@ impl Store for SteamStore {
     ) -> Result<(), String> {
         let app = app_id(id)?;
         let steam = Instance::ludrift();
-        if let Some(busy) = steam.busy() {
-            return Err(busy.to_string());
-        }
+        owned::free(&steam)?;
         libraries::sync(&steam)?;
         let from = libraries::apps_of(&steam.root(), app).ok_or("It isn't installed.")?;
         let to = libraries::folder_of(&steam, library).join("steamapps");
@@ -938,6 +949,28 @@ impl Store for SteamStore {
 fn app_id(id: &str) -> Result<u64, String> {
     id.parse()
         .map_err(|_| format!("“{id}” isn't a Steam app id"))
+}
+
+/// Runs Ludrift's closed Steam out of sight for `work`, then closes it. `before`: something to do to
+/// its files last thing before it starts. `stop`: it isn't waited for any longer.
+fn with_hidden<T>(
+    steam: &Instance,
+    before: impl FnOnce(&Instance) -> Result<(), String>,
+    stop: &dyn Fn() -> bool,
+    work: impl FnOnce(&Instance, &private_net::Private) -> Result<T, String>,
+) -> Result<T, String> {
+    if !private_net::available() || bridge_path().is_none() {
+        return Err("Ludrift's Steam needs pasta (the passt package).".into());
+    }
+    libraries::sync(steam)?;
+    versions::hold_all(steam);
+    before(steam)?;
+    let session = hidden::Session::new()?;
+    let private = start_private(steam, &session, false, stop)?;
+    let result = work(steam, &private);
+    steam.shutdown_and_wait();
+    private.end_rest(&steam.root());
+    result
 }
 
 impl SteamStore {
@@ -960,24 +993,11 @@ impl SteamStore {
         work: impl FnOnce(&Instance, &private_net::Private) -> Result<(), String>,
     ) -> Result<(), String> {
         let steam = Instance::ludrift();
-        if let Some(busy) = steam.busy() {
-            return Err(busy.to_string());
-        }
-        if !private_net::available() || bridge_path().is_none() {
-            return Err("Looking after Steam games needs pasta (the passt package).".into());
-        }
+        owned::free(&steam)?;
         if download_state(&steam.root(), app).is_none() {
             return Err("It isn't installed.".into());
         }
-        libraries::sync(&steam)?;
-        versions::hold_all(&steam);
-        before(&steam)?;
-        let session = hidden::Session::new()?;
-        let private = start_private(&steam, &session, false, &|| progress.stopped())?;
-        let result = work(&steam, &private);
-        steam.shutdown_and_wait();
-        private.end_rest(&steam.root());
-        result
+        with_hidden(&steam, before, &|| progress.stopped(), work)
     }
 
     /// Has Steam check every file of a game, and fetch the damaged and missing ones.
@@ -1350,7 +1370,8 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
                 started_steam: false,
             });
         }
-        let waits = gives_way && busy == instance::Busy::Ludrift;
+        // (or it's only being asked for the account's games, which gives way too)
+        let waits = busy == instance::Busy::Ludrift && (gives_way || owned::going_on());
         if !waits || asked.elapsed() > Duration::from_secs(120) {
             return Err(busy.to_string());
         }

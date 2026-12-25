@@ -97,6 +97,7 @@ gpui_kit::assets::icon_assets!(
         FunnelX,
         EyeOff,
         RotateCcw,
+        Move,
     ]
 );
 

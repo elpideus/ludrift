@@ -346,12 +346,18 @@ pub fn picture_items(
         true => menu,
         false => {
             let (weak, own) = (library.clone(), g.logo_place);
-            menu.submenu(t("pictures-logo-place"), window, cx, move |menu, _, _| {
-                let weak = weak.clone();
-                place_items(menu, (said, own), move |place, cx| {
-                    weak.update(cx, |l, cx| l.place_logo(game, place, cx)).ok();
-                })
-            })
+            menu.submenu_with_icon(
+                Some(Icon::new(Lucide::Move)),
+                t("pictures-logo-place"),
+                window,
+                cx,
+                move |menu, _, _| {
+                    let weak = weak.clone();
+                    place_items(menu, (said, own), move |place, cx| {
+                        weak.update(cx, |l, cx| l.place_logo(game, place, cx)).ok();
+                    })
+                },
+            )
         }
     };
     let change = |kind: Kind, words: &'static str| {

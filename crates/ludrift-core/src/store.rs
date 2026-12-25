@@ -455,6 +455,11 @@ pub trait Store: Send + Sync {
     fn runtime(&self, _id: &str) -> Option<String> {
         None
     }
+    /// Whether [`Store::runtime`] can be told now: what says so was read. While it can't, no build is
+    /// taken away.
+    fn runtime_known(&self, _id: &str) -> bool {
+        true
+    }
     /// Something has to run once in an installed Windows game's folder ("prefix") before it starts
     /// there ([`Store::setup`]): what tells one time from another (the game's build). `None`: nothing.
     /// `prepared`: the prefix has Visual C++ and DirectX already.

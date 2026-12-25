@@ -105,13 +105,14 @@ impl GameSettings {
                         this.note = Some(
                             tf(
                                 "game-settings-build-ready",
-                                &[("build", build.as_str().into())],
+                                &[("build", this.build_words(&build).into())],
                             )
                             .into(),
                         );
                         // asked for by its release tag, it may be listed under another name: the
-                        // game (its preset) names it so from now on
-                        match got["name"].as_str().filter(|n| *n != build) {
+                        // game (its preset) names it so from now on. A source's latest stays that.
+                        let listed = got["name"].as_str().filter(|n| *n != build);
+                        match listed.filter(|_| got["latest"] != true) {
                             Some(listed) => this.set("runtime", json!(listed), cx),
                             None => this.load("settings.view", this.which.clone(), cx),
                         }
@@ -121,6 +122,16 @@ impl GameSettings {
             },
         );
         cx.notify();
+    }
+
+    /// A build by its choice's words: a source's latest is saved as the source's id.
+    fn build_words(&self, build: &str) -> String {
+        let settings = self.page.iter().flat_map(|p| &p.settings);
+        let mut choices = settings
+            .filter(|s| s.key == "runtime")
+            .flat_map(|s| &s.choices);
+        let choice = choices.find(|c| c.value == build);
+        choice.map_or_else(|| build.to_string(), |c| c.label.clone())
     }
 
     /// Picks the preset this game uses (None: its own settings).
@@ -602,7 +613,7 @@ impl GameSettings {
                     .text_color(theme::text_dim())
                     .child(tf(
                         "game-settings-build-getting",
-                        &[("build", build.as_str().into())],
+                        &[("build", self.build_words(build).into())],
                     ))
                     .into_any_element(),
             );
@@ -621,7 +632,7 @@ impl GameSettings {
                             .child(tf(
                                 "game-settings-build-missing",
                                 &[
-                                    ("build", build.as_str().into()),
+                                    ("build", self.build_words(&build).into()),
                                     ("game", self.name.as_str().into()),
                                 ],
                             )),

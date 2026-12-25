@@ -96,6 +96,10 @@ impl Store for DirectStore {
         needs_of(id)?.build()
     }
 
+    fn runtime_known(&self, id: &str) -> bool {
+        with_desk(|d| d.install_of(id)).is_none_or(|(_, manifest)| !manifest.is_null())
+    }
+
     fn setup_key(&self, id: &str, prepared: bool) -> Option<String> {
         let needs = needs_of(id)?;
         let components = needs.components(prepared);

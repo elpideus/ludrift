@@ -92,6 +92,7 @@ pub mod prefs_panel;
 pub mod proton;
 pub mod proton_builds;
 pub mod proton_picker;
+pub mod proton_updates;
 pub mod reloading;
 pub mod remote;
 pub mod rich;

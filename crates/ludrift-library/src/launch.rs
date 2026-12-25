@@ -207,6 +207,46 @@ pub(crate) fn stores_builds(
     Ok(builds)
 }
 
+/// Everything in the library that needs a build on this PC: what stores ask for ([`stores_builds`]),
+/// and the builds the user's own ways to start a game and own games point to, installed or not. An
+/// error: some of it can't be read, so nobody can say what's needed.
+pub(crate) fn builds_needed(
+    cx: &Context,
+    conn: &rusqlite::Connection,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    for (copy, name) in queries::installed_outside_steam(conn).map_err(|e| e.to_string())? {
+        let store = cx.engine().store(&copy.store);
+        if store.is_some_and(|s| !s.runtime_known(&copy.store_id)) {
+            return Err(format!("The Proton build {name} needs can't be read."));
+        }
+    }
+    let mut needed = stores_builds(cx, conn)?;
+    for own in queries::own_programs(conn).map_err(|e| e.to_string())? {
+        let args: Vec<String> =
+            serde_json::from_str(&own.args).map_err(|e| format!("{}: {e}", own.game))?;
+        let program = own.program.map(|p| match &own.folder {
+            Some(folder) => folder.join(p),
+            None => p,
+        });
+        let paths = args.iter().map(PathBuf::from).filter(|a| a.is_absolute());
+        let mut builds: Vec<String> = args
+            .iter()
+            .flat_map(|a| ludrift_core::text::builds_in(a))
+            .collect();
+        for path in program.into_iter().chain(paths) {
+            let found = ludrift_core::text::builds_in_program(&path);
+            builds.extend(found.map_err(|e| format!("{}: {e}", path.display()))?);
+        }
+        for build in builds {
+            let games = needed.entry(build).or_default();
+            if !games.contains(&own.game) {
+                games.push(own.game.clone());
+            }
+        }
+    }
+    Ok(needed)
+}
+
 /// The build a game names, fetched first when it isn't on this PC (a preset's), by the name it's
 /// listed under. Where it can't be fetched, the game starts with the default build.
 fn fetched(cx: &Context, game: &str, build: String) -> String {

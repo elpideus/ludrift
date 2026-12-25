@@ -212,11 +212,72 @@ fn build_order(label: &str) -> (u8, i64, String) {
     (3, 0, lower)
 }
 
+/// A source's newest Proton as a choice of "Proton / Wine": the game follows the source.
+#[derive(Clone, Debug, PartialEq)]
+struct Latest {
+    /// What the setting holds: the source's id.
+    id: String,
+    /// The source's name.
+    name: String,
+    /// It's on this PC; else it's fetched before the game starts.
+    here: bool,
+}
+
+impl Latest {
+    /// Valve's own Protons, that Steam fetches and updates.
+    const VALVE: &str = "valve";
+
+    fn valve(here: bool) -> Latest {
+        Latest {
+            id: Latest::VALVE.into(),
+            name: "Valve's Proton".into(),
+            here,
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("{} · Latest", self.name)
+    }
+
+    /// The ones there are, as `runtimes.latest` lists them.
+    fn all(cx: &ludrift_core::Context) -> Vec<Latest> {
+        let list = cx
+            .call("runtimes.latest", serde_json::Value::Null)
+            .unwrap_or_default();
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["kind"] == "proton")
+            .filter_map(|l| {
+                Some(Latest {
+                    id: l["id"].as_str()?.into(),
+                    name: l["name"].as_str()?.into(),
+                    here: l["build"].is_string(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// A game was set to a build: when that's a source's latest, the source's builds are kept up to date
+/// from now on, or it would never move. Left as it is when that can't be.
+fn follow_latest(cx: &ludrift_core::Context, build: &str) {
+    if Latest::all(cx)
+        .iter()
+        .any(|l| l.id == build && l.id != Latest::VALVE)
+    {
+        let _ = cx.call(
+            "runtimes.keep-new",
+            serde_json::json!({ "source": build, "on": true }),
+        );
+    }
+}
+
 /// Fills the choices of a page that depend on the PC: its graphics cards ([`with_cards`]), and
-/// "Proton / Wine": the Proton builds Ludrift offers, and for a Steam game also
-/// Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when first used),
-/// each build once. Neither Steam nor umu starts a game with plain Wine: Wine builds are left out.
-/// "Default" first. Then what depends on the screen, and the advice that holds.
+/// "Proton / Wine": each source's latest ([`Latest`]), the Proton builds Ludrift offers, and for a
+/// Steam game also Steam's own tools it doesn't have (every Valve Proton, which Steam fetches when
+/// first used), each build once. Neither Steam nor umu starts a game with plain Wine: Wine builds are
+/// left out. "Default" first. Then what depends on the screen, and the advice that holds.
 fn with_choices(
     cx: &ludrift_core::Context,
     which: &crate::page::Which,
@@ -242,8 +303,15 @@ fn with_choices(
             builds.push((name.to_string(), name.to_string()));
         }
     }
+    let mut latest = Latest::all(cx);
     if steam {
-        for (tool, shown) in ludrift_steam::compat_tools(&crate::ludrift_steam_root()) {
+        let tools = ludrift_steam::compat_tools(&crate::ludrift_steam_root());
+        if ludrift_steam::newest_valve_proton(&tools).is_some()
+            && !latest.iter().any(|l| l.id == Latest::VALVE)
+        {
+            latest.push(Latest::valve(true));
+        }
+        for (tool, shown) in tools {
             let known = builds.iter().any(|(_, label)| {
                 let k = build_key(label);
                 k == build_key(&shown) || k == build_key(&tool)
@@ -256,6 +324,11 @@ fn with_choices(
     builds.sort_by_key(|b| build_order(&b.1));
     let mut choices = vec![Choice::new("", "Default")];
     choices.extend(
+        latest
+            .iter()
+            .map(|l| Choice::new(Value::str(&l.id), l.label())),
+    );
+    choices.extend(
         builds
             .into_iter()
             .map(|(value, label)| Choice::new(Value::str(&value), label)),
@@ -266,14 +339,20 @@ fn with_choices(
             // one the game names that isn't here (a preset's): listed too, and fetched before the
             // game starts
             let name = item.value.as_str().to_string();
+            if let Some(l) = latest.iter().find(|l| l.id == name) {
+                page.missing_build = (!l.here).then_some(name);
+                continue;
+            }
             let is_here = here.contains(&name)
                 || choices
                     .iter()
                     .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
             if !name.is_empty() && !is_here {
-                item.def
-                    .choices
-                    .push(Choice::new(Value::str(&name), name.clone()));
+                let label = match name.as_str() {
+                    Latest::VALVE => Latest::valve(false).label(),
+                    _ => name.clone(),
+                };
+                item.def.choices.push(Choice::new(Value::str(&name), label));
                 page.missing_build = Some(name);
             }
         }
@@ -458,6 +537,66 @@ fn builds_named(games: &[config::GameConfig]) -> std::collections::BTreeMap<Stri
     named
 }
 
+/// Everything in the settings that needs a build on this PC: what games name ([`builds_named`]), and
+/// also what they'd take from a preset their profile offers, your defaults for every game, and the
+/// builds their variables, commands and scripts point to. An error: some of it can't be read, so
+/// nobody can say what's needed.
+fn builds_needed(paths: &Paths) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    if let Err(e) = std::fs::read_dir(paths.games())
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("{}: {e}", paths.games().display()));
+    }
+    let (games, problems) = config::all_games(paths);
+    if let Some(problem) = problems.into_iter().next() {
+        return Err(problem);
+    }
+    let app = config::AppConfig::load(paths)?;
+    let profiles = crate::profile::Profiles::load(&crate::profile::dirs(paths));
+    let mut needed = builds_named(&games);
+    let mut need = |build: &str, game: &str| {
+        let names = needed.entry(build.to_string()).or_default();
+        if !build.is_empty() && !names.iter().any(|n| n == game) {
+            names.push(game.to_string());
+        }
+    };
+    let told = |e: std::io::Error| e.to_string();
+    for g in &games {
+        let name = g.info.name.as_str();
+        let offered = g
+            .preset
+            .as_ref()
+            .and_then(|id| crate::page::profile_for(&profiles, g)?.presets.get(id));
+        if let Some(build) = offered.and_then(|p| p.values.get("runtime")) {
+            need(build.as_str(), name);
+        }
+        let presets = g.presets.iter().map(|p| &p.values);
+        let all = presets.chain([&g.values]).chain(offered.map(|p| &p.values));
+        for text in all.flat_map(|v| v.values()).map(Value::as_str) {
+            for build in ludrift_core::text::builds_in_command(text).map_err(told)? {
+                need(&build, name);
+            }
+        }
+        if let Some(script) = &g.info.script {
+            let script = paths.expand(script);
+            for build in ludrift_core::text::builds_in_program(&script).map_err(told)? {
+                need(&build, name);
+            }
+        }
+    }
+    const EVERY_GAME: &str = "Every game";
+    for (key, value) in &app.defaults {
+        if key == "runtime" {
+            need(value.as_str(), EVERY_GAME);
+        }
+        for build in ludrift_core::text::builds_in_command(value.as_str()).map_err(told)? {
+            need(&build, EVERY_GAME);
+        }
+    }
+    needed.remove("");
+    Ok(needed)
+}
+
 /// Gives the games naming one of `from` the build `to` (None: the default), and saves them. Gives
 /// their names.
 fn move_build(
@@ -473,6 +612,15 @@ fn move_build(
         }
     }
     Ok(moved)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BuildsInput {
+    /// Also the builds games' variables, commands and scripts point to, and an error when some
+    /// settings can't be read: to know that nothing needs a build.
+    #[serde(default)]
+    whole: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -522,8 +670,11 @@ impl Module for SettingsModule {
             "settings.builds",
             "Lists the Proton and Wine builds games name (their own settings and their presets), each with those games.",
             Safety::Reads,
-            |_, _: NoInput| {
+            |_, i: BuildsInput| {
                 let paths = Paths::new();
+                if i.whole {
+                    return builds_needed(&paths).map_err(ActionError::Failed);
+                }
                 let (games, _) = config::all_games(&paths);
                 Ok(builds_named(&games))
             },
@@ -617,6 +768,9 @@ impl Module for SettingsModule {
                 };
                 let paths = Paths::new();
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
+                if let Some(Some(build)) = i.values.get("runtime") {
+                    follow_latest(cx, build.as_str().unwrap_or_default());
+                }
                 let page = with_choices(cx, &which, page);
                 let keys: Vec<String> = i.values.keys().cloned().collect();
                 crate::page::log_change(&paths, caller(cx), "set", &page.name, &keys);
@@ -704,7 +858,12 @@ impl Module for SettingsModule {
                 let paths = Paths::new();
                 crate::presets::pick(&paths, &i.which, i.preset.as_deref())
                     .map_err(ActionError::Failed)?;
-                game_page(cx, &paths, &i.which)
+                let page = game_page(cx, &paths, &i.which)?;
+                let build = page.settings.iter().find(|s| s.def.key == "runtime");
+                if let Some(build) = build.filter(|_| i.preset.is_some()) {
+                    follow_latest(cx, build.value.as_str());
+                }
+                Ok(page)
             },
         ));
         r.action(action(
@@ -876,6 +1035,71 @@ mod tests {
             a.contains("[presets.x.settings]") && !a.contains("dwproton"),
             "{a}"
         );
+    }
+
+    #[test]
+    fn everything_that_needs_a_build_is_told_or_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = crate::paths::Paths {
+            config: d.path().join("c"),
+            data: d.path().join("d"),
+            state: d.path().join("s"),
+            home: d.path().into(),
+        };
+        let needed = || super::builds_needed(&paths);
+        // no game has settings yet
+        assert!(needed().unwrap().is_empty());
+        let write = |file: &str, text: &str| {
+            let file = d.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(
+            "c/games/a.toml",
+            "[game]\nname = \"A\"\n[settings]\nruntime = \"GE-Proton10-25\"\n\
+             [presets.x]\nname = \"X\"\n[presets.x.settings]\n\
+             env = \"DXVK_HUD=1 PROTONPATH=/g/Runtimes/GE-Proton9-1\"\n",
+        );
+        // a script of the user's starts it, and a preset its profile offers is picked
+        write(
+            "c/games/b.toml",
+            "[game]\nname = \"B\"\nscript = \"~/start.sh\"\nprofile = \"b\"\npreset = \"fix\"\n",
+        );
+        write(
+            "start.sh",
+            "#!/bin/sh\nexec \"$HOME/Games/Runtimes/GE-Proton9-2/proton\" run b.exe\n",
+        );
+        write(
+            "d/profiles/b.toml",
+            "schema = 1\nid = \"b\"\nversion = 1\nname = \"B\"\n\
+             [presets.fix]\nname = \"Runs\"\n[presets.fix.values]\nruntime = \"GE-Proton9-3\"\n",
+        );
+        write(
+            "c/settings.toml",
+            "[defaults]\nruntime = \"GE-Proton9-4\"\n",
+        );
+        let told = needed().unwrap();
+        let told: Vec<(&str, &str)> = told
+            .iter()
+            .map(|(build, games)| (build.as_str(), games[0].as_str()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("GE-Proton10-25", "A"),
+                ("GE-Proton9-1", "A"),
+                ("GE-Proton9-2", "B"),
+                ("GE-Proton9-3", "B"),
+                ("GE-Proton9-4", "Every game"),
+            ]
+        );
+        // one game's settings can't be read: it may name any build
+        write("c/games/c.toml", "[game\nname = ");
+        assert!(needed().is_err());
+        std::fs::remove_dir_all(d.path().join("c/games")).unwrap();
+        assert!(needed().is_ok());
+        write("c/games", "not a folder");
+        assert!(needed().is_err());
     }
 
     #[test]

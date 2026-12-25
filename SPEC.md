@@ -287,7 +287,10 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
 - **umu-launcher** for every non-Steam Windows game. **v1**
 - **Proton/Wine manager:** GE-Proton, UMU-Proton, DW-Proton, Proton-CachyOS, Proton-EM, Proton-Twintail, Proton-Sarek
   (and its async build), Proton-RTSP, Proton Experimental, Wine builds; each source's newest build
-  offered as an update (Update removes the older builds no game names). Any build Ludrift owns can
+  offered as an update (Update removes the older builds no game names). "Latest" of a source can be
+  picked for a game or as the default: it's the source's newest build at each start. A source can be
+  updated by itself (picking its Latest turns that on): the newest build comes, and the older ones go,
+  except those a game or the default names. Any build Ludrift owns can
   be removed; the games naming it are asked to move to a newer one or the default first. Pin a
   version per game, roll back, remember the last version that worked. Official and custom versions in
   one list. Lives in the **Settings panel, "Compatibility" section**. The version for one game is picked

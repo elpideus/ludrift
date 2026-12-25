@@ -2,12 +2,29 @@
 proton-builds-default = Default build
 proton-builds-default-help = Windows games that don't pick a build of their own run with this one.
 proton-builds-newest-ge = Newest GE-Proton
+proton-builds-missing = { $source } isn't on this PC yet
+proton-builds-missing-detail = The first game that needs it waits for the download.
+proton-builds-missing-valve = Steam brings it with a game that runs with it. Until then, pick another build.
+proton-builds-get-now = Get it now
+proton-builds-auto-is-on = Auto-update is on
+proton-builds-auto-is-off = Auto-update is off
+proton-builds-moved-by-steam = Steam updates it
 proton-builds-update = Update
 proton-builds-update-detail = Newer { $source }, after { $old } · { $size }
+proton-builds-by-itself = comes by itself
 proton-builds-update-tip = Gets { $name }. Older { $source } builds no game uses are removed.
 proton-builds-updated = { $name } is here.
 proton-builds-removed = Removed { $names }.
-proton-builds-kept = Kept { $name }: { $games } use it.
+proton-builds-default-moved = It's the default build now.
+proton-builds-kept-games = { $count ->
+    [one] Kept { $name }: { $games } uses it.
+   *[other] Kept { $name }: { $games } use it.
+}
+proton-builds-kept-default = Kept { $name }: it's the default build.
+proton-builds-kept-running = Kept { $name }: it's in use.
+proton-builds-kept-preparing = Kept { $name }: Ludrift is preparing Windows files with it.
+proton-builds-kept-new = Kept { $name }: it came less than a day ago.
+proton-builds-kept-unsure = Kept { $name }: Ludrift can't tell whether a game uses it.
 proton-builds-used-by = { $count ->
     [one] Used by { $games }
    *[other] Used by { $count } games: { $games }
@@ -29,8 +46,25 @@ proton-builds-moved-default = { $count ->
     [one] { $games } now uses the default build.
    *[other] { $games } now use the default build.
 }
+proton-builds-on-this-pc = On this PC
+proton-builds-total = { $size } for Ludrift's own
+proton-builds-is-default = Default
+proton-builds-set-default = Set as default
+proton-builds-copy-name = Copy name
+
+## Where builds come from
 proton-builds-get-title = Get a build
-proton-builds-from = From { $site }
+proton-builds-auto = Auto-update
+proton-builds-auto-detail = The newest build replaces the older ones. Picking Latest turns it on.
+proton-builds-auto-help =
+    When a source you have builds of has a newer one, Ludrift gets it while no game runs.
+    The older ones then go, except any that a game or the default is set to by name, or that's in use.
+    Off, Latest is the newest build already here.
+proton-builds-auto-turn-on = Turn on auto-update
+proton-builds-auto-turn-off = Turn off auto-update
+proton-builds-fold-out = Show builds
+proton-builds-fold-in = Hide builds
+proton-builds-all-on = All builds on { $site }
 proton-builds-get = Get
 proton-builds-here = Here
 proton-builds-here-count = { $count } here

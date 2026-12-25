@@ -371,13 +371,12 @@ pub fn due(roots: &[PathBuf]) -> bool {
     !roots.is_empty() && now().saturating_sub(last.at) > 24 * 3600 && last.of != picture(roots)
 }
 
-/// [`share`], at the lowest priority, remembered for [`due`].
-pub fn share_quietly(roots: &[PathBuf], stopped: &(dyn Fn() -> bool + Sync)) -> Shared {
-    let of = picture(roots);
+/// Does work nobody waits for, and what it starts, only when nothing else wants the drive or the
+/// processor. `None`: it broke.
+pub(crate) fn quietly<T: Send>(work: impl FnOnce() -> T + Send) -> Option<T> {
     // a thread of its own: it can't get its priority back
-    let out = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         s.spawn(|| {
-            // only when nothing else wants the drive or the processor
             // SAFETY: both calls take plain numbers; 0 is the calling thread
             unsafe {
                 const WHO_PROCESS: libc::c_int = 1;
@@ -385,11 +384,17 @@ pub fn share_quietly(roots: &[PathBuf], stopped: &(dyn Fn() -> bool + Sync)) -> 
                 libc::setpriority(libc::PRIO_PROCESS, 0, 19);
                 libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, IDLE);
             }
-            share(roots, stopped)
+            work()
         })
         .join()
-        .unwrap_or_default()
-    });
+        .ok()
+    })
+}
+
+/// [`share`], at the lowest priority, remembered for [`due`].
+pub fn share_quietly(roots: &[PathBuf], stopped: &(dyn Fn() -> bool + Sync)) -> Shared {
+    let of = picture(roots);
+    let out = quietly(|| share(roots, stopped)).unwrap_or_default();
     if !stopped() {
         let text = serde_json::to_vec(&Last { at: now(), of }).unwrap_or_default();
         let file = last_file();

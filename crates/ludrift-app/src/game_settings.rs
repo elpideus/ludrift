@@ -17,7 +17,7 @@ use crate::game_tabs::{self, Tab, Tabs};
 use crate::help::{self, Label, Maker};
 use crate::i18n::{t, tf};
 use crate::menus;
-use crate::proton_picker::{Offer, Picked, ProtonPicker};
+use crate::proton_picker::{For, Offer, Picked, ProtonPicker};
 use crate::shell::{Panel, Shell};
 use crate::theme;
 use gpui_kit::assets::IconName as Lucide;
@@ -209,7 +209,7 @@ impl GameSettings {
         let engine = library.read(cx).engine().clone();
         let name = game.1.clone();
         let about = cx.new(|cx| About::new(game, library, shell, cx));
-        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), false, cx));
+        let proton = cx.new(|cx| ProtonPicker::new(engine.clone(), For::Game, cx));
         let _subscriptions = vec![
             cx.subscribe(&proton, |this, _, Picked(name), cx| {
                 this.set("runtime", json!(name), cx)

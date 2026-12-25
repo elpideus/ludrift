@@ -238,9 +238,9 @@ pub fn builtin() -> Vec<SettingDef> {
             .help(
                 "The build that runs this Windows game on Linux.\n\
                  Try another when the game won't start, crashes or shows black videos. Players' reports name the one that worked.\n\
-                 Default: the one in Ludrift's Settings → Proton and Wine.",
+                 Default: the one in Ludrift's Settings → Proton and Wine. Latest: a source's newest build, kept up to date by Ludrift.",
             )
-            .words("compatibility layer runner version ge-proton umu won't start crash black video")
+            .words("compatibility layer runner version latest newest update ge-proton umu won't start crash black video")
             .local_only()
             .in_presets(),
         B::new("game_args", START, "Game arguments", Text, "")

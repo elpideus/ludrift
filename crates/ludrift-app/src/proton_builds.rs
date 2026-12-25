@@ -1,8 +1,9 @@
 //! Settings → Proton and Wine: the Proton builds Windows games run with. One card holds the default
 //! build, newer builds of the sources this PC has builds from (Update brings one, and removes the
-//! older builds no game names) and the builds here; a second ([`ProtonSources`]) folds out each
-//! source (GE-Proton, UMU-Proton, DW-Proton…) to its releases, each with a Get button. The engine's
-//! `runtimes` actions do the work; progress comes from the jobs model.
+//! older builds no game names) and the builds here; a second ([`ProtonSources`]) has each source
+//! (GE-Proton, UMU-Proton, DW-Proton…): its Auto-update switch ([`crate::proton_updates`]), and its
+//! releases when folded out, each with a Get button. The engine's `runtimes` actions do the work;
+//! progress comes from the jobs model.
 
 use crate::controls::{self, Off as _};
 use crate::data;
@@ -11,9 +12,12 @@ use crate::fade;
 use crate::help::{self, Label};
 use crate::i18n::{t, tf};
 use crate::jobs::Jobs;
-use crate::proton_picker::{Offer, Picked, ProtonPicker};
+use crate::menus;
+use crate::proton_picker::{For, Picked, ProtonPicker, natural, rank};
 use crate::theme;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, ObjectFit, ParentElement,
@@ -36,6 +40,9 @@ pub(crate) struct Build {
     /// The source a build of Ludrift's came from.
     #[serde(default)]
     pub from: Option<String>,
+    /// The release it is, when it's listed under another name.
+    #[serde(default)]
+    release: Option<String>,
     path: PathBuf,
 }
 
@@ -49,6 +56,7 @@ impl Build {
             version: None,
             removable: false,
             from: None,
+            release: None,
             path: PathBuf::new(),
         }
     }
@@ -68,6 +76,10 @@ struct Source {
     name: String,
     kind: String,
     site: String,
+    /// Where all its releases are listed.
+    page: String,
+    /// It's updated by itself.
+    keep_new: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -77,6 +89,9 @@ pub(crate) struct Release {
     size_bytes: u64,
     #[serde(default)]
     published: String,
+    /// Its page at its project's.
+    #[serde(default)]
+    page: String,
     /// Its folder, when it's here.
     #[serde(default)]
     folder: Option<String>,
@@ -95,11 +110,15 @@ struct Updated {
     name: String,
     removed: Vec<String>,
     kept: Vec<Kept>,
+    /// The default was one of the older builds: it's the new one now.
+    default_moved: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 struct Kept {
     name: String,
+    /// Why it stays: `games`, `default`, `running`…
+    why: String,
     games: Vec<String>,
 }
 
@@ -150,8 +169,20 @@ pub struct ProtonBuilds {
     builds: Vec<Build>,
     /// The builds here have been asked for and answered.
     listed: bool,
-    /// The default build chosen (None: the newest GE-Proton).
+    /// The default build chosen (None: the newest GE-Proton; a source's id: its latest).
     chosen: Option<String>,
+    /// The build the default is now.
+    default_now: Option<String>,
+    /// The source whose latest is the default, while no build of it is here.
+    missing: Option<String>,
+    /// That source was just picked: its newest build is fetched at once.
+    fetch_missing: bool,
+    /// The release being fetched is the default's.
+    for_default: bool,
+    /// The build each source's latest is now, by the source's id.
+    latest: BTreeMap<String, String>,
+    /// The bytes Ludrift's builds take, by their folders.
+    sizes: BTreeMap<PathBuf, u64>,
     picker: Entity<ProtonPicker>,
     /// Where builds can come from, once the engine says.
     sources: Option<Vec<Source>>,
@@ -176,11 +207,19 @@ pub struct ProtonBuilds {
 impl ProtonBuilds {
     pub fn new(engine: Arc<Engine>, jobs: Entity<Jobs>, cx: &mut Context<Self>) -> ProtonBuilds {
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
-        let picker = cx.new(|cx| ProtonPicker::new(engine.clone(), true, cx));
+        let picker = cx.new(|cx| ProtonPicker::new(engine.clone(), For::Default, cx));
         cx.subscribe(&picker, |this, _, Picked(name), cx| {
-            this.set_default(Some(name.clone()), cx)
+            this.set_default(name.clone(), cx)
         })
         .detach();
+        // builds come and go by themselves too
+        if let Some(changes) = crate::proton_updates::changes(cx) {
+            cx.observe(&changes, |this, _, cx| {
+                this.load(cx);
+                this.reload_releases(cx);
+            })
+            .detach();
+        }
         let s = ProtonBuilds {
             picker,
             engine,
@@ -188,6 +227,12 @@ impl ProtonBuilds {
             builds: Vec::new(),
             listed: false,
             chosen: None,
+            default_now: None,
+            missing: None,
+            fetch_missing: false,
+            for_default: false,
+            latest: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             sources: None,
             open: BTreeSet::new(),
             releases: BTreeMap::new(),
@@ -201,15 +246,6 @@ impl ProtonBuilds {
             error: None,
         };
         s.load(cx);
-        data::call(
-            &s.engine,
-            "runtimes.sources",
-            Value::Null,
-            cx,
-            |this: &mut ProtonBuilds, r: Result<Vec<Source>, String>, _| {
-                this.sources = Some(r.unwrap_or_default());
-            },
-        );
         // fetched the first time: the marks stand in meanwhile
         data::call(
             &s.engine,
@@ -231,21 +267,28 @@ impl ProtonBuilds {
     /// The words the settings' search finds this by.
     pub fn words(&self) -> Vec<String> {
         let mut w: Vec<String> = self.builds.iter().map(|b| b.name.clone()).collect();
-        w.extend(["proton-builds-default", "prefs-panel-shared"].map(|id| t(id).to_string()));
+        let more = [
+            "proton-builds-default",
+            "proton-picker-latest",
+            "prefs-panel-shared",
+        ];
+        w.extend(more.map(|id| t(id).to_string()));
         w
     }
 
     /// The words "Get a build" is found by: the sources and what they're for.
     pub fn source_words(&self) -> Vec<String> {
-        self.sources
-            .iter()
-            .flatten()
+        let sources = self.sources.iter().flatten();
+        sources
             .flat_map(|s| [s.name.clone(), about(&s.id)])
+            .chain(["proton-builds-auto", "proton-builds-auto-detail"].map(|id| t(id).to_string()))
             .collect()
     }
 
-    /// What's here, the default, what games use, the updates (the network, kept for an hour).
+    /// What's here, the default, the sources, what games use, the updates (the network, kept for an
+    /// hour).
     fn load(&self, cx: &mut Context<Self>) {
+        self.picker.update(cx, |p, cx| p.load_builds(cx));
         data::call(
             &self.engine,
             "runtimes.list",
@@ -263,10 +306,49 @@ impl ProtonBuilds {
             "runtimes.default",
             Value::Null,
             cx,
-            |this: &mut ProtonBuilds, r: Result<Value, String>, _| {
+            |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
                 if let Ok(v) = r {
-                    this.chosen = v["chosen"].as_str().map(str::to_string);
+                    let text = |v: &Value| v.as_str().map(str::to_string);
+                    this.chosen = text(&v["chosen"]);
+                    this.default_now = text(&v["runtime"]["name"]);
+                    this.missing = text(&v["missing"]);
+                    if std::mem::take(&mut this.fetch_missing) && this.busy.is_none() {
+                        this.get_missing(cx);
+                    }
                 }
+            },
+        );
+        data::call(
+            &self.engine,
+            "runtimes.sources",
+            Value::Null,
+            cx,
+            |this: &mut ProtonBuilds, r: Result<Vec<Source>, String>, _| {
+                this.sources = Some(r.unwrap_or_default());
+            },
+        );
+        data::call(
+            &self.engine,
+            "runtimes.latest",
+            Value::Null,
+            cx,
+            |this: &mut ProtonBuilds, r: Result<Vec<Value>, String>, _| {
+                let latest = r.unwrap_or_default().into_iter().filter_map(|l| {
+                    Some((
+                        l["id"].as_str()?.to_string(),
+                        l["build"].as_str()?.to_string(),
+                    ))
+                });
+                this.latest = latest.collect();
+            },
+        );
+        data::call(
+            &self.engine,
+            "runtimes.sizes",
+            Value::Null,
+            cx,
+            |this: &mut ProtonBuilds, r: Result<BTreeMap<PathBuf, u64>, String>, _| {
+                this.sizes = r.unwrap_or_default();
             },
         );
         data::call(
@@ -337,17 +419,98 @@ impl ProtonBuilds {
         cx.notify();
     }
 
-    fn set_default(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+    /// Sets the default build ("": the newest GE-Proton; a source's id: its latest, fetched now
+    /// when no build of it is here).
+    fn set_default(&mut self, name: String, cx: &mut Context<Self>) {
+        self.note = None;
+        self.error = None;
         data::call(
             &self.engine,
             "runtimes.set-default",
-            json!({ "name": name.unwrap_or_default() }),
+            json!({ "name": name }),
+            cx,
+            |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
+                this.fetch_missing = r.is_ok();
+                this.error = r.err();
+                this.load(cx);
+            },
+        );
+    }
+
+    /// Fetches the newest build of the source the default is the latest of.
+    fn get_missing(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = self.missing.clone() else {
+            return;
+        };
+        self.note = None;
+        self.error = None;
+        self.for_default = true;
+        self.busy = Some(self.source_name(&source));
+        data::call(
+            &self.engine,
+            "runtimes.available",
+            json!({ "source": source }),
+            cx,
+            move |this: &mut ProtonBuilds, r: Result<Vec<Release>, String>, cx| {
+                let newest = r.map(|list| list.into_iter().next());
+                match newest {
+                    Ok(Some(newest)) => return this.get(source, newest.name, cx),
+                    Ok(None) => this.error = Some(t("proton-builds-none").into()),
+                    Err(e) => this.error = Some(e),
+                }
+                this.busy = None;
+                this.for_default = false;
+            },
+        );
+        cx.notify();
+    }
+
+    /// Turns a source's Auto-update on or off.
+    fn keep_new(&mut self, source: &str, on: bool, cx: &mut Context<Self>) {
+        // the switch moves at once
+        let mut sources = self.sources.iter_mut().flatten();
+        if let Some(s) = sources.find(|s| s.id == source) {
+            s.keep_new = on;
+        }
+        self.error = None;
+        data::call(
+            &self.engine,
+            "runtimes.keep-new",
+            json!({ "source": source, "on": on }),
             cx,
             |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
                 this.error = r.err();
                 this.load(cx);
             },
         );
+        cx.notify();
+    }
+
+    /// A source's name, as people say it.
+    fn source_name(&self, id: &str) -> String {
+        let mut sources = self.sources.iter().flatten();
+        let source = sources.find(|s| s.id == id);
+        source.map_or_else(|| id.to_string(), |s| s.name.clone())
+    }
+
+    /// The games that name a build, or its source's Latest while it's that.
+    fn games_of(&self, b: &Build) -> Vec<String> {
+        let folder = b.folder();
+        let latest = self.latest.iter().filter(|(_, build)| **build == b.name);
+        let names = [Some(&b.name), Some(&folder), b.release.as_ref()];
+        let names = names.into_iter().flatten().chain(latest.map(|(id, _)| id));
+        let mut games: Vec<String> = Vec::new();
+        for game in names.filter_map(|n| self.used.get(n)).flatten() {
+            if !games.contains(game) {
+                games.push(game.clone());
+            }
+        }
+        games
+    }
+
+    /// A release on its way: fetched here, or by Auto-update or a game's start.
+    fn coming(&self, name: &str, cx: &App) -> bool {
+        self.busy.as_deref() == Some(name) || self.jobs.read(cx).get(name).is_some()
     }
 
     /// Fetches one release of a source.
@@ -362,6 +525,7 @@ impl ProtonBuilds {
             cx,
             |this: &mut ProtonBuilds, r: Result<Value, String>, cx| {
                 this.busy = None;
+                this.for_default = false;
                 this.error = r.err();
                 this.load(cx);
                 this.reload_releases(cx);
@@ -607,90 +771,188 @@ impl ProtonBuilds {
             )
     }
 
-    /// The default build, picked from the Proton builds here.
+    /// The default build, picked from the sources' latest and the Proton builds here.
     fn default_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut offers = vec![Offer {
-            value: String::new(),
-            label: t("proton-builds-newest-ge").to_string(),
-        }];
-        offers.extend(
-            self.builds
-                .iter()
-                .filter(|b| b.kind == "proton")
-                .map(|b| Offer {
-                    value: b.name.clone(),
-                    label: b.name.clone(),
-                }),
-        );
         let current = self.chosen.clone().unwrap_or_default();
-        self.picker.update(cx, |p, cx| p.offer(offers, current, cx));
+        self.picker.update(cx, |p, cx| {
+            p.offer_here(t("proton-builds-newest-ge").into(), current, cx)
+        });
         help::row(
             Label::new("proton-default", t("proton-builds-default"))
-                .help(t("proton-builds-default-help")),
+                .help(t("proton-builds-default-help"))
+                .detail(self.default_detail()),
             self.picker.clone(),
         )
     }
 
-    /// Each Proton source on a row that folds out to its releases: Get, or Here.
+    /// The build a default that moves by itself is now, and what moves it.
+    fn default_detail(&self) -> String {
+        let latest = match self.chosen.as_deref() {
+            None => None,
+            Some("valve") => Some(t("proton-builds-moved-by-steam")),
+            Some(id) => match self.sources.iter().flatten().find(|s| s.id == id) {
+                Some(s) if s.keep_new => Some(t("proton-builds-auto-is-on")),
+                Some(_) => Some(t("proton-builds-auto-is-off")),
+                // a build by its name stays
+                None => return String::new(),
+            },
+        };
+        let now = self.default_now.as_ref().filter(|_| self.missing.is_none());
+        let now = now.map(|n| tf("proton-picker-latest-now", &[("name", n.as_str().into())]));
+        now.into_iter()
+            .chain(latest.map(String::from))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// A newer build of a source: Update brings it.
+    fn update_row(&self, u: Update, cx: &mut Context<Self>) -> AnyElement {
+        let mut detail = tf(
+            "proton-builds-update-detail",
+            &[
+                ("source", u.source_name.as_str().into()),
+                ("old", u.replaces.join(", ").into()),
+                ("size", data::size(u.newest.size_bytes).into()),
+            ],
+        );
+        let mut sources = self.sources.iter().flatten();
+        if sources.any(|s| s.id == u.source && s.keep_new) {
+            detail = format!("{detail} · {}", t("proton-builds-by-itself"));
+        }
+        let tip = tf(
+            "proton-builds-update-tip",
+            &[
+                ("name", u.newest.name.as_str().into()),
+                ("source", u.source_name.as_str().into()),
+            ],
+        );
+        marked_row(
+            self.logo(format!("logo-update-{}", u.source), &u.source),
+            Label::new(format!("update-{}", u.source), u.newest.name.clone()).detail(detail),
+            controls::button(ElementId::from(SharedString::from(format!(
+                "update-{}",
+                u.source
+            ))))
+            .primary()
+            .small()
+            .label(t("proton-builds-update"))
+            .tooltip(tip)
+            .off(self.busy.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| this.update(&u, cx))),
+        )
+        .into_any_element()
+    }
+
+    /// Over the builds here: what Ludrift's own take together.
+    fn total_row(&self) -> AnyElement {
+        let total: u64 = self.sizes.values().sum();
+        let small = || div().text_xs().text_color(theme::text_dim());
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .border_t_1()
+            .border_color(theme::edge())
+            .child(small().child(t("proton-builds-on-this-pc")))
+            .children((total > 0).then(|| {
+                let size = [("size", data::size(total).into())];
+                small().child(tf("proton-builds-total", &size))
+            }))
+            .into_any_element()
+    }
+
+    /// One build here: where it's from, its size, the games that use it; Remove.
+    fn build_row(&self, b: &Build, cx: &mut Context<Self>) -> AnyElement {
+        let from = b.from.as_deref().map(|f| self.source_name(f));
+        let version = b.version.clone().filter(|v| *v != b.name);
+        let size = self.sizes.get(&b.path).map(|size| data::size(*size));
+        let detail = [Some(from.unwrap_or_else(|| place(&b.source))), version]
+            .into_iter()
+            .chain([size, used_by(&self.games_of(b))])
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let remove = b.removable.then(|| {
+            let folder = b.folder();
+            controls::button(ElementId::from(SharedString::from(format!(
+                "rm-{}",
+                b.name
+            ))))
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::Trash))
+            .tooltip(t("prefs-panel-remove"))
+            .off(self.busy.is_some())
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.ask_remove(folder.clone(), Place::Here, cx)),
+            )
+        });
+        let default = self.missing.is_none() && self.default_now.as_ref() == Some(&b.name);
+        let row = marked_row(
+            self.logo(format!("logo-runtime-{}", b.name), build_source(b)),
+            Label::new(format!("runtime-{}", b.name), b.name.clone())
+                .detail(detail)
+                .badge(default.then(|| t("proton-builds-is-default")), true),
+            div().children(remove),
+        )
+        .id(SharedString::from(format!("build-row-{}", b.name)));
+        let menu = self.menu_of(b, Place::Here, cx);
+        menus::context(row, move |m, _, _| menu.items(m, None)).into_any_element()
+    }
+
+    /// The default is the latest of a source with no build here: it's on its way, or a button
+    /// brings it.
+    fn missing_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let source = self.missing.as_ref()?;
+        if let Some(name) = self.busy.as_ref().filter(|_| self.for_default) {
+            return Some(help::plain(self.progress(name, cx)));
+        }
+        let steams = source == "valve";
+        let (name, detail) = match steams {
+            true => (
+                t("proton-picker-valve").into(),
+                "proton-builds-missing-valve",
+            ),
+            false => (self.source_name(source), "proton-builds-missing-detail"),
+        };
+        let get = (!steams).then(|| {
+            controls::button("get-missing")
+                .primary()
+                .small()
+                .label(t("proton-builds-get-now"))
+                .off(self.busy.is_some())
+                .on_click(cx.listener(|this, _, _, cx| this.get_missing(cx)))
+        });
+        let title = tf("proton-builds-missing", &[("source", name.into())]);
+        Some(
+            marked_row(
+                self.logo("logo-missing".into(), source),
+                Label::new("default-missing", title).detail(t(detail)),
+                div().children(get),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What Auto-update does, then each Proton source on a row: its switch, and its releases when
+    /// folded out (Get, or Here).
     pub fn sources_part(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let auto = help::row(
+            Label::new("auto-update", t("proton-builds-auto"))
+                .help(t("proton-builds-auto-help"))
+                .detail(t("proton-builds-auto-detail")),
+            div(),
+        );
         let mut rows: Vec<AnyElement> = Vec::new();
-        for src in self.sources.iter().flatten().filter(|s| s.kind == "proton") {
+        let sources = self.sources.iter().flatten();
+        let sources: Vec<Source> = sources.filter(|s| s.kind == "proton").cloned().collect();
+        for src in &sources {
             let open = self.open.contains(&src.id);
-            let here = self
-                .builds
-                .iter()
-                .filter(|b| b.from.as_deref() == Some(src.id.as_str()))
-                .count();
-            let id = src.id.clone();
-            rows.push(
-                div()
-                    .id(ElementId::from(SharedString::from(format!(
-                        "source-{}",
-                        src.id
-                    ))))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .min_h(px(48.))
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(theme::edge())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(id.clone(), cx)))
-                    .child(
-                        Icon::new(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .small()
-                        .text_color(theme::text_dim()),
-                    )
-                    .child(self.logo(format!("logo-source-{}", src.id), &src.id))
-                    .child(
-                        Label::new(format!("source-{}-name", src.id), src.name.clone())
-                            .detail(about(&src.id))
-                            .badge(
-                                (here > 0).then(|| {
-                                    tf("proton-builds-here-count", &[("count", here.into())])
-                                }),
-                                false,
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(theme::text_dim())
-                            .child(tf(
-                                "proton-builds-from",
-                                &[("site", src.site.as_str().into())],
-                            )),
-                    )
-                    .into_any_element(),
-            );
+            rows.push(self.source_row(src, open, cx));
             if !open {
                 continue;
             }
@@ -712,12 +974,115 @@ impl ProtonBuilds {
             };
             let id = SharedString::from(format!("releases-{}", src.id));
             rows.push(fade::swap(id, found.map(column), releases_shape).into_any_element());
+            rows.push(all_of(src));
         }
-        let rows = self
-            .sources
-            .is_some()
-            .then(|| help::rows().children(rows).into_any_element());
-        fade::swap("sources", rows, sources_shape).into_any_element()
+        let rows = self.sources.is_some().then(|| column(rows));
+        help::rows()
+            .child(auto)
+            .child(fade::swap("sources", rows, sources_shape))
+            .into_any_element()
+    }
+
+    /// One source: what its builds are for, how many are here, its Auto-update switch.
+    fn source_row(&self, src: &Source, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let from = |b: &&Build| b.from.as_deref() == Some(src.id.as_str());
+        let here = self.builds.iter().filter(from).count();
+        let on = src.keep_new;
+        let (fold, switch) = (src.id.clone(), src.id.clone());
+        let auto = div()
+            .id(SharedString::from(format!("auto-{}", src.id)))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            // beside the switch isn't the row
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .cursor_default()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme::text_dim())
+                    .child(t("proton-builds-auto")),
+            )
+            .child(
+                controls::switch(SharedString::from(format!("auto-switch-{}", src.id)))
+                    .checked(on)
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        this.keep_new(&switch, *on, cx);
+                    })),
+            );
+        let row = div()
+            .id(ElementId::from(SharedString::from(format!(
+                "source-{}",
+                src.id
+            ))))
+            .flex()
+            .items_center()
+            .gap_3()
+            .min_h(px(48.))
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme::edge())
+            .cursor_pointer()
+            // fainter than elsewhere: the switch and the count have the usual colour themselves
+            .hover(|s| {
+                s.bg(gpui_kit::Rgba {
+                    a: 0.35,
+                    ..theme::hover()
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold.clone(), cx)))
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .small()
+                .text_color(theme::text_dim()),
+            )
+            .child(self.logo(format!("logo-source-{}", src.id), &src.id))
+            .child(
+                Label::new(format!("source-{}-name", src.id), src.name.clone())
+                    .detail(about(&src.id))
+                    .badge(
+                        (here > 0)
+                            .then(|| tf("proton-builds-here-count", &[("count", here.into())])),
+                        false,
+                    ),
+            )
+            .child(auto);
+        let (view, src) = (cx.entity().downgrade(), src.clone());
+        menus::context(row, move |menu, _, _| {
+            let (fold, auto) = (view.clone(), view.clone());
+            let (id, kept) = (src.id.clone(), src.id.clone());
+            let turn = match on {
+                true => "proton-builds-auto-turn-off",
+                false => "proton-builds-auto-turn-on",
+            };
+            let (icon, label) = match open {
+                true => (IconName::ChevronDown, "proton-builds-fold-in"),
+                false => (IconName::ChevronRight, "proton-builds-fold-out"),
+            };
+            let menu = menu
+                .item(
+                    controls::menu_item(icon, t(label), false).on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        fold.update(cx, |this, cx| this.toggle(id, cx)).ok();
+                    }),
+                )
+                .item(
+                    controls::menu_item(Lucide::RefreshCw, t(turn), false).on_click(
+                        move |_, _, cx| {
+                            auto.update(cx, |this, cx| this.keep_new(&kept, !on, cx))
+                                .ok();
+                        },
+                    ),
+                );
+            menus::link_items(menu.separator(), src.page.clone())
+        })
+        .into_any_element()
     }
 
     /// One release of a folded-out source: its name, date and size, then Get or Here.
@@ -728,33 +1093,17 @@ impl ProtonBuilds {
         newest: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.busy.as_deref() == Some(r.name.as_str()) {
+        if self.coming(&r.name, cx) {
             return inner(self.progress(&r.name, cx)).into_any_element();
         }
         let build = r
             .folder
             .as_ref()
             .and_then(|f| self.builds.iter().find(|b| &b.folder() == f));
-        let games = build
-            .and_then(|b| {
-                self.used
-                    .get(&b.name)
-                    .or_else(|| self.used.get(&b.folder()))
-            })
-            .cloned()
-            .unwrap_or_default();
-        let mut detail = vec![r.published.clone(), data::size(r.size_bytes)];
-        if !games.is_empty() {
-            detail.push(tf(
-                "proton-builds-used-by",
-                &[
-                    ("count", games.len().into()),
-                    ("games", games.join(", ").into()),
-                ],
-            ));
-        }
-        let detail = detail
+        let used = build.and_then(|b| used_by(&self.games_of(b)));
+        let detail = [r.published.clone(), data::size(r.size_bytes)]
             .into_iter()
+            .chain(used)
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
@@ -776,7 +1125,7 @@ impl ProtonBuilds {
                     ))))
                     .ghost()
                     .small()
-                    .icon(Icon::new(gpui_kit::assets::IconName::Trash))
+                    .icon(Icon::new(Lucide::Trash))
                     .tooltip(t("prefs-panel-remove"))
                     .off(self.busy.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -803,7 +1152,7 @@ impl ProtonBuilds {
             .on_click(cx.listener(move |this, _, _, cx| this.get(source.clone(), name.clone(), cx)))
             .into_any_element()
         };
-        inner(
+        let row = inner(
             div()
                 .flex()
                 .items_center()
@@ -816,8 +1165,123 @@ impl ProtonBuilds {
                 .child(div().flex_none().child(control)),
         )
         .min_h(px(48.))
+        .id(SharedString::from(format!("release-row-{}", r.name)));
+        let view = cx.entity().downgrade();
+        let here = build.map(|b| self.menu_of(b, Place::Source, cx));
+        let get = (!r.installed && self.busy.is_none()).then(|| source.to_string());
+        let r = r.clone();
+        menus::context(row, move |menu, _, _| {
+            if let Some(here) = &here {
+                return here.items(menu, Some(&r.page));
+            }
+            let menu = match &get {
+                Some(source) => {
+                    let (view, source, name) = (view.clone(), source.clone(), r.name.clone());
+                    let get = controls::menu_item(IconName::Plus, t("proton-builds-get"), false);
+                    menu.item(get.on_click(move |_, _, cx| {
+                        let (source, name) = (source.clone(), name.clone());
+                        view.update(cx, |this, cx| this.get(source, name, cx)).ok();
+                    }))
+                }
+                None => menu,
+            };
+            let menu = menu.item(menus::copy_item(t("proton-builds-copy-name"), &*r.name));
+            with_page(menu, &r.page)
+        })
         .into_any_element()
     }
+
+    /// What can be done with a build here, for its right-click menu.
+    fn menu_of(&self, b: &Build, place: Place, cx: &Context<Self>) -> BuildMenu {
+        BuildMenu {
+            view: cx.entity().downgrade(),
+            name: b.name.clone(),
+            key: b.folder(),
+            path: b.path.display().to_string(),
+            // the default already, or no build Windows games can run with
+            default: b.kind == "proton" && self.chosen.as_deref() != Some(b.name.as_str()),
+            remove: b.removable && self.busy.is_none(),
+            place,
+        }
+    }
+}
+
+/// The right-click menu of a build that's here.
+struct BuildMenu {
+    view: gpui_kit::WeakEntity<ProtonBuilds>,
+    name: String,
+    /// What `runtimes remove` takes.
+    key: String,
+    path: String,
+    default: bool,
+    remove: bool,
+    place: Place,
+}
+
+impl BuildMenu {
+    /// `page`: its release's, where that's known.
+    fn items(&self, mut menu: PopupMenu, page: Option<&str>) -> PopupMenu {
+        if self.default {
+            let (view, name) = (self.view.clone(), self.name.clone());
+            let set = controls::menu_item(IconName::Check, t("proton-builds-set-default"), false);
+            menu = menu.item(set.on_click(move |_, _, cx| {
+                let name = name.clone();
+                view.update(cx, |this, cx| this.set_default(name, cx)).ok();
+            }));
+        }
+        menu = menu
+            .item(menus::folder_item(&*self.path))
+            .item(menus::copy_item(t("proton-builds-copy-name"), &*self.name));
+        if let Some(page) = page {
+            menu = with_page(menu, page);
+        }
+        if self.remove {
+            let (view, key, place) = (self.view.clone(), self.key.clone(), self.place);
+            let remove =
+                controls::menu_item(Icon::new(Lucide::Trash), t("prefs-panel-remove"), true);
+            menu = menu.separator().item(remove.on_click(move |_, _, cx| {
+                let key = key.clone();
+                view.update(cx, |this, cx| this.ask_remove(key, place, cx))
+                    .ok();
+            }));
+        }
+        menu
+    }
+}
+
+/// A release's page, when its site has one.
+fn with_page(menu: PopupMenu, page: &str) -> PopupMenu {
+    match page.is_empty() {
+        true => menu,
+        false => menus::link_items(menu.separator(), page),
+    }
+}
+
+/// "Used by 2 games: …"; nothing when none does.
+fn used_by(games: &[String]) -> Option<String> {
+    let said = [
+        ("count", games.len().into()),
+        ("games", games.join(", ").into()),
+    ];
+    (!games.is_empty()).then(|| tf("proton-builds-used-by", &said))
+}
+
+/// Under a source's releases: the way to all of them, where they come from.
+fn all_of(src: &Source) -> AnyElement {
+    let page = src.page.clone();
+    let site = [("site", src.site.as_str().into())];
+    inner(
+        div().flex().child(
+            controls::button(SharedString::from(format!("all-{}", src.id)))
+                .ghost()
+                .small()
+                .ml(px(-8.))
+                .icon(Icon::new(Lucide::ExternalLink))
+                .label(tf("proton-builds-all-on", &site))
+                .on_click(move |_, _, _| crate::pages::open(&page)),
+        ),
+    )
+    .into_any_element()
 }
 
 /// Where builds come from, drawn: the project's own picture, else Ludrift's mark. `place` names
@@ -914,7 +1378,7 @@ pub(crate) fn build_source(b: &Build) -> &str {
 }
 
 /// One build on a card: its mark, its label, then its control.
-fn marked_row(mark: AnyElement, label: Label, control: impl IntoElement) -> AnyElement {
+fn marked_row(mark: AnyElement, label: Label, control: impl IntoElement) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
@@ -934,7 +1398,6 @@ fn marked_row(mark: AnyElement, label: Label, control: impl IntoElement) -> AnyE
                 .gap_1()
                 .child(control),
         )
-        .into_any_element()
 }
 
 /// Rows one under another, as they come into a card.
@@ -966,11 +1429,9 @@ fn builds_shape() -> AnyElement {
     column((0..2).map(|_| row_shape(false, 24.)).collect())
 }
 
-/// The sources' rows while the engine lists them (there are eight).
+/// The sources' rows while the engine lists them (there are nine).
 fn sources_shape() -> AnyElement {
-    help::rows()
-        .children((0..9).map(|_| row_shape(true, 90.)))
-        .into_any_element()
+    column((0..9).map(|_| row_shape(true, 90.)).collect())
 }
 
 /// A source's releases while they're asked for.
@@ -1055,11 +1516,15 @@ fn updated_note(done: &Updated) -> String {
             &[("names", done.removed.join(", ").into())],
         ));
     }
+    if done.default_moved {
+        parts.push(t("proton-builds-default-moved").into());
+    }
     for k in &done.kept {
         parts.push(tf(
-            "proton-builds-kept",
+            &format!("proton-builds-kept-{}", k.why),
             &[
                 ("name", k.name.as_str().into()),
+                ("count", k.games.len().into()),
                 ("games", k.games.join(", ").into()),
             ],
         ));
@@ -1087,101 +1552,31 @@ impl Render for ProtonBuilds {
             rows.push(help::note(n.clone(), theme::accent()));
         }
         rows.push(self.default_row(cx));
+        rows.extend(self.missing_row(cx));
         // newer builds of the sources this PC has builds from
         for u in self.updates.clone() {
-            if self.busy.as_deref() == Some(u.newest.name.as_str()) {
+            if self.coming(&u.newest.name, cx) {
                 rows.push(help::plain(self.progress(&u.newest.name, cx)));
                 continue;
             }
-            let detail = tf(
-                "proton-builds-update-detail",
-                &[
-                    ("source", u.source_name.as_str().into()),
-                    ("old", u.replaces.join(", ").into()),
-                    ("size", data::size(u.newest.size_bytes).into()),
-                ],
-            );
-            let tip = tf(
-                "proton-builds-update-tip",
-                &[
-                    ("name", u.newest.name.as_str().into()),
-                    ("source", u.source_name.as_str().into()),
-                ],
-            );
-            rows.push(marked_row(
-                self.logo(format!("logo-update-{}", u.source), &u.source),
-                Label::new(format!("update-{}", u.source), u.newest.name.clone()).detail(detail),
-                controls::button(ElementId::from(SharedString::from(format!(
-                    "update-{}",
-                    u.source
-                ))))
-                .primary()
-                .small()
-                .label(t("proton-builds-update"))
-                .tooltip(tip)
-                .off(self.busy.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| this.update(&u, cx))),
-            ));
+            rows.push(self.update_row(u, cx));
         }
         // the builds here
-        let names: BTreeMap<&str, &str> = self
+        rows.push(self.total_row());
+        let sources: Vec<(String, String)> = self
             .sources
             .iter()
             .flatten()
-            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .map(|s| (s.id.clone(), s.name.clone()))
             .collect();
+        let mut builds = self.builds.clone();
+        builds.sort_by_cached_key(|b| {
+            let newest_first = std::cmp::Reverse(natural(&b.name));
+            (rank(build_source(b), &sources), newest_first)
+        });
         let mut here: Vec<AnyElement> = Vec::new();
-        for b in self.builds.clone() {
-            let mut detail = vec![
-                b.from
-                    .as_deref()
-                    .and_then(|f| names.get(f).map(|n| n.to_string()))
-                    .unwrap_or_else(|| place(&b.source)),
-                match b.kind.as_str() {
-                    "proton" => "Proton".to_string(),
-                    "wine" => "Wine".to_string(),
-                    other => other.to_string(),
-                },
-            ];
-            if let Some(v) = b.version.as_ref().filter(|v| **v != b.name) {
-                detail.push(v.clone());
-            }
-            let games = self
-                .used
-                .get(&b.name)
-                .or_else(|| self.used.get(&b.folder()))
-                .cloned()
-                .unwrap_or_default();
-            if !games.is_empty() {
-                detail.push(tf(
-                    "proton-builds-used-by",
-                    &[
-                        ("count", games.len().into()),
-                        ("games", games.join(", ").into()),
-                    ],
-                ));
-            }
-            let remove = b.removable.then(|| {
-                let folder = b.folder();
-                controls::button(ElementId::from(SharedString::from(format!(
-                    "rm-{}",
-                    b.name
-                ))))
-                .ghost()
-                .small()
-                .icon(Icon::new(gpui_kit::assets::IconName::Trash))
-                .tooltip(t("prefs-panel-remove"))
-                .off(self.busy.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.ask_remove(folder.clone(), Place::Here, cx)
-                }))
-            });
-            here.push(marked_row(
-                self.logo(format!("logo-runtime-{}", b.name), build_source(&b)),
-                Label::new(format!("runtime-{}", b.name), b.name.clone())
-                    .detail(detail.join(" · ")),
-                div().children(remove),
-            ));
+        for b in &builds {
+            here.push(self.build_row(b, cx));
             here.extend(self.asked_under(Place::Here, &[b.folder().as_str(), b.name.as_str()], cx));
         }
         let here = self.listed.then(|| column(here));
@@ -1222,6 +1617,21 @@ impl Render for ProtonSources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_says_why_a_build_stays() {
+        for why in ["games", "default", "running", "preparing", "new", "unsure"] {
+            let done = serde_json::from_value(json!({
+                "name": "GE-Proton11-19",
+                "removed": ["GE-Proton11-16"],
+                "kept": [{ "name": "GE-Proton11-18", "why": why, "games": ["Hades"] }],
+                "default_moved": false,
+            }));
+            let note = updated_note(&done.unwrap());
+            let said = "GE-Proton11-19 is here. Removed GE-Proton11-16. Kept GE-Proton11-18: ";
+            assert!(note.starts_with(said), "{note}");
+        }
+    }
 
     #[test]
     fn every_source_says_what_its_builds_are_for() {

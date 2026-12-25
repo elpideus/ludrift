@@ -653,11 +653,11 @@ fn the_proton_picker_opens_its_list() {
     assert!(changed > all / 2, "{changed} of {all} pixels changed");
 }
 
-// Settings' search box; "sarek" leaves only the "Get a build" card, whose last source is Proton-RTSP
+// Settings' search box; "sarek" leaves only the "Get a build" card, whose second source is UMU-Proton
 const SETTINGS_FIND: (f32, f32) = (300., 147.);
-const RTSP_SOURCE: (f32, f32) = (525., 718.);
-// under that card: the panel's colour, or the source's releases once it folds out
-const UNDER_SOURCES: (f32, f32) = (800., 758.);
+const UMU_SOURCE: (f32, f32) = (525., 352.);
+// the next source's mark, or the source's releases once it folds out
+const UNDER_UMU: (f32, f32) = (454., 424.);
 
 #[test]
 fn a_source_folds_out_to_its_releases() {
@@ -666,17 +666,17 @@ fn a_source_folds_out_to_its_releases() {
     std::fs::create_dir_all(&cache).unwrap();
     let release = |n: u32| {
         serde_json::json!({
-            "tag_name": format!("proton-rtsp-11.0-{n}"),
+            "tag_name": format!("UMU-Proton-11.0-{n}"),
             "published_at": "2026-12-01T00:00:00Z",
             "assets": [{
-                "name": format!("proton-rtsp-11.0-{n}.tar.gz"),
+                "name": format!("UMU-Proton-11.0-{n}.tar.gz"),
                 "size": 500_000_000u64,
-                "browser_download_url": "https://example.invalid/proton-rtsp.tar.gz",
+                "browser_download_url": "https://example.invalid/umu-proton.tar.gz",
             }],
         })
     };
     std::fs::write(
-        cache.join("proton-rtsp.30.json"),
+        cache.join("umu-proton.30.json"),
         serde_json::json!([release(2), release(1)]).to_string(),
     )
     .unwrap();
@@ -686,26 +686,25 @@ fn a_source_folds_out_to_its_releases() {
             panel: Some(Panel::Settings),
             drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
             keys: &["s", "a", "r", "e", "k"],
-            then_click: open.then_some(RTSP_SOURCE),
+            then_click: open.then_some(UMU_SOURCE),
             ..View::default()
         })
         .ok()?;
         let scale = image.width() / WINDOW_SIZE.0 as u32;
-        let (x, y) = UNDER_SOURCES;
+        let (x, y) = UNDER_UMU;
         Some(hex(&image, x as u32 * scale, y as u32 * scale))
     };
     let Some(folded) = under(false) else {
         eprintln!("skipped: no headless renderer here");
         return;
     };
-    assert_eq!(folded, DARK_FLYOUT);
-    assert_ne!(under(true).unwrap(), DARK_FLYOUT);
+    assert_ne!(under(true).unwrap(), folded);
 }
 
 // searching settings for a build leaves the Compatibility card: the default, an update, then the
-// builds here, Ludrift's first; its Remove, and the next row's title under it
-const FIRST_BUILD_REMOVE: (f32, f32) = (1105., 338.);
-const UNDER_FIRST_BUILD: ((f32, f32), (f32, f32)) = ((500., 370.), (900., 410.));
+// builds here, the newest first; the second's Remove, and the next row's title under it
+const USED_BUILD_REMOVE: (f32, f32) = (1107., 449.);
+const UNDER_USED_BUILD: ((f32, f32), (f32, f32)) = ((500., 485.), (900., 530.));
 
 #[test]
 fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
@@ -747,12 +746,12 @@ fn removing_a_build_a_game_uses_asks_where_the_game_goes() {
             panel: Some(Panel::Settings),
             drag: Some((SETTINGS_FIND, SETTINGS_FIND)),
             keys: &["p", "r", "o", "t", "o", "n", "9"],
-            then_click: remove.then_some(FIRST_BUILD_REMOVE),
+            then_click: remove.then_some(USED_BUILD_REMOVE),
             ..View::default()
         })
         .ok()?;
         let scale = image.width() / WINDOW_SIZE.0 as u32;
-        let ((x0, y0), (x1, y1)) = UNDER_FIRST_BUILD;
+        let ((x0, y0), (x1, y1)) = UNDER_USED_BUILD;
         let mut sum = 0u64;
         for y in (y0 as u32 * scale)..(y1 as u32 * scale) {
             for x in (x0 as u32 * scale)..(x1 as u32 * scale) {

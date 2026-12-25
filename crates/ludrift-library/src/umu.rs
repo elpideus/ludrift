@@ -85,9 +85,23 @@ pub fn env_for(cx: &Context, name: &str, runtime: Option<&str>) -> BTreeMap<Stri
             .and_then(|r| r["path"].as_str().map(str::to_string))
     });
     let path = chosen.or_else(|| {
-        cx.call("runtimes.default", serde_json::Value::Null)
-            .ok()
-            .and_then(|v| v["runtime"]["path"].as_str().map(str::to_string))
+        let default = cx.call("runtimes.default", serde_json::Value::Null).ok()?;
+        // a source's latest that isn't here yet is fetched, as one a game names is. One that's here
+        // stays while something starts with it
+        let name = default["missing"]
+            .as_str()
+            .or(default["runtime"]["name"].as_str());
+        let ensured = name.and_then(|name| {
+            cx.call("runtimes.ensure", serde_json::json!({ "name": name }))
+                .inspect_err(|e| eprintln!("ludrift: {name} can't be fetched ({e})"))
+                .ok()
+        });
+        ensured
+            .filter(|_| default["missing"].is_string())
+            .as_ref()
+            .and_then(|v| v["path"].as_str())
+            .or(default["runtime"]["path"].as_str())
+            .map(str::to_string)
     });
     if let Some(path) = path {
         env.insert("PROTONPATH".to_string(), path);

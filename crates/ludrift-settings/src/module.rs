@@ -27,6 +27,17 @@ struct GameSummary {
     file: PathBuf,
 }
 
+/// A setting games have, as a search looks for it.
+#[derive(Serialize)]
+struct SettingName {
+    key: String,
+    label: String,
+    /// what people also call it
+    words: &'static str,
+    /// the tab that holds it
+    group: String,
+}
+
 #[derive(Serialize)]
 struct GameList {
     games: Vec<GameSummary>,
@@ -710,6 +721,20 @@ impl Module for SettingsModule {
                         .collect(),
                     problems,
                 })
+            },
+        ));
+        r.action(action(
+            "settings.names",
+            "Lists the settings every game has: each one's name, what people also call it, and its group.",
+            Safety::Reads,
+            |_, _: NoInput| {
+                let names = crate::schema::builtin().into_iter().map(|s| SettingName {
+                    key: s.key,
+                    label: s.label,
+                    words: s.words,
+                    group: s.group,
+                });
+                Ok(names.collect::<Vec<_>>())
             },
         ));
         r.action(action(

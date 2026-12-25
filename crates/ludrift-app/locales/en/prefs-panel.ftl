@@ -186,31 +186,6 @@ prefs-search-proxy = Ludrift has no proxy setting.
 prefs-tab-menu-open = Open
 prefs-tab-menu-close = Close Settings
 
-## A game's settings that the search sends to: one a line, its name, then other words for it
-prefs-game-graphics =
-    VSync | v-sync vertical sync tearing
-    Frame cap | fps limit frame rate
-    Low latency | reflex anti-lag input lag
-    DirectX | graphics api vulkan dx11 dx12
-    Graphics card | gpu nvidia amd intel
-    DLSS | upscaling preset
-    FSR 4 | upscaling
-prefs-game-display =
-    Resolution | game 4k 1440p 1080p
-    Gamescope | compositor
-    Render scale | upscaling
-    Upscaler | upscaling fsr nis
-    Refresh rate | hertz
-    Adaptive sync | vrr g-sync freesync gsync
-    Fullscreen | full screen windowed borderless
-    MangoHud | overlay fps counter
-    OBS game capture | recording streaming
-    Mouse | pointer cursor
-prefs-game-compat =
-    Proton / Wine | proton wine
-    Environment | environment variables env
-    Arguments | game arguments args launch options command line
-    Run before | script command pre-launch
 prefs-no-match = No setting matches “{ $query }”.
 # Extra words a search finds each group by (never shown).
 prefs-find-libraries = folders drives disks space free storage add remove location path directory install where

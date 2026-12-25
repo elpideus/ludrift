@@ -240,13 +240,14 @@ impl Tab {
     }
 }
 
-/// A game's settings named in search: the tab of a game's settings, then the message listing what
-/// is there, one a line as `name | other words`.
-const GAME_SETTINGS: [(&str, &str); 3] = [
-    ("graphics", "prefs-game-graphics"),
-    ("display", "prefs-game-display"),
-    ("compat", "prefs-game-compat"),
-];
+/// A setting every game has, by its name and what people also call it (`settings.names`).
+#[derive(Clone, Debug, Deserialize)]
+struct GameSetting {
+    label: String,
+    words: String,
+    /// The tab of a game's settings that holds it.
+    group: String,
+}
 
 /// Searched for and nowhere here: a word, and what is said about it.
 const ANSWERS: [(&str, &str); 2] = [
@@ -254,23 +255,38 @@ const ANSWERS: [(&str, &str); 2] = [
     ("proxy", "prefs-search-proxy"),
 ];
 
-/// The game setting a search asks after: its name and the tab of a game's settings that holds it.
-fn game_setting(query: &str) -> Option<(&'static str, &'static str)> {
+/// The game setting a search asks after: the one whose name has its words, else the one also called
+/// that, first where that comes earliest among its words (they're listed closest first).
+fn game_setting<'a>(all: &'a [GameSetting], query: &str) -> Option<&'a GameSetting> {
     let query = query.trim().to_lowercase();
     if query.chars().count() < 3 {
         return None;
     }
-    GAME_SETTINGS.iter().find_map(|&(tab, list)| {
-        t(list).lines().find_map(|line| {
-            let (name, more) = line.split_once('|')?;
-            let words = format!("{name} {more}").to_lowercase();
-            let starts = |q: &str| words.split([' ', '/']).any(|w| w.starts_with(q));
-            query
-                .split_whitespace()
-                .all(starts)
-                .then(|| (name.trim(), tab))
-        })
+    // how far into the words the last of the asked ones is
+    let at = |words: &str| {
+        let words = words.to_lowercase();
+        let words: Vec<&str> = words.split([' ', '/']).collect();
+        query
+            .split_whitespace()
+            .map(|q| words.iter().position(|w| w.starts_with(q)))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()
+    };
+    all.iter().find(|s| at(&s.label).is_some()).or_else(|| {
+        all.iter()
+            .filter_map(|s| Some((at(&format!("{} {}", s.words, s.label))?, s)))
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, s)| s)
     })
+}
+
+/// The tab of a game's settings that holds a group.
+fn game_tab(group: &str) -> &'static str {
+    ["compat", "graphics", "display"]
+        .into_iter()
+        .find(|tab| *tab == group)
+        .unwrap_or("general")
 }
 
 /// A group of settings: its tab, its heading, the words a search finds it by, and its rows.
@@ -389,6 +405,8 @@ pub struct PrefsPanel {
     /// A launcher action running (its button waits).
     launcher_busy: Option<&'static str>,
     access: Option<Access>,
+    /// What a game's settings are called, for a search that asks after one of them here.
+    game_settings: Vec<GameSetting>,
     version: String,
     /// How Ludrift updates itself, and an update action running ("check" or "install").
     update: Option<UpdateStatus>,
@@ -446,6 +464,7 @@ impl PrefsPanel {
             read: HashSet::new(),
             launcher_busy: None,
             access: None,
+            game_settings: Vec::new(),
             version: String::new(),
             update: None,
             update_busy: None,
@@ -467,6 +486,15 @@ impl PrefsPanel {
         panel.load_menu(cx);
         panel.load_gaming(cx);
         panel.load_update(cx);
+        data::call(
+            &panel.engine,
+            "settings.names",
+            Value::Null,
+            cx,
+            |this: &mut PrefsPanel, names: Result<Vec<GameSetting>, String>, _| {
+                this.game_settings = names.unwrap_or_default();
+            },
+        );
         data::call(
             &panel.engine,
             "ludrift.version",
@@ -1724,7 +1752,9 @@ impl PrefsPanel {
     fn search_answers(&self, found: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let asked = self.query.to_lowercase();
         let mut said: Vec<AnyElement> = Vec::new();
-        if let Some((name, tab)) = game_setting(&self.query) {
+        if let Some(setting) = game_setting(&self.game_settings, &self.query) {
+            let name = setting.label.clone();
+            let tab = game_tab(&setting.group);
             let which = match found {
                 true => "prefs-search-game-also",
                 false => "prefs-search-game",
@@ -2058,18 +2088,34 @@ impl Render for PrefsPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::game_setting;
+    use super::{GameSetting, game_setting, game_tab};
+    use ludrift_core::Caller;
+    use serde_json::Value;
+
+    /// The settings as their module names them.
+    fn all() -> Vec<GameSetting> {
+        let engine = ludrift_modules::engine().unwrap();
+        let names = engine.call(Caller::Window, "settings.names", Value::Null);
+        serde_json::from_value(names.unwrap()).unwrap()
+    }
 
     #[test]
     fn a_search_for_a_games_setting_names_it_and_its_tab() {
-        assert_eq!(game_setting("vsync"), Some(("VSync", "graphics")));
-        assert_eq!(game_setting("vrr"), Some(("Adaptive sync", "display")));
-        assert_eq!(
-            game_setting("Launch options"),
-            Some(("Arguments", "compat"))
-        );
+        let all = all();
+        let found = |query| game_setting(&all, query).map(|s| (&*s.label, game_tab(&s.group)));
+        assert_eq!(found("vsync"), Some(("VSync", "graphics")));
+        assert_eq!(found("vrr"), Some(("Adaptive sync", "display")));
+        assert_eq!(found("adaptive"), Some(("Adaptive sync", "display")));
+        assert_eq!(found("Launch options"), Some(("Game arguments", "compat")));
         // Ludrift's own words, and too little to tell from
-        assert_eq!(game_setting("libraries"), None);
-        assert_eq!(game_setting("vs"), None);
+        assert_eq!(found("libraries"), None);
+        assert_eq!(found("vs"), None);
+    }
+
+    #[test]
+    fn every_games_setting_has_a_tab_to_open() {
+        for s in all() {
+            assert_ne!(game_tab(&s.group), "general", "{}", s.label);
+        }
     }
 }

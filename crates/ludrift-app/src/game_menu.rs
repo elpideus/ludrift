@@ -143,7 +143,17 @@ struct Facts {
     collections: Option<Vec<String>>,
     app_menu: Option<InMenu>,
     can_move: bool,
+    /// A Windows folder is there to open: as the kind of game says, until it was looked for.
+    windows_folder: bool,
     links: Vec<(SharedString, String)>,
+}
+
+/// Whether a game likely has a Windows folder. `native`: it runs on Linux by itself.
+fn likely_windows(info: Option<&GameInfo>, native: Option<bool>) -> bool {
+    match info {
+        Some(info) => crate::pages::through_proton(info, native) != Some(false),
+        None => native != Some(true),
+    }
 }
 
 impl Facts {
@@ -162,6 +172,7 @@ impl Facts {
             collections: None,
             app_menu: None,
             can_move: library.can_move(),
+            windows_folder: false,
             links: Vec::new(),
             game,
         };
@@ -186,6 +197,8 @@ impl Facts {
                     (_, true) => InMenu::There,
                     _ => InMenu::Not,
                 });
+        let verdict = library.verdicts.get(&self.game.id).and_then(|v| v.as_ref());
+        self.windows_folder = likely_windows(info.as_ref(), verdict.map(|v| v.native));
         self.info = info;
     }
 
@@ -289,7 +302,7 @@ fn files(f: &Facts) -> Vec<FileLine> {
     let of = |line: FileLine, there: bool| there.then_some(line);
     [
         of(FileLine::Folder, is(|i| i.folder().is_some())),
-        of(FileLine::WindowsFolder, here),
+        of(FileLine::WindowsFolder, here && f.windows_folder),
         of(FileLine::Repair, is(GameInfo::cared_for)),
         of(FileLine::Move, is(GameInfo::cared_for) && f.can_move),
         of(FileLine::Versions, is(GameInfo::has_versions)),
@@ -366,6 +379,18 @@ fn ask(
     let Ok(engine) = library.read_with(cx, |l, _| l.engine().clone()) else {
         return;
     };
+    // what's in it is measured with it, which takes longer
+    let folder = facts.installed().then(|| {
+        let engine = engine.clone();
+        cx.background_executor().spawn(async move {
+            #[derive(Deserialize)]
+            struct Prefix {
+                exists: bool,
+            }
+            let game = json!({ "game": data::reference(id) });
+            told::<Prefix>(&engine, "prefix.info", &game).map(|p| p.exists)
+        })
+    });
     let answers = cx.background_executor().spawn(async move {
         let game = json!({ "game": data::reference(id) });
         let collections: Option<Vec<Collection>> = told(&engine, "collections.list", &Value::Null);
@@ -381,32 +406,52 @@ fn ask(
     let (shown, library, shell) = (facts.clone(), library.clone(), shell.clone());
     cx.spawn_in(window, async move |menu, cx| {
         let (info, ways, collections) = answers.await;
-        menu.update_in(cx, |menu, window, cx| {
+        let told = menu.update_in(cx, |menu, window, cx| {
             if let Some(ways) = ways {
                 // there at once the next time
                 library.update(cx, |l, _| l.ways.insert(id, ways)).ok();
             }
-            let Some(mut facts) = known(id, &library, &shell, cx) else {
-                return;
-            };
+            let mut facts = known(id, &library, &shell, cx)?;
             if let (Some(info), Some(l)) = (info, library.upgrade()) {
                 facts.learn(Some(info), l.read(cx));
             }
             facts.collections = collections;
             // the same: an open line stays open
-            if facts == shown {
-                return;
+            if facts != shown {
+                fill_again(menu, facts.clone(), &library, &shell, window, cx);
             }
-            let at = Menu {
-                facts,
-                library,
-                shell,
-            };
-            menu.rebuild(window, cx, |menu, window, cx| at.fill(menu, window, cx));
+            Some(facts)
+        });
+        let (Ok(Some(mut facts)), Some(folder)) = (told, folder) else {
+            return;
+        };
+        let Some(there) = folder.await.filter(|there| *there != facts.windows_folder) else {
+            return;
+        };
+        facts.windows_folder = there;
+        menu.update_in(cx, |menu, window, cx| {
+            fill_again(menu, facts, &library, &shell, window, cx)
         })
         .ok();
     })
     .detach();
+}
+
+/// Puts what's known now in the open menu.
+fn fill_again(
+    menu: &mut PopupMenu,
+    facts: Facts,
+    library: &WeakEntity<Library>,
+    shell: &WeakEntity<Shell>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) {
+    let at = Menu {
+        facts,
+        library: library.clone(),
+        shell: shell.clone(),
+    };
+    menu.rebuild(window, cx, |menu, window, cx| at.fill(menu, window, cx));
 }
 
 /// An icon in the menu's own column, as far from the words as [`menu_item`]'s.
@@ -848,6 +893,7 @@ mod tests {
             collections: None,
             app_menu: None,
             can_move: true,
+            windows_folder: true,
             links: Vec::new(),
         }
     }
@@ -905,6 +951,28 @@ mod tests {
                 FileLine::Versions
             ]
         );
+    }
+
+    #[test]
+    fn a_linux_game_has_no_windows_folder() {
+        let info = |more: Value| facts(json!({}), State::Idle, Some(more)).info;
+        let on_steam = info(steam(true));
+        assert!(!likely_windows(on_steam.as_ref(), Some(true)));
+        assert!(likely_windows(on_steam.as_ref(), Some(false)));
+        // not known yet
+        assert!(likely_windows(on_steam.as_ref(), None));
+        let own = |program: &str| {
+            info(
+                json!({ "copies": [{ "store": "custom", "installed": true }],
+                "own": { "program": program } }),
+            )
+        };
+        assert!(!likely_windows(own("/g/Hades.x86_64").as_ref(), None));
+        assert!(likely_windows(own("/g/Hades.EXE").as_ref(), None));
+        let mut native = facts(json!({ "installed": true }), State::Idle, Some(steam(true)));
+        native.windows_folder = false;
+        assert!(!files(&native).contains(&FileLine::WindowsFolder));
+        assert!(files(&native).contains(&FileLine::Folder));
     }
 
     #[test]

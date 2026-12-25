@@ -11,7 +11,7 @@ use serde_json::json;
 /// The first two pretend games' covers, and from there "Remove from library…" in the menu.
 const FIRST_COVER: (f32, f32) = (157., 194.);
 const SECOND_COVER: (f32, f32) = (256., 194.);
-const REMOVE: (f32, f32) = (100., 348.);
+const REMOVE: (f32, f32) = (100., 322.);
 
 #[test]
 fn a_covers_menu_acts_on_its_own_game_not_the_one_on_the_page() {

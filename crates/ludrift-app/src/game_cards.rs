@@ -875,6 +875,7 @@ impl RenderOnce for DlcCard {
         // nothing found: said, with a way back
         let none = (total == 0).then(|| {
             let search = search.clone();
+            let everything = self.change(|b| b.dlc_shown = DlcShown::All);
             div()
                 .flex()
                 .items_center()
@@ -892,6 +893,7 @@ impl RenderOnce for DlcCard {
                             if let Some(search) = &search {
                                 search.update(cx, |s, cx| s.set_value("", window, cx));
                             }
+                            everything(cx);
                         }),
                 )
         });
@@ -1056,6 +1058,68 @@ fn dlc_row(i: usize, d: &Dlc, name: &str, dated: bool) -> impl IntoElement + use
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{
+        Context, Entity, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+        PlatformInput, Render, point,
+    };
+    use std::sync::Arc;
+
+    /// A window with the DLC of a game that owns none of them, asked for the owned ones.
+    struct NoneOwned(Entity<Library>);
+
+    impl Render for NoneOwned {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            DlcCard {
+                game: 1,
+                name: "A game".into(),
+                all: vec![dlc("Hats", Some(0.99), "Oct 2015", false)],
+                which: self.0.read(cx).buying.dlc_shown,
+                sort: Default::default(),
+                open: false,
+                library: self.0.downgrade(),
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_the_dlc_filters_shows_them_all() {
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::new(text);
+        cx.update(gpui_kit::init);
+        let engine = Arc::new(ludrift_core::Engine::builder().build().unwrap());
+        let library = cx.update(|cx| cx.new(|_| Library::empty(engine)));
+        library.update(&mut cx, |l, _| l.buying.dlc_shown = DlcShown::Owned);
+        let shown = library.clone();
+        let window = cx
+            .open_window(gpui_kit::size(px(400.), px(200.)), |_, cx| {
+                cx.new(|_| NoneOwned(shown))
+            })
+            .unwrap();
+        // the way back is the only thing on it that takes a click
+        for at in (0..20 * 20).map(|n| point(px((n % 20 * 20) as f32), px((n / 20 * 10) as f32))) {
+            let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+            let down = MouseDownEvent {
+                button,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = MouseUpEvent {
+                button,
+                position: at,
+                modifiers,
+                click_count: 1,
+            };
+            for e in [PlatformInput::MouseDown(down), PlatformInput::MouseUp(up)] {
+                cx.update_window(window.into(), |_, w, cx| w.dispatch_event(e, cx))
+                    .unwrap();
+                cx.run_until_parked();
+            }
+        }
+        let now = library.read_with(&cx, |l, _| l.buying.dlc_shown);
+        assert!(now == DlcShown::All);
+    }
 
     #[test]
     fn every_score_reads_out_of_a_hundred() {

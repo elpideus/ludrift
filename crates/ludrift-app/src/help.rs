@@ -4,7 +4,7 @@
 
 use crate::controls;
 use crate::theme;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Icon, button::Button};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Render, RenderOnce,
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
@@ -404,6 +404,23 @@ pub fn plain(child: impl IntoElement) -> AnyElement {
         .border_color(theme::edge())
         .child(child)
         .into_any_element()
+}
+
+/// A question under the row it's about: what would happen, the button that leaves it, and the one
+/// that does it.
+pub fn question(text: impl Into<SharedString>, no: Button, yes: Button) -> AnyElement {
+    use gpui_kit::component::{Sizable as _, button::ButtonVariants as _};
+    plain(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(px(180.)).text_sm().child(text.into()))
+            .child(no.ghost().small())
+            .child(yes.danger().small()),
+    )
 }
 
 /// The card the rows sit on. Each row draws a line above itself; the card hides the first one.

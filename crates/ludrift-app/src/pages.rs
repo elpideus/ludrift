@@ -1485,7 +1485,7 @@ fn didnt_start(
 
 /// Whether a game's copy runs through Proton: a Windows game (one of your own: by its program, as
 /// the engine tells them, `umu::is_windows_program`). `None`: not known yet.
-fn through_proton(info: &data::GameInfo, native: Option<bool>) -> Option<bool> {
+pub(crate) fn through_proton(info: &data::GameInfo, native: Option<bool>) -> Option<bool> {
     let copy = info.played_copy()?;
     match copy.store.as_str() {
         "custom" => {

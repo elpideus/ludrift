@@ -708,19 +708,24 @@ pub fn install_archive(
                 .arg("-C")
                 .arg(&part),
             stopped,
-            |line| why = line.to_string(),
+            // the first line is the cause: the last only says that it failed
+            |line| {
+                if why.is_empty() {
+                    why = line.to_string();
+                }
+            },
         )
         .map_err(|e| format!("can't run tar: {e}"))?;
         if !status.success() {
             return Err(match stopped() {
                 true => STOPPED.to_string(),
-                false => format!("{} didn't unpack ({status}): {why}", archive.display()),
+                false => format!("The archive didn't unpack ({status}): {why}"),
             });
         }
         let new = list_dirs(&part)
             .into_iter()
             .find(|d| kind_of(d).is_some())
-            .ok_or("the archive held no Proton or Wine build")?;
+            .ok_or("The archive held no Proton or Wine build.")?;
         let mark = new.join(FROM);
         std::fs::write(&mark, note).map_err(|e| told(&mark, e))?;
         let path = ludrift.join(folder_of(&new));
@@ -790,6 +795,7 @@ pub fn install(
 fn install_release(cx: &Context, release: &Release, link_steam: bool) -> Result<Installed, String> {
     let downloads = ludrift_core::dirs::cache().join("runtimes");
     let installed = fetch(cx, release, &downloads, &|| false)
+        .map_err(String::from)
         .and_then(|archive| unpack(release, &archive, link_steam, &|| false))
         .inspect_err(|_| ended(cx, release))?;
     arrived(cx, release, &installed);
@@ -821,6 +827,49 @@ fn arrived(cx: &Context, release: &Release, installed: &Installed) {
     ));
 }
 
+/// Why a release didn't come.
+#[derive(Debug)]
+enum Missed {
+    /// It was ended, or its site didn't give it: the next try may well go through.
+    ForNow(String),
+    /// Something here, or in the archive: a try soon after ends the same.
+    Here(String),
+}
+
+impl From<String> for Missed {
+    fn from(e: String) -> Missed {
+        match e == STOPPED {
+            true => Missed::ForNow(e),
+            false => Missed::Here(e),
+        }
+    }
+}
+
+impl From<Missed> for String {
+    fn from(m: Missed) -> String {
+        match m {
+            Missed::ForNow(e) | Missed::Here(e) => e,
+        }
+    }
+}
+
+/// The name of a release's archive at its site.
+fn archive_name(release: &Release) -> &str {
+    release.url.rsplit('/').next().unwrap_or("runtime.tar")
+}
+
+/// Where a release's archive waits in a folder once all of it is there. A name of its own: the
+/// download engine writes to the archive's own name as it goes.
+fn whole_archive(release: &Release, folder: &Path) -> PathBuf {
+    folder.join(format!("{}.whole", archive_name(release)))
+}
+
+/// Whether a file is all of a release's archive.
+fn complete(release: &Release, file: &Path) -> bool {
+    let size = std::fs::metadata(file).map_or(0, |m| m.len());
+    size > 0 && (release.size_bytes == 0 || size == release.size_bytes)
+}
+
 /// Downloads a release's archive into a folder and gives where it is. One that's there whole already
 /// is taken as it is. `stopped` ends it with [`STOPPED`].
 fn fetch(
@@ -828,16 +877,10 @@ fn fetch(
     release: &Release,
     folder: &Path,
     stopped: &dyn Fn() -> bool,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Missed> {
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let file_name = release.url.rsplit('/').next().unwrap_or("runtime.tar");
-    // a name of its own: the download engine writes to the archive's own name as it goes
-    let whole = folder.join(format!("{file_name}.whole"));
-    let complete = |p: &Path| {
-        let size = std::fs::metadata(p).map_or(0, |m| m.len());
-        size > 0 && (release.size_bytes == 0 || size == release.size_bytes)
-    };
-    if complete(&whole) {
+    let whole = whole_archive(release, folder);
+    if complete(release, &whole) {
         return Ok(whole);
     }
     // through Ludrift's download engine (many connections, resuming) when it's here; it tells the
@@ -849,11 +892,11 @@ fn fetch(
         )
         .ok()
         .and_then(|v| v["path"].as_str().map(PathBuf::from))
-        .filter(|p| complete(p));
+        .filter(|p| complete(release, p));
     let file = match fetched {
         Some(file) => file,
         None => {
-            let part = folder.join(format!("{file_name}.part"));
+            let part = folder.join(format!("{}.part", archive_name(release)));
             download(cx, release, &part, stopped).inspect_err(|_| {
                 let _ = std::fs::remove_file(&part);
             })?;
@@ -870,14 +913,15 @@ fn download(
     release: &Release,
     to: &Path,
     stopped: &dyn Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), Missed> {
+    let ended = || Err(Missed::ForNow(STOPPED.into()));
     if stopped() {
-        return Err(STOPPED.into());
+        return ended();
     }
     let mut resp = agent(Duration::from_secs(3600))
         .get(&release.url)
         .call()
-        .map_err(|e| format!("can't download {}: {e}", release.name))?;
+        .map_err(|e| Missed::ForNow(format!("can't download {}: {e}", release.name)))?;
     let mut reader = resp.body_mut().as_reader();
     let mut out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let mut buf = vec![0u8; 1 << 16];
@@ -885,7 +929,7 @@ fn download(
     loop {
         let n = reader
             .read(&mut buf)
-            .map_err(|e| format!("download of {} broke: {e}", release.name))?;
+            .map_err(|e| Missed::ForNow(format!("download of {} broke: {e}", release.name)))?;
         if n == 0 {
             break;
         }
@@ -895,7 +939,7 @@ fn download(
         // about every 2 %
         if release.size_bytes > 0 && done - told > release.size_bytes / 50 {
             if stopped() {
-                return Err(STOPPED.into());
+                return ended();
             }
             told = done;
             // it's done once it's unpacked
@@ -903,10 +947,15 @@ fn download(
         }
     }
     if release.size_bytes > 0 && done != release.size_bytes {
-        return Err(format!(
+        let why = format!(
             "{}: got {done} bytes of {}",
             release.name, release.size_bytes
-        ));
+        );
+        // less: the connection was cut
+        return Err(match done < release.size_bytes {
+            true => Missed::ForNow(why),
+            false => Missed::Here(why),
+        });
     }
     Ok(())
 }
@@ -1254,12 +1303,20 @@ pub struct Replacements {
     pub newer: Option<String>,
     /// Its source's newest release, when that isn't the build itself (it may not be here).
     pub newest: Option<Release>,
-    /// It's Windows games' default build.
+    /// The preferences name it as Windows games' default: the build its games get becomes that.
     pub default: bool,
+    /// Games that follow the default run with it now.
+    pub followed: bool,
+    /// What those run with once it's gone and nothing takes its place, by its listed name. None:
+    /// UMU-Proton, which umu fetches.
+    pub then: Option<String>,
+    /// Why it can't be removed now, in words: a game runs with it.
+    pub in_use: Option<String>,
 }
 
 pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
-    let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
+    let prefs = Prefs::load();
+    let all = installed(&prefs.steam_home(), &runtimes_dir());
     let build = removable_build(&all, name)?;
     let src = build
         .from
@@ -1286,11 +1343,23 @@ pub fn replacements(cx: &Context, name: &str) -> Result<Replacements, String> {
         .next()
         .filter(|(_, p)| p.as_deref() != Some(build.path.as_path()))
         .map(|(r, _)| r);
+    let chosen = prefs.runtime.as_deref();
+    let default = chosen.is_some_and(|d| names.iter().any(|n| n == d));
+    let followed = default_runtime(&all, chosen).is_some_and(|r| r.path == build.path);
+    let rest: Vec<Runtime> = all
+        .iter()
+        .filter(|r| r.path != build.path)
+        .cloned()
+        .collect();
+    let then = default_runtime(&rest, chosen.filter(|_| !default)).map(|r| r.name);
     Ok(Replacements {
         games: builds_by(cx, "settings.builds", Value::Null)
             .map(|named| games_of(&named, |n| names.iter().any(|m| m == n)))
             .unwrap_or_default(),
-        default: Prefs::load().runtime.is_some_and(|d| names.contains(&d)),
+        default,
+        followed,
+        then,
+        in_use: upkeep::in_the_way(&build),
         name: build.name,
         newer,
         newest,
@@ -1311,16 +1380,23 @@ pub struct Removed {
 /// Removes a build: one of Ludrift's, or Valve's Proton in Ludrift's Steam (through that Steam).
 /// With `games_to`, the games that name it get another build first (a release fetched now when it
 /// isn't here; empty: the default build); without, they go on naming it. The default build follows,
-/// and the build's prepared prefixes go.
+/// and the build's prepared prefixes go. One a game runs with stays, and that's the error.
 pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<Removed, String> {
     let all = installed(&Prefs::load().steam_home(), &runtimes_dir());
     let build = removable_build(&all, name)?;
+    let free = || upkeep::in_the_way(&build).map_or(Ok(()), Err);
+    free()?;
     let names = names_of(&all, &build);
     let to = match games_to.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) if names.iter().any(|n| n == t) => {
             return Err(format!("{} can't take its own place", build.name));
         }
-        Some(t) => Some(ensure(cx, t)?),
+        Some(t) => {
+            let to = ensure(cx, t)?;
+            // a game may have started while it was downloaded
+            free()?;
+            Some(to)
+        }
         None => None,
     };
     let (to_id, to) = to.map(|r| (r.id, r.name)).unzip();
@@ -1354,7 +1430,12 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
         .map_err(|e| e.to_string())?;
     } else {
         let tools = ludrift_steam_root().join("compatibilitytools.d");
-        remove(&runtimes_dir(), &tools, &folder_of(&build.path))?;
+        let folder = folder_of(&build.path);
+        let taken = std::cell::RefCell::new(String::new());
+        let wanted = || free().map_err(|e| taken.replace(e)).is_err();
+        if !remove_unless(&runtimes_dir(), &tools, &folder, &wanted)? {
+            return Err(taken.take());
+        }
     }
     base::tidy(&Prefs::load().prefixes());
     cx.emit(Event::new(
@@ -1369,13 +1450,9 @@ pub fn remove_build(cx: &Context, name: &str, games_to: Option<&str>) -> Result<
     })
 }
 
-/// Removes one of Ludrift's builds, and its link in Steam's compatibility tools.
-pub fn remove(ludrift: &Path, steam_tools: &Path, name: &str) -> Result<PathBuf, String> {
-    remove_unless(ludrift, steam_tools, name, &|| false).map(|_| ludrift.join(name))
-}
-
-/// [`remove`], unless `wanted` says something took the build at the last moment: it's asked once
-/// nothing new can take it, and the build is put back. Gives whether it went.
+/// Removes one of Ludrift's builds, and its link in Steam's compatibility tools, unless `wanted` says
+/// something took the build at the last moment: it's asked once nothing new can take it, and the
+/// build is put back. Gives whether it went.
 fn remove_unless(
     ludrift: &Path,
     steam_tools: &Path,
@@ -1853,7 +1930,7 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.update",
-            "Brings a source's newest build, then removes its older builds that nothing uses (the default build follows).",
+            "Brings a source's newest build, then removes the older ones Ludrift got from there that nothing uses (the default build follows).",
             Safety::Changes,
             |cx, input: UpdateInput| {
                 upkeep::update(cx, source(Some(&input.source)).map_err(failed)?).map_err(failed)
@@ -1895,7 +1972,7 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.remove",
-            "Removes a Proton or Wine build (Ludrift's own, or Valve's Proton in Ludrift's Steam); the games that name it can get another one first.",
+            "Removes a Proton or Wine build (Ludrift's own, or Valve's Proton in Ludrift's Steam), unless a game runs with it; the games that name it can get another one first.",
             Safety::NeverForAi,
             |cx, input: RemoveInput| {
                 remove_build(cx, &input.name, input.games_to.as_deref()).map_err(failed)
@@ -1903,7 +1980,7 @@ impl Module for RuntimesModule {
         ));
         r.action(action(
             "runtimes.replacements",
-            "Says which games name a build, and what could take its place before it's removed: the closest newer build of its source here, and the source's newest.",
+            "Says which games name a build or follow the default to it, whether one runs with it, and what could take its place before it's removed: the closest newer build of its source here, and the source's newest.",
             Safety::Reads,
             |cx, input: BuildInput| replacements(cx, &input.name).map_err(failed),
         ));
@@ -2382,11 +2459,11 @@ mod tests {
             "Steam sees it"
         );
 
-        assert!(remove(&ludrift, &tools, "../etc").is_err());
+        assert!(remove_unless(&ludrift, &tools, "../etc", &|| false).is_err());
         // a game took it at the last moment: it's put back, as it was
         assert!(!remove_unless(&ludrift, &tools, "GE-Proton10-25", &|| true).unwrap());
         assert!(tools.join("GE-Proton10-25/proton").is_file());
-        remove(&ludrift, &tools, "GE-Proton10-25").unwrap();
+        assert!(remove_unless(&ludrift, &tools, "GE-Proton10-25", &|| false).unwrap());
         assert!(!ludrift.join("GE-Proton10-25").exists());
         assert!(
             std::fs::symlink_metadata(tools.join("GE-Proton10-25")).is_err(),

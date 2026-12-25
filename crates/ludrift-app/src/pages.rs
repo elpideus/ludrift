@@ -166,7 +166,7 @@ fn library_column(
             })
             .into_any_element()
     } else if let (None, Some(error)) = (&held, &library.error) {
-        message(t("pages-library-unreadable"), error)
+        column::in_the_middle(t("pages-library-unreadable"), error.clone(), Vec::new())
     } else if held.is_none() && total == 0 {
         column::no_games(cx)
     } else if held.is_none() && count == 0 {
@@ -183,7 +183,15 @@ fn library_column(
         if shape != shell.rows_shape.get() {
             shell.rows_shape.set(shape);
             let top = shell.games_list.logical_scroll_top();
-            shell.games_list.reset(rows.len());
+            // (how tall a line likely is, for the scrollbar: those not drawn yet)
+            let line = match (library.layout, theme::is_dense()) {
+                (Layout::List, true) => 34.,
+                (Layout::List, false) => 44.,
+                _ => shell.cover_width.get() * 1.5 + 32.,
+            };
+            shell
+                .games_list
+                .reset_with_uniform_height(rows.len(), px(line));
             shell.games_list.scroll_to(gpui_kit::ListOffset {
                 item_ix: top.item_ix.min(rows.len().saturating_sub(1)),
                 offset_in_item: top.offset_in_item,
@@ -198,7 +206,7 @@ fn library_column(
         *shell.game_rows.borrow_mut() = rows;
         let list = game_lines(shell.games_list.clone(), cx).into_any_element();
         // one stop of Tab: the arrows choose among them (crate::keys)
-        div()
+        let games = div()
             .id("games")
             .flex_1()
             .min_h_0()
@@ -232,7 +240,18 @@ fn library_column(
                 this.move_in_games(crate::keys::Move::Last, cx)
             }))
             .on_action(cx.listener(Shell::go_to_play))
-            .child(list)
+            .child(list);
+        // the scrollbar in the column's own margin, beside the games
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mr(px(-10.))
+            .pr(px(10.))
+            .flex()
+            .flex_col()
+            .child(games)
+            .vertical_scrollbar(&shell.games_list)
             .into_any_element()
     };
     let library = shell.library.read(cx);
@@ -333,18 +352,28 @@ fn game_lines(state: gpui_kit::ListState, cx: &mut Context<Shell>) -> impl IntoE
                     count,
                     folded,
                 } => {
+                    let list = this.library.read(cx).layout == Layout::List;
                     let library = this.library.downgrade();
-                    return heading(key, label, count, folded, library, cx);
+                    // (rows of covers leave that room themselves)
+                    let under_rows = list && ix > 0;
+                    return div()
+                        .when(under_rows, |d| d.pt_3())
+                        .child(heading(key, label, count, folded, library, cx))
+                        .into_any_element();
                 }
                 data::Row::Games(ids) => ids,
             };
             let library = this.library.read(cx);
             let (selected, names, layout) = (library.selected, library.show_names, library.layout);
             let sort = library.sort;
+            let jobs = this.jobs.read(cx);
             let games: Vec<(Game, Marks)> = ids
                 .iter()
                 .filter_map(|id| library.game(*id))
-                .map(|g| (g.clone(), Marks::of(library, g)))
+                .map(|g| {
+                    let (state, _) = game_menu::doing(g, library, jobs);
+                    (g.clone(), Marks::of(library, g, &state))
+                })
                 .collect();
             // web pictures on screen are fetched into the cache
             let wanted: Vec<String> = games
@@ -484,11 +513,7 @@ fn list_row(
         (None, Some(c)) => Some(whole(Some(c.clone()))),
         (None, None) => None,
     };
-    let mut icons = marks.icons(id);
-    if game.favorite {
-        let star = Icon::new(IconName::StarFill).small();
-        icons.push(star.text_color(theme::accent()).into_any_element());
-    }
+    let icons = marks.icons(id);
     let row = div()
         .id(ElementId::from(("row", id as u64)))
         .w_full()
@@ -507,7 +532,17 @@ fn list_row(
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
-                .when(art.is_none(), |d| d.bg(theme::control()))
+                .when(art.is_none(), |d| {
+                    d.flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::control())
+                        .child(
+                            Icon::new(Lucide::Gamepad2)
+                                .small()
+                                .text_color(theme::text_dim()),
+                        )
+                })
                 .when(!game.installed, |d| d.opacity(0.55))
                 .children(art),
         )
@@ -532,7 +567,7 @@ fn list_row(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .children(marks.word(id))
+                        .children(marks.words(id))
                         .child(
                             controls::line("told", told)
                                 .flex_1()
@@ -577,6 +612,11 @@ fn cover(
         None => cover_placeholder(&name),
     };
     let group = SharedString::from(format!("cover-{id}"));
+    // as in the list
+    let ink = match game.installed || selected {
+        true => theme::text(),
+        false => theme::text_soft(),
+    };
     let cover = div()
         .id(ElementId::from(("cover", id as u64)))
         .group(group.clone())
@@ -602,7 +642,7 @@ fn cover(
                     }
                 })
                 .bg(theme::control())
-                .hover(|s| s.border_color(theme::edge()))
+                .when(!selected, |d| d.hover(|s| s.border_color(theme::edge())))
                 .relative()
                 // games that aren't installed are dimmed, like in the stores
                 .child(
@@ -620,17 +660,11 @@ fn cover(
                 .h(px(16.))
                 .line_height(px(16.))
                 .text_xs()
-                .text_color(if selected {
-                    theme::text()
-                } else if show_name {
-                    theme::text_dim()
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..theme::text_dim()
-                    }
+                .text_color(match show_name {
+                    true => ink,
+                    false => Rgba { a: 0., ..ink },
                 })
-                .group_hover(group, |s| s.text_color(theme::text_dim()))
+                .group_hover(group, move |s| s.text_color(ink))
                 .child(controls::line("name", name)),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -663,33 +697,6 @@ fn cover_placeholder(name: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// A short message in the middle of an area: a title and a line under it.
-fn message(title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .p_4()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_center()
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_center()
-                .text_color(theme::text_dim())
-                .child(text.into()),
-        )
-        .into_any_element()
-}
-
 // ---- the details area ----
 
 fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -709,7 +716,7 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         return area.child(if awaited(library) {
             shapes::page(wide)
         } else {
-            message(t("pages-no-game-selected"), "")
+            column::in_the_middle(t("pages-no-game-selected"), "", Vec::new())
         });
     };
     let info = library.info.clone().filter(|i| i.game.id == game.id);
@@ -1231,10 +1238,9 @@ fn play_bar(
         .child(
             controls::button("favorite")
                 .ghost()
-                .icon(if favorite {
-                    IconName::StarFill
-                } else {
-                    IconName::Star
+                .icon(match favorite {
+                    true => Icon::new(IconName::StarFill).text_color(theme::accent()),
+                    false => Icon::new(IconName::Star),
                 })
                 .tooltip(if favorite {
                     t("pages-unfavourite")

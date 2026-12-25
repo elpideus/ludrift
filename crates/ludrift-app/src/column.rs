@@ -8,6 +8,7 @@ use crate::finding::{self, Filter, Filters};
 use crate::goto::Goto;
 use crate::help;
 use crate::i18n::{t, tf};
+use crate::play::State;
 use crate::reloading;
 use crate::shell::{STATUSES, Shell};
 use crate::sift::{self, InUse, Way};
@@ -20,6 +21,7 @@ use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement, Rgba, SharedString,
     WeakEntity, Window, div, prelude::*, px,
 };
+use ludrift_core::playing::Look;
 use std::collections::BTreeSet;
 
 /// How much room the column has for its buttons and words.
@@ -550,12 +552,13 @@ pub fn no_games(cx: &Context<Shell>) -> AnyElement {
     in_the_middle(t("pages-no-games"), t("pages-no-games-hint"), ways)
 }
 
-/// In place of the games: why there are none, and what can be done.
-fn in_the_middle(
+/// In place of what isn't there: why, and what can be done.
+pub fn in_the_middle(
     title: &'static str,
     why: impl Into<SharedString>,
     ways: Vec<Button>,
 ) -> AnyElement {
+    let why: SharedString = why.into();
     div()
         .flex_1()
         .flex()
@@ -568,25 +571,30 @@ fn in_the_middle(
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_center()
                 .child(title),
         )
-        .child(
-            div()
-                .w_full()
-                .text_xs()
-                .text_center()
-                .text_color(theme::text_soft())
-                .child(why.into()),
-        )
-        .child(
-            div()
-                .pt_2()
-                .flex()
-                .flex_wrap()
-                .justify_center()
-                .gap_2()
-                .children(ways.into_iter().map(|b| b.small())),
-        )
+        .when(!why.is_empty(), |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .text_xs()
+                    .text_center()
+                    .text_color(theme::text_soft())
+                    .child(why),
+            )
+        })
+        .when(!ways.is_empty(), |d| {
+            d.child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_2()
+                    .children(ways.into_iter().map(|b| b.small())),
+            )
+        })
         .into_any_element()
 }
 
@@ -595,86 +603,240 @@ fn in_the_middle(
 /// What a game's row or cover says beside its name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
+    /// It runs, or something is done to it.
+    doing: Option<Doing>,
     /// It came in the last days.
-    pub new: bool,
+    new: bool,
     /// The newer version there is of it.
-    pub update: Option<String>,
+    update: Option<String>,
     /// It's installed, and nothing else in the column says so.
-    pub installed: bool,
+    installed: bool,
+    /// The same of a favourite.
+    favourite: bool,
+}
+
+/// What a game does now, in the words of its Play bar.
+#[derive(Clone, Debug, PartialEq)]
+struct Doing {
+    words: String,
+    /// The same on a cover.
+    short: String,
+    /// All of it.
+    tip: String,
+    colour: Rgba,
+}
+
+impl Doing {
+    fn of(state: &State) -> Option<Doing> {
+        let said = |words: String, short: &str, tip: String, colour| Doing {
+            short: short.to_string(),
+            words,
+            tip,
+            colour,
+        };
+        Some(match state {
+            State::Idle => return None,
+            State::Running(since, look) => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                let now = now.map(|d| d.as_secs()).unwrap_or(0);
+                let long = crate::play::running_for(*since, *look, now);
+                let colour = match look {
+                    Look::Stuck | Look::Gone => theme::warning(),
+                    _ => theme::accent(),
+                };
+                let short = match look {
+                    Look::Stuck => t("play-stuck-short"),
+                    Look::Gone => t("play-gone-short"),
+                    _ => t("play-running"),
+                };
+                let words = match look {
+                    Look::Stuck | Look::Gone => long.clone(),
+                    _ => short.into(),
+                };
+                said(words, short, long, colour)
+            }
+            State::Working(what, far) => {
+                let waits = matches!(*what, "wait" | "later" | "paused");
+                let what = crate::jobs::label(what);
+                let far = far.map(|f| format!("{}%", (f * 100.).floor()));
+                let words = match &far {
+                    Some(far) => format!("{what} {far}"),
+                    None => what.to_string(),
+                };
+                let short = far.as_deref().filter(|_| !waits).unwrap_or(what);
+                let colour = match waits {
+                    true => theme::text_soft(),
+                    false => theme::accent(),
+                };
+                said(words.clone(), short, words, colour)
+            }
+            State::Starting | State::Stopping | State::Closing => {
+                let words = match state {
+                    State::Starting => t("pages-starting"),
+                    State::Stopping => t("pages-stopping"),
+                    _ => t("pages-closing"),
+                };
+                said(words.into(), words, words.into(), theme::accent())
+            }
+        })
+    }
 }
 
 impl Marks {
-    pub fn of(l: &Library, g: &Game) -> Marks {
+    /// `state`: what the game does ([`crate::game_menu::doing`]).
+    pub fn of(l: &Library, g: &Game, state: &State) -> Marks {
         let grouped = l.group == Group::Installed && !l.searching();
+        let doing = Doing::of(state);
         Marks {
             new: l.is_new(g),
-            update: g.update.clone(),
+            // (nothing to ask for while it's busy, as in the Play bar)
+            update: g.update.clone().filter(|_| doing.is_none()),
             installed: g.installed && !grouped && !l.filters.has(&Filter::Installed),
+            favourite: g.favorite && !l.filters.has(&Filter::Favourite),
+            doing,
         }
     }
 
-    /// "New", in words.
-    pub fn word(&self, game: i64) -> Option<impl IntoElement + use<>> {
-        self.new.then(|| {
-            help::hover(
-                div()
-                    .id(("new", game as u64))
-                    .flex_none()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::accent()),
-                t("pages-new-tip"),
-            )
-            .child(t("data-new"))
-        })
+    /// What it does now, else "New", under its name in the list.
+    pub fn words(&self, game: i64) -> Option<AnyElement> {
+        match &self.doing {
+            Some(d) => Some(word(
+                ("doing", game),
+                d.words.clone(),
+                d.tip.clone(),
+                d.colour,
+            )),
+            None => self.new_word(game),
+        }
+    }
+
+    fn new_word(&self, game: i64) -> Option<AnyElement> {
+        let new = (t("data-new"), t("pages-new-tip"));
+        self.new
+            .then(|| word(("new", game), new.0.into(), new.1.into(), theme::accent()))
     }
 
     /// The others, one icon each.
     pub fn icons(&self, game: i64) -> Vec<AnyElement> {
-        let mark = |what: &'static str, tip: String, icon: Lucide, colour: Rgba| {
+        let mark = |what: &'static str, tip: String, icon: Icon, colour: Rgba| {
             help::hover(div().id((what, game as u64)).flex_none(), tip)
-                .child(Icon::new(icon).size(px(14.)).text_color(colour))
+                .child(icon.size(px(14.)).text_color(colour))
                 .into_any_element()
         };
         let mut marks = Vec::new();
         if let Some(version) = &self.update {
             let tip = tf("pages-update-tip", &[("version", version.as_str().into())]);
-            marks.push(mark("update", tip, Lucide::CircleArrowUp, theme::accent()));
+            let icon = Icon::new(Lucide::CircleArrowUp);
+            marks.push(mark("update", tip, icon, theme::accent()));
         }
         if self.installed {
-            let tip = t("data-heading-installed").to_string();
-            marks.push(mark(
-                "installed",
-                tip,
-                Lucide::HardDrive,
-                theme::text_soft(),
-            ));
+            let (tip, icon) = (t("data-heading-installed"), Icon::new(Lucide::HardDrive));
+            marks.push(mark("installed", tip.into(), icon, theme::text_soft()));
+        }
+        if self.favourite {
+            let (tip, icon) = (t("pages-favourite"), Icon::new(IconName::StarFill));
+            marks.push(mark("favourite", tip.into(), icon, theme::accent()));
         }
         marks
     }
 
-    /// All of them on a cover, each on ground of its own.
+    /// All of them on a cover, each on ground of its own: what it does at the bottom, the rest at
+    /// the top.
     pub fn over_cover(&self, game: i64) -> impl IntoElement + use<> {
-        let word = self
-            .word(game)
-            .map(|w| div().px_1p5().child(w).into_any_element());
-        let marks = word.into_iter().chain(self.icons(game));
+        let ground = |mark: AnyElement| {
+            div()
+                .h(px(20.))
+                .min_w(px(20.))
+                .max_w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(theme::island())
+                .child(mark)
+        };
+        let wide = |word: AnyElement| ground(word).px_1p5();
+        let doing = self.doing.as_ref().map(|d| {
+            wide(word(
+                ("doing", game),
+                d.short.clone(),
+                d.tip.clone(),
+                d.colour,
+            ))
+        });
         div()
             .absolute()
-            .top_1()
-            .right_1()
+            .inset_0()
+            .p_1()
             .flex()
-            .gap_1()
-            .children(marks.map(|m| {
+            .flex_col()
+            .justify_between()
+            .child(
                 div()
-                    .h(px(20.))
-                    .min_w(px(20.))
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .bg(theme::island())
-                    .child(m)
-            }))
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_1()
+                    .children(self.new_word(game).map(wide))
+                    .children(self.icons(game).into_iter().map(ground)),
+            )
+            .child(div().flex().children(doing))
+    }
+}
+
+/// A mark in words.
+fn word(id: (&'static str, i64), words: String, tip: String, colour: Rgba) -> AnyElement {
+    help::hover(
+        div()
+            .id((id.0, id.1 as u64))
+            .flex_none()
+            .max_w_full()
+            .truncate()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colour),
+        tip,
+    )
+    .child(words)
+    .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_game_says_what_it_does() {
+        let engine = Arc::new(ludrift_core::Engine::builder().build().unwrap());
+        let mut l = Library::empty(engine);
+        let game: Game = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "A game", "favorite": true, "update": "1.2" }))
+        .unwrap();
+        let marks = |l: &Library, state| Marks::of(l, &game, &state);
+        let idle = marks(&l, State::Idle);
+        assert_eq!(idle.update.as_deref(), Some("1.2"));
+        assert!(idle.favourite && idle.doing.is_none());
+        // busy: the newer version isn't offered
+        let busy = marks(&l, State::Working("update", Some(0.427)));
+        let doing = busy.doing.unwrap();
+        assert_eq!(
+            (doing.words.as_str(), &*doing.short),
+            ("Updating 42%", "42%")
+        );
+        assert_eq!(busy.update, None);
+        // a window that doesn't answer is told in words, not by the colour alone
+        let stuck = marks(&l, State::Running(0, Look::Stuck)).doing.unwrap();
+        assert_ne!(stuck.words, t("play-running"));
+        assert_ne!(stuck.short, t("play-running"));
+        // and how far it came isn't how far it goes, while it waits
+        let waits = marks(&l, State::Working("later", Some(0.7))).doing.unwrap();
+        assert_eq!(
+            (waits.words.as_str(), &*waits.short),
+            ("Waiting 70%", "Waiting")
+        );
+        // where only favourites show, none says so
+        l.filters.toggle(Filter::Favourite);
+        assert!(!marks(&l, State::Idle).favourite);
     }
 }

@@ -11,6 +11,7 @@ use crate::schema::{GROUPS, Group, Schema, SettingDef};
 use crate::screen::Screen;
 use crate::value::Value;
 use crate::{Paths, slug};
+use ludrift_steam::{LinuxVersion, System};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -115,6 +116,11 @@ pub struct Page {
     /// The screens that are on, what each can do and what the desktop uses of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<Screen>,
+    /// It starts as a Linux game, without Proton.
+    pub native: bool,
+    /// The Linux version a Steam game has.
+    #[serde(skip)]
+    pub linux: Option<LinuxVersion>,
     /// What the advice looks at.
     #[serde(skip)]
     pub about: Game,
@@ -289,13 +295,21 @@ fn install_dir(game: &GameConfig) -> Option<PathBuf> {
 }
 
 /// A setting with the choices that do something now: the mouse isn't slowed through Gamescope while
-/// Gamescope is off (kept where it's what's picked).
-fn offered(d: &SettingDef, resolved: &resolve::Resolved) -> SettingDef {
+/// Gamescope is off, and a Linux game has no DirectX (kept where it's what's picked). `native`: it
+/// starts as a Linux game.
+fn offered(d: &SettingDef, resolved: &resolve::Resolved, native: bool) -> SettingDef {
     let mut d = d.clone();
-    if d.key == "mouse" && !resolved.on("gamescope") {
-        let picked = resolved.get("mouse");
-        d.choices
-            .retain(|c| c.value.as_str() != "gamescope" || c.value.same(&picked));
+    let picked = resolved.get(&d.key);
+    match d.key.as_str() {
+        "mouse" if !resolved.on("gamescope") => d
+            .choices
+            .retain(|c| c.value.as_str() != "gamescope" || c.value.same(&picked)),
+        "graphics_api" if native => d
+            .choices
+            .retain(|c| !c.value.as_str().starts_with("d3d") || c.value.same(&picked)),
+        // Proton's variables do nothing there
+        "env" if native => d.placeholder = Some("e.g. SDL_VIDEODRIVER=wayland".into()),
+        _ => {}
     }
     d
 }
@@ -313,7 +327,19 @@ fn page_of(
     let resolved = resolve::resolve(&schema, app, game, profile, picked.as_deref());
     // what the game's folder and the PC allow (smart filtering): for the page only
     let folder = install_dir(game).or_else(|| dir.map(PathBuf::from));
-    let facts = crate::facts::facts(folder.as_deref(), crate::facts::Pc::here());
+    let mut facts = crate::facts::facts(folder.as_deref(), crate::facts::Pc::here());
+    // a Steam game may have both versions, and what's picked says which starts; any other game is what
+    // its folder holds
+    let root = crate::ludrift_steam_root();
+    let linux = game
+        .info
+        .steam
+        .and_then(|id| ludrift_steam::linux_version(&root, id));
+    let native = match linux {
+        Some(version) => version.starts_with(&resolved.text("runtime")),
+        None => folder.as_deref().is_some_and(crate::facts::native),
+    };
+    facts.insert("native".into(), Value::Bool(native));
     let open = resolve::open_suggestions(&schema, profile, game, &resolved, &facts);
     // the suggestions that hold here and that the game follows
     let followed: BTreeMap<String, String> = profile
@@ -345,7 +371,9 @@ fn page_of(
                 .cloned()
                 .unwrap_or(Source::Default),
             own: game.own().get(&d.key).cloned(),
-            applies: schema.applies(&d.key, &known),
+            // a Linux game outside Steam has no other version to pick a build for
+            applies: schema.applies(&d.key, &known)
+                && (d.key != "runtime" || !native || linux.is_some()),
             suggestion: profile
                 .filter(|_| open.contains(&d.key))
                 .and_then(|p| p.suggest.get(&d.key))
@@ -356,7 +384,7 @@ fn page_of(
             suggested_why: followed.get(&d.key).cloned(),
             advice: None,
             advice_hidden: None,
-            def: offered(d, &resolved),
+            def: offered(d, &resolved, native),
         })
         .collect();
     // `false` hides it, as the files say it
@@ -366,7 +394,11 @@ fn page_of(
     };
     let about = Game {
         values: known,
-        native: folder.as_deref().is_some_and(crate::facts::native),
+        native,
+        other_version: linux
+            .and(game.info.steam)
+            .and_then(|id| ludrift_steam::installed_system(&root, id))
+            .filter(|here| native != (*here == System::Linux)),
         folder: folder.is_some_and(|d| d.is_dir()),
         sandboxed: Runner::of(&game.info) == Runner::Sober,
         waved: waved(&game.advice),
@@ -410,6 +442,8 @@ fn page_of(
         groups: GROUPS.to_vec(),
         settings,
         screens: Vec::new(),
+        native,
+        linux,
         about,
     }
 }

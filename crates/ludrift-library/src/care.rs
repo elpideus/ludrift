@@ -722,6 +722,11 @@ fn run(
     let id = &copy.store_id;
     if work != Work::Install {
         versions::mend(s.as_ref(), id)?;
+    } else if copy.store == "steam"
+        && let Ok(app) = id.parse::<u64>()
+    {
+        // its Linux version or the Windows one: the start sees to it too, with a second download
+        let _ = cx.call("steam.fit-version", serde_json::json!({ "app_id": app }));
     }
     let done = versions::noting_writes(copy, work, || match work {
         Work::Install => s.install(id, library, progress, &|q| launch::ask(cx, q)),

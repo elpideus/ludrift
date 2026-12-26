@@ -144,6 +144,8 @@ pub struct View {
     /// The selected pretend game's Epic id, which finds its settings file (left out: its name in
     /// lower case).
     pub store_id: Option<&'static str>,
+    /// That game is on Steam, by its number there, in place of Epic.
+    pub steam: Option<&'static str>,
     /// A few pretend notifications in Alerts, some of them new.
     pub alerts: bool,
     /// While the menu that `right` opened is open, what's listed changes: the link that downloads
@@ -473,14 +475,19 @@ pub fn render_in(
                     let id = view.select.unwrap_or(1);
                     let name = ["Cuphead", "Syberia", "Warframe"][(id as usize - 1).min(2)];
                     let here = !view.leftover;
-                    let store = if view.own { "custom" } else { "epic" };
+                    let store = match view.steam {
+                        Some(_) => "steam",
+                        None if view.own => "custom",
+                        None => "epic",
+                    };
+                    let store_id = view.steam.or(view.store_id);
                     let folder = "/home/you/Games/Cuphead";
                     let program = format!("{folder}/Cuphead.exe");
                     l.info = serde_json::from_value(serde_json::json!({ "id": id, "name": name,
                         "stores": [store], "installed": here, "playtime_minutes": 41,
                         "own": view.own.then(|| serde_json::json!({ "program": program })),
                         "copies": [{ "store": store,
-                            "store_id": view.store_id.map_or(name.to_lowercase(), String::from),
+                            "store_id": store_id.map_or(name.to_lowercase(), String::from),
                             "installed": here, "cared_for": !view.own,
                             "size_bytes": here.then_some(4_044_947_883u64),
                             "install_dir": here.then_some(folder) }] }))

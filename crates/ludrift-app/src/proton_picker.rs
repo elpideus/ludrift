@@ -3,7 +3,8 @@
 //! its source's "Latest" (saved as the source's id): the newest build, whichever that is when a game
 //! starts. A source with nothing here is one line that picks its Latest. A group with a newer build
 //! out says so. At the bottom, a way to Settings → Proton and Wine, where builds are fetched and
-//! updated. A game's settings, the default build and "Add a game" all pick with it.
+//! updated. A game's settings, the default build and "Add a game" all pick with it. A game with a
+//! Linux version has that to pick too, above the builds, beside the default one.
 
 use crate::controls;
 use crate::data;
@@ -34,6 +35,11 @@ pub struct Offer {
     pub value: String,
     pub label: String,
 }
+
+/// What the settings save for a game's Linux version, and for the default build where the Linux
+/// version is what starts by itself.
+const NATIVE: &str = "native";
+const PROTON: &str = "proton";
 
 /// A build was picked.
 pub struct Picked(pub String);
@@ -102,6 +108,44 @@ fn is_latest(value: &str, sources: &[(String, String)]) -> bool {
     value == "valve" || sources.iter().any(|(id, _)| id == value)
 }
 
+/// Whether an offer names a build: not the default one, nor a game's Linux version.
+fn is_build(o: &Offer) -> bool {
+    !matches!(o.value.as_str(), "" | NATIVE | PROTON)
+}
+
+/// The lines above the builds: the default build's, and a Linux version's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Top {
+    Linux,
+    Default,
+}
+
+/// Which of those lines a value stands for: "" is the Linux version where the default build is
+/// offered beside it.
+fn top_of(value: &str, offers: &[Offer]) -> Option<Top> {
+    match value {
+        NATIVE => Some(Top::Linux),
+        PROTON => Some(Top::Default),
+        "" if offers.iter().any(|o| o.value == PROTON) => Some(Top::Linux),
+        "" => Some(Top::Default),
+        _ => None,
+    }
+}
+
+/// The lines above the builds that a search leaves. (The default of a game with no Linux version
+/// isn't looked for: it's another line's build.)
+fn tops(offers: &[Offer], query: &str) -> Vec<Offer> {
+    let both = offers
+        .iter()
+        .any(|o| matches!(o.value.as_str(), NATIVE | PROTON));
+    let found = |o: &&Offer| match query.is_empty() {
+        true => true,
+        false => both && help::matches(query, &o.label),
+    };
+    let tops = offers.iter().filter(|o| !is_build(o));
+    tops.filter(found).cloned().collect()
+}
+
 /// A name with only its letters and digits: "GE-Proton 9-1" and "GE-Proton9-1" are one build.
 fn key(name: &str) -> String {
     name.chars()
@@ -158,7 +202,7 @@ fn source_of(offer: &Offer, builds: &[Build]) -> String {
 /// came: Experimental first).
 fn grouped(offers: &[Offer], builds: &[Build], sources: &[(String, String)]) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
-    for o in offers.iter().filter(|o| !o.value.is_empty()) {
+    for o in offers.iter().filter(|o| is_build(o)) {
         let latest = is_latest(&o.value, sources);
         let source = match latest {
             true => o.value.clone(),
@@ -214,7 +258,7 @@ pub(crate) fn rank(source: &str, sources: &[(String, String)]) -> usize {
 }
 
 /// With this many builds or fewer, every group starts folded out.
-const FEW: usize = 8;
+const FEW: usize = 7;
 
 impl ProtonPicker {
     pub fn new(engine: Arc<Engine>, what: For, cx: &mut Context<Self>) -> ProtonPicker {
@@ -305,7 +349,14 @@ impl ProtonPicker {
     }
 
     /// What can be picked now, and what is (its owner says, before drawing it).
-    pub fn offer(&mut self, offers: Vec<Offer>, current: String, cx: &mut Context<Self>) {
+    pub fn offer(&mut self, mut offers: Vec<Offer>, mut current: String, cx: &mut Context<Self>) {
+        // the Linux version asked for by name, where it starts by itself: one line
+        if offers.iter().any(|o| o.value == PROTON) {
+            offers.retain(|o| o.value != NATIVE);
+            if current == NATIVE {
+                current.clear();
+            }
+        }
         if self.offers != offers || self.current != current {
             self.offers = offers;
             self.current = current;
@@ -427,10 +478,11 @@ impl ProtonPicker {
             }
             // Enter picks the first one found
             InputEvent::PressEnter { .. } if !this.query.is_empty() => {
-                let first = this
-                    .found()
+                let builds = this.found().into_iter();
+                let builds = builds.flat_map(|g| g.latest.into_iter().chain(g.offers));
+                let first = tops(&this.offers, &this.query)
                     .into_iter()
-                    .flat_map(|g| g.latest.into_iter().chain(g.offers))
+                    .chain(builds)
                     .next()
                     .map(|o| o.value);
                 if let Some(value) = first {
@@ -490,7 +542,7 @@ impl ProtonPicker {
     fn unfolded(&self, g: &Group) -> bool {
         !self.query.is_empty()
             || self.folds.get(&g.source).copied().unwrap_or_else(|| {
-                let builds = |o: &&Offer| !is_latest(&o.value, &self.sources);
+                let builds = |o: &&Offer| is_build(o) && !is_latest(&o.value, &self.sources);
                 let mut group = g.latest.iter().chain(&g.offers);
                 self.offers.iter().filter(builds).count() <= FEW
                     || group.any(|o| o.value == self.current)
@@ -500,10 +552,11 @@ impl ProtonPicker {
     /// The button's own line: the picked build's picture and name.
     fn face(&self) -> AnyElement {
         let offer = self.named(&self.current);
-        // the default build: whose it is now
-        let shown = match offer.value.is_empty() {
-            true => self.default_offer(),
-            false => Some(offer.clone()),
+        let logo = match top_of(&offer.value, &self.offers) {
+            Some(Top::Linux) => Some(linux_mark(16.)),
+            // the default build: whose it is now
+            Some(Top::Default) => self.default_offer().map(|o| self.logo("face-logo", &o)),
+            None => Some(self.logo("face-logo", &offer)),
         };
         let mut name = controls::line("face-name", offer.label);
         if is_latest(&offer.value, &self.sources) {
@@ -517,7 +570,7 @@ impl ProtonPicker {
             .items_center()
             .gap_2()
             .min_w_0()
-            .children(shown.map(|o| picture("face-logo", &self.logos, &self.source_of(&o), 16.)))
+            .children(logo)
             .child(name)
             .child(
                 Icon::new(IconName::ChevronDown)
@@ -525,6 +578,11 @@ impl ProtonPicker {
                     .text_color(theme::text_dim()),
             )
             .into_any_element()
+    }
+
+    /// The picture of where an offer comes from.
+    fn logo(&self, place: &'static str, o: &Offer) -> AnyElement {
+        picture(place, &self.logos, &self.source_of(o), 16.)
     }
 
     /// A line that picks something, on its group's indent. `first`: the one Enter picks.
@@ -575,17 +633,20 @@ impl ProtonPicker {
         }
     }
 
-    /// The default build's line: what it is now, after its name.
-    fn default_row(&self, o: &Offer, cx: &mut Context<Self>) -> AnyElement {
+    /// A line above the builds: the game's Linux version, or the default build and what it is now.
+    fn top_row(&self, o: &Offer, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let on = o.value == self.current;
+        let linux = top_of(&o.value, &self.offers) == Some(Top::Linux);
+        let now = self.default_offer().filter(|_| !linux);
         let row = self
-            .pick_row(&o.value, 8., false, cx)
+            .pick_row(&o.value, 8., first, cx)
+            .children(linux.then(|| linux_mark(14.)))
             .child(
                 controls::line("name", o.label.clone())
                     .flex_none()
                     .when(on, |d| d.text_color(theme::accent())),
             )
-            .child(dim("default-now", self.default_offer().map(|o| o.label)));
+            .child(dim("default-now", now.map(|o| o.label)));
         self.ends(row, &o.value, false)
     }
 
@@ -721,11 +782,11 @@ impl ProtonPicker {
         let searching = !self.query.is_empty();
         let groups = self.found();
         let mut rows: Vec<AnyElement> = Vec::new();
-        if !searching && let Some(o) = self.offers.iter().find(|o| o.value.is_empty()) {
-            rows.push(self.default_row(o, cx));
-        }
         // the one Enter picks
         let mut first = searching;
+        for o in tops(&self.offers, &self.query) {
+            rows.push(self.top_row(&o, std::mem::take(&mut first), cx));
+        }
         let mut getting = false;
         for g in &groups {
             if g.to_get {
@@ -839,6 +900,15 @@ impl ProtonPicker {
 /// "GE-Proton · Latest".
 fn latest_of(source: &str) -> String {
     tf("proton-picker-latest-of", &[("source", source.into())])
+}
+
+/// The mark of a game's Linux version, as on its page.
+fn linux_mark(size: f32) -> AnyElement {
+    Icon::new(Lucide::Monitor)
+        .flex_none()
+        .size(px(size))
+        .text_color(theme::accent())
+        .into_any_element()
 }
 
 /// What stands after a line's name, small and dim, over the rest of the line.
@@ -977,6 +1047,48 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_linux_version_is_above_the_builds() {
+        let named = |value: &str, label: &str| Offer {
+            value: value.into(),
+            label: label.into(),
+        };
+        let values = |offers: &[Offer], query: &str| -> Vec<String> {
+            tops(offers, query).into_iter().map(|o| o.value).collect()
+        };
+        let ge = offer("GE-Proton10-26");
+        // it starts by itself: the default build is a choice beside it
+        let linux = [
+            named("", "Native Linux"),
+            named(PROTON, "Default Proton"),
+            ge.clone(),
+        ];
+        assert_eq!(top_of("", &linux), Some(Top::Linux));
+        assert_eq!(top_of(PROTON, &linux), Some(Top::Default));
+        assert_eq!(top_of("GE-Proton10-26", &linux), None);
+        assert_eq!(values(&linux, ""), ["", PROTON]);
+        assert_eq!(values(&linux, "linux"), [""]);
+        assert!(values(&linux, "ge-proton10").is_empty());
+        // only the build is in a group
+        let groups = grouped(&linux, &[], &[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].offers, std::slice::from_ref(&ge));
+        // Valve picks Proton for it: the Linux version is the other choice
+        let proton = [
+            named("", "Default"),
+            named(NATIVE, "Native Linux"),
+            ge.clone(),
+        ];
+        assert_eq!(top_of("", &proton), Some(Top::Default));
+        assert_eq!(top_of(NATIVE, &proton), Some(Top::Linux));
+        assert_eq!(values(&proton, "native"), [NATIVE]);
+        assert_eq!(grouped(&proton, &[], &[]).len(), 1);
+        // no Linux version: the default isn't found by its name
+        let windows = [named("", "Default"), ge];
+        assert_eq!(values(&windows, ""), [""]);
+        assert!(values(&windows, "default").is_empty());
     }
 
     #[test]

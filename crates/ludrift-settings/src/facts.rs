@@ -7,6 +7,7 @@
 //!   nothing is greyed out by mistake)
 //! - `anticheat`: eac, battleye, or empty
 //! - `gpu_nvidia`, `gpu_amd`, `gpu_intel`: a card of that brand is in the PC; `gpus`: how many
+//! - `native`: it starts as a Linux game, without Proton
 //! - `vram`: the most video memory one card has, in GiB (0 when unknown)
 //! - `steam_deck`: the PC is a Steam Deck
 
@@ -24,6 +25,7 @@ pub const KEYS: &[&str] = &[
     "gpu_amd",
     "gpu_intel",
     "gpus",
+    "native",
     "vram",
     "steam_deck",
 ];

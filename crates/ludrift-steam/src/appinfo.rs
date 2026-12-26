@@ -43,6 +43,12 @@ pub struct AppInfo {
     /// Its depots that belong to a DLC (`depots/<depot>/dlcappid`): (depot, DLC). A DLC without
     /// one has no files of its own: it only unlocks what the game has.
     pub dlc_depots: Vec<(u64, u64)>,
+    /// The systems it has a version for (`common/oslist`): "windows,macos,linux" (lower case).
+    pub systems: String,
+    /// The depots that are for some systems only (`depots/<depot>/config/oslist`): (depot, systems).
+    pub depot_systems: Vec<(u64, String)>,
+    /// The tools Valve picks for single games (Steam Play's manifest app): (game, tool).
+    pub picked_tools: Vec<(u64, String)>,
 }
 
 /// Where a game's logo sits on its wide library art (`common/library_assets/logo_position`): the
@@ -145,6 +151,25 @@ fn set_dlc(info: &mut AppInfo, path: &[String], key: &str, value: &str) {
         && let (Ok(depot), Some(dlc)) = (path[2].parse::<u64>(), ids().next())
     {
         info.dlc_depots.push((depot, dlc));
+    }
+}
+
+/// The systems a game and its depots are for, and the tools Valve picks for single games.
+fn set_systems(info: &mut AppInfo, path: &[String], key: &str, value: &str) {
+    let at: Vec<&str> = path.iter().skip(1).map(String::as_str).collect();
+    match (at.as_slice(), key) {
+        (["common"], "oslist") => info.systems = value.to_ascii_lowercase(),
+        (["depots", depot, "config"], "oslist") => {
+            if let Ok(depot) = depot.parse() {
+                info.depot_systems.push((depot, value.to_ascii_lowercase()));
+            }
+        }
+        (["extended", "app_mappings", app], "tool") if !value.is_empty() => {
+            if let Ok(app) = app.parse() {
+                info.picked_tools.push((app, value.to_string()));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -414,6 +439,7 @@ fn read_entry((body, numbered_keys, strings): Entry) -> AppInfo {
             0x01 => {
                 let Some(value) = r.cstr() else { break };
                 set_dlc(&mut info, &path, &key, value);
+                set_systems(&mut info, &path, &key, value);
                 if let Some((o, k)) = launch_entry(&mut info, &mut launches, &path, &key) {
                     set_launch(o, &k, value);
                 }
@@ -841,6 +867,9 @@ mod tests {
                 parent: None,
                 dlc: Vec::new(),
                 dlc_depots: Vec::new(),
+                systems: String::new(),
+                depot_systems: Vec::new(),
+                picked_tools: Vec::new(),
             })
         );
         assert_eq!(apps[&228980].kind, "tool");
@@ -1090,6 +1119,41 @@ mod tests {
     }
 
     #[test]
+    fn systems_and_valves_picks_are_read() {
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let read = |inside: Vec<Vec<u8>>| {
+            read_entry((&[map("appinfo", inside), vec![8]].concat(), false, &[]))
+        };
+        let depot = |id: &str, on: &str| map(id, vec![map("config", vec![text("oslist", on)])]);
+        let game = read(vec![
+            map(
+                "common",
+                vec![text("name", "Game"), text("oslist", "windows,macos,Linux")],
+            ),
+            map(
+                "depots",
+                vec![
+                    depot("11", "windows"),
+                    depot("13", "linux"),
+                    map("14", vec![map("config", vec![text("language", "english")])]),
+                ],
+            ),
+        ]);
+        assert_eq!(game.systems, "windows,macos,linux");
+        assert_eq!(
+            game.depot_systems,
+            [(11, "windows".to_string()), (13, "linux".to_string())]
+        );
+        let pick = |app: &str, tool: &str| map(app, vec![text("tool", tool)]);
+        let picks = vec![pick("367520", "proton-stable"), pick("227000", "")];
+        let play = read(vec![map("extended", vec![map("app_mappings", picks)])]);
+        assert_eq!(play.picked_tools, [(367520, "proton-stable".to_string())]);
+    }
+
+    #[test]
     fn one_app_is_read_alone() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("appcache")).unwrap();
@@ -1268,6 +1332,13 @@ mod real {
             println!("Cuphead: kind {}, licenses {:?}", a.kind, a.eulas);
         }
         println!("compat tools: {:?}", crate::compat_tools(&root));
+        let linux = |id: &u64| crate::linux_version(&root, *id).map(|v| (*id, v));
+        let linux: Vec<_> = games.iter().filter_map(|(id, _)| linux(id)).collect();
+        println!("with a Linux version: {} {:?}", linux.len(), linux);
+        for app in crate::installed_apps(&root) {
+            let here = crate::installed_system(&root, app.id);
+            println!("  {} is here for {here:?}", app.name);
+        }
         for (id, a) in with.iter().take(4) {
             println!("  {id} {}: {:?}", a.name, a.eulas);
         }

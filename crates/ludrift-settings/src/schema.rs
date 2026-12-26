@@ -120,6 +120,9 @@ pub const GROUPS: &[Group] = &[
 const HOW_IT_STARTS: &str = "How it starts";
 const THIS_GAME: &str = "Made for this game";
 
+/// Why a setting of Proton's doesn't apply.
+const FOR_PROTON: &str = "Only for games that run through Proton";
+
 /// Where a setting is: its group, and its section there.
 type Place = (&'static str, &'static str);
 
@@ -255,7 +258,7 @@ pub fn builtin() -> Vec<SettingDef> {
             .in_presets(),
         B::new("env", START, "Environment variables", Text, "")
             .help(
-                "Switches for Proton and the graphics driver, as VAR=value words.\n\
+                "Switches for the game, Proton and the graphics driver, as VAR=value words.\n\
                  In a report's launch options, they stand before %command%.\n\
                  They win over the ones these settings set.",
             )
@@ -313,7 +316,7 @@ pub fn builtin() -> Vec<SettingDef> {
             .help(
                 "The most frames a second the game draws.\n\
                  For steadier frames, a cooler and quieter card, or to stay below the rate of a screen with variable refresh (G-Sync, FreeSync).\n\
-                 For DirectX games; Gamescope's Refresh rate holds any game. Some games go wrong above 60: DXVK holds those at 60, and a cap here replaces that.",
+                 For DirectX games, and Linux ones with MangoHud on; Gamescope's Refresh rate holds any game. Some games go wrong above 60: DXVK holds those at 60, and a cap here replaces that.",
             )
             .words("fps limit limiter framerate max noise heat stutter gsync freesync vrr"),
         B::new("low_latency", FRAMES, "Low latency", Toggle, false)
@@ -322,7 +325,8 @@ pub fn builtin() -> Vec<SettingDef> {
                  For fast games, mostly where the graphics card is what limits the frame rate.\n\
                  For DirectX 8 to 11, and a Proton build with the low-latency DXVK: DW-Proton or Proton-CachyOS.",
             )
-            .words("input lag delay reflex anti-lag responsive mouse"),
+            .words("input lag delay reflex anti-lag responsive mouse")
+            .when("!native", FOR_PROTON),
         // graphics: DirectX
         B::new("graphics_api", DIRECTX, "Graphics API", Choice, "steam")
             .choices(&[
@@ -344,7 +348,8 @@ pub fn builtin() -> Vec<SettingDef> {
                  Leave it on. Off when a DirectX 12 game shows glitches or loses the graphics card, mostly on older drivers.\n\
                  For vkd3d-proton 3.1 and newer; older builds ignore it.",
             )
-            .words("dx12 directx 12 vkd3d glitches textures device lost crash"),
+            .words("dx12 directx 12 vkd3d glitches textures device lost crash")
+            .when("!native", FOR_PROTON),
         B::new("vkd3d_config", DIRECTX, "DirectX 12 workarounds", Choice, "")
             .choices(&[
                 ("", "None", ""),
@@ -364,7 +369,8 @@ pub fn builtin() -> Vec<SettingDef> {
                  Only when a DirectX 12 game hangs or crashes, or a player's report names one.\n\
                  Custom: names from vkd3d-proton's own list, with commas between them.",
             )
-            .words("vkd3d-proton options vkd3d_config dx12 ray tracing dxr rtx hang freeze vram"),
+            .words("vkd3d-proton options vkd3d_config dx12 ray tracing dxr rtx hang freeze vram")
+            .when("!native", FOR_PROTON),
         // graphics: the card. Its choices are filled when a page is shown (the cards in this PC)
         B::new("gpu", CARD, "Graphics card", Choice, "")
             .choices(&[("", "Default", "")])
@@ -377,7 +383,7 @@ pub fn builtin() -> Vec<SettingDef> {
             .local_only(),
         B::new("nvidia_only", CARD, "NVIDIA card only", Toggle, false)
             .help("DXVK and vkd3d-proton never fall back to another card. “Graphics card” does this for any card.")
-            .when("gpu_nvidia, gpus>1", "Only with an NVIDIA card and another one")
+            .when("gpu_nvidia, gpus>1, !native", "Only with an NVIDIA card and another one")
             .only_on("nvidia")
             .retired(),
         B::new("dlss_preset", CARD, "DLSS preset", Choice, "game")
@@ -395,7 +401,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  Newer models look better and cost more frames, most on RTX 20 and 30 cards.",
             )
             .words("upscaling upscaler nvidia super resolution transformer model ghosting blurry")
-            .when("dlss, gpu_nvidia", "Needs DLSS in the game and an NVIDIA card")
+            .when("dlss, gpu_nvidia, !native", "Needs DLSS in a Windows game and an NVIDIA card")
             .only_on("nvidia"),
         B::new("fsr4_upgrade", CARD, "FSR 4 in place of FSR 3.1", Toggle, false)
             .help(
@@ -404,7 +410,7 @@ pub fn builtin() -> Vec<SettingDef> {
                  Needs a card that runs FSR 4, and a build that brings it: GE-Proton, DW-Proton, Proton-CachyOS or Proton-EM.",
             )
             .words("upscaling upscaler amd radeon fidelityfx redstone blurry")
-            .when("fsr, gpu_amd", "Needs FSR in the game and an AMD card")
+            .when("fsr, gpu_amd, !native", "Needs FSR in a Windows game and an AMD card")
             .only_on("amd"),
         B::new("gpu_check", CARD, "Test the card before the game", Toggle, false)
             .help(

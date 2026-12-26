@@ -7,6 +7,7 @@ use crate::Paths;
 use crate::config;
 use crate::value::Value;
 use ludrift_core::{ActionError, Module, ModuleInfo, NoInput, Registrar, Safety, action};
+use ludrift_steam::LinuxVersion;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -223,6 +224,14 @@ fn build_order(label: &str) -> (u8, i64, String) {
     (3, 0, lower)
 }
 
+/// What the Linux version is called among the choices of "Proton / Wine".
+const NATIVE_LINUX: &str = "Native Linux";
+
+/// The help of "Proton / Wine" for a game that also has a Linux version.
+const TWO_VERSIONS: &str = "This game has a Linux version: Native Linux starts it, without Proton.\n\
+     Pick a Proton build for the Windows version, when the Linux one won't start, runs worse or is behind.\n\
+     Steam downloads the version you pick before the next start. Each may keep saves of its own.";
+
 /// A source's newest Proton as a choice of "Proton / Wine": the game follows the source.
 #[derive(Clone, Debug, PartialEq)]
 struct Latest {
@@ -287,6 +296,7 @@ fn follow_latest(cx: &ludrift_core::Context, build: &str) {
 /// What a game's settings keep of the build picked for it: the build's id, when it's here by the
 /// name given (a system package's listed name changes with each version).
 fn kept_as(cx: &ludrift_core::Context, build: &str) -> Option<String> {
+    let build = ludrift_steam::build_named(build)?;
     let named = cx.call("runtimes.named", serde_json::json!({ "name": build }));
     let named = named.ok().filter(|n| n["latest"] != true)?;
     named["id"].as_str().map(str::to_string)
@@ -331,7 +341,13 @@ fn with_choices(
         {
             latest.push(Latest::valve(true));
         }
-        for (tool, shown) in tools {
+        let picked = page.settings.iter().find(|i| i.def.key == "runtime");
+        let picked = picked.map_or("", |i| i.value.as_str());
+        // Steam's Linux runtimes only start a Linux version
+        let of_use = |tool: &str| {
+            page.linux.is_some() || !ludrift_steam::is_linux_tool(tool) || tool == picked
+        };
+        for (tool, shown) in tools.into_iter().filter(|(tool, _)| of_use(tool)) {
             let known = builds.iter().any(|(_, label)| {
                 let k = build_key(label);
                 k == build_key(&shown) || k == build_key(&tool)
@@ -342,7 +358,19 @@ fn with_choices(
         }
     }
     builds.sort_by_key(|b| build_order(&b.1));
-    let mut choices = vec![Choice::new("", "Default")];
+    let mut choices = Vec::new();
+    // what starts by itself, then the other of the two
+    match page.linux {
+        Some(LinuxVersion::Default) => {
+            choices.push(Choice::new("", NATIVE_LINUX));
+            choices.push(Choice::new(ludrift_steam::PROTON, "Default Proton"));
+        }
+        Some(LinuxVersion::Offered) => {
+            choices.push(Choice::new("", "Default"));
+            choices.push(Choice::new(ludrift_steam::NATIVE, NATIVE_LINUX));
+        }
+        None => choices.push(Choice::new("", "Default")),
+    }
     choices.extend(
         latest
             .iter()
@@ -356,6 +384,24 @@ fn with_choices(
     for item in &mut page.settings {
         if item.def.key == "runtime" {
             item.def.choices = choices.clone();
+            if page.linux.is_some() {
+                item.def.help = TWO_VERSIONS.into();
+            }
+            match (item.value.as_str(), page.linux) {
+                // the Linux version starts by itself, and is asked for by name
+                (ludrift_steam::NATIVE, Some(LinuxVersion::Default)) => item
+                    .def
+                    .choices
+                    .insert(1, Choice::new(ludrift_steam::NATIVE, NATIVE_LINUX)),
+                // here the default Proton is the default, or the only way
+                (ludrift_steam::PROTON, None | Some(LinuxVersion::Offered))
+                | (ludrift_steam::NATIVE, None) => item.value = Value::str(""),
+                _ => {}
+            }
+            // the default build and the Linux version aren't builds to look for
+            if ludrift_steam::build_named(item.value.as_str()).is_none() {
+                continue;
+            }
             // one the game names that isn't here (a preset's): listed too, and fetched before the
             // game starts
             let mut name = item.value.as_str().to_string();
@@ -374,7 +420,7 @@ fn with_choices(
                 || choices
                     .iter()
                     .any(|c| c.value.as_str() == name || build_key(&c.label) == build_key(&name));
-            if !name.is_empty() && !is_here {
+            if !is_here {
                 let label = match name.as_str() {
                     Latest::VALVE => Latest::valve(false).label(),
                     _ => name.clone(),
@@ -453,6 +499,9 @@ fn build_of(
     builds: &serde_json::Value,
 ) -> Option<crate::advice::Build> {
     use crate::advice::Build;
+    if page.about.native {
+        return None;
+    }
     let value = |key: &str| {
         let v = page.about.values.get(key).map(Value::to_string);
         v.filter(|v| !v.is_empty())
@@ -472,7 +521,8 @@ fn build_of(
         let default = cx.call("runtimes.default", serde_json::Value::Null).ok()?;
         default["runtime"]["name"].as_str().map(str::to_string)
     };
-    let name = value("runtime")
+    let picked = value("runtime").filter(|v| ludrift_steam::build_named(v).is_some());
+    let name = picked
         .or_else(of_store)
         .or_else(|| ludrift_core::prefs::Prefs::load().runtime)
         .or_else(default)?;
@@ -551,10 +601,9 @@ fn builds_named(games: &[config::GameConfig]) -> std::collections::BTreeMap<Stri
         let own = g.values.get("runtime");
         let presets = g.presets.iter().filter_map(|p| p.values.get("runtime"));
         for build in own.into_iter().chain(presets) {
-            let build = build.as_str();
-            if build.is_empty() {
+            let Some(build) = ludrift_steam::build_named(build.as_str()) else {
                 continue;
-            }
+            };
             let names = named.entry(build.to_string()).or_default();
             if !names.contains(&g.info.name) {
                 names.push(g.info.name.clone());
@@ -588,8 +637,11 @@ fn builds_needed(paths: &Paths) -> Result<std::collections::BTreeMap<String, Vec
     let profiles = crate::profile::Profiles::load(&crate::profile::dirs(paths));
     let mut needed = builds_named(&games);
     let mut need = |build: &str, game: &str| {
+        let Some(build) = ludrift_steam::build_named(build) else {
+            return;
+        };
         let names = needed.entry(build.to_string()).or_default();
-        if !build.is_empty() && !names.iter().any(|n| n == game) {
+        if !names.iter().any(|n| n == game) {
             names.push(game.to_string());
         }
     };
@@ -626,7 +678,6 @@ fn builds_needed(paths: &Paths) -> Result<std::collections::BTreeMap<String, Vec
             need(&build, EVERY_GAME);
         }
     }
-    needed.remove("");
     Ok(needed)
 }
 
@@ -818,6 +869,15 @@ impl Module for SettingsModule {
                     && let Some(id) = build.as_str().and_then(|b| kept_as(cx, b))
                 {
                     *build = id.into();
+                }
+                if let Some(Some(build)) = i.values.get("runtime")
+                    && *build == ludrift_steam::NATIVE
+                {
+                    let page = crate::page::view(&paths, &which).map_err(ActionError::Failed)?;
+                    if page.linux.is_none() {
+                        let what = format!("{} has no Linux version.", page.name);
+                        return Err(ActionError::failed(what));
+                    }
                 }
                 let page = crate::page::set(&paths, &which, &i.values).map_err(ActionError::Failed)?;
                 if let Some(Some(build)) = i.values.get("runtime") {

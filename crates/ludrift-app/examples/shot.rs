@@ -16,6 +16,7 @@
 //! SHOT_KEYS="tab tab enter" presses keys before the picture.
 //! SHOT_TAB=general|pictures|versions|files|compat|graphics|…|changed opens the selected game's
 //! settings at that tab (of a pretend game: `own`, one of your own; `leftover`, not installed).
+//! SHOT_STEAM=599140 makes the pretend game that one of Steam's (its settings, by that number).
 //! SHOT_DIALOG=redeem[:asking|added|two|unsure|page|wallet|failed|out|a code] opens the dialog that
 //! redeems a code; add-game[:/a/file] the one that adds a game; pictures (or pictures-loading,
 //! -none, -no-key, -failed) the Pictures tab with pretend pictures (no network, no key);
@@ -119,6 +120,9 @@ fn main() {
         kept: true,
         saves: false,
         store_id: None,
+        steam: std::env::var("SHOT_STEAM")
+            .ok()
+            .map(|n| &*Box::leak(n.into_boxed_str())),
         // leaked: the picture is taken once, then the program ends
         compare: std::env::var("SHOT_COMPARE")
             .ok()

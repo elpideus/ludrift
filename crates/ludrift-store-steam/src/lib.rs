@@ -32,6 +32,7 @@ use ludrift_core::{
     ActionError, GameDetails, LaunchCommand, Module, ModuleInfo, NoInput, Redeemed, Redeems,
     Registrar, Safety, Store, StoreGame, action, dirs,
 };
+use ludrift_steam::LinuxVersion;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -185,6 +186,23 @@ impl Module for SteamModule {
             Safety::NeverForAi,
             |cx, input: StartInput| {
                 play(cx, input.app_id, input.way.as_deref()).map_err(ActionError::Failed)
+            },
+        ));
+        // (it only carries out what the game's settings say already)
+        r.action(action(
+            "steam.fit-version",
+            "Has Ludrift's Steam fetch the version of a game its settings pick, before an install: the Linux one, or the Windows one for Proton. Steam must be closed.",
+            Safety::Reads,
+            |cx, input: AppInput| {
+                let steam = Instance::ludrift();
+                let version = ludrift_steam::linux_version(&steam.root(), input.app_id);
+                if version.is_some() {
+                    owned::wait_over();
+                    let tool = steam_tool(cx, &steam.root(), input.app_id);
+                    ludrift_steam::set_compat_tool(&steam.root(), input.app_id, tool.as_deref())
+                        .map_err(ActionError::Failed)?;
+                }
+                Ok(serde_json::json!({ "versions": if version.is_some() { 2 } else { 1 } }))
             },
         ));
         r.action(action(
@@ -1294,12 +1312,11 @@ fn hold_all_if_closed(steam: &Instance) {
     }
 }
 
-/// Starts a game of Ludrift's Steam and stays until it ends. When that Steam wasn't running, it's
-/// started silently for the game and closed a few seconds after it.
 /// The compatibility tool a Steam game starts with, as Steam names it: the game's "Proton / Wine"
-/// setting, else Ludrift's default build (matched to Steam's list by name). None: Steam chooses.
+/// setting, else Ludrift's default build (matched to Steam's list by name). None: Steam chooses,
+/// which for a game with a Linux version is that one, in the runtime it was made for.
 fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> Option<String> {
-    let chosen = cx
+    let setting = cx
         .call("settings.view", serde_json::json!({ "steam_id": app }))
         .ok()
         .and_then(|page| {
@@ -1308,9 +1325,44 @@ fn steam_tool(cx: &ludrift_core::Context, root: &std::path::Path, app: u64) -> O
                 .iter()
                 .find(|s| s["key"] == "runtime")
                 .and_then(|s| s["value"].as_str())
-                .filter(|v| !v.is_empty())
                 .map(str::to_string)
-        });
+        })
+        .unwrap_or_default();
+    let linux = ludrift_steam::linux_version(root, app);
+    if let Some(version) = linux
+        && version.starts_with(&setting)
+    {
+        return match setting.as_str() {
+            "" | ludrift_steam::NATIVE => match version {
+                LinuxVersion::Default => None,
+                LinuxVersion::Offered => Some(ludrift_steam::LINUX_TOOL.into()),
+            },
+            // one of Steam's runtimes for Linux games
+            runtime => Some(runtime.to_string()),
+        };
+    }
+    let build = proton_tool(cx, root, &setting);
+    if build.is_none() && linux == Some(LinuxVersion::Default) {
+        // Steam would choose the Linux version: the build games outside Steam get, else Valve's
+        let default = cx.call("runtimes.default", serde_json::Value::Null);
+        let default = default.unwrap_or_default();
+        let tools = ludrift_steam::compat_tools(root);
+        return default["runtime"]["id"]
+            .as_str()
+            .and_then(|id| steam_name_for(root, id))
+            .or_else(|| ludrift_steam::newest_valve_proton(&tools).map(str::to_string))
+            .or_else(|| Some("proton_experimental".into()));
+    }
+    build
+}
+
+/// The Proton build a game's setting asks for, as Steam names it. None: Steam's own default.
+fn proton_tool(
+    cx: &ludrift_core::Context,
+    root: &std::path::Path,
+    setting: &str,
+) -> Option<String> {
+    let chosen = ludrift_steam::build_named(setting).map(str::to_string);
     // the game's choice (a Steam tool, or one of Ludrift's builds), else Ludrift's default build. One
     // that isn't here any more is stood in for by the same build as for games outside Steam
     let default = || {
@@ -1368,6 +1420,8 @@ fn steam_name_for(root: &std::path::Path, wanted: &str) -> Option<String> {
         .map(|(name, _)| name)
 }
 
+/// Starts a game of Ludrift's Steam and stays until it ends. When that Steam wasn't running, it's
+/// started silently for the game and closed a few seconds after it.
 fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Played, String> {
     use std::time::{Duration, Instant};
     let steam = Instance::ludrift();
@@ -1443,7 +1497,8 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         let _ =
             ludrift_steam::set_launch_options(&steam.root(), app_id, |old| wrapped(old, &wrapper));
     }
-    // its Proton build: Steam fetches a Valve one it doesn't have yet
+    // its Proton build, or its Linux version: Steam fetches a Valve build it doesn't have yet, and the
+    // game's other version where that one is here
     let tool = steam_tool(cx, &steam.root(), app_id);
     ludrift_steam::set_compat_tool(&steam.root(), app_id, tool.as_deref())?;
     let _ = libraries::sync(&steam);
@@ -1722,6 +1777,111 @@ mod tests {
         default: serde_json::Value,
     }
 
+    impl Tools {
+        fn of(self, app: u64) -> Option<String> {
+            let engine = ludrift_core::Engine::builder()
+                .boxed(Box::new(self))
+                .build()
+                .unwrap();
+            let caller = ludrift_core::Caller::Window;
+            let tool = engine.call(caller, "tools.of", serde_json::json!({ "app": app }));
+            tool.unwrap().as_str().map(str::to_string)
+        }
+    }
+
+    /// Steam's app cache in the older one-file format: games with the systems they're for, and
+    /// Valve's picks (game, tool).
+    fn app_cache(root: &std::path::Path, games: &[(u32, &str)], picks: &[(u32, &str)]) {
+        let text = |k: &str, v: &str| [&[1u8][..], k.as_bytes(), &[0], v.as_bytes(), &[0]].concat();
+        let map = |k: &str, inside: Vec<Vec<u8>>| {
+            [&[0u8][..], k.as_bytes(), &[0], &inside.concat(), &[8]].concat()
+        };
+        let mut out = [0x0756_4428u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+        let mut put = |id: u32, inside: Vec<Vec<u8>>| {
+            let tree = [map("appinfo", inside), vec![8]].concat();
+            out.extend(id.to_le_bytes());
+            out.extend((60 + tree.len() as u32).to_le_bytes());
+            out.extend([0u8; 60]);
+            out.extend(tree);
+        };
+        for (id, systems) in games {
+            let common = vec![text("name", "Game"), text("oslist", systems)];
+            put(*id, vec![map("common", common)]);
+        }
+        let picks = picks
+            .iter()
+            .map(|(app, tool)| map(&app.to_string(), vec![text("tool", tool)]))
+            .collect();
+        let name = map("common", vec![text("name", "Steam Play")]);
+        let play = map("extended", vec![map("app_mappings", picks)]);
+        put(891390, vec![name, play]);
+        out.extend(0u32.to_le_bytes());
+        std::fs::create_dir_all(root.join("appcache")).unwrap();
+        std::fs::write(root.join("appcache/appinfo.vdf"), out).unwrap();
+    }
+
+    #[test]
+    fn a_game_with_a_linux_version_starts_that_unless_proton_is_picked() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("compatibilitytools.d/GE");
+        std::fs::create_dir_all(&folder).unwrap();
+        let vdf = "\"compatibilitytools\" { \"compat_tools\" { \"GE-Proton10-29\" { } } }";
+        std::fs::write(folder.join("compatibilitytool.vdf"), vdf).unwrap();
+        let (both, windows) = ("windows,linux", "windows,macos");
+        app_cache(
+            d.path(),
+            &[
+                (20, both),
+                (21, both),
+                (22, both),
+                (23, both),
+                (30, both),
+                (31, both),
+                (40, windows),
+            ],
+            &[
+                (20, "SteamLinuxRuntime_sniper"),
+                (30, "proton-stable"),
+                (31, "proton-stable"),
+            ],
+        );
+        let tool = |app: u64| {
+            Tools {
+                root: d.path().to_path_buf(),
+                default: serde_json::json!({ "chosen": "GE-Proton10-29", "gone": null,
+                    "runtime": { "id": "GE-Proton10-29" } }),
+            }
+            .of(app)
+        };
+        // Steam starts it by itself: nothing picked, or picked by name
+        assert_eq!((tool(20), tool(21)), (None, None));
+        // the default Proton, and a runtime of Steam's
+        assert_eq!(tool(22).as_deref(), Some("GE-Proton10-29"));
+        assert_eq!(tool(23).as_deref(), Some("steamlinuxruntime_sniper"));
+        // Valve picks Proton for this one: so does Ludrift, unless the Linux version is asked for
+        assert_eq!(tool(30).as_deref(), Some("GE-Proton10-29"));
+        assert_eq!(tool(31).as_deref(), Some("steamlinuxruntime"));
+        // no Linux version
+        assert_eq!(tool(40).as_deref(), Some("GE-Proton10-29"));
+        // no default is set: Proton picked still names one, or Steam would start the Linux version
+        let unset = |app: u64, here: serde_json::Value| {
+            Tools {
+                root: d.path().to_path_buf(),
+                default: serde_json::json!({ "chosen": null, "gone": null, "runtime": here }),
+            }
+            .of(app)
+        };
+        let ge = serde_json::json!({ "id": "GE-Proton10-29" });
+        assert_eq!(unset(22, ge).as_deref(), Some("GE-Proton10-29"));
+        let none = serde_json::Value::Null;
+        assert_eq!(
+            unset(22, none.clone()).as_deref(),
+            Some("proton_experimental")
+        );
+        // (Steam picks Proton for the others itself)
+        assert_eq!((unset(30, none.clone()), unset(40, none)), (None, None));
+    }
+
     impl Module for Tools {
         fn info(&self) -> ModuleInfo {
             ModuleInfo {
@@ -1744,6 +1904,10 @@ mod tests {
                 let picked = match i["steam_id"].as_u64() {
                     Some(1) => "proton-cachyos-slr",
                     Some(2) => "proton-cachyos",
+                    Some(21) => "native",
+                    Some(22) => "proton",
+                    Some(23) => "steamlinuxruntime_sniper",
+                    Some(31) => "native",
                     _ => "",
                 };
                 Ok(json!({ "settings": [{ "key": "runtime", "value": picked }] }))
@@ -1805,19 +1969,11 @@ mod tests {
             std::fs::write(folder.join("compatibilitytool.vdf"), vdf).unwrap();
         }
         let tool = |default: serde_json::Value, app: u64| {
-            let engine = ludrift_core::Engine::builder()
-                .boxed(Box::new(Tools {
-                    root: d.path().to_path_buf(),
-                    default,
-                }))
-                .build()
-                .unwrap();
-            let tool = engine.call(
-                ludrift_core::Caller::Window,
-                "tools.of",
-                json!({ "app": app }),
-            );
-            tool.unwrap().as_str().map(str::to_string)
+            Tools {
+                root: d.path().to_path_buf(),
+                default,
+            }
+            .of(app)
         };
         let none = json!({ "chosen": null, "gone": null, "runtime": { "id": "GE-Proton10-29" } });
         // a package's build by its folder; the source of nearly that name is its latest

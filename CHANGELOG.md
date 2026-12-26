@@ -2,6 +2,15 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Steam games with a Linux version run it**, without Proton. A game's settings say "Native Linux" under Proton /
+  Wine; pick "Default Proton" or a build there to run its Windows version instead. Games Valve itself runs through
+  Proton still do, with Native Linux to pick.
+- A game you've been playing through Proton changes over at its next start: Steam downloads the Linux version first.
+  Saves may not carry over between the two; "Default Proton" keeps the Windows version.
+- **A Linux game's settings leave out what only Proton uses**, and its frame cap works with MangoHud on.
+
 ## 0.5.0 - 2026-12-25
 
 - **Redeem a code.** A Steam code gets you its game without leaving Ludrift; GOG's and Epic Games' open their own

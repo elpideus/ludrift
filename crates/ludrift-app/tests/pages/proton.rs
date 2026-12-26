@@ -112,6 +112,54 @@ fn the_picker_finds_latest() {
     assert!(saved.contains("runtime = \"ge-proton\""), "{saved}");
 }
 
+/// The first lines of the list where a game has a Linux version: that one, then the default build.
+const FIRST_TICK: (f32, f32) = (1068., 349.);
+const SECOND_TICK: (f32, f32) = (1068., 379.);
+/// How far right of there they are where nothing is set: no button to undo it stands at the end.
+const UNSET: f32 = 28.;
+
+#[test]
+fn a_linux_version_is_picked_above_the_builds() {
+    builds();
+    // Steam's app cache: 20 has a Linux version, 30 too and Valve picks Proton for it
+    let steam = scratch().join("Games/Launchers/Steam/home/.local/share/Steam/appcache");
+    std::fs::create_dir_all(&steam).unwrap();
+    let cache = include_bytes!("../fixtures/steam-appinfo.vdf");
+    std::fs::write(steam.join("appinfo.vdf"), cache).unwrap();
+    let list = |app: &'static str, build: &str| {
+        let games = scratch().join("CONFIG/games");
+        std::fs::create_dir_all(&games).unwrap();
+        let set = match build {
+            "" => String::new(),
+            build => format!("runtime = \"{build}\"\n"),
+        };
+        let text = format!("[game]\nname = \"Cuphead\"\nsteam = {app}\n[settings]\n{set}");
+        std::fs::write(games.join("on-steam.toml"), text).unwrap();
+        let image = draw(View {
+            pretend: true,
+            empty: true,
+            tab: Some("compat"),
+            steam: Some(app),
+            drag: Some((PICKER, PICKER)),
+            ..View::default()
+        });
+        let image = image.ok()?;
+        let right = if build.is_empty() { UNSET } else { 0. };
+        Some([FIRST_TICK, SECOND_TICK].map(|(x, y)| ticked(&image, (x + right, y))))
+    };
+    let (first, second) = (Some([true, false]), Some([false, true]));
+    let Some(itself) = list("20", "") else {
+        eprintln!("skipped: no headless renderer here");
+        return;
+    };
+    assert_eq!(Some(itself), first);
+    // asked for by its name: the same line
+    assert_eq!(list("20", "native"), first);
+    assert_eq!(list("20", "proton"), second);
+    assert_eq!(list("30", ""), first);
+    assert_eq!(list("30", "native"), second);
+}
+
 /// Settings' search box; "sarek" leaves only the sources, DW-Proton the third, its Auto-update
 /// switch at the end (the end of it that's filled when it's on).
 const FIND: (f32, f32) = (300., 147.);

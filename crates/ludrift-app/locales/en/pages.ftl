@@ -92,6 +92,7 @@ pages-game-settings = Game settings
 pages-didnt-start = It didn't start. { $why }
 pages-didnt-start-next = What to try:
 pages-didnt-start-build = another Proton build
+pages-didnt-start-version = its other version, Linux or Windows
 pages-didnt-start-reports = what other players changed
 pages-first-start = Its Windows folder is being made, with the parts Windows games ask for (Visual C++, DirectX). This happens once.
 pages-waits-its-turn = Others in Downloads come first. It starts after them.

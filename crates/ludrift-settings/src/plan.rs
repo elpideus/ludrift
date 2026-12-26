@@ -173,6 +173,21 @@ fn vkd3d_config(descriptor_heap: bool, options: &str, yours: &str) -> String {
     once.join(",")
 }
 
+/// Whether a command starts a Windows program, as far as it shows: a script may too.
+fn runs_windows(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        let name = a
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(a)
+            .to_ascii_lowercase();
+        ["proton", "umu-run", "wine", "wine64"].contains(&name.as_str())
+            || [".exe", ".msi", ".bat", ".lnk"]
+                .iter()
+                .any(|end| name.ends_with(end))
+    })
+}
+
 /// Whether a DXVK_CONFIG sets one of these options.
 fn dxvk_sets(config: &str, names: &[&str]) -> bool {
     let set = config.split(';').filter_map(|o| o.split_once('='));
@@ -193,6 +208,9 @@ pub fn build(
     let mut args: Vec<String> = runner.game_args(incoming);
     let engine = r.text("engine");
     let gamescope = r.on("gamescope");
+    // Steam starts the game's Linux version: Proton's settings have nothing to reach
+    let windows = runner == Runner::Umu || runs_windows(&args);
+    let native = !windows && args.iter().any(|a| a == "SteamLaunch");
 
     // a launcher's own MangoHud and GameMode (Heroic puts them first), so these settings alone decide
     if r.on("strip_wrappers") {
@@ -214,7 +232,11 @@ pub fn build(
 
     // graphics API: replaces the one Steam's launch dialog passed
     let api = r.text("graphics_api");
-    if !api.is_empty() && api != "steam" {
+    if native && api.starts_with("d3d") {
+        plan.notes.push(format!(
+            "graphics API {api}: the Linux version has no DirectX"
+        ));
+    } else if !api.is_empty() && api != "steam" {
         let arg = match (engine.as_str(), api.as_str()) {
             ("unity", "d3d11" | "d3d12" | "vulkan") => Some(format!("-force-{api}")),
             ("unreal", "d3d11" | "d3d12") => Some(format!("-{api}")),
@@ -286,12 +308,13 @@ pub fn build(
             set("__GLX_VENDOR_LIBRARY_NAME", "mesa".into());
         }
     }
-    if r.on("nvidia_only") {
+    let proton = |key: &str| !native && r.on(key);
+    if proton("nvidia_only") {
         set("DXVK_FILTER_DEVICE_NAME", "NVIDIA".into());
         set("VKD3D_FILTER_DEVICE_NAME", "NVIDIA".into());
     }
     let dlss = r.text("dlss_preset");
-    if !dlss.is_empty() && dlss != "game" {
+    if !native && !dlss.is_empty() && dlss != "game" {
         set("PROTON_ENABLE_NVAPI", "1".into());
         set("DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE", "on".into());
         set(
@@ -299,10 +322,10 @@ pub fn build(
             format!("render_preset_{}", dlss.to_ascii_lowercase()),
         );
     }
-    if r.on("fsr4_upgrade") {
+    if proton("fsr4_upgrade") {
         set("PROTON_FSR4_UPGRADE", "1".into());
     }
-    if r.on("low_latency") {
+    if proton("low_latency") {
         set("PROTON_DXVK_LOWLATENCY", "1".into());
     }
     // the game's own settings from its profile
@@ -533,7 +556,11 @@ pub fn build(
     // DXVK's options (DirectX 8 to 11, and how a DirectX 12 game's frames are shown)
     let mut dxvk: Vec<String> = Vec::new();
     let cap = r.num("frame_cap") as i64;
-    if cap > 0 {
+    if native && cap > 0 && !mangohud {
+        plan.notes
+            .push("frame cap: MangoHud holds it in a Linux game, and it's off".into());
+    }
+    if cap > 0 && !native {
         let for_dx12 = ["dxvk.maxFrameRate", "dxgi.maxFrameRate"];
         let yours_for_dx12 = dxvk_sets(&your_dxvk, &for_dx12);
         if yours_for_dx12 || dxvk_sets(&your_dxvk, &["d3d9.maxFrameRate"]) {
@@ -554,7 +581,7 @@ pub fn build(
     // VSync, forced underneath the game: by MangoHud when it's loaded, else by DXVK
     let vsync = r.text("vsync");
     let forced = matches!(vsync.as_str(), "off" | "on" | "fast");
-    if forced && !mangohud {
+    if forced && !mangohud && !native {
         // DirectX 10 to 12, then 8 and 9
         for option in ["dxgi.syncInterval", "d3d9.presentInterval"] {
             dxvk.push(format!("{option}={}", u8::from(vsync == "on")));
@@ -572,7 +599,7 @@ pub fn build(
         dxvk.extend(Some(your_dxvk).filter(|v| !v.is_empty()));
         env.push(("DXVK_CONFIG".into(), dxvk.join(";")));
     }
-    if schema.get("descriptor_heap").is_some() {
+    if !native && schema.get("descriptor_heap").is_some() {
         let all = vkd3d_config(
             r.on("descriptor_heap"),
             &r.text("vkd3d_config"),
@@ -580,9 +607,11 @@ pub fn build(
         );
         env.push(("VKD3D_CONFIG".into(), all));
     }
-    // MangoHud's VSync, and hidden (Right Shift+F12 shows it). read_cfg keeps
-    // ~/.config/MangoHud/MangoHud.conf, and a MANGOHUD_CONFIG of yours stays in front.
-    if mangohud && (r.on("mangohud_hidden") || forced) {
+    // MangoHud's VSync, its cap where DXVK's may not reach (a Linux game), and hidden (Right Shift+F12
+    // shows it). read_cfg keeps ~/.config/MangoHud/MangoHud.conf, and a MANGOHUD_CONFIG of yours stays
+    // in front.
+    let capped = cap > 0 && !windows;
+    if mangohud && (r.on("mangohud_hidden") || forced || capped) {
         let mut parts: Vec<String> = Some(your_mangohud)
             .filter(|v| !v.is_empty())
             .into_iter()
@@ -590,6 +619,9 @@ pub fn build(
         parts.push("read_cfg".into());
         if r.on("mangohud_hidden") {
             parts.push("no_display".into());
+        }
+        if capped {
+            parts.push(format!("fps_limit={cap}"));
         }
         if forced {
             let mode = match vsync.as_str() {
@@ -706,6 +738,10 @@ mod tests {
     }
 
     fn plan_for(values: &[(&str, Value)], engine: &str, host: &Host) -> Plan {
+        plan_from(values, engine, &cmd(), host)
+    }
+
+    fn plan_from(values: &[(&str, Value)], engine: &str, incoming: &[String], host: &Host) -> Plan {
         let d = tempfile::tempdir().unwrap();
         let paths = Paths {
             config: d.path().join("c"),
@@ -726,7 +762,7 @@ mod tests {
         }
         let schema = Schema::for_game(None);
         let r = crate::resolve::resolve(&schema, &app, &game, None, None);
-        build(&schema, &r, &info, &cmd(), &[], host)
+        build(&schema, &r, &info, incoming, &[], host)
     }
 
     /// NTE as nte-launch starts it: the same command, the same variables.
@@ -774,6 +810,67 @@ mod tests {
             })
         );
         assert!(p.notes.is_empty(), "{:?}", p.notes);
+    }
+
+    /// What Steam gives for a game's Linux version: its Linux runtime, then the game.
+    fn linux_cmd() -> Vec<String> {
+        [
+            "/s/reaper",
+            "SteamLaunch",
+            "AppId=599140",
+            "--",
+            "/s/SteamLinuxRuntime/scout-on-soldier-entry-point-v2",
+            "--",
+            "/g/Graveyard Keeper.x86_64",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    #[test]
+    fn a_linux_version_gets_nothing_of_protons() {
+        let (cap, dx11) = (
+            ("frame_cap", Value::Int(60)),
+            ("graphics_api", "d3d11".into()),
+        );
+        let protons: [(&str, Value); 7] = [
+            ("dlss_preset", "K".into()),
+            ("fsr4_upgrade", true.into()),
+            ("low_latency", true.into()),
+            ("nvidia_only", true.into()),
+            ("vsync", "off".into()),
+            cap.clone(),
+            dx11,
+        ];
+        let plan =
+            |values: &[(&str, Value)]| plan_from(values, "unity", &linux_cmd(), &Host::default());
+        let p = plan(&protons);
+        assert_eq!(p.argv, linux_cmd());
+        assert!(p.env.is_empty(), "{:?}", p.env);
+        let told = p.notes.join("\n");
+        assert!(
+            told.contains("no DirectX") && told.contains("frame cap"),
+            "{told}"
+        );
+        // Vulkan, the resolution and MangoHud are for every game; MangoHud holds the cap
+        let p = plan(&[
+            ("graphics_api", "vulkan".into()),
+            ("mangohud", true.into()),
+            ("mangohud_hidden", false.into()),
+            cap,
+        ]);
+        assert_eq!(p.argv[0], "mangohud");
+        assert_eq!(p.argv.last().unwrap(), "-force-vulkan");
+        assert_eq!(
+            p.env_value("MANGOHUD_CONFIG"),
+            Some("read_cfg,fps_limit=60")
+        );
+        assert!(p.notes.is_empty(), "{:?}", p.notes);
+        assert!(runs_windows(&cmd()) && !runs_windows(&linux_cmd()));
+        assert!(runs_windows(&[
+            "umu-run".into(),
+            "C:\\Game\\Game.EXE".into()
+        ]));
     }
 
     #[test]

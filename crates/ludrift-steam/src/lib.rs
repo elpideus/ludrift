@@ -13,6 +13,7 @@ mod apps;
 mod depot;
 mod installed;
 mod launch_options;
+mod linux;
 mod packages;
 pub use appinfo::{
     AppBuilds, AppInfo, BranchBuild, DepotBuild, Eula, LaunchOption, LogoSpot, app_builds,
@@ -27,6 +28,10 @@ pub use installed::{Installed, InstalledDepot, Told, installed_build, with_build
 pub use launch_options::{
     launch_options, localconfig_path, running_app, set_launch_options, steam_running, with_wrapper,
     without_wrapper,
+};
+pub use linux::{
+    LINUX_TOOL, LinuxVersion, NATIVE, PROTON, System, build_named, installed_system, is_linux_tool,
+    linux_version,
 };
 pub use packages::licensed_apps;
 
@@ -657,7 +662,7 @@ fn tool_order((name, shown): &(String, String)) -> (u8, f64, String) {
             .unwrap_or(0.0);
         return (2, -version, lower);
     }
-    if name.contains("legacy") || name.contains("steamlinuxruntime") {
+    if is_linux_tool(name) {
         return (4, 0.0, lower);
     }
     (3, 0.0, lower)

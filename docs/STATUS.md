@@ -489,6 +489,16 @@
   Steam's "Proton Experimental"). Steam games leave out plain Wine. For Steam games Ludrift writes
   Steam's name for the build to its `CompatToolMapping` before Play; other Windows games get it as
   umu's `PROTONPATH` (prefix tools too). Default: Ludrift's default build.
+- **Native Linux games** (26 Dec 2026): a Steam game with a Linux version (Steam's app list says so)
+  starts that one. "Proton / Wine" then reads "Native Linux" (saved as nothing, or `native`), with
+  "Default Proton" (`proton`) and the builds for its Windows version. A game Valve maps to Proton in
+  its own list (Hollow Knight) keeps the default build and offers Native Linux. Ludrift clears the
+  game's `CompatToolMapping` for the Linux version, so Steam picks the runtime it was made for; before
+  an install too (`steam.fit-version`), so the right version comes the first time. When the version on
+  this PC isn't the one picked, the settings say Steam downloads the other first. The fact `native`
+  hides what only Proton uses (vkd3d-proton, low latency, DLSS and FSR 4 upgrades, DirectX), nothing of
+  Proton's goes into the launch, and MangoHud holds the frame cap. A Linux game that closes at once is
+  offered its other version. GOG games still download for Windows; Epic has no Linux games.
 - **Changed** (a game's settings, beside Undo): only what differs from Ludrift's defaults, each with
   its reset button.
 - **Per-game settings** (GSet's engine), in the window's game settings panel, the terminal or AI:

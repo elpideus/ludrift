@@ -823,10 +823,16 @@ fn details(shell: &Shell, wide: f32, cx: &mut Context<Shell>) -> impl IntoElemen
         let proton = info
             .as_ref()
             .and_then(|i| through_proton(i, verdict.map(|v| v.native)));
-        let next = (proton == Some(true) && ended_by_itself(&why)).then(|| {
+        // (only Steam's games come in both versions here)
+        let steam = |i: &data::GameInfo| i.played_copy().is_some_and(|c| c.store == "steam");
+        let versions = proton == Some(false) && info.as_ref().is_some_and(steam);
+        let next = ended_by_itself(&why).then_some(()).and_then(|()| {
+            if versions {
+                return Some(try_the_other_version(cx));
+            }
             let reports = verdict.is_some_and(|v| v.protondb.is_some());
             let named = (format!("#{}", game.id), game.name.clone());
-            after_failure(reports.then_some(named), cx)
+            (proton == Some(true)).then(|| after_failure(reports.then_some(named), cx))
         });
         didnt_start(game.id, why, next, shell.library.downgrade())
     });
@@ -1520,17 +1526,8 @@ fn failure_words(why: &str) -> String {
     }
 }
 
-/// What to look at when a Windows game didn't start: its Proton build, and what other players
-/// changed (`reports`: ProtonDB has some; the game as the engine names it, and its name).
-fn after_failure(reports: Option<(String, String)>, cx: &mut Context<Shell>) -> gpui_kit::Div {
-    let link = |id: &'static str, words: &'static str| {
-        div()
-            .id(id)
-            .text_color(theme::accent())
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .child(words)
-    };
+/// The line under a failed start: what to try.
+fn what_to_try() -> gpui_kit::Div {
     div()
         .flex()
         .flex_wrap()
@@ -1538,15 +1535,39 @@ fn after_failure(reports: Option<(String, String)>, cx: &mut Context<Shell>) -> 
         .gap_x_2()
         .text_color(theme::text_soft())
         .child(t("pages-didnt-start-next"))
+}
+
+fn try_link(id: &'static str, words: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .text_color(theme::accent())
+        .cursor_pointer()
+        .hover(|d| d.underline())
+        .child(words)
+}
+
+/// What to look at when a game that comes for Linux and for Windows didn't start: the other one,
+/// where its settings say which starts.
+fn try_the_other_version(cx: &mut Context<Shell>) -> gpui_kit::Div {
+    what_to_try().child(
+        try_link("failure-version", t("pages-didnt-start-version"))
+            .on_click(cx.listener(|this, _, _, cx| this.game_settings_at("compat", cx))),
+    )
+}
+
+/// What to look at when a Windows game didn't start: its Proton build, and what other players
+/// changed (`reports`: ProtonDB has some; the game as the engine names it, and its name).
+fn after_failure(reports: Option<(String, String)>, cx: &mut Context<Shell>) -> gpui_kit::Div {
+    what_to_try()
         .child(
-            link("failure-build", t("pages-didnt-start-build"))
+            try_link("failure-build", t("pages-didnt-start-build"))
                 .on_click(cx.listener(|this, _, _, cx| this.game_settings_at("compat", cx))),
         )
         .when(reports.is_some(), |d| {
             d.child(div().text_color(theme::text_dim()).child("·"))
         })
         .children(reports.map(|(game, name)| {
-            link("failure-reports", t("pages-didnt-start-reports")).on_click(
+            try_link("failure-reports", t("pages-didnt-start-reports")).on_click(
                 move |_, window, cx| {
                     crate::proton::open(game.clone(), name.clone(), window, cx);
                 },

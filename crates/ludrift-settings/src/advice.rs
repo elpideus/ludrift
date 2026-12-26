@@ -13,6 +13,7 @@ use crate::plan;
 use crate::schema::Choice;
 use crate::screen::{self, Screen};
 use crate::value::Value;
+use ludrift_steam::System;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,8 +41,10 @@ pub struct Game {
     pub values: BTreeMap<String, Value>,
     /// its folder was looked through: `dlss`, `fsr` and `xess` are what it ships
     pub folder: bool,
-    /// it's a Linux game, by that folder: nothing here that DXVK does reaches it
+    /// it starts as a Linux game: nothing here that Proton or DXVK does reaches it
     pub native: bool,
+    /// the version on this PC, where the one that starts next is another
+    pub other_version: Option<System>,
     /// it runs in a sandbox that brings its own programs (Sober)
     pub sandboxed: bool,
     /// the advice waved away for this game
@@ -158,10 +161,18 @@ impl Seen<'_> {
     fn directx(&self) -> bool {
         self.text("graphics_api").starts_with("d3d")
     }
-    /// The frame cap doesn't reach the game: it's DXVK's and vkd3d-proton's (see plan.rs), with MangoHud
-    /// and Gamescope too.
+    /// The frame cap doesn't reach the game: it's DXVK's and vkd3d-proton's, and MangoHud's for a
+    /// Linux game (see plan.rs).
     fn beyond_cap(&self) -> bool {
-        self.vulkan() || self.game.native
+        match self.game.native {
+            true => !self.on("mangohud"),
+            false => self.vulkan(),
+        }
+    }
+    /// What a cap or a forced VSync does is known to reach this very game: it was set to draw with
+    /// DirectX, or MangoHud holds it.
+    fn reached(&self) -> bool {
+        self.directx() || self.game.native
     }
     /// It may be one of the games DXVK holds at 60 by itself, for their physics, speed or input go wrong
     /// above it (42 of the profiles in DXVK 3.2.1). Most are old and use DirectX 8 or 9, but Fallout 4
@@ -169,7 +180,7 @@ impl Seen<'_> {
     /// DirectX 12 isn't.
     fn maybe_held(&self) -> bool {
         let new = self.game.folder && ["dlss", "fsr", "xess"].iter().any(|k| self.on(k));
-        !new && !self.beyond_cap() && self.text("graphics_api") != "d3d12"
+        !new && !self.game.native && !self.vulkan() && self.text("graphics_api") != "d3d12"
     }
     fn missing(&self, program: &str) -> bool {
         !self.game.sandboxed && self.pc.missing.contains(program)
@@ -209,6 +220,15 @@ const fn rule(id: &'static str, key: &'static str, says: fn(&Seen) -> Option<Say
 
 /// Every rule, the more important first where one setting has several.
 const RULES: &[Rule] = &[
+    rule("other-version", "runtime", |s| {
+        let (here, next) = match s.game.other_version? {
+            System::Linux => ("Linux", "Windows"),
+            System::Windows => ("Windows", "Linux"),
+        };
+        say(format!(
+            "The {here} version is on this PC. Steam downloads the {next} one in its place before the next start."
+        ))
+    }),
     // the programs a setting needs: without one of the first four the game doesn't start
     rule("run-before-missing", "run_before", run_before_missing),
     rule("gamescope-missing", "gamescope", |s| {
@@ -239,12 +259,13 @@ const RULES: &[Rule] = &[
         if s.num("frame_cap") == 0 || !s.beyond_cap() {
             return None;
         }
-        say(match s.game.native {
-            true => "The cap is for DirectX games, and this is a Linux game: it does nothing.",
-            false => {
-                "The cap is for DirectX games, and this one is set to Vulkan: it does nothing."
-            }
-        })
+        if s.game.native {
+            return say(
+                "In a Linux game, MangoHud holds the cap, and it's off: the cap does nothing.",
+            )
+            .map(|a| a.offer("Turn MangoHud on", &[("mangohud", true.into())]));
+        }
+        say("The cap is for DirectX games, and this one is set to Vulkan: it does nothing.")
     }),
     rule("cap-mangohud", "frame_cap", cap_mangohud),
     rule("cap-vrr", "frame_cap", cap_vrr),
@@ -309,6 +330,12 @@ const RULES: &[Rule] = &[
             return None;
         }
         say("Turn FSR 3.1 on in the game's own options too: FSR 4 takes its place there.")
+    }),
+    rule("api-native", "graphics_api", |s| {
+        if !s.game.native || !s.directx() {
+            return None;
+        }
+        say("DirectX is the Windows version's, and the Linux one starts: this does nothing.")
     }),
     // Gamescope
     rule("gamescope-idle", "gamescope", gamescope_idle),
@@ -414,7 +441,7 @@ fn cap_vrr(s: &Seen) -> Option<Say> {
     {
         return None;
     }
-    let game = if s.directx() {
+    let game = if s.reached() {
         "the game"
     } else {
         "DirectX games"
@@ -460,7 +487,7 @@ fn vsync_vrr(s: &Seen) -> Option<Say> {
     {
         return None;
     }
-    let with = if s.directx() {
+    let with = if s.reached() {
         "With"
     } else {
         "In a DirectX game with"

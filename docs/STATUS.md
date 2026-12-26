@@ -33,7 +33,7 @@
   - **GOG, Epic Games:** only their own page takes codes (GOG's checks that a person is there), so it opens in the
     browser with the code in its address.
   - Checked in the real Steam up to the message itself, without sending it. **Not yet done with a real code.**
-- **Releases and updates** (since 17 Dec 2026; 0.5.0 is of 25 Dec): GitHub checks every push (format, lints,
+- **Releases and updates** (since 17 Dec 2026; 0.6.0 is of 26 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
   releases (Settings → About → Updates: automatic by default, tell me, or off), the new version

@@ -7,6 +7,7 @@
 //! [`ludrift_core::Store`] and registers it, with the actions that install, sign in to and play it.
 
 pub mod cdp;
+mod cloud;
 mod codes;
 mod depots;
 mod details;
@@ -1551,10 +1552,17 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
     let id = app_id.to_string();
     let kind = way.as_ref().map(|w| w.kind.to_string()).unwrap_or_default();
     let accepted = licenses::json(&licenses::open(&steam, app_id).0);
-    let mut start = vec!["play", id.as_str(), accepted.as_str()];
+    // the cloud's problem was told a moment ago and Play pressed again
+    let verb = if cloud::take(app_id) {
+        "play-anyway"
+    } else {
+        "play"
+    };
+    let mut start = vec![verb, id.as_str(), accepted.as_str()];
     if let Some(w) = &way {
         start.extend([w.said.as_str(), kind.as_str()]);
     }
+    let cloud_log = end::From::now(steam.root().join("logs/cloud_log.txt"));
     if let Err(e) = bridge(&private, &start) {
         shutdown();
         return Err(e);
@@ -1616,6 +1624,9 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         let error = bridge(&private, &["launch-error"]).unwrap_or_default();
         if !error.is_empty() {
             shutdown();
+            if let Some(why) = error.strip_prefix("cloud:") {
+                return Err(cloud::refused(app_id, why, &cloud_log.since()));
+            }
             return Err(format!("Steam couldn't start it: {error}"));
         }
         if !private.alive() {

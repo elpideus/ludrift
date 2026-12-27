@@ -2,6 +2,11 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **A Steam game another device still holds no longer hangs at the start.** Ludrift names the device and doesn't
+  start it; press Play again to play anyway. The same for saves that differ from Steam Cloud, or a failed sync.
+
 ## 0.6.0 - 2026-12-26
 
 - **Steam games with a Linux version run it**, without Proton. A game's settings say "Native Linux" under Proton /

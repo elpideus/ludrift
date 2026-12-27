@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.6.1 - 2026-12-27
 
 - **A Steam game another device still holds no longer hangs at the start.** Ludrift names the device and doesn't
   start it; press Play again to play anyway. The same for saves that differ from Steam Cloud, or a failed sync.

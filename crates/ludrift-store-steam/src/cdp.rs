@@ -562,6 +562,7 @@ pub fn play(
     app: u64,
     accepted: &[(String, String)],
     way: Option<(&str, u8)>,
+    anyway: bool,
 ) -> Result<(), String> {
     check_app(app)?;
     find_parts(page)?;
@@ -592,6 +593,11 @@ if(!window.__ludriftLaunches){{
   window.__ludriftLaunches=true;
   SteamClient.Apps.RegisterForGameActionUserRequest((id,gameid,action,request,details)=>{{
     if(request==='ShowEula'){{ window.__ludriftLaunchError='asks to accept a license'; SteamClient.Apps.CancelGameAction(id); return; }}
+    // its cloud saves: "play anyway" only when the user said so ([`crate::cloud`])
+    if(request==='SynchronizingCloud'){{
+      if(!window.__ludriftAnyway){{ window.__ludriftLaunchError='cloud:'+details; SteamClient.Apps.CancelGameAction(id); return; }}
+      SteamClient.Apps.ContinueGameAction(id, details==='pendingcloudsessions'?'IgnorePendingCloudSessions':'IgnoreCloud'); return;
+    }}
     // a game with several ways to start: the one that was chosen
     SteamClient.Apps.ContinueGameAction(id, request==='ShowLaunchOption'?window.__ludriftWay:request);
   }});
@@ -601,6 +607,7 @@ if(!window.__ludriftLaunches){{
 }}
 window.__ludriftLaunchError='';
 window.__ludriftWay='0';
+window.__ludriftAnyway={anyway};
 if({wanted}){{
   const all=await SteamClient.Apps.GetLaunchOptionsForApp({app})||[], said={said}, kind={kind};
   // the words come as they are, or in the name's place where Steam has words of its own

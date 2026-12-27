@@ -65,12 +65,14 @@ fn main() {
         ["install", a, folder, accepted] => app(a).and_then(|a| {
             cdp::install(&page()?, a, folder, &licenses(accepted)?).map(|_| "ok".to_string())
         }),
-        ["play", a, accepted] => app(a).and_then(|a| {
-            cdp::play(&page()?, a, &licenses(accepted)?, None).map(|_| "ok".to_string())
+        [verb @ ("play" | "play-anyway"), a, accepted] => app(a).and_then(|a| {
+            let anyway = *verb == "play-anyway";
+            cdp::play(&page()?, a, &licenses(accepted)?, None, anyway).map(|_| "ok".to_string())
         }),
-        ["play", a, accepted, said, kind] => app(a).and_then(|a| {
+        [verb @ ("play" | "play-anyway"), a, accepted, said, kind] => app(a).and_then(|a| {
+            let anyway = *verb == "play-anyway";
             let way = Some((*said, kind.parse().unwrap_or(0)));
-            cdp::play(&page()?, a, &licenses(accepted)?, way).map(|_| "ok".to_string())
+            cdp::play(&page()?, a, &licenses(accepted)?, way, anyway).map(|_| "ok".to_string())
         }),
         ["verify", a] => app(a).and_then(|a| cdp::verify(&page()?, a).map(|_| "ok".to_string())),
         ["progress", a] => app(a)

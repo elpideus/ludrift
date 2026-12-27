@@ -1590,6 +1590,17 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
         ));
     };
     let mut was_updating = false;
+    // why Steam gave up on the launch, if it did
+    let refused = || {
+        let error = bridge(&private, &["launch-error"]).unwrap_or_default();
+        if error.is_empty() {
+            return None;
+        }
+        Some(match error.strip_prefix("cloud:") {
+            Some(why) => cloud::refused(app_id, why, &cloud_log.since()),
+            None => format!("Steam couldn't start it: {error}"),
+        })
+    };
     // one that ends at once may be gone before it's seen running
     while !runs() && !logs.ended(app_id) {
         if stop_asked() {
@@ -1621,13 +1632,9 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
             _ => {}
         }
         forward_notifications(&private, None, &emit);
-        let error = bridge(&private, &["launch-error"]).unwrap_or_default();
-        if !error.is_empty() {
+        if let Some(why) = refused() {
             shutdown();
-            if let Some(why) = error.strip_prefix("cloud:") {
-                return Err(cloud::refused(app_id, why, &cloud_log.since()));
-            }
-            return Err(format!("Steam couldn't start it: {error}"));
+            return Err(why);
         }
         if !private.alive() {
             private.end_rest(&steam.root());
@@ -1658,12 +1665,17 @@ fn play(cx: &ludrift_core::Context, app_id: u64, way: Option<&str>) -> Result<Pl
     }
     let ran = running.elapsed();
     phase(Phase::Ending);
+    // Steam calls a game running while it still asks its questions: one refused there ends here
+    let gave_up = refused();
     // Steam's last steps (its cloud sync), and the notifications they bring, before it closes
     std::thread::sleep(Duration::from_secs(5));
     forward_notifications(&private, None, &emit);
     steam.shutdown_and_wait();
     private.end_rest(&steam.root());
     drop(session);
+    if let Some(why) = gave_up {
+        return Err(why);
+    }
     if stopped.is_none()
         && !stop_asked()
         && let Some(why) = logs.failure(app_id, ran)

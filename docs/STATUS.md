@@ -33,7 +33,7 @@
   - **GOG, Epic Games:** only their own page takes codes (GOG's checks that a person is there), so it opens in the
     browser with the code in its address.
   - Checked in the real Steam up to the message itself, without sending it. **Not yet done with a real code.**
-- **Releases and updates** (since 17 Dec 2026; 0.6.1 is of 27 Dec): GitHub checks every push (format, lints,
+- **Releases and updates** (since 17 Dec 2026; 0.6.2 is of 28 Dec): GitHub checks every push (format, lints,
   tests) and builds each tagged release for Linux, signed (`docs/releasing.md`). The package's
   `install.sh` installs Ludrift for you alone; an installed Ludrift updates itself from the signed
   releases (Settings → About → Updates: automatic by default, tell me, or off), the new version
@@ -687,7 +687,7 @@
 
 ## Checks
 
-1015 tests pass (25 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
+1037 tests pass (28 Dec 2026), clippy and rustfmt are clean. Render tests draw the window headless and check pixels
 (dark and light, the AI dialog, dragging a panel and the column with real mouse events, keys); video
 tests play clips made on the spot, always silent; `scripts/bench.sh` opens the real window under a
 private KWin and runs commands against its socket. With the graphics card busy, the tests also

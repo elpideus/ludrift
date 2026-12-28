@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.6.2 - 2026-12-28
 
 - **A slower mouse in a game works, and Ludrift does it by itself.** The DPI switch needed another program, never
   found it for Steam games, and didn't look at the DPI you set. Now the mouse goes to that DPI while the game is in

@@ -919,7 +919,7 @@ impl Module for LibraryModule {
         ));
         r.action(action(
             "library.list",
-            "Lists games, filtered and sorted (installed, favourites, status, store, collection, search).",
+            "Lists games, filtered and sorted (installed, favourites, with a Linux version, status, store, collection, search).",
             Safety::Reads,
             |_, filter: Filter| queries::list(&open()?, &filter).map_err(failed),
         ));

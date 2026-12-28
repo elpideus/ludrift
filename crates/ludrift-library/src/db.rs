@@ -169,6 +169,8 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE games ADD COLUMN name_with_logo INTEGER;
     ",
+    // 13: whether a copy has a version for Linux, as its store says (NULL: it doesn't)
+    "ALTER TABLE entries ADD COLUMN linux INTEGER;",
 ];
 
 /// Where the library lives: `LUDRIFT_LIBRARY` if set (tests), else `~/.local/share/ludrift/library.db`.

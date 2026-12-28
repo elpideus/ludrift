@@ -91,6 +91,9 @@ pub struct Filter {
     pub include_hidden: bool,
     /// Only games with this status.
     pub status: Option<Status>,
+    /// Only games with a version for Linux (true) or only those without one (false). One that runs
+    /// well through Proton has none.
+    pub linux: Option<bool>,
     /// Only games from this store (`steam`, `custom`…).
     pub store: Option<String>,
     /// Only games in this collection.
@@ -112,6 +115,9 @@ pub struct GameSummary {
     /// The newer version there is of an installed copy, as its store names it.
     #[serde(default)]
     pub update: Option<String>,
+    /// One of its stores has a version for Linux.
+    #[serde(default)]
+    pub linux: bool,
     /// Total playtime in minutes: the stores' own, plus sessions Ludrift tracked.
     pub playtime_minutes: u64,
     /// Unix seconds.
@@ -153,6 +159,9 @@ pub struct Copy {
     /// The newer version there is, as the store names it.
     #[serde(default)]
     pub update: Option<String>,
+    /// It has a version for Linux. None: the store doesn't say.
+    #[serde(default)]
+    pub linux: Option<bool>,
     pub playtime_minutes: u64,
     pub last_played: Option<i64>,
     /// Ludrift looks after its files: it updates, checks and moves them (`game.info` tells it).

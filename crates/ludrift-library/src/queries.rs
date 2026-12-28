@@ -5,6 +5,7 @@ use crate::db::{self, now};
 use crate::griddb::{Kept, Pictures, Rules, Shown};
 use crate::model::*;
 use crate::playtimes::{self, Edits, Record};
+use crate::umu::is_windows_program;
 use ludrift_core::prefs::LogoPlace;
 use ludrift_core::{Art, Store, StoreGame};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -159,14 +160,15 @@ fn save_store_games(
         }
         tx.execute(
             "INSERT INTO entries (game, store, store_id, name, installed, install_dir, size_bytes,
-                playtime_minutes, last_played, cover, hero, logo, icon, update_version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                playtime_minutes, last_played, cover, hero, logo, icon, update_version, linux)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (store, store_id) DO UPDATE SET
                 name = excluded.name, installed = excluded.installed,
                 install_dir = excluded.install_dir, size_bytes = excluded.size_bytes,
                 playtime_minutes = excluded.playtime_minutes, last_played = excluded.last_played,
                 cover = excluded.cover, hero = excluded.hero, logo = excluded.logo, icon = excluded.icon,
-                update_version = excluded.update_version",
+                update_version = excluded.update_version,
+                linux = COALESCE(excluded.linux, linux)",
             params![
                 game,
                 store,
@@ -182,6 +184,7 @@ fn save_store_games(
                 g.art.logo,
                 g.art.icon,
                 g.update,
+                g.linux,
             ],
         )?;
     }
@@ -325,7 +328,7 @@ struct EntryRow {
 fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
     let mut stmt = conn.prepare(
         "SELECT game, store, store_id, installed, install_dir, size_bytes, playtime_minutes,
-                last_played, cover, hero, logo, icon, update_version
+                last_played, cover, hero, logo, icon, update_version, linux
          FROM entries ORDER BY store, store_id",
     )?;
     let mut out: HashMap<i64, Vec<EntryRow>> = HashMap::new();
@@ -342,6 +345,7 @@ fn entries(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<EntryRow>>> {
                     playtime_minutes: r.get::<_, i64>(6)?.max(0) as u64,
                     last_played: r.get(7)?,
                     update: r.get(12)?,
+                    linux: r.get(13)?,
                     cared_for: false,
                 },
                 art: Art {
@@ -519,6 +523,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Loaded>> {
                 stores,
                 installed: own.iter().any(|e| e.copy.installed),
                 update: own.iter().find_map(|e| e.copy.update.clone()),
+                linux: own.iter().any(|e| e.copy.linux == Some(true)),
                 playtime_minutes: played.minutes,
                 last_played: played.last_played,
                 status: row.status,
@@ -623,6 +628,7 @@ fn matches(l: &Loaded, f: &Filter) -> bool {
     }
     f.installed.is_none_or(|i| s.installed == i)
         && f.favorite.is_none_or(|v| s.favorite == v)
+        && f.linux.is_none_or(|v| s.linux == v)
         && f.status.is_none_or(|v| s.status == v)
         && f.store
             .as_ref()
@@ -1005,8 +1011,8 @@ pub fn set_program(
         return Err(format!("no custom game “{store_id}”"));
     }
     conn.execute(
-        "UPDATE entries SET installed = ?2 WHERE store = 'custom' AND store_id = ?1",
-        params![store_id, is_there(program)],
+        "UPDATE entries SET installed = ?2, linux = ?3 WHERE store = 'custom' AND store_id = ?1",
+        params![store_id, is_there(program), !is_windows_program(program)],
     )
     .map_err(sql)?;
     Ok(())
@@ -1125,10 +1131,11 @@ fn look_at_custom(conn: &Connection) -> rusqlite::Result<()> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (id, program) in all {
+        let program = Path::new(&program);
         conn.execute(
-            "UPDATE entries SET installed = ?2
-             WHERE store = 'custom' AND store_id = ?1 AND installed != ?2",
-            params![id, is_there(Path::new(&program))],
+            "UPDATE entries SET installed = ?2, linux = ?3
+             WHERE store = 'custom' AND store_id = ?1 AND (installed != ?2 OR linux IS NOT ?3)",
+            params![id, is_there(program), !is_windows_program(program)],
         )?;
     }
     Ok(())
@@ -1512,6 +1519,42 @@ mod tests {
         assert_eq!(of("Syberia").in_collections, ["Adventures", "On this PC"]);
         assert_eq!(of("Warframe").size_bytes, None, "it isn't on the disk");
         assert!(of("Warframe").in_collections.is_empty());
+    }
+
+    #[test]
+    fn games_with_a_linux_version_are_told_apart() {
+        let (_d, conn) = library();
+        let says = |id: &str, name: &str, linux| StoreGame {
+            linux,
+            ..game(id, name, 0)
+        };
+        let refresh = |games| refresh(&conn, &[Arc::new(FakeStore(games)) as _]).unwrap();
+        refresh(vec![
+            says("1", "Portal 2", Some(true)),
+            says("2", "Syberia", Some(false)),
+            says("3", "Mafia", None),
+        ]);
+        add_custom(&conn, "Mine", "/games/mine/mine.x86_64", &[], None).unwrap();
+        add_custom(&conn, "Theirs", "/games/theirs/Theirs.exe", &[], None).unwrap();
+        let names = |linux| -> Vec<String> {
+            let only = Filter {
+                linux: Some(linux),
+                ..Default::default()
+            };
+            let games = list(&conn, &only).unwrap();
+            games.into_iter().map(|g| g.name).collect()
+        };
+        assert_eq!(names(true), ["Mine", "Portal 2"]);
+        assert_eq!(names(false), ["Mafia", "Syberia", "Theirs"]);
+        // a store that can't tell for once doesn't take back what it said; one that says no does
+        refresh(vec![says("1", "Portal 2", None)]);
+        assert_eq!(names(true), ["Mine", "Portal 2"]);
+        refresh(vec![says("1", "Portal 2", Some(false))]);
+        assert_eq!(names(true), ["Mine"]);
+        // own games from before Ludrift asked
+        conn.execute("UPDATE entries SET linux = NULL", []).unwrap();
+        refresh(vec![]);
+        assert_eq!(names(true), ["Mine"]);
     }
 
     #[test]

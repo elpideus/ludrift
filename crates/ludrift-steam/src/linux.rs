@@ -59,7 +59,7 @@ pub enum System {
     Windows,
 }
 
-fn lists(systems: &str, system: &str) -> bool {
+pub(crate) fn lists(systems: &str, system: &str) -> bool {
     systems.split(',').any(|s| s.trim() == system)
 }
 
@@ -67,7 +67,7 @@ fn lists(systems: &str, system: &str) -> bool {
 pub fn linux_version(steam_root: &Path, app: u64) -> Option<LinuxVersion> {
     let known = apps_info(steam_root, &[app, STEAM_PLAY]);
     let game = known.get(&app)?;
-    lists(&game.systems, "linux").then(|| {
+    (game.for_linux() == Some(true)).then(|| {
         let picked = known.get(&STEAM_PLAY).and_then(|play| {
             let mut picks = play.picked_tools.iter();
             picks.find(|(a, _)| *a == app).map(|(_, tool)| tool)

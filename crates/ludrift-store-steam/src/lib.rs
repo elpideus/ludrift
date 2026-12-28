@@ -598,6 +598,8 @@ impl Store for SteamStore {
     /// played apps, named in appinfo.vdf) and from what Steam said when it was last asked.
     fn games(&self) -> Result<Vec<StoreGame>, String> {
         let played = ludrift_steam::user_apps(&self.root);
+        let info = ludrift_steam::all_apps(&self.root).unwrap_or_default();
+        let for_linux = |id: u64| info.get(&u32::try_from(id).ok()?)?.for_linux();
         let art_of = |id: u64| {
             let art = ludrift_steam::art(&self.root, id);
             ludrift_core::Art {
@@ -626,6 +628,7 @@ impl Store for SteamStore {
                     ),
                     size_bytes: Some(app.size_on_disk).filter(|s| *s > 0),
                     update: behind.then(|| "new version".to_string()),
+                    linux: for_linux(app.id),
                     playtime_minutes: user.playtime_minutes,
                     last_played: user.last_played.or(app.last_played),
                     art: ludrift_core::Art {
@@ -640,7 +643,7 @@ impl Store for SteamStore {
         let mut listed: std::collections::HashSet<u64> =
             games.iter().filter_map(|g| g.id.parse().ok()).collect();
         let asked = owned::kept(&self.root);
-        let others = ludrift_steam::owned_games(&self.root)
+        let others = ludrift_steam::owned_games(&self.root, &info)
             .into_iter()
             .chain(asked.iter().map(|g| (g.id, g.name.clone())));
         for (id, name) in others {
@@ -655,6 +658,7 @@ impl Store for SteamStore {
                 installed: false,
                 playtime_minutes: user.playtime_minutes,
                 last_played: user.last_played,
+                linux: for_linux(id),
                 art: match asked.iter().find(|g| g.id == id) {
                     Some(g) => g.art(here),
                     None => here,

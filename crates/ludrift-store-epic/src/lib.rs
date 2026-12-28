@@ -375,6 +375,8 @@ pub fn games_from(owned: &Value, installed: &Value) -> Vec<StoreGame> {
                         .as_str()?;
                     (i["version"].as_str() != Some(newest)).then(|| newest.to_string())
                 }),
+                // Epic has no Linux games
+                linux: Some(false),
                 playtime_minutes: 0,
                 last_played: None,
                 art: Art {
@@ -837,6 +839,7 @@ mod tests {
         assert_eq!(g.len(), 1, "add-ons left out");
         assert!(g[0].installed);
         assert_eq!(g[0].size_bytes, Some(44_267_336_990));
+        assert_eq!(g[0].linux, Some(false));
         assert_eq!(g[0].art.cover.as_deref(), Some("https://img/tall"));
         let d = details_from(&owned, "Sugar").unwrap();
         assert_eq!(d.description.as_deref(), Some("Cars."));

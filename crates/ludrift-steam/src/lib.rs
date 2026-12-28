@@ -17,7 +17,7 @@ mod linux;
 mod packages;
 pub use appinfo::{
     AppBuilds, AppInfo, BranchBuild, DepotBuild, Eula, LaunchOption, LogoSpot, app_builds,
-    app_cache_at, app_info, apps_info, logo_spot, owned_games,
+    app_cache_at, app_info, apps_info, logo_spot, owned_games, read as all_apps,
 };
 pub use apps::{
     Art, InstalledApp, ManifestDlc, UserApp, accepted_license, active_user, art, installed_apps,

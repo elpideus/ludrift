@@ -97,6 +97,7 @@ impl Offered {
                 Some(Filter::NotInstalled),
                 Some(Filter::Favourite),
                 Some(Filter::NeverPlayed),
+                some(Filter::Linux, games().any(|g| g.linux)),
                 some(Filter::Update, games().any(|g| g.update.is_some())),
                 some(Filter::New, games().any(|g| l.is_new(g))),
                 some(Filter::Hidden, !l.hidden.is_empty()),

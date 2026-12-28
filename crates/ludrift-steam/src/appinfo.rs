@@ -11,6 +11,7 @@
 //! string table ([`parse_shard`]). Steam turns the one file into these and removes it.
 
 use crate::Vdf;
+use crate::linux::lists;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,13 @@ pub struct AppInfo {
     pub depot_systems: Vec<(u64, String)>,
     /// The tools Valve picks for single games (Steam Play's manifest app): (game, tool).
     pub picked_tools: Vec<(u64, String)>,
+}
+
+impl AppInfo {
+    /// Whether it has a version for Linux. `None`: its systems aren't told.
+    pub fn for_linux(&self) -> Option<bool> {
+        (!self.systems.is_empty()).then(|| lists(&self.systems, "linux"))
+    }
 }
 
 /// Where a game's logo sits on its wide library art (`common/library_assets/logo_position`): the
@@ -755,11 +763,8 @@ pub fn read(steam_root: &Path) -> Result<BTreeMap<u32, AppInfo>, String> {
 }
 
 /// The games the signed-in account has in its library, installed or not: the apps Steam keeps
-/// library pictures for, and the apps the account has played, that appinfo calls games.
-pub fn owned_games(steam_root: &Path) -> Vec<(u64, String)> {
-    let Ok(info) = read(steam_root) else {
-        return Vec::new();
-    };
+/// library pictures for, and the apps the account has played, that appinfo ([`read`]) calls games.
+pub fn owned_games(steam_root: &Path, info: &BTreeMap<u32, AppInfo>) -> Vec<(u64, String)> {
     let mut ids: Vec<u64> = std::fs::read_dir(steam_root.join("appcache/librarycache"))
         .into_iter()
         .flatten()
@@ -1143,6 +1148,14 @@ mod tests {
             ),
         ]);
         assert_eq!(game.systems, "windows,macos,linux");
+        assert_eq!(game.for_linux(), Some(true));
+        // "linux" is a whole word of the list; no list says nothing
+        let on = |systems: &str| AppInfo {
+            systems: systems.into(),
+            ..AppInfo::default()
+        };
+        assert_eq!(on("windows,macos").for_linux(), Some(false));
+        assert_eq!(on("").for_linux(), None);
         assert_eq!(
             game.depot_systems,
             [(11, "windows".to_string()), (13, "linux".to_string())]
@@ -1305,7 +1318,8 @@ mod tests {
         )
         .unwrap();
         // 999 has pictures but no appinfo; 440 has appinfo but isn't in the library
-        assert_eq!(owned_games(root), [(620, "Portal 2".to_string())]);
+        let info = read(root).unwrap();
+        assert_eq!(owned_games(root, &info), [(620, "Portal 2".to_string())]);
     }
 }
 
@@ -1317,7 +1331,7 @@ mod real {
     fn real_cache() {
         let root = std::path::PathBuf::from(std::env::var("LUDRIFT_STEAM_ROOT").unwrap());
         let all = super::read(&root).unwrap();
-        let games = super::owned_games(&root);
+        let games = super::owned_games(&root, &all);
         println!("appinfo apps: {}, owned games: {}", all.len(), games.len());
         for (id, name) in games.iter().take(3) {
             println!("  {id} {name}");
@@ -1335,6 +1349,17 @@ mod real {
         let linux = |id: &u64| crate::linux_version(&root, *id).map(|v| (*id, v));
         let linux: Vec<_> = games.iter().filter_map(|(id, _)| linux(id)).collect();
         println!("with a Linux version: {} {:?}", linux.len(), linux);
+        let untold = |id: &u64| {
+            all.get(&(*id as u32))
+                .is_none_or(|a| a.for_linux().is_none())
+        };
+        let untold: Vec<_> = games.iter().filter(|(id, _)| untold(id)).collect();
+        println!("systems not told: {untold:?}");
+        // the ids of a list, to see which of them the cache doesn't know: LUDRIFT_IDS=620,440
+        let ids = std::env::var("LUDRIFT_IDS").unwrap_or_default();
+        let ids = ids.split(',').filter_map(|i| i.parse::<u32>().ok());
+        let unknown: Vec<_> = ids.filter(|id| !all.contains_key(id)).collect();
+        println!("not in the cache: {unknown:?}");
         for app in crate::installed_apps(&root) {
             let here = crate::installed_system(&root, app.id);
             println!("  {} is here for {here:?}", app.name);

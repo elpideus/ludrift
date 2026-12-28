@@ -39,6 +39,9 @@ pub struct Game {
     /// The newer version there is of it.
     #[serde(default)]
     pub update: Option<String>,
+    /// One of its stores has a version for Linux.
+    #[serde(default)]
+    pub linux: bool,
     #[serde(default)]
     pub playtime_minutes: u64,
     pub last_played: Option<i64>,

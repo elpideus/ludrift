@@ -115,6 +115,12 @@
 - **Grouping** (the library's View menu): installed first (the default; nothing is hidden, unlike a
   filter), favourites first, by store, by status, or none; each group with a heading and its count,
   folding on a click.
+- **The "Native Linux" filter** (28 Dec 2026), in the library's filters and those of the Store's lists: only
+  games whose store has a Linux version, not ones Proton runs well. Steam's app list tells it of the
+  account's games (`common/oslist`), GOG's product pages of theirs; Epic and the direct games have none; one
+  of your own counts when its program isn't a Windows one. It's kept with each copy (`entries.linux`) at
+  every refresh, and `library list` and smart collections take it as `linux`. In the Store it narrows the
+  games a list has, as the other filters there do.
 - **Ludrift's Steam is invisible.** It always starts with `-silent` (no main window) and its own
   private D-Bus bus with a stand-in tray watcher (no tray icon, no notifications); games get the
   desktop's bus back through `ludrift-run`. Its only window is the sign-in, and Ludrift closes it

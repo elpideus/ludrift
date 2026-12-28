@@ -64,6 +64,8 @@ pub struct Sift {
     pub hide_owned: bool,
     pub on_sale: bool,
     pub free: bool,
+    /// Only games with a version for Linux.
+    pub linux: bool,
     /// The highest price shown, in the prices' currency.
     pub at_most: Option<u32>,
 }
@@ -77,7 +79,7 @@ impl Sift {
 
     /// Whether games can be missing from the list.
     pub fn narrows(&self) -> bool {
-        self.hide_owned || self.on_sale || self.free || self.at_most.is_some()
+        self.hide_owned || self.on_sale || self.free || self.linux || self.at_most.is_some()
     }
 
     /// Shows every game again, in the same order.
@@ -96,6 +98,7 @@ impl Sift {
             .filter(|i| !(self.hide_owned && owned(i)))
             .filter(|i| !self.on_sale || i.discount > 0)
             .filter(|i| !self.free || i.free)
+            .filter(|i| !self.linux || i.linux)
             .filter(|i| {
                 self.at_most
                     .is_none_or(|most| price(i).is_some_and(|p| p <= f64::from(most)))
@@ -151,6 +154,7 @@ pub struct Has {
     owned: bool,
     sale: bool,
     free: bool,
+    linux: bool,
     released: bool,
     /// The prices' currency, when a game has a price.
     currency: Option<String>,
@@ -166,6 +170,7 @@ impl Has {
             sale: items.iter().any(|i| i.discount > 0),
             // all free: nothing to leave out
             free: items.iter().any(|i| i.free) && !items.iter().all(|i| i.free),
+            linux: items.iter().any(|i| i.linux) && !items.iter().all(|i| i.linux),
             released: items.iter().any(|i| i.released.is_some()),
             limits: currency
                 .as_deref()
@@ -180,7 +185,12 @@ impl Has {
 
     /// Whether there's anything to leave out.
     fn filters(&self, sift: &Sift) -> bool {
-        self.owned || self.sale || self.free || !self.limits.is_empty() || sift.narrows()
+        self.owned
+            || self.sale
+            || self.free
+            || self.linux
+            || !self.limits.is_empty()
+            || sift.narrows()
     }
 }
 
@@ -242,6 +252,9 @@ pub fn chips(
     if sift.free {
         in_use.push(chip(t("store-filter-free").into(), |s| s.free = false));
     }
+    if sift.linux {
+        in_use.push(chip(t("pages-native-linux").into(), |s| s.linux = false));
+    }
     if let Some(limit) = sift.at_most {
         in_use.push(chip(limit_words(limit, currency), |s| s.at_most = None));
     }
@@ -273,7 +286,7 @@ pub fn buttons(
     let filter = has.filters(&sift).then(|| {
         let choice = choice.clone();
         let limits = has.limits.clone();
-        let (owned, sale, free) = (has.owned, has.sale, has.free);
+        let (owned, sale, free, linux) = (has.owned, has.sale, has.free, has.linux);
         let currency = has.currency().to_string();
         controls::button("store-filter")
             .ghost()
@@ -303,6 +316,13 @@ pub fn buttons(
                         t("store-filter-free").into(),
                         sift.free,
                         Box::new(|s| s.free = !s.free),
+                    ));
+                }
+                if linux || sift.linux {
+                    menu = menu.item(choice(
+                        t("pages-native-linux").into(),
+                        sift.linux,
+                        Box::new(|s| s.linux = !s.linux),
                     ));
                 }
                 if limits.is_empty() {
@@ -485,6 +505,19 @@ mod tests {
             ..Sift::default()
         };
         assert_eq!(names(free, ""), ["delta"]);
+        // a Linux version, not a good word from Proton or the Steam Deck
+        let mut list = games();
+        list[1].linux = true;
+        list[2].deck = Some("Verified".into());
+        let linux = Sift {
+            linux: true,
+            ..Sift::default()
+        };
+        assert!(linux.narrows());
+        let left = linux.apply(&list, |_| false);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "alpha");
+        assert!(Has::of(&list, |_| false).linux && !Has::of(&left, |_| false).linux);
     }
 
     #[test]

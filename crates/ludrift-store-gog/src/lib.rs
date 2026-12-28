@@ -329,6 +329,13 @@ fn link(v: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether GOG sells a Linux version: it lists the systems it sells a game for.
+fn for_linux(v: &Value) -> Option<bool> {
+    let systems = v["_embedded"]["supportedOperatingSystems"].as_array()?;
+    let named = |s: &Value| s["operatingSystem"]["name"].as_str() == Some("linux");
+    Some(systems.iter().any(named))
+}
+
 /// A store game from GOG's product data. `None` for DLC and extras.
 pub fn game_of(id: u64, v: &Value, dir: Option<PathBuf>) -> Option<StoreGame> {
     let e = &v["_embedded"];
@@ -344,6 +351,7 @@ pub fn game_of(id: u64, v: &Value, dir: Option<PathBuf>) -> Option<StoreGame> {
         install_dir: dir,
         size_bytes,
         update: None,
+        linux: for_linux(v),
         playtime_minutes: 0,
         last_played: None,
         art: Art {
@@ -382,15 +390,9 @@ pub fn details_of(v: &Value) -> GameDetails {
             })
             .unwrap_or_default()
     };
-    // GOG lists the systems it sells the game for
-    let native_linux = e["supportedOperatingSystems"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|s| s["operatingSystem"]["name"].as_str() == Some("linux"));
     GameDetails {
         title: e["product"]["title"].as_str().map(|t| t.trim().to_string()),
-        native_linux,
+        native_linux: for_linux(v) == Some(true),
         kind: Some("game".into()),
         description: v["description"]
             .as_str()
@@ -1256,6 +1258,20 @@ mod tests {
         assert_eq!(d.description.as_deref(), Some("A witcher."));
         assert_eq!(d.release_date.as_deref(), Some("2007-10-26"));
         assert_eq!(d.developers, ["CD PROJEKT RED"]);
+        // which systems it's for: not told here
+        assert_eq!((g.linux, d.native_linux), (None, false));
+        let on = |systems: &[&str]| {
+            let systems = systems
+                .iter()
+                .map(|s| json!({"operatingSystem": {"name": s}}));
+            let systems: Vec<Value> = systems.collect();
+            let v = json!({"_embedded": {"product": {"title": "Silence"},
+                "supportedOperatingSystems": systems}});
+            let game = game_of(1, &v, None).unwrap();
+            (game.linux, details_of(&v).native_linux)
+        };
+        assert_eq!(on(&["windows", "linux", "osx"]), (Some(true), true));
+        assert_eq!(on(&["windows", "osx"]), (Some(false), false));
         let dlc = json!({"_embedded": {"productType": "DLC", "product": {"title": "x"}}});
         assert!(game_of(1, &dlc, None).is_none());
     }

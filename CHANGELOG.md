@@ -2,6 +2,12 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **Show only the games with a Linux version.** "Native Linux" is in the library's filters and in those of the
+  Store's lists. It leaves out games that only run well through Proton. A GOG game with a Linux version counts,
+  though Ludrift still installs its Windows one.
+
 ## 0.6.2 - 2026-12-28
 
 - **A slower mouse in a game works, and Ludrift does it by itself.** The DPI switch needed another program, never

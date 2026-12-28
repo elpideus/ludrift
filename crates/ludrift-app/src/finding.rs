@@ -264,6 +264,8 @@ pub enum Filter {
     Favourite,
     NeverPlayed,
     Update,
+    /// With a version for Linux: not one that only runs well through Proton.
+    Linux,
     /// Came in the last days ([`Index::is_new`]).
     New,
     /// The hidden ones: only this filter and a search show them.
@@ -288,6 +290,7 @@ impl Filter {
             Filter::Favourite => t("data-heading-favourites").into(),
             Filter::NeverPlayed => t("data-never-played").into(),
             Filter::Update => t("data-update-available").into(),
+            Filter::Linux => t("pages-native-linux").into(),
             Filter::New => t("data-new").into(),
             Filter::Hidden => t("data-hidden").into(),
             Filter::Store(id) => store_label(id),
@@ -314,6 +317,7 @@ impl Filter {
             Filter::Status(_) => 7,
             Filter::Collection(_) => 8,
             Filter::Rated(_) | Filter::NotRated => 9,
+            Filter::Linux => 10,
         }
     }
 
@@ -324,6 +328,7 @@ impl Filter {
             Filter::Favourite => g.favorite,
             Filter::NeverPlayed => g.playtime_minutes == 0,
             Filter::Update => g.update.is_some(),
+            Filter::Linux => g.linux,
             Filter::New => index.is_new(g),
             Filter::Hidden => g.hidden,
             Filter::Store(id) => g.stores.contains(id),
@@ -700,7 +705,7 @@ mod tests {
             game(
                 1,
                 "One",
-                json!({ "stores": ["steam"], "installed": true, "rating": 85 }),
+                json!({ "stores": ["steam"], "installed": true, "rating": 85, "linux": true }),
             ),
             game(
                 2,
@@ -739,6 +744,8 @@ mod tests {
         assert_eq!(shown(&[Filter::Collection("Cosy".into())]), ["Two"]);
         assert_eq!(shown(&[Filter::Favourite, Filter::Update]), [""; 0]);
         assert_eq!(shown(&[Filter::NeverPlayed]), ["One", "Two"]);
+        assert_eq!(shown(&[Filter::Linux]), ["One"]);
+        assert_eq!(shown(&[Filter::Linux, store("gog")]), [""; 0]);
         // chosen again: taken away
         assert_eq!(shown(&[store("gog"), store("gog")]).len(), 3);
     }

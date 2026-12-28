@@ -102,6 +102,9 @@ pub struct StoreGame {
     /// The newer version there is of an installed game, as the store names it.
     #[serde(default)]
     pub update: Option<String>,
+    /// It has a version for Linux. None: the store doesn't say.
+    #[serde(default)]
+    pub linux: Option<bool>,
     /// Playtime the store recorded, in minutes.
     pub playtime_minutes: u64,
     /// When the store last started it (Unix seconds).

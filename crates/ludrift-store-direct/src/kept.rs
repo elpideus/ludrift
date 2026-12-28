@@ -487,6 +487,8 @@ impl Desk<'_> {
                 installed,
                 install_dir: installed.then_some(own.directory),
                 update,
+                // all made for Windows
+                linux: Some(false),
                 playtime_minutes: own.playtime_minutes,
                 last_played: own.last_played,
                 art: Art {

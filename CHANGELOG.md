@@ -2,7 +2,7 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
-## Unreleased
+## 0.7.0 - 2026-12-28
 
 - **Show only the games with a Linux version.** "Native Linux" is in the library's filters and in those of the
   Store's lists. It leaves out games that only run well through Proton. A GOG game with a Linux version counts,

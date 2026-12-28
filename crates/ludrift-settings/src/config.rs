@@ -144,8 +144,6 @@ pub struct GameInfo {
     pub engine: Option<String>,
     /// what starts it: Steam, Steam shortcut, Heroic, …
     pub via: Option<String>,
-    /// the game's section in game-mouse.conf, for the mouse DPI switch
-    pub mouse_section: Option<String>,
     /// a script of yours that starts the game instead of Ludrift's own launch (the settings then don't apply)
     pub script: Option<String>,
     /// how Ludrift starts a game outside Steam (sober, umu; see runner.rs). None: Steam's
@@ -236,7 +234,6 @@ impl GameConfig {
             profile: s("profile"),
             engine: s("engine"),
             via: s("via"),
-            mouse_section: s("mouse_section"),
             script: s("script"),
             runner: s("runner"),
             store: s("store"),
@@ -287,7 +284,6 @@ impl GameConfig {
         put("via", info.via.as_deref());
         put("profile", info.profile.as_deref());
         put("engine", info.engine.as_deref());
-        put("mouse_section", info.mouse_section.as_deref());
         put("script", info.script.as_deref());
         put("runner", info.runner.as_deref());
         put("store", info.store.as_deref());

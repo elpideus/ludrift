@@ -52,7 +52,6 @@ impl Host {
             } else {
                 in_path("gamescope-clipboard")
             },
-            game_mouse: paths.home.join(".config/game-mouse.conf").is_file(),
             cards: crate::facts::cards(std::path::Path::new("/")),
         }
     }
@@ -70,20 +69,8 @@ pub struct Host {
     pub vkd3d_config: Option<String>,
     /// gamescope-clipboard, when installed
     pub clipboard_helper: Option<PathBuf>,
-    /// game-mouse is set up (its config exists)
-    pub game_mouse: bool,
     /// the graphics cards, as the "Graphics card" setting names them
     pub cards: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct MouseAction {
-    /// the game's section in game-mouse.conf
-    pub section: String,
-    /// game-mouse leaves this game alone (Gamescope slows the mouse instead, or nothing does)
-    pub skip: bool,
-    /// start game-mouse.service, which lowers the DPI while the game is focused
-    pub start_service: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -93,7 +80,8 @@ pub struct Plan {
     pub env: Vec<(String, String)>,
     /// check the graphics card first; warn below this many MiB of free video memory
     pub gpu_check: Option<i64>,
-    pub mouse: Option<MouseAction>,
+    /// the mouse's DPI while the game is focused
+    pub mouse_dpi: Option<u16>,
     /// built-in fixes to run first
     pub fixes: Vec<String>,
     /// settings that couldn't be used, and why
@@ -362,7 +350,7 @@ pub fn build(
         Err(e) => plan.notes.push(format!("environment: {e}")),
     }
 
-    // the mouse: game-mouse lowers the DPI while the game is focused, or Gamescope multiplies it
+    // the mouse: its DPI goes down while the game is focused, or Gamescope multiplies its movement
     let mut mouse = r.text("mouse");
     if mouse == "gamescope" && !gamescope {
         plan.notes.push(
@@ -371,20 +359,8 @@ pub fn build(
         );
         mouse = "off".into();
     }
-    if host.game_mouse
-        && let Some(section) = info.mouse_section.clone()
-    {
-        plan.mouse = Some(MouseAction {
-            section,
-            skip: mouse != "dpi",
-            start_service: mouse == "dpi",
-        });
-    } else if mouse == "dpi" {
-        plan.notes.push(if host.game_mouse {
-            "the DPI switch needs the game's game-mouse section".into()
-        } else {
-            "the DPI switch needs game-mouse".into()
-        });
+    if mouse == "dpi" {
+        plan.mouse_dpi = Some(r.num("mouse_dpi") as u16);
     }
 
     // the game's own command: Steam's, or the one its runner makes
@@ -753,7 +729,6 @@ mod tests {
         let info = GameInfo {
             name: "NTE".into(),
             engine: Some(engine.into()),
-            mouse_section: Some("NTE".into()),
             ..Default::default()
         };
         let mut game = GameConfig::new(&paths, "nte", info.clone());
@@ -768,10 +743,7 @@ mod tests {
     /// NTE as nte-launch starts it: the same command, the same variables.
     #[test]
     fn nte_like_nte_launch() {
-        let host = Host {
-            game_mouse: true,
-            ..Default::default()
-        };
+        let host = Host::default();
         let p = plan_for(
             &[
                 ("gamescope", true.into()),
@@ -801,14 +773,7 @@ mod tests {
         );
         assert_eq!(p.env_value("DXVK_FRAME_RATE"), Some("60"));
         assert_eq!(p.env_value("DXVK_CONFIG"), Some("dxvk.maxFrameRate=60"));
-        assert_eq!(
-            p.mouse,
-            Some(MouseAction {
-                section: "NTE".into(),
-                skip: false,
-                start_service: true
-            })
-        );
+        assert_eq!(p.mouse_dpi, Some(1800));
         assert!(p.notes.is_empty(), "{:?}", p.notes);
     }
 
@@ -1036,7 +1001,7 @@ mod tests {
         let p = plan_for(&[], "unreal", &Host::default());
         assert_eq!(p.argv, cmd());
         assert_eq!(others(&p), [] as [&str; 0]);
-        assert!(p.gpu_check.is_none() && p.fixes.is_empty() && p.mouse.is_none());
+        assert!(p.gpu_check.is_none() && p.fixes.is_empty() && p.mouse_dpi.is_none());
     }
 
     #[test]
@@ -1169,7 +1134,6 @@ mod tests {
     fn runner_plan(runner: &str, values: &[(&str, Value)], incoming: &[&str], host: &Host) -> Plan {
         let info = GameInfo {
             name: "G".into(),
-            mouse_section: Some("G".into()),
             runner: Some(runner.into()),
             ..Default::default()
         };
@@ -1275,14 +1239,12 @@ mod tests {
                 ("mangohud_hidden", true.into()),
                 ("obs_capture", true.into()),
                 ("mouse", "dpi".into()),
+                ("mouse_dpi", Value::Int(1200)),
                 ("env", "A=1".into()),
                 ("run_before", "".into()),
             ],
             &["/bin/sh"],
-            &Host {
-                game_mouse: true,
-                ..Host::default()
-            },
+            &Host::default(),
         );
         assert_eq!(
             p.argv.join(" "),
@@ -1292,7 +1254,7 @@ mod tests {
         );
         assert!(p.env.is_empty(), "all inside the sandbox: {:?}", p.env);
         assert!(p.desktop_env && !p.drop_steam_ids);
-        assert!(p.mouse.is_some_and(|m| m.start_service));
+        assert_eq!(p.mouse_dpi, Some(1200));
         // a link Steam passes still reaches Sober
         let p = runner_plan("sober", &[], &["roblox://placeId=1"], &Host::default());
         assert!(p.argv.join(" ").ends_with("-- @@u roblox://placeId=1 @@"));

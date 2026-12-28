@@ -8,6 +8,7 @@
 //!
 //! [`fit`] also fits the choices that depend on the screen to it: its frame caps, its refresh rates.
 
+use crate::mouse::Reach;
 use crate::page::{Item, Page};
 use crate::plan;
 use crate::schema::Choice;
@@ -61,6 +62,8 @@ pub struct Around {
     pub cards: Vec<String>,
     /// programs a setting would use that aren't here
     pub missing: BTreeSet<String>,
+    /// whether a mouse here has a DPI Ludrift can set
+    pub mouse: Reach,
     /// the frame cap in MangoHud's own settings file
     pub mangohud_cap: Option<i64>,
     /// Ludrift tells GameMode of the games it starts
@@ -247,10 +250,20 @@ const RULES: &[Rule] = &[
         say("This needs gamescope-clipboard, which isn't on this PC: nothing is pasted.")
     }),
     rule("mouse-missing", "mouse", |s| {
-        if s.text("mouse") != "dpi" || !s.missing("game-mouse") {
+        if s.text("mouse") != "dpi" {
             return None;
         }
-        say("DPI needs game-mouse, which isn't on this PC: the mouse keeps its speed.")
+        match s.pc.mouse {
+            Reach::Yes => None,
+            Reach::No => say(
+                "No mouse here has a DPI Ludrift can set: it takes a Razer one and OpenRazer's \
+                 driver. The mouse keeps its speed.",
+            ),
+            Reach::Locked => say(
+                "OpenRazer's driver doesn't let you set the mouse's DPI: your user isn't in its \
+                 group. The mouse keeps its speed.",
+            ),
+        }
     }),
     // the frame rate
     rule("screen-slow", "frame_cap", screen_slow),
@@ -1168,15 +1181,10 @@ mod tests {
 
     #[test]
     fn what_isnt_installed_is_told_before_the_game_fails() {
-        let programs = [
-            "gamescope",
-            "mangohud",
-            "obs-gamecapture",
-            "game-mouse",
-            "taskset",
-        ];
+        let programs = ["gamescope", "mangohud", "obs-gamecapture", "taskset"];
         let bare = Around {
             missing: programs.iter().map(|p| p.to_string()).collect(),
+            mouse: Reach::No,
             ..Default::default()
         };
         assert_eq!(said("", &bare, "mangohud"), None);

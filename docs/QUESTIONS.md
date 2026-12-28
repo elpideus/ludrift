@@ -90,3 +90,17 @@ each user: someone registers "Ludrift" on isthereanydeal.com and the key ships i
 
 **A: start Steam only while a Steam game runs, and close it afterwards.** That's what Ludrift does
 (`steam play`); a Steam you started yourself stays open.
+
+## 9. The mouse's DPI: other makers' mice
+
+Ludrift sets the DPI of Razer mice itself, through OpenRazer's driver (28 Dec 2026). Logitech, SteelSeries
+and others each speak their own language, and there is none of them here to test with.
+
+- **A. Razer only for now** *(my default)*: with another mouse, the setting says so, and Gamescope's
+  multiplier works with any mouse.
+- **B. Others through libratbag**, a service many distributions have. It writes to the mouse's own memory at
+  every change, so at every switch between game and desktop: that wears it.
+- **C. Any mouse, by Ludrift slowing its movement itself.** It needs access to the input devices (a rule
+  installed as administrator) and adds a little delay.
+
+**Your answer:**

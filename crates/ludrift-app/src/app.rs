@@ -339,6 +339,12 @@ pub fn start(
     .detach();
     follow_library(&engine, cx);
     go_on(&engine);
+    // a game that ended badly can have left the mouse slow
+    let mouse = engine.clone();
+    std::thread::spawn(move || {
+        let nothing = serde_json::Value::Null;
+        let _ = mouse.call(ludrift_core::Caller::Window, "mouse.restore", nothing);
+    });
     // Ludrift's own downloads are worked on here for as long as it runs
     let downloads = engine.clone();
     std::thread::spawn(move || {

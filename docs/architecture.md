@@ -149,6 +149,12 @@ Work on a game's files gives way to a running game (`care::giving_way`): the sto
 So a store's work has to go on from what it left. What else a running game changes on the PC is held by
 its tracker (`ludrift-library/src/gaming.rs`).
 
+The mouse's DPI in a game is the tracker's too (`ludrift-library/src/mouse.rs`). `ludrift-run` knows the
+game's settings and leaves the DPI beside the session's mark (`playing::slow_mouse`); the tracker watches
+whose window is in front (`front.rs`: a script in KWin, else X11's active window), and a process that
+carries the session's mark is the game's. The mouse itself is `ludrift-settings/src/mouse.rs`. What it was
+at stands in `mouse.json` in the state folder while it's changed, so whoever comes next can put it back.
+
 Whether downloads wait now, and why, is `ludrift_core::waiting::now()`: the same answer for the stores'
 installs and `ludrift-downloads`. A module that needs a file calls `downloads.fetch` (and downloads it
 itself when that isn't there); a store that has files for the user gives them links of its own

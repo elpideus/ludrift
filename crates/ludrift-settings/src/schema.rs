@@ -575,7 +575,7 @@ pub fn builtin() -> Vec<SettingDef> {
             .help(
                 "Slows the mouse while the game is focused.\n\
                  For a game whose own sensitivity doesn't go low enough.\n\
-                 DPI needs game-mouse on this PC.",
+                 DPI is for Razer mice, with OpenRazer's driver.",
             )
             .words("sensitivity dpi speed pointer cursor fast"),
         B::new("mouse_dpi", INGAME, "Mouse DPI in the game", Number, 1800)

@@ -18,10 +18,12 @@ pub mod db;
 pub mod elsewhere;
 pub mod favicon;
 pub mod folders;
+mod front;
 pub mod gaming;
 pub mod griddb;
 pub mod launch;
 pub mod model;
+pub mod mouse;
 pub mod own;
 pub mod playtimes;
 pub mod prefix;
@@ -1687,6 +1689,12 @@ impl Module for LibraryModule {
                 prefs.save().map_err(|e| failed(format!("not saved: {e}")))?;
                 Ok(gaming::show())
             },
+        ));
+        r.action(action(
+            "mouse.restore",
+            "Puts the mouse's DPI back as it was before a game that ended without doing it (a crash). A game that runs now keeps it. Ludrift does this when it starts.",
+            Safety::Changes,
+            |_, _: NoInput| Ok(serde_json::json!({ "restored": mouse::restore() })),
         ));
         r.action(action(
             "game.cancel",

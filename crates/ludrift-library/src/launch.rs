@@ -437,6 +437,7 @@ fn run(
     // from when the game runs until it closes (its saves may still sync then)
     let mut gaming: Option<crate::gaming::Gaming> = None;
     let mut window: Option<crate::window::Watch> = None;
+    let mut slower: Option<crate::mouse::Slower> = None;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -455,7 +456,16 @@ fn run(
             (false, g) => {
                 *g = None;
                 window = None;
+                slower = None;
             }
+        }
+        // told once the game's settings are known, as it starts
+        if gaming.is_some()
+            && slower.is_none()
+            && let Some(dpi) = mark.mouse_dpi()
+        {
+            let steam = steam.then(|| copy.store_id.clone());
+            slower = Some(crate::mouse::Slower::start(dpi, steam, log));
         }
         for news in window.iter().flat_map(|w| w.news()) {
             mark.looks(news.look);

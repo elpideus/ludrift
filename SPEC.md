@@ -352,8 +352,9 @@ One Ludrift folder holds the launchers, the games and everything they need, so n
   LSFG-VK, vkBasalt, DXVK/VKD3D version per game, shader cache, Proton logs, CPU core pinning, WineD3D
   fallback.
 - **DLSS preset:** through OptiScaler (marked experimental) or DXVK-NVAPI variables. The user picks which.
-- **Mouse:** DPI through libratbag/OpenRazer (or game-mouse, as GSet does) on supported mice, or
-  Gamescope's sensitivity multiplier. The old value always comes back on exit and after a crash.
+- **Mouse:** DPI, set by Ludrift itself through the mouse's driver (OpenRazer's for Razer mice; other
+  makers' later), or Gamescope's sensitivity multiplier. The old value always comes back on exit and
+  after a crash.
 - **Smart filtering:** scan the game folder (DLSS/XeSS/FSR files, DirectX version, engine, anti-cheat) and
   the hardware (GPU brand and model, driver, GPU count, HDR/VRR). Unavailable options are greyed out
   and say why. **v1**

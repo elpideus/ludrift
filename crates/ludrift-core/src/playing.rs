@@ -83,6 +83,7 @@ impl Drop for Playing {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(mark(&self.dir, self.session.pid));
         let _ = std::fs::remove_file(stop_file(&self.dir, self.session.pid));
+        let _ = std::fs::remove_file(mouse_file(&self.dir, self.session.pid));
         self.looks(Look::Fine);
     }
 }
@@ -120,6 +121,12 @@ impl Playing {
     pub fn stop_asked(&self) -> bool {
         stop_file(&self.dir, self.session.pid).exists()
     }
+
+    /// The mouse's DPI while the game is focused, once whoever starts the game told ([`slow_mouse`]).
+    pub fn mouse_dpi(&self) -> Option<u16> {
+        let told = std::fs::read_to_string(mouse_file(&self.dir, self.session.pid)).ok()?;
+        told.parse().ok()
+    }
 }
 
 fn dir() -> PathBuf {
@@ -136,6 +143,10 @@ fn stop_file(dir: &Path, pid: u32) -> PathBuf {
 
 fn look_file(dir: &Path, pid: u32) -> PathBuf {
     dir.join(format!("{pid}.look"))
+}
+
+fn mouse_file(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{pid}.mouse"))
 }
 
 fn now_secs() -> u64 {
@@ -183,6 +194,7 @@ fn start_in(dir: PathBuf, game: Option<i64>, name: &str, store: &str) -> Playing
     };
     let _ = std::fs::remove_file(stop_file(&dir, session.pid));
     let _ = std::fs::remove_file(look_file(&dir, session.pid));
+    let _ = std::fs::remove_file(mouse_file(&dir, session.pid));
     write(&dir, &session);
     Playing { dir, session }
 }
@@ -213,7 +225,7 @@ fn sessions_in(dir: &Path) -> Vec<Session> {
                 return None;
             }
             let pid = pid?;
-            // "123.stop", "123.look" and "123.new" belong to 123's mark
+            // "123.stop", "123.look", "123.mouse" and "123.new" belong to 123's mark
             if name != pid.to_string() {
                 return None;
             }
@@ -247,6 +259,19 @@ pub fn tell(session: &Session, phase: Phase) {
 /// Asks a session to stop its game.
 pub fn stop(session: &Session) -> std::io::Result<()> {
     std::fs::write(stop_file(&dir(), session.pid), b"")
+}
+
+/// The mouse is at this DPI while `session`'s game is focused: whoever starts the game knows its
+/// settings, and the session does it.
+pub fn slow_mouse(session: &Session, dpi: u16) -> std::io::Result<()> {
+    slow_mouse_in(&dir(), session, dpi)
+}
+
+fn slow_mouse_in(dir: &Path, session: &Session, dpi: u16) -> std::io::Result<()> {
+    // put in place whole: the session looks at any time
+    let new = dir.join(format!("{}.mouse.new", session.pid));
+    std::fs::write(&new, dpi.to_string())?;
+    std::fs::rename(&new, mouse_file(dir, session.pid))
 }
 
 /// Whether `session` was asked to stop its game.
@@ -305,6 +330,19 @@ mod tests {
         assert!(playing.stop_asked());
         // the request isn't taken for a session
         assert_eq!(sessions_in(d.path()).len(), 1);
+    }
+
+    #[test]
+    fn the_mouses_dpi_is_told_for_one_session() {
+        let d = tempfile::tempdir().unwrap();
+        let playing = start_in(d.path().into(), Some(1), "A", "steam");
+        assert_eq!(playing.mouse_dpi(), None);
+        let session = sessions_in(d.path()).remove(0);
+        slow_mouse_in(d.path(), &session, 1800).unwrap();
+        assert_eq!(playing.mouse_dpi(), Some(1800));
+        assert_eq!(sessions_in(d.path()).len(), 1);
+        drop(playing);
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
     }
 
     #[test]

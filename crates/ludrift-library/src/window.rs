@@ -113,7 +113,7 @@ x11rb::atom_manager! {
 }
 
 /// Looks at the desktop's X11 windows.
-struct Eyes {
+pub struct Eyes {
     x: RustConnection,
     root: Window,
     atoms: Atoms,
@@ -123,11 +123,11 @@ struct Eyes {
     count: u32,
 }
 
-type Failed = Box<dyn std::error::Error>;
+pub type Failed = Box<dyn std::error::Error>;
 
 impl Eyes {
     /// `None` without an X11 desktop.
-    fn open(display: Option<&str>) -> Option<Eyes> {
+    pub fn open(display: Option<&str>) -> Option<Eyes> {
         let (x, screen) = x11rb::connect(display).ok()?;
         let root = x.setup().roots.get(screen)?.root;
         let atoms = Atoms::new(&x).ok()?.reply().ok()?;
@@ -152,6 +152,21 @@ impl Eyes {
             Err(x11rb::errors::ReplyError::X11Error(_)) => Ok(Vec::new()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// The process whose window is in front; 0 when it's no X11 window, or doesn't say.
+    pub fn active(&self) -> Result<i32, Failed> {
+        // the answers other windows give aren't for this
+        while self.x.poll_for_event()?.is_some() {}
+        let front = self.numbers(self.root, self.atoms._NET_ACTIVE_WINDOW)?;
+        let Some(w) = front.first().filter(|w| **w != 0) else {
+            return Ok(0);
+        };
+        let pid = self.numbers(*w, self.atoms._NET_WM_PID)?;
+        Ok(pid
+            .first()
+            .and_then(|p| i32::try_from(*p).ok())
+            .unwrap_or(0))
     }
 
     fn area(&self, of: Window) -> Result<u32, Failed> {
@@ -470,6 +485,11 @@ mod tests {
         game.set(game.root, a._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, &[0]);
         let s = eyes.look(&ours).unwrap().unwrap();
         assert_eq!((s.minimised, s.active), (true, false));
+
+        assert_eq!(eyes.active().unwrap(), 0);
+        let front = [game.window];
+        game.set(game.root, a._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, &front);
+        assert_eq!(eyes.active().unwrap(), 77);
 
         // another program's windows aren't the game's
         assert_eq!(eyes.look(&|_| None).unwrap(), None);

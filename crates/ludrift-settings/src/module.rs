@@ -453,7 +453,6 @@ fn around(
     // (a program given by its path is looked for there)
     let there = |name: &str| match name {
         "gamescope-clipboard" => host.clipboard_helper.is_some(),
-        "game-mouse" => host.game_mouse,
         path if path.contains('/') => paths.expand(path).is_file(),
         name => on_path(name),
     };
@@ -466,7 +465,6 @@ fn around(
         "mangohud",
         "obs-gamecapture",
         "gamescope-clipboard",
-        "game-mouse",
     ];
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|d| !d.is_empty())
@@ -480,6 +478,7 @@ fn around(
             .chain(in_front)
             .filter(|p| !there(p))
             .collect(),
+        mouse: crate::mouse::reach(crate::mouse::DRIVER.as_ref()),
         mangohud_cap: std::fs::read_to_string(config.join("MangoHud/MangoHud.conf"))
             .ok()
             .and_then(|conf| crate::advice::mangohud_cap(&conf)),

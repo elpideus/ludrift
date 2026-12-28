@@ -6,6 +6,7 @@
 //! command from the game's settings and replaces itself with it: nothing of Ludrift keeps running
 //! while you play.
 
+use ludrift_core::playing;
 use ludrift_settings::config::{self, AppConfig, GameConfig};
 use ludrift_settings::fixes::{self, FixContext};
 use ludrift_settings::plan::{self, Host, Plan};
@@ -16,7 +17,7 @@ use ludrift_settings::{Paths, Profiles, profile, screen};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 mod card;
@@ -433,16 +434,8 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
         if let Some(v) = p.gpu_check {
             println!("check:   the graphics card first, warn below {v} MiB free");
         }
-        if let Some(m) = &p.mouse {
-            println!(
-                "mouse:   game-mouse [{}] {}",
-                m.section,
-                if m.start_service {
-                    "lowers the DPI while the game is focused"
-                } else {
-                    "leaves it alone"
-                }
-            );
+        if let Some(dpi) = p.mouse_dpi {
+            println!("mouse:   {dpi} DPI while the game is focused");
         }
         for f in &p.fixes {
             println!("fix:     {f}");
@@ -488,8 +481,8 @@ fn launch(paths: &Paths, o: &Opts, mut args: Vec<String>) -> ExitCode {
             Err(e) => warn(paths, false, &game.info.name, &format!("fix {f}: {e}")),
         }
     }
-    if let Some(m) = &p.mouse {
-        game_mouse(paths, m);
+    if let Some(dpi) = p.mouse_dpi {
+        slow_mouse(&game.info.name, dpi);
     }
     if let Some(min) = p.gpu_check
         && !card::check(
@@ -618,34 +611,13 @@ fn command(p: &Plan) -> Option<Command> {
 
 // ------------------------------------------------------------------------------------------ before the game
 
-/// game-mouse: the skip list says which games it leaves alone; the service lowers the DPI while a
-/// game is focused, and exits by itself after the game.
-fn game_mouse(paths: &Paths, m: &plan::MouseAction) {
-    let file = paths.home.join(".local/state/game-mouse/skip");
-    let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new("/")));
-    let old = std::fs::read_to_string(&file).unwrap_or_default();
-    let mut lines: Vec<&str> = old.lines().filter(|l| *l != m.section).collect();
-    if m.skip {
-        lines.push(&m.section);
-    }
-    let text = if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", lines.join("\n"))
-    };
-    let tmp = file.with_extension("ludrift-tmp");
-    if std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, &file))
-        .is_err()
-    {
-        eprintln!("ludrift-run: can't write {}", file.display());
-    }
-    if m.start_service {
-        let _ = Command::new("systemctl")
-            .args(["--user", "start", "--no-block", "game-mouse.service"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+/// The play session sets the mouse while the game is focused: it's told the DPI.
+fn slow_mouse(name: &str, dpi: u16) {
+    let told = playing::of_this_process()
+        .ok_or_else(|| "only a game started from Ludrift gets it".to_string())
+        .and_then(|s| playing::slow_mouse(&s, dpi).map_err(|e| e.to_string()));
+    if let Err(e) = told {
+        eprintln!("ludrift-run: {name}: the mouse keeps its DPI: {e}");
     }
 }
 

@@ -2,6 +2,14 @@
 
 Each release's section is its notes on GitHub and in Ludrift's update notice.
 
+## Unreleased
+
+- **A slower mouse in a game works, and Ludrift does it by itself.** The DPI switch needed another program, never
+  found it for Steam games, and didn't look at the DPI you set. Now the mouse goes to that DPI while the game is in
+  front, in any game started from Ludrift, and back everywhere else, after a crash too. It takes a Razer mouse and
+  OpenRazer's driver; a game's settings say when there is none.
+- A Steam game's own script, written as `~/…`, is looked for in your home folder.
+
 ## 0.6.1 - 2026-12-27
 
 - **A Steam game another device still holds no longer hangs at the start.** Ludrift names the device and doesn't

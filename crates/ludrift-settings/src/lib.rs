@@ -9,6 +9,7 @@ pub mod config;
 pub mod facts;
 pub mod fixes;
 pub mod module;
+pub mod mouse;
 pub mod page;
 pub mod paths;
 pub mod plan;
@@ -119,7 +120,6 @@ pub fn find_or_create(
             }
             .into(),
         ),
-        mouse_section: None,
         script: None,
         runner: None,
         store: None,

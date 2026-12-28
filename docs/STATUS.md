@@ -308,6 +308,13 @@
   - Checked live: Cuphead started 8 s after a GOG install gave way to it (stopped at 254 MB, finished
     after the game) and 15 s into a Steam one; profile, notifications and GameMode held while it ran
     and let go after it.
+- **A slower mouse in a game** (a game's settings → Overlay and mouse): the mouse goes to the DPI you set while a
+  window of the game is in front, and back everywhere else; KDE's pointer speed makes up for it in menus.
+  Ludrift does it itself (28 Dec 2026; game-mouse isn't used any more), for Razer mice through OpenRazer's
+  driver. It comes back when the game ends, when the PC shuts down, and after a crash at Ludrift's next start
+  (`mouse restore`).
+  - Checked with a pretend mouse and KWin in the tests, KWin's own answers in a private KWin (X11 and Wayland
+    windows), and this PC's Basilisk V3 set to what it was at. Not yet in a real game.
 - **The graphics card per game** (a game's settings → Graphics, with two or more cards): the one
   chosen is the only one Vulkan shows the game, and the one OpenGL uses. Checked with Cuphead on both
   cards of this PC, in DXVK's own log.
@@ -691,6 +698,7 @@ development files to build) and the system's dav1d.
 ## Waiting on your answers (docs/QUESTIONS.md)
 
 - an IsThereAnyDeal key (7)
+- the DPI of other makers' mice (9)
 
 ## Next
 
